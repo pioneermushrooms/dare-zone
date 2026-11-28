@@ -14,7 +14,7 @@ import torch
 import torchaudio as ta
 from chatterbox.tts import ChatterboxTTS
 
-from voicetool import PICKS, REF, TAKES, drop_picks, duration, exaggeration, load_phrases, too_long
+from voicetool import PICKS, REF, TAKES, drop_picks, duration, exaggeration, load_phrases, too_long, spoken
 
 
 def main() -> None:
@@ -44,10 +44,10 @@ def main() -> None:
             out = TAKES / f"{p['code']}_{n}.wav"
             for attempt in range(3):
                 torch.manual_seed(zlib.crc32(p["code"].encode()) + 1000 * attempt + n)
-                wav = model.generate(p["text"], exaggeration=exaggeration(p["delivery"]), cfg_weight=0.3,
+                wav = model.generate(spoken(p["text"]), exaggeration=exaggeration(p["delivery"]), cfg_weight=0.3,
                                      temperature=0.8, audio_prompt_path=str(REF))
                 ta.save(str(out), wav, model.sr)
-                if not too_long(p["text"], duration(out)):
+                if not too_long(spoken(p["text"]), duration(out)):
                     break
             print(f"{p['code']} take {n} ({duration(out):.2f}s)", flush=True)
 
