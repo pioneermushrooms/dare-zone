@@ -22,6 +22,7 @@ public sealed partial class ArenaOwnership
         ArenaActionCallback.Register(broker, Callback_ArenaActionGameMode);
         StartFlagHold(broker);
         StartKingReward(broker);
+        StartHud(broker);
     }
 
     private void StopGameMode(IComponentBroker broker)
@@ -30,6 +31,7 @@ public sealed partial class ArenaOwnership
         ArenaActionCallback.Unregister(broker, Callback_ArenaActionGameMode);
         StopFlagHold(broker);
         StopKingReward(broker);
+        StopHud(broker);
         broker.ReleaseInterface(ref _moduleManager);
         _gameModeAttached.Clear();
         _gameModeWarned.Clear();
@@ -44,6 +46,7 @@ public sealed partial class ArenaOwnership
             StopFlagRule(arena);
             _rounds.Remove(arena);
             _kingRewards.Remove(arena);
+            ForgetHud(arena);
             return;
         }
         if (action is not (ArenaAction.Create or ArenaAction.ConfChanged) || arena.Cfg is not { } cfg) return;
@@ -51,6 +54,7 @@ public sealed partial class ArenaOwnership
         ApplyGameModeAttach(arena);
         ApplyRound(arena, cfg, created: action == ArenaAction.Create);
         ReadKingReward(arena, cfg);
+        LoadHudTimers(arena);
     }
 
     // The server reads a spawn point per ball (Balls.cs: SpawnX, SpawnX1..SpawnX7) but documents only the first,

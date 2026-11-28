@@ -58,6 +58,15 @@ public sealed partial class ArenaOwnership
         if (length <= TimeSpan.Zero && had <= TimeSpan.Zero) return;
         if (!_gameTimer.SetTimer(arena, length))
             Log(LogLevel.Warn, $"{{{arena.Name}}} GameMode:RoundTime ignored: Misc:TimedGame is set, and it runs its own clock.");
+        else if (length > TimeSpan.Zero) RoundStarted(arena, length);
+        else ClearBuiltIn(arena, RoundTimerId);
+    }
+
+    /// <summary>A round began: our clients' round timer, and the round.started event for the arena's own timers.</summary>
+    private void RoundStarted(Arena arena, TimeSpan length)
+    {
+        ShowBuiltIn(arena, RoundTimerId, "Round", length, dy: 0, style: 0);
+        HudEvent(arena, "round.started");
     }
 
     // ---- the flag rule, attached through GameMode:Attach ------------------------------------------------
@@ -99,8 +108,8 @@ public sealed partial class ArenaOwnership
     }
 
     // The flag's state is settled once the callback returns, so look then.
-    private void Callback_FlagHoldGain(Arena arena, Player player, short flagId, FlagPickupReason reason) => QueueFlagCheck(arena);
-    private void Callback_FlagHoldLost(Arena arena, Player player, short flagId, FlagLostReason reason) => QueueFlagCheck(arena);
+    private void Callback_FlagHoldGain(Arena arena, Player player, short flagId, FlagPickupReason reason) { HudEvent(arena, "flag.taken"); QueueFlagCheck(arena); }
+    private void Callback_FlagHoldLost(Arena arena, Player player, short flagId, FlagLostReason reason) { HudEvent(arena, "flag.dropped"); QueueFlagCheck(arena); }
     private void Callback_FlagHoldOnMap(Arena arena, short flagId, TileCoordinates coordinates, short freq) => QueueFlagCheck(arena);
 
     private void Callback_FlagHoldReset(Arena arena, short winnerFreq, int points)
@@ -130,6 +139,8 @@ public sealed partial class ArenaOwnership
         {
             case FlagHoldStep.Started:
                 _chat.SendArenaMessage(arena, $"Freq {e.Freq} has every flag! They win in {FlagHold.Say(e.Remaining)} unless another team takes one.");
+                ShowBuiltIn(arena, HoldTimerId, $"Freq {e.Freq} holds every flag", e.Remaining, dy: 18, style: 1, rgba: 0xFFD84AFF);
+                HudEvent(arena, "flag.hold.started");
                 if (rule.Music && !rule.MusicOn) { rule.MusicOn = true; _chat.SendArenaMessage(arena, ChatSound.MusicLoop, ""); }
                 break;
             case FlagHoldStep.Warn:
@@ -137,9 +148,13 @@ public sealed partial class ArenaOwnership
                 break;
             case FlagHoldStep.Cancelled:
                 _chat.SendArenaMessage(arena, $"Freq {e.Freq} lost a flag: no win yet.");
+                ClearBuiltIn(arena, HoldTimerId);
+                HudEvent(arena, "flag.hold.cancelled");
                 StopMusic(arena, rule);
                 break;
             case FlagHoldStep.Won:
+                ClearBuiltIn(arena, HoldTimerId);
+                HudEvent(arena, "flag.hold.won");
                 FlagWin(arena, rule, e.Freq, restartRound: true);
                 break;
         }
@@ -197,8 +212,13 @@ public sealed partial class ArenaOwnership
         var game = arena.GetInterface<ICarryFlagGame>();
         if (game is not null) { try { game.ResetGame(arena, freq, points, true); } finally { arena.ReleaseInterface(ref game); } }
         EndGameInterval(arena);
+        HudBanner(arena, $"Freq {freq} wins {points:N0} points!");
         if (restartRound && _rounds.TryGetValue(arena, out var round) && _gameTimer?.SetTimer(arena, round) == true)
+        {
+            HudEvent(arena, "round.ended");
             _chat.SendArenaMessage(arena, $"Next round: {FlagHold.Say(round)}.");
+            RoundStarted(arena, round);
+        }
     }
 
     private static int Jackpot(Arena arena)
@@ -222,6 +242,34 @@ public sealed partial class ArenaOwnership
     private void Callback_RoundEnded(Arena arena)
     {
         if (!_rounds.TryGetValue(arena, out var round)) return; // Misc:TimedGame or ?timer: the server's own clock
+        RoundOver(arena);
+        // The timer stops itself after this callback (it isn't a Misc:TimedGame), so start the next round after.
+        _mainloop.QueueMainWorkItem(s =>
+        {
+            if (_rounds.TryGetValue(s.arena, out var r) && r == s.round && _gameTimer?.SetTimer(s.arena, r) == true)
+            {
+                _chat.SendArenaMessage(s.arena, $"Next round: {FlagHold.Say(r)}.");
+                RoundStarted(s.arena, r);
+            }
+        }, (arena, round));
+    }
+
+    /// <summary>A timer's "endround" action: the round ends now as if its time ran out, and the next one starts.</summary>
+    private void EndRoundNow(Arena arena)
+    {
+        RoundOver(arena);
+        if (_rounds.TryGetValue(arena, out var round) && _gameTimer?.SetTimer(arena, round) == true)
+        {
+            _chat.SendArenaMessage(arena, $"Next round: {FlagHold.Say(round)}.");
+            RoundStarted(arena, round);
+        }
+    }
+
+    /// <summary>The round is over: in a flag game the team with the most flags wins (a tie is a draw).</summary>
+    private void RoundOver(Arena arena)
+    {
+        ClearBuiltIn(arena, RoundTimerId);
+        HudEvent(arena, "round.ended");
         if (_flagRules.TryGetValue(arena, out var rule) && ReadFlags(arena, out _) is { } flags)
         {
             var top = FlagHold.MostFlags(flags);
@@ -234,6 +282,7 @@ public sealed partial class ArenaOwnership
             else
             {
                 _chat.SendArenaMessage(arena, "Time's up: no team has the most flags, so it's a draw.");
+                HudBanner(arena, "DRAW", 0xC9D3E3FF);
                 StopMusic(arena, rule);
                 rule.Clock.Reset();
                 var game = arena.GetInterface<ICarryFlagGame>();
@@ -241,11 +290,5 @@ public sealed partial class ArenaOwnership
                 EndGameInterval(arena);
             }
         }
-        // The timer stops itself after this callback (it isn't a Misc:TimedGame), so start the next round after.
-        _mainloop.QueueMainWorkItem(s =>
-        {
-            if (_rounds.TryGetValue(s.arena, out var r) && r == s.round && _gameTimer?.SetTimer(s.arena, r) == true)
-                _chat.SendArenaMessage(s.arena, $"Next round: {FlagHold.Say(r)}.");
-        }, (arena, round));
     }
 }

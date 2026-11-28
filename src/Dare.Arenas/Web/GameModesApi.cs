@@ -19,6 +19,7 @@ internal sealed partial class WebServer
         switch (path)
         {
             case "/api/gamemodes": return method == "GET" ? GameModeList(req) : MethodNotAllowed();
+            case "/api/gamemode/timers": return method == "GET" ? ArenaTimersGet(req) : method == "POST" ? await ArenaTimersSaveAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/gamemodes/get": return method == "GET" ? GameModeGet(req) : MethodNotAllowed();
             case "/api/gamemodes/save": return method == "POST" ? await GameModeSaveAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/gamemodes/rename":
@@ -54,6 +55,55 @@ internal sealed partial class WebServer
     }
 
     /// <summary>POST {"id"?, "name", "data": {...}, "settings": {"Section:Key": "value"}}: a new game mode, or (with id) replaces that one.</summary>
+    // ---- an arena's live HUD timers (arenas/<arena>/timers.json; ArenaOwnership.Hud.cs) -----------------
+
+    private static string TimersPath(string arena) => Path.Combine(ArenaOwnership.ArenasDir, arena, ArenaOwnership.TimersFile);
+
+    /// <summary>GET ?arena=: the arena's game-mode timers (owner or co-mod).</summary>
+    private Reply ArenaTimersGet(HttpListenerRequest req)
+    {
+        if (Gate(req, write: false, out var player) is { } denied) return denied;
+        if (Pick(_m.WebRolesFor(player), req.QueryString["arena"]) is not { } pick)
+            return JsonReply(403, new { ok = false, message = "You are not an owner or co-mod of that arena." });
+        string json;
+        try { json = File.Exists(TimersPath(pick.Arena)) ? File.ReadAllText(TimersPath(pick.Arena)) : "[]"; }
+        catch (IOException) { json = "[]"; }
+        var defs = HudTimers.Parse(json, out _);
+        return JsonReply(200, new { ok = true, arena = pick.Arena, timers = defs });
+    }
+
+    /// <summary>POST {"arena", "timers": [...]}: replaces the arena's timers (an empty list removes them). Takes effect at once.</summary>
+    private async Task<Reply> ArenaTimersSaveAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: true, out var player) is { } denied) return denied;
+        var (body, error) = await ReadJsonAsync(req, MaxGameModeJsonBytes).ConfigureAwait(false);
+        if (body is null) return error!;
+        if (Pick(_m.WebRolesFor(player), Str(body, "arena")) is not { } pick)
+            return JsonReply(403, new { ok = false, message = "You are not an owner or co-mod of that arena." });
+        if (body.Value.ValueKind != JsonValueKind.Object || !body.Value.TryGetProperty("timers", out var list) || list.ValueKind != JsonValueKind.Array)
+            return JsonReply(400, new { ok = false, message = "Send {\"arena\", \"timers\": [...]}." });
+        var raw = list.GetRawText();
+        var defs = HudTimers.Parse(raw, out var bad);
+        if (bad is not null) return JsonReply(400, new { ok = false, message = bad });
+        var path = TimersPath(pick.Arena);
+        try
+        {
+            if (defs.Count == 0) File.Delete(path);
+            else
+            {
+                var tmp = path + ".tmp";
+                await File.WriteAllTextAsync(tmp, raw).ConfigureAwait(false);
+                File.Move(tmp, path, overwrite: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return JsonReply(500, new { ok = false, message = "Couldn't save the timers." });
+        }
+        _m.ReloadHudTimers(pick.Arena);
+        return JsonReply(200, new { ok = true, count = defs.Count, message = defs.Count == 0 ? "Timers removed." : $"{defs.Count} timer{(defs.Count == 1 ? "" : "s")} saved; they run now." });
+    }
+
     private async Task<Reply> GameModeSaveAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: true, out var player) is { } denied) return denied;
