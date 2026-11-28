@@ -13,6 +13,10 @@ public sealed record VoicePhrase(int Slot, string Code, VoiceScope Scope, string
 {
     /// <summary>The chat sound id for this line in a voice: 192 + slot for voice 2, else 128 + slot.</summary>
     public byte SoundFor(int voice) => (byte)((voice == 2 ? 192 : 128) + Slot);
+
+    /// <summary>The chat text, with <c>%coords</c> filled by the sender's map square (pixels).</summary>
+    public string ChatText(int x, int y) =>
+        Text.Contains("%coords") ? Text.Replace("%coords", VoicePhrases.MapSquare(x, y)) : Text;
 }
 
 /// <summary>A voice-menu level (e.g. "g" Global, "gc" Compliment).</summary>
@@ -84,6 +88,16 @@ public sealed partial class VoicePhrases
             phrases.Add(new VoicePhrase(slot, code, scope, Str(p, "label", code), Str(p, "text", code), delivery));
         }
         return new VoicePhrases(menus, phrases);
+    }
+
+    /// <summary>
+    /// Splits <c>?v</c>'s parameters: the code, then an optional voice. The voice is 2 only when the
+    /// second word is exactly "2"; anything else (missing, older clients, junk) is voice 1.
+    /// </summary>
+    public static (string Code, int Voice) ParseCommand(string parameters)
+    {
+        var words = parameters.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return (words.Length > 0 ? words[0] : "", words.Length > 1 && words[1] == "2" ? 2 : 1);
     }
 
     /// <summary>

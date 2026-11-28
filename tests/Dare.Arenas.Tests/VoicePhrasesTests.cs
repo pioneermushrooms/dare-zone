@@ -49,6 +49,27 @@ public class VoicePhrasesTests
     public void Map_square_is_continuum_style(int x, int y, string square) =>
         Assert.Equal(square, VoicePhrases.MapSquare(x, y));
 
+    [Theory]
+    [InlineData("gw", "gw", 1)]
+    [InlineData("gw 2", "gw", 2)]
+    [InlineData(" GW   2 ", "GW", 2)]
+    [InlineData("gw 3", "gw", 1)]
+    [InlineData("gw x", "gw", 1)]
+    [InlineData("gw2", "gw2", 1)]
+    [InlineData("", "", 1)]
+    public void Command_takes_an_optional_voice(string parameters, string code, int voice) =>
+        Assert.Equal((code, voice), VoicePhrases.ParseCommand(parameters));
+
+    [Fact]
+    public void Escort_line_names_the_senders_square()
+    {
+        var t = Real();
+        Assert.True(t.TryGet("ne", out var ne));
+        Assert.Equal("Need an escort at G5", ne.ChatText(5000, 4000));
+        Assert.True(t.TryGet("gw", out var gw));
+        Assert.Equal("Woohoo!", gw.ChatText(5000, 4000));
+    }
+
     [Fact]
     public void Every_phrase_sits_under_a_menu_and_no_code_is_both()
     {
