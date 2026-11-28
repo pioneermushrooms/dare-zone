@@ -20,7 +20,13 @@ of their own. Tribes did it this way: you pick your voice, and everyone hears yo
    "Need an escort at G7"). `%coords` is the one placeholder; the validator allows it.
 3. **Two voices.**
    - Voice 1 is the current ralph + monster voice.
-   - Voice 2 is a gravelly, old, fast wingman (pick from the round-3 spike).
+   - Voice 2 is "Vet Pilot 1", a gravelly old wingman. Chris designed it with ElevenLabs Voice
+     Design. It's spoken by `eleven_v3` at 1.15x speed, then put through our radio filter (no
+     pitch change). All 58 clips are made and picked (2026-11-28).
+     - Yes, No and I'm open are spoken flat ("Yes.", "No.", "I'm open."). Their chat text stays
+       as it is (builder's call).
+   - Free-plan ElevenLabs audio is non-commercial and needs attribution. Credit "Voice 2 by
+     ElevenLabs" where the game lists credits (the site's about or credits page).
    - Each line has a slot 0–57. Voice 1's sound id is 128 + slot and voice 2's is 192 + slot.
      That leaves room for 64 lines per voice and needs no protocol change.
 4. **The sender picks (approach A, chosen by Chris).**
@@ -36,7 +42,7 @@ of their own. Tribes did it this way: you pick your voice, and everyone hears yo
    `voice192.wav`–`voice249.wav`, about 1.2 MB each. In the browser they ride in `sounds.pack`,
    which loads after the game starts and stays cached until the next client deploy, so entering
    gets no slower.
-6. **Re-audition voice 1.** Chris dislikes many of the current clips. The audition page gets a
+6. **Re-audition voice 1** (can follow as its own change; voice 2 doesn't wait for it). Chris dislikes many of the current clips. The audition page gets a
    voice switch (and a Regenerate button). He re-picks voice 1 and picks every voice 2 line,
    regenerating any he doesn't like.
 
@@ -52,11 +58,15 @@ of their own. Tribes did it this way: you pick your voice, and everyone hears yo
 ## Tooling
 
 `voice/`, a small change:
-- Each voice has its own reference wav and its own ffmpeg chain in `voicetool.py`.
+- Voice 1 keeps its Chatterbox pipeline (`generate.py`, ralph reference, monster chain).
+- Voice 2 comes from ElevenLabs. The spike scripts (`spikes/voice/eleven_pack.py`,
+  `pick_pack.py`) move into `voice/` as `eleven.py` (generate takes for a saved voice, by name)
+  and the picker. The key is read from `~/.config/elevenlabs/key` and is never committed.
 - Takes go in `takes/<voice>/`, and `picks.json` keys are `<voice>:<code>`.
-- `generate.py`, `audition.py` and `export.py` take `--voice 1|2`.
-- `export.py` writes both clip sets and the Rust table. The table gets a slot per line in place of
-  a single sound id.
+- `export.py` takes `--voice 1|2` (voice 2 uses the radio chain) and writes both clip sets plus
+  the Rust table. The table gets a slot per line in place of a single sound id.
+- Voice 2's picked takes are committed with the tooling, so the pack can be re-exported without
+  spending credits.
 
 ## Left to the builder
 
@@ -67,6 +77,7 @@ of their own. Tribes did it this way: you pick your voice, and everyone hears yo
 ## Not doing
 
 - Account-stored voice.
-- More than two voices.
+- More than two voices. (Room exists: Continuum-unused ids 27–99 and 105–127 could hold a third
+  pack of 64, since Continuum players get no voice sound.)
 - Listener-side voice override.
 - Compressing clips.
