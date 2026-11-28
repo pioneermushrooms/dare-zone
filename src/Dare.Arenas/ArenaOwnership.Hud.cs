@@ -58,7 +58,7 @@ public sealed partial class ArenaOwnership
         if (!DareHud.TryParseHello(data, out _, out var caps) || (caps & DareHud.CapTimers) == 0) return;
         _mainloop.QueueMainWorkItem(p =>
         {
-            if (p.Arena is not { } arena || p.Status != PlayerState.Playing) return;
+            if (p.Arena is not { } arena) return; // the client says hello when the zone gives it its id in the arena
             _hudPlayers.Add(p);
             SendHudState(p, arena);
         }, player);
