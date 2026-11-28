@@ -101,10 +101,10 @@ public sealed partial class ArenaOwnership
         }
         finally { _playerData.Unlock(); }
 
-        if (withSound.Count > 0) _chat.SendAnyMessage(withSound, type, (ChatSound)phrase.Sound, player, phrase.Text);
+        if (withSound.Count > 0) _chat.SendAnyMessage(withSound, type, (ChatSound)phrase.SoundFor(1), player, phrase.Text);
         if (textOnly.Count > 0) _chat.SendAnyMessage(textOnly, type, ChatSound.None, player, phrase.Text);
         // The website's chat panel listens to chat callbacks; this line didn't come through Chat, so
         // other ChatMessageCallback listeners (none today besides the web panel) don't see it either.
-        Callback_Chat(arena, player, type, (ChatSound)phrase.Sound, null, player.Freq, phrase.Text);
+        Callback_Chat(arena, player, type, (ChatSound)phrase.SoundFor(1), null, player.Freq, phrase.Text);
     }
 }

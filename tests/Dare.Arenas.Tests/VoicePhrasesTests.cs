@@ -11,18 +11,43 @@ public class VoicePhrasesTests
     public void Real_table_parses_and_matches_spec_examples()
     {
         var t = Real();
+        Assert.Equal(58, t.Phrases.Count);
         Assert.True(t.TryGet("gw", out var w));
         Assert.Equal(("Woohoo!", VoiceScope.Global), (w.Text, w.Scope));
         Assert.True(t.TryGet("tr", out var r));
         Assert.Equal(("He's red!", VoiceScope.Team), (r.Text, r.Scope));
-        Assert.True(t.TryGet("ml", out var l));
-        Assert.Equal("Break left!", l.Text);
+        Assert.True(t.TryGet("ne", out var e));
+        Assert.Equal("Need an escort at %coords", e.Text);
+        Assert.True(t.TryGet("nr", out var n));
+        Assert.Equal(("Need a Terrier!", VoiceScope.Team, 36), (n.Text, n.Scope, n.Slot));
+        Assert.False(t.TryGet("ml", out _)); // cut in the 2026-11-27 review
         Assert.True(t.TryGet("gtb", out var b));
         Assert.Equal("Is that the best you can do?", b.Text);
-        Assert.All(t.Phrases, p => Assert.InRange(p.Sound, 128, 255));
-        Assert.Equal(t.Phrases.Count, t.Phrases.Select(p => p.Sound).Distinct().Count());
-        Assert.Equal(128, t.Phrases[0].Sound);
+        Assert.Equal(Enumerable.Range(0, 58), t.Phrases.Select(p => p.Slot));
     }
+
+    [Fact]
+    public void Sound_ids_are_per_voice()
+    {
+        var t = Real();
+        Assert.True(t.TryGet("gy", out var gy));
+        Assert.True(t.TryGet("vw", out var vw));
+        Assert.Equal(128, gy.SoundFor(1));
+        Assert.Equal(192, gy.SoundFor(2));
+        Assert.Equal(249, vw.SoundFor(2));
+        Assert.Equal(128, gy.SoundFor(0));
+        Assert.Equal(128, gy.SoundFor(3));
+    }
+
+    [Theory]
+    [InlineData(0, 0, "A1")]
+    [InlineData(16383, 16383, "T20")]
+    [InlineData(8192, 8192, "K11")]
+    [InlineData(5000, 4000, "G5")]
+    [InlineData(-50, -50, "A1")]
+    [InlineData(40000, 0, "T1")]
+    public void Map_square_is_continuum_style(int x, int y, string square) =>
+        Assert.Equal(square, VoicePhrases.MapSquare(x, y));
 
     [Fact]
     public void Every_phrase_sits_under_a_menu_and_no_code_is_both()
@@ -46,13 +71,15 @@ public class VoicePhrasesTests
     }
 
     [Theory]
-    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","sound":127,"scope":"global","label":"Y","text":"Y","delivery":"calm"}]}""")] // id out of range
-    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","sound":128,"scope":"both","label":"Y","text":"Y","delivery":"calm"}]}""")] // bad scope
-    [InlineData("""{"menus":[],"phrases":[{"code":"gy","sound":128,"scope":"global","label":"Y","text":"Y","delivery":"calm"}]}""")] // orphan
-    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","sound":128,"scope":"global","label":"Y","text":"Y","delivery":"calm"},{"code":"gn","sound":128,"scope":"global","label":"N","text":"N","delivery":"calm"}]}""")] // duplicate id
-    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","sound":128,"scope":"global","label":"Y","text":"Y","delivery":"loud"}]}""")] // unknown delivery
-    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","sound":128,"scope":"global","label":"Y","text":"Yes — sir","delivery":"calm"}]}""")] // chat is single-byte: ASCII only
-    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"g","sound":128,"scope":"global","label":"Y","text":"Y","delivery":"calm"}]}""")] // code is a menu too
+    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","slot":64,"scope":"global","label":"Y","text":"Y","delivery":"calm"}]}""")] // id out of range
+    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","slot":0,"scope":"both","label":"Y","text":"Y","delivery":"calm"}]}""")] // bad scope
+    [InlineData("""{"menus":[],"phrases":[{"code":"gy","slot":0,"scope":"global","label":"Y","text":"Y","delivery":"calm"}]}""")] // orphan
+    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","slot":0,"scope":"global","label":"Y","text":"Y","delivery":"calm"},{"code":"gn","slot":0,"scope":"global","label":"N","text":"N","delivery":"calm"}]}""")] // duplicate id
+    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","slot":0,"scope":"global","label":"Y","text":"Y","delivery":"loud"}]}""")] // unknown delivery
+    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","slot":0,"scope":"global","label":"Y","text":"Yes — sir","delivery":"calm"}]}""")] // chat is single-byte: ASCII only
+    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"g","slot":0,"scope":"global","label":"Y","text":"Y","delivery":"calm"}]}""")] // code is a menu too
+    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","slot":-1,"scope":"global","label":"Y","text":"Y","delivery":"calm"}]}""")] // negative slot
+    [InlineData("""{"menus":[{"code":"g","label":"G"}],"phrases":[{"code":"gy","scope":"global","label":"Y","text":"Y","delivery":"calm"}]}""")] // missing slot
     public void Parse_rejects_bad_tables(string json) =>
         Assert.Throws<FormatException>(() => VoicePhrases.Parse(json));
 }
