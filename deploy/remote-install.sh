@@ -2,7 +2,8 @@
 # Installs Dare.Arenas on the Foundation server. Runs ON the server as root; deploy/deploy.sh
 # copies a staging folder there and calls this script. Safe to re-run.
 #
-#   remote-install.sh <stageDir> [--sysop <name>] [--no-restart] [--force]
+#   remote-install.sh <stageDir> [--sysop <name>] [--no-restart]
+#   (--force is still accepted and does nothing: players online no longer block a restart)
 #
 # <stageDir> holds deploy/ (this folder from the repo), plugin/ (the Release build of
 # Dare.Arenas) and site/ (index.html, arena-owners.html).
@@ -11,7 +12,7 @@
 #  0. preflight: the zone's server must be SubspaceServer v4.0.0 with the Microsoft.Data.Sqlite /
 #     SQLitePCLRaw files the plugin uses in bin/ (the plugin ships no copy); a --sysop name must be
 #     a plain player name; the oss-bot it will run (bundled or kept) must have --host (arena bots);
-#     unless --no-restart, nobody may be online (override: --force)
+#     prints how many players are online (it does not refuse: a restart kicks them)
 #  1. backs up every file it may change to /root/backup-arena-ownership-<utc timestamp>/
 #     (incl. the current bin/modules/Dare.Arenas, if any) and a consistent copy of the module's
 #     store data/dare-arenas.db (sqlite3 .backup, or Python's sqlite3 backup API without sqlite3)
@@ -25,7 +26,7 @@
 #     default caps, arenas/_template (existing files kept), arenas/#training (the tutorial arena,
 #     overwritten), the plugin folder bin/modules/Dare.Arenas;
 #     --sysop <name>: adds "<name> = sysop" to staff.conf [(global)] unless already listed there
-#  5. unless --no-restart: checks players online again, restarts subspace, and requires the module
+#  5. unless --no-restart: restarts subspace (whoever is online), and requires the module
 #     to load, 8088 to listen on loopback only and the local API to answer 200. Otherwise it rolls
 #     back: the previous bin/modules/Dare.Arenas from the backup (re-deploy), Modules.config and
 #     groupdef.dir/default from the backup (so AuthFile is the login module again: the zone must never
@@ -41,18 +42,17 @@
 # HEALTH_TRIES, HEALTH_SLEEP.
 set -Eeuo pipefail
 
-usage() { echo "usage: $0 <stageDir> [--sysop <name>] [--no-restart] [--force]" >&2; exit 2; }
+usage() { echo "usage: $0 <stageDir> [--sysop <name>] [--no-restart]" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 STAGE=$(cd "$1" && pwd); shift
 SYSOP=""
 SYSOP_SET=0
 RESTART=1
-FORCE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --sysop) [ $# -ge 2 ] || usage; SYSOP=$2; SYSOP_SET=1; shift 2 ;;
     --no-restart) RESTART=0; shift ;;
-    --force) FORCE=1; shift ;;
+    --force) shift ;;   # no-op, kept so old commands still run
     *) echo "unknown option $1" >&2; usage ;;
   esac
 done
@@ -232,11 +232,7 @@ if [ "$SYSOP_SET" = 1 ]; then
   fi
 fi
 if [ "$RESTART" = 1 ]; then
-  online=$(players_online)
-  echo "players online: $online"
-  if [ "$online" != 0 ] && [ "$FORCE" != 1 ]; then
-    die "players online: $online - not restarting the zone; re-run later, with --no-restart, or with --force"
-  fi
+  echo "players online: $(players_online) (the restart will kick them)"
 fi
 # Arena bots: the oss-bot this install will run (bundled with OSS_BOT_LINUX, else the installed or
 # newest backed-up one) must have --host, the one-host-per-arena mode the plugin starts. An older
@@ -378,13 +374,7 @@ trap - ERR
 # ---- 5. restart ---------------------------------------------------------------------------
 if [ "$RESTART" = 1 ]; then
   step "restart subspace"
-  online=$(players_online)
-  echo "players online right before restart: $online"
-  if [ "$online" != 0 ] && [ "$FORCE" != 1 ]; then
-    echo "players online: $online - NOT restarting. The new files are in place and load on the next restart." >&2
-    echo "Backup: $BACKUP" >&2
-    exit 1
-  fi
+  echo "players online right before restart: $(players_online)"
   since=$(date '+%Y-%m-%d %H:%M:%S')
   systemctl restart subspace
   wait_healthy "$since" 1 || rollback

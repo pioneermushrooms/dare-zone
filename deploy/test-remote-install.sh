@@ -126,10 +126,10 @@ case $SC in
     echo 2 > "$H/players"
     bash "$RI" "$S" 2>&1; echo "exit $?"
     echo "### backups made: $(ls -d $H/root/backup-* 2>/dev/null | wc -l | tr -d ' '); restarts: $(cat "$H/calls" 2>/dev/null | grep -c restart); module line: $(grep -c Dare.Arenas.ArenaOwnership $H/zone/conf/Modules.config)"
-    echo "### with --force:"; bash "$RI" "$S" --force 2>&1 | grep -E 'players|restart|done'; echo "exit ${PIPESTATUS[0]}" ;;
+    echo "### with --force (no-op):"; bash "$RI" "$S" --force 2>&1 | grep -E 'players|restart|done'; echo "exit ${PIPESTATUS[0]}" ;;
   players-bots)
     # the zone's count already leaves arena bots out ([arenabot] excludepopulation): running
-    # oss-bot processes are not subtracted, so 1 pilot refuses even with 3 bot processes about
+    # oss-bot processes are not subtracted; players online never refuse a restart
     printf '#!/bin/bash\necho 3\n' > "$H/stubs/pgrep"; chmod +x "$H/stubs/pgrep"
     echo 1 > "$H/players"
     bash "$RI" "$S" 2>&1 | grep -E 'players online|ERROR'; echo "exit ${PIPESTATUS[0]}"

@@ -1,11 +1,11 @@
 #!/bin/bash
 # Deploys Dare.Arenas to the Foundation zone (subspacefoundation.com). Safe to re-run.
 #
-#   deploy/deploy.sh --by '<session or branch label>' [--force-rollback] [--sysop <name>] [--no-restart] [--force]
+#   deploy/deploy.sh --by '<session or branch label>' [--force-rollback] [--sysop <name>] [--no-restart]
 #
 #   --by              who deploys; published in /DEPLOYED.json (required)
 #   --force-rollback  deploy even if the live site/plugin has commits this one lacks (lists them first)
-#   --force           restart the zone even with players online (default: refuse)
+#   (the zone restarts even with players online; --force is accepted and does nothing)
 #
 # Deploys only a clean checkout of an integration branch (main) that is
 # exactly its pushed tip, only if it contains the live commit (/var/www/foundation/DEPLOYED.json),
