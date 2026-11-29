@@ -96,8 +96,6 @@ dialog.bannerbox { width: min(460px, calc(100vw - 24px)); }
   text-decoration: underline; text-decoration-color: #5cc4da55; text-underline-offset: 3px; }
 .seeall:hover { text-decoration-color: var(--cyan); }
 .seeall::after { content: " →"; }
-.card .prompt { margin: 6px 0 0; font-size: .8rem; color: var(--muted); font-style: italic; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .card .tags { display: flex; gap: 4px; flex-wrap: wrap; margin: 8px 0 0; }
 .card .tags .chip { min-height: 24px; padding: 0 8px; font-size: .72rem; }
 .card .acts { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 12px 12px; }

@@ -366,12 +366,13 @@ function renderList() {
     pick.type = "button";
     pick.className = "thumb";
     pick.title = `${it.name}: ${putOn(kind, k?.perShip ? ship : 0)}`;
-    const art = document.createElement("span");
-    art.className = "art";
+    // its first frame, played as the game plays it while the pointer is over it (/arena/sprites.js);
+    // a kind sprites.js doesn't know shows its first cell
+    const art = window.DareSprites.iconCanvas(54, it.name);
+    art.classList.add("art");
     const cell = cellOf(kind, k.width, k.height);
-    // The first frame: the sheet is (width / cell) frames across and (height / cell) down.
-    art.style.backgroundImage = `url("${API}/sheet?id=${it.id}")`;
-    art.style.backgroundSize = `${(k.width / cell.w) * 100}% ${(k.height / cell.h) * 100}%`;
+    const cut = window.DareSprites.SPRITES[kind] ? null : { sx: 0, sy: 0, sw: cell.w, sh: cell.h };
+    void window.DareSprites.iconFrom(art, `${API}/sheet?id=${it.id}`, kind, cut);
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = it.name;
