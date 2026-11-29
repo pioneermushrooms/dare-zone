@@ -26,15 +26,15 @@ async function getJson(url) {
   try { body = await r.json(); } catch { /* not json */ }
   return { status: r.status, body };
 }
-async function post(url, body, type) {
+async function post(url, body, type, signal) {
   const headers = Object.assign({}, HDR);
   if (type) headers["Content-Type"] = type;
-  const r = await fetch(url, { method: "POST", credentials: "same-origin", headers, body });
+  const r = await fetch(url, { method: "POST", credentials: "same-origin", headers, body, signal });
   let data = null;
   try { data = await r.json(); } catch { data = { ok: false, message: "HTTP " + r.status }; }
   return { status: r.status, body: data };
 }
-const postJson = (path, obj) => post(API + path, JSON.stringify(obj), "application/json");
+const postJson = (path, obj, signal) => post(API + path, JSON.stringify(obj), "application/json", signal);
 
 // ---- views: the side menu shows one <section data-view> at a time (location.hash) ----------------
 function showView(name, fallback) {
@@ -1059,7 +1059,7 @@ async function runGenerator() {
     // Again on a prompt continues its run (run.batch): the generator shows a take unlike the ones shown.
     const { body } = await postJson("/graphics/generate", run.batch
       ? { arena: run.arena, name: run.slot.name, mode: run.mode, batch: run.batch }
-      : { arena: run.arena, name: run.slot.name, mode: run.mode, prompt: run.prompt || null });
+      : { arena: run.arena, name: run.slot.name, mode: run.mode, prompt: run.prompt || null }, stopWait.signal);
     if (gen !== run) return;
     if (!body?.ok || !body.sheet) { run.batch = null; msg($("gfxdlgmsg"), body?.message || "Couldn't draw that.", false); return; }
     run.batch = body.batch || null;
@@ -1067,8 +1067,8 @@ async function runGenerator() {
     paintSheet($("gfxcanvas"), await createImageBitmap(new Blob([run.png], { type: "image/png" })));
     msg($("gfxdlgmsg"), "Use it on this arena, just add it to your Armory, or try Again.", true);
     $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
-  } catch {
-    msg($("gfxdlgmsg"), "Couldn't reach the generator.", false);
+  } catch (e) {
+    msg($("gfxdlgmsg"), window.ArmoryKit.aborted(e) ? "Cancelled." : "Couldn't reach the generator.", window.ArmoryKit.aborted(e));
   } finally {
     stopWait();
     dlg.classList.remove("busy");
@@ -1096,21 +1096,16 @@ async function openUpload(arena, slot, file) {
   }
 }
 
-// The spinner over the preview while the generator works: what it's doing and the time so far.
+// The drawing popup while the generator works (armory-kit busy): what it's doing, the time so far,
+// and Cancel. Returns a function that closes it, carrying the fetch's abort signal.
 function waitingFor(run) {
   const prompted = PROMPTED.has(run.mode);
   const what = run.mode === "ship" ? "Building a random ship" : run.mode === "ship-prompt" ? "Painting your ship"
     : run.mode === "recolor" ? "Recolouring" : run.mode === "new" ? `Drawing a new ${run.slot.label.toLowerCase()}` : `Painting your ${run.slot.label.toLowerCase()}`;
-  const started = Date.now();
-  const tick = () => {
-    const s = Math.round((Date.now() - started) / 1000);
-    $("gfxloadingtime").textContent = prompted ? `${s} s · usually 20–60 s` : `${s} s`;
-  };
-  $("gfxloadingtext").textContent = what + "…";
-  tick();
-  $("gfxloading").hidden = false;
-  const timer = setInterval(tick, 1000);
-  return () => { clearInterval(timer); $("gfxloading").hidden = true; };
+  const pop = window.ArmoryKit.busy(what + "…", prompted ? "usually 20–60 s" : "");
+  const stop = () => pop.done();
+  stop.signal = pop.signal;
+  return stop;
 }
 
 function wireGraphics() {

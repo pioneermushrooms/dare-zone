@@ -6,6 +6,7 @@
 // (360x144 for stock 36-pixel ships). Frame 0, top left, is the ship nose-up; each next frame, in
 // row order, is turned 9 degrees further clockwise. When a new ship's art faces some other way, the
 // pilot clicks the frame that points up and it becomes frame 0 (clockwise order kept). The game itself is reached through globalThis.dareShips (play/start.mjs).
+import { busy as drawingPopup, aborted } from "./busy.js?v=1";
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
 const FRAMES = 40, COLS = 10, ROWS = 4;
 const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
@@ -152,8 +153,9 @@ function stopSpinning() {
 }
 
 // ---- the server's shipyard -------------------------------------------------------------------
-async function call(path, body) {
+async function call(path, body, signal) {
   const response = await fetch(API + path, {
+    signal,
     method: body ? "POST" : "GET",
     credentials: "same-origin",
     cache: "no-store",
@@ -370,11 +372,11 @@ function showReview(next) {
 
 async function generate(request, name) {
   if (busy || !needYard()) return;
-  setBusy(true, request.batch ? "Finding a different one…"
-    : request.mode === "prompt" ? "Drawing your ship… PixelLab takes a few minutes."
-    : "Drawing a ship… (when none are waiting, PixelLab takes a few minutes)");
+  setBusy(true);
+  const pop = drawingPopup(request.batch ? "Finding a different ship…" : request.mode === "prompt" ? "Drawing your ship…" : "Drawing a ship…",
+    request.mode === "prompt" ? "can take a few minutes" : "a fresh batch takes a few minutes");
   try {
-    const data = await call("/generate", request);
+    const data = await call("/generate", request, pop.signal);
     const sheet = await sheetFromBase64(data.sheet);
     // Try again continues this run (data.batch): the server picks a ship unlike the ones shown,
     // from ships already drawn when it can (instant), or draws a fresh batch (1-3 minutes).
@@ -390,8 +392,10 @@ async function generate(request, name) {
       again: () => generate(data.batch ? { ...fresh, batch: data.batch, fresh } : { ...fresh, variation: true }, name),
     });
   } catch (error) {
+    if (aborted(error)) { say("Cancelled."); return; }
     say(error.message, true);
   } finally {
+    pop.done();
     setBusy(false);
   }
 }

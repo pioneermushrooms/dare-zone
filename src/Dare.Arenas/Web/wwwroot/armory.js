@@ -38,8 +38,8 @@
     if (!r.ok || body.ok === false) throw new Error(body.message || "That didn't work.");
     return body;
   }
-  async function post(url, data) {
-    const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: HDR, body: JSON.stringify(data) });
+  async function post(url, data, signal) {
+    const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: HDR, body: JSON.stringify(data), signal });
     const body = await r.json().catch(() => ({}));
     if (!r.ok || body.ok === false) throw new Error(body.message || "That didn't work.");
     return body;
@@ -252,16 +252,17 @@
   async function generate(mode, prompt = "", batch = null) {
     if (busy) return;
     const ships = kind === "ship", what = ships ? "ship" : kindOf(kind)?.label.toLowerCase() ?? kind;
-    busy = true; say(mode === "prompt" ? `Painting your ${what}… usually 20–60 s.` : `Making ${what}…`);
+    busy = true; say("");
+    const pop = Kit.busy(mode === "prompt" ? `Drawing your ${what}…` : `Making ${what}…`, mode === "prompt" ? "usually 20–60 s" : ships ? "a fresh batch takes a few minutes" : "");
     try {
       const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined } : { kind, mode, prompt: prompt || undefined, batch: batch || undefined };
-      const body = await post(ACCT + (ships ? "/shipyard/generate" : "/armory/generate"), req);
+      const body = await post(ACCT + (ships ? "/shipyard/generate" : "/armory/generate"), req, pop.signal);
       const forKind = kind;
       await showReview({ bytes: fromB64(body.sheet), kind: forKind, title: `New ${what}`, source: mode === "prompt" ? "generated" : "random", prompt,
         name: prompt ? prompt.slice(0, 40) : `Random ${what}`, again: () => { kind = forKind; return generate(mode, prompt, body.batch || null); } });
       say("");
-    } catch (e) { say(e.message, false); }
-    finally { busy = false; }
+    } catch (e) { say(Kit.aborted(e) ? "Cancelled." : e.message, Kit.aborted(e)); }
+    finally { pop.done(); busy = false; }
   }
 
   async function keep() {

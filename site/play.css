@@ -413,3 +413,12 @@ dialog label input, dialog label textarea { font:400 1rem Inter, system-ui, sans
 .arenalist li.group { font:700 .8rem/1.2 var(--label); letter-spacing:.2em; }
 .acount.live { color:var(--ok); background:none; box-shadow:inset 0 0 0 1px #2c5a47; }
 @media (max-width:860px) { .arenas { border-radius:8px 8px 0 0; } }
+
+/* the drawing popup (armory-kit busy / site busy.js): a spinner, what's being made, the time, Cancel */
+dialog.akbusy { display:grid; justify-items:center; gap:10px; min-width:min(320px, calc(100vw - 32px)); padding:24px 28px 20px; background:var(--panel, var(--bg, #0b1119)); color:var(--text, #eef3fa); border:1px solid var(--line2, #4a6179); border-radius:12px; text-align:center; }
+dialog.akbusy::backdrop { background:#0009; }
+dialog.akbusy b { font-size:1rem; }
+.akbusytime { font-size:.8rem; color:var(--dim, #8a9bb2); font-variant-numeric:tabular-nums; }
+.akspin { width:36px; height:36px; border-radius:50%; border:3px solid var(--line2, #4a6179); border-top-color:var(--accent, #5cc4da); animation:akspin .9s linear infinite; }
+@keyframes akspin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .akspin { animation-duration:3s; } }

@@ -1164,3 +1164,11 @@ dialog.akcells::backdrop { background:#000a; }
 .akcellrow input[type="text"] { min-width:0; font-size:.85rem; }
 .akcellrow input[type="range"] { accent-color:var(--accent); min-width:0; }
 .akcellright.busy { opacity:.6; pointer-events:none; }
+/* the drawing popup (armory-kit busy / site busy.js): a spinner, what's being made, the time, Cancel */
+dialog.akbusy { display:grid; justify-items:center; gap:10px; min-width:min(320px, calc(100vw - 32px)); padding:24px 28px 20px; background:var(--panel, var(--bg, #0b1119)); color:var(--text, #eef3fa); border:1px solid var(--line2, #4a6179); border-radius:12px; text-align:center; }
+dialog.akbusy::backdrop { background:#0009; }
+dialog.akbusy b { font-size:1rem; }
+.akbusytime { font-size:.8rem; color:var(--dim, #8a9bb2); font-variant-numeric:tabular-nums; }
+.akspin { width:36px; height:36px; border-radius:50%; border:3px solid var(--line2, #4a6179); border-top-color:var(--accent, #5cc4da); animation:akspin .9s linear infinite; }
+@keyframes akspin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .akspin { animation-duration:3s; } }

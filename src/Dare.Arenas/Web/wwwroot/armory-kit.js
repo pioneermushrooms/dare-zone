@@ -319,8 +319,8 @@ window.ArmoryKit = (() => {
   }
   const CELLMAPS = {
     icons: { w: 26, h: 24, cols: 9, cells: iconCells(), hud: true },
-    engyfont: { w: 16, h: 24, cols: 10, cells: Array.from({ length: 10 }, (_, d) => ({ group: "Digits", name: `Digit ${d}`, use: `The energy readout's ${d}.` })) },
-    icondoor: { w: 11, h: 13, cols: 12, cells: Array.from({ length: 24 }, (_, i) => (i >= 2 && i <= 10
+    engyfont: { w: 16, h: 24, cols: 10, digits: true, cells: Array.from({ length: 10 }, (_, d) => ({ group: "Digits", name: `Digit ${d}`, use: `The energy readout's ${d}.` })) },
+    icondoor: { w: 11, h: 13, cols: 12, digits: true, cells: Array.from({ length: 24 }, (_, i) => (i >= 2 && i <= 10
       ? { group: "Counts", name: `Count ${i}`, use: `Beside an item icon when you carry ${i}${i === 10 ? " or more" : ""}.` }
       : { group: "Never drawn", name: i < 12 ? `Count ${i}` : `Cell ${i}`, use: "The game never shows this cell.", unused: true })) },
     hlthbar: { w: 116, h: 28, cols: 2, cells: [
@@ -462,10 +462,12 @@ window.ArmoryKit = (() => {
     return c;
   }
 
-  // What the selected layer is, for the cell picked: "contents" (this icon), "background", "frame".
+  // What the selected layer is, for the cell picked: "contents" (this icon), "background", "frame";
+  // for digit sheets "digits" (all at once) or "digit" (this one); else the cell.
   const layered = () => !!(ced?.layers && ced.layers.famOf.has(ced.pick));
   function layerTarget() {
     const m = ced.map, L = ced.layers;
+    if (m.digits) return { kind: ced.scope === "one" ? "digit" : "digits", w: m.w, h: m.h };
     if (!layered()) return { kind: "cell" };
     const fi = L.famOf.get(ced.pick), f = L.fams[fi];
     if (ced.layer === "background") return { kind: "background", fi, f, w: f.box.w, h: f.box.h };
@@ -473,9 +475,48 @@ window.ArmoryKit = (() => {
     return { kind: "contents", fi, f, w: f.box.w, h: f.box.h };
   }
 
+  // ---- digits: their shapes are locked (the original sheet's), only how they're filled changes ----
+  const digitCells = () => ced.map.cells.map((_, i) => i);
+  /** Fills cell i's original digit shape with `tex` (a cell-sized picture), keeping its shading. */
+  function fillGlyph(i, tex) {
+    const m = ced.map, x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h;
+    const orig = ced.original.getContext("2d").getImageData(x, y, m.w, m.h).data;
+    const t = tex.getContext("2d").getImageData(0, 0, m.w, m.h).data;
+    const g = ced.sheet.getContext("2d"), out = g.createImageData(m.w, m.h);
+    const lum = (a) => (Math.max(orig[a], orig[a + 1], orig[a + 2]) + Math.min(orig[a], orig[a + 1], orig[a + 2])) / 510;
+    let sum = 0, n = 0;
+    for (let a = 0; a < orig.length; a += 4) if (orig[a] || orig[a + 1] || orig[a + 2]) { sum += lum(a); n++; }
+    const mean = n ? sum / n : 1;
+    for (let a = 0; a < orig.length; a += 4) {
+      out.data[a + 3] = 255;
+      if (!(orig[a] || orig[a + 1] || orig[a + 2])) continue; // outside the digit: stays black (see-through)
+      const k = Math.min(1.6, Math.max(0.35, lum(a) / mean));
+      // where the drawing is see-through, the digit keeps its own colour
+      const src = t[a + 3] ? [t[a], t[a + 1], t[a + 2]] : [orig[a], orig[a + 1], orig[a + 2]];
+      for (let c = 0; c < 3; c++) out.data[a + c] = Math.min(255, Math.round(src[c] * (t[a + 3] ? k : 1)));
+      if (!out.data[a] && !out.data[a + 1] && !out.data[a + 2]) out.data[a + 2] = 1;
+    }
+    g.putImageData(out, x, y);
+    ced.changed.add(i);
+  }
+  function fillDigits(img, cells) {
+    const tex = placed(img, ced.map.w, ced.map.h, true);
+    // see-through picture pixels would leave holes; fill them from the picture's average colour
+    const g = tex.getContext("2d"), d = g.getImageData(0, 0, tex.width, tex.height);
+    let r = 0, gg = 0, b = 0, n = 0;
+    for (let a = 0; a < d.data.length; a += 4) if (d.data[a + 3]) { r += d.data[a]; gg += d.data[a + 1]; b += d.data[a + 2]; n++; }
+    if (n) for (let a = 0; a < d.data.length; a += 4) if (!d.data[a + 3]) d.data.set([r / n, gg / n, b / n, 255], a);
+    g.putImageData(d, 0, 0);
+    for (const i of cells) fillGlyph(i, tex);
+  }
+
   /** Puts a picture (an upload or a drawing) into the selected layer or cell. */
   function putPicture(img, label) {
     const m = ced.map, t = layerTarget();
+    if (t.kind === "digits" || t.kind === "digit") {
+      fillDigits(img, t.kind === "digits" ? digitCells() : [ced.pick]);
+      refreshKeyed(); renderCells(); cellNote(label); return;
+    }
     if (t.kind === "cell") { putInCell(ced.pick, img); return; }
     if (t.kind === "contents") {
       const c = canvasOf(m.w, m.h); c.getContext("2d").drawImage(placed(img, t.w, t.h, false), t.f.box.x, t.f.box.y);
@@ -493,9 +534,11 @@ window.ArmoryKit = (() => {
   function recolourTarget(op, label) {
     const m = ced.map, t = layerTarget();
     const apply = (c) => { const g = c.getContext("2d"); g.putImageData(op(g.getImageData(0, 0, c.width, c.height)), 0, 0); };
-    if (t.kind === "cell") {
-      const x = (ced.pick % m.cols) * m.w, y = Math.floor(ced.pick / m.cols) * m.h, g = ced.sheet.getContext("2d");
-      g.putImageData(op(g.getImageData(x, y, m.w, m.h)), x, y); ced.changed.add(ced.pick);
+    if (t.kind === "cell" || t.kind === "digit" || t.kind === "digits") {
+      for (const i of t.kind === "digits" ? digitCells() : [ced.pick]) {
+        const x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h, g = ced.sheet.getContext("2d");
+        g.putImageData(op(g.getImageData(x, y, m.w, m.h)), x, y); ced.changed.add(i);
+      }
     } else if (t.kind === "contents") { apply(ced.layers.content[ced.pick]); compose(ced.pick); ced.changed.add(ced.pick); }
     else if (t.kind === "background") { apply(t.f.bg); composeFamily(t.fi); }
     else { apply(t.f.frame); composeFamily(t.fi); }
@@ -504,7 +547,11 @@ window.ArmoryKit = (() => {
 
   function resetTarget() {
     const t = layerTarget();
-    if (t.kind === "cell") { resetCell(ced.pick); return; }
+    if (t.kind === "digits") {
+      const g = ced.sheet.getContext("2d"); g.clearRect(0, 0, ced.sheet.width, ced.sheet.height); g.drawImage(ced.original, 0, 0);
+      ced.changed.clear(); refreshKeyed(); renderCells(); cellNote("All digits put back as they were."); return;
+    }
+    if (t.kind === "cell" || t.kind === "digit") { resetCell(ced.pick); return; }
     if (t.kind === "contents") { ced.layers.content[ced.pick] = cloneCanvas(ced.layers.originalContent[ced.pick]); compose(ced.pick); }
     else if (t.kind === "background") { t.f.bg = cloneCanvas(t.f.originalBg); composeFamily(t.fi); }
     else { t.f.frame = cloneCanvas(t.f.originalFrame); composeFamily(t.fi); }
@@ -514,17 +561,20 @@ window.ArmoryKit = (() => {
   async function drawPicture(prompt) {
     const t = layerTarget(), m = ced.map;
     if (!ced.pictureUrl) { cellNote("Drawing isn't available here.", false); return; }
-    const req = t.kind === "cell" ? { layer: "contents", width: m.w, height: m.h } : { layer: t.kind, width: t.w, height: t.h };
-    cellNote(`Drawing… usually 10–40 s.`);
-    $c("akcellright").classList.add("busy");
+    // Digits: a fill for their locked shapes (drawn edge to edge); a cell: a picture in it; a layer: that part.
+    const req = t.kind === "digits" || t.kind === "digit" ? { layer: "background", width: m.w, height: m.h }
+      : t.kind === "cell" ? { layer: "contents", width: m.w, height: m.h } : { layer: t.kind, width: t.w, height: t.h };
+    cellNote("");
+    const pop = busy(`Drawing: ${prompt}`, "usually 10–40 s");
     try {
-      const r = await fetch(ced.pictureUrl, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Requested-With": "dare-arena" }, body: JSON.stringify({ ...req, prompt }) });
+      const r = await fetch(ced.pictureUrl, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Requested-With": "dare-arena" }, body: JSON.stringify({ ...req, prompt }), signal: pop.signal });
       const body = await r.json().catch(() => ({}));
       if (!r.ok || !body.ok || !body.sheet) throw new Error(body.message || "Couldn't draw that.");
       const img = await createImageBitmap(new Blob([Uint8Array.from(atob(body.sheet), (ch) => ch.charCodeAt(0))]));
-      if (ced) putPicture(img, `Drawn: ${prompt}`);
-    } catch (e) { cellNote(e.message, false); }
-    finally { $c("akcellright")?.classList.remove("busy"); }
+      if (ced) return img;
+    } catch (e) { cellNote(aborted(e) ? "Cancelled." : e.message, aborted(e)); }
+    finally { pop.done(); }
+    return null;
   }
 
   let cdlg = null, ced = null; // the cell editor and its state
@@ -616,7 +666,15 @@ window.ArmoryKit = (() => {
   function renderCellDetail() {
     const m = ced.map, cell = m.cells[ced.pick], box = $c("akcellright"), t = layerTarget();
     const parts = [];
-    if (t.kind !== "cell") {
+    if (t.kind === "digits" || t.kind === "digit") {
+      const tabs = el("div", { class: "aklayers", role: "tablist", "aria-label": "Which digits" }, ...[["all", "All digits"], ["one", `${cell.name} only`]].map(([key, label]) => {
+        const b = el("button", { type: "button", role: "tab", "aria-selected": String((ced.scope ?? "all") === key), text: label });
+        b.addEventListener("click", () => { ced.scope = key; renderCellDetail(); });
+        return b;
+      }));
+      const big = cellCanvas(ced.pick, Math.max(1, Math.floor(156 / Math.max(m.w, m.h)))); big.className = "akcellbig";
+      parts.push(tabs, big, el("p", { class: "dim small", text: "The digits keep their shapes: a prompt or a picture fills them, keeping their shading, and a colour colours them. " + (t.kind === "digits" ? "This styles every digit the same way." : `This styles ${cell.name.toLowerCase()} only.`) }));
+    } else if (t.kind !== "cell") {
       const n = t.f.cells.length;
       const tabs = el("div", { class: "aklayers", role: "tablist", "aria-label": "Part of the icon" }, ...[
         ["contents", "Picture", "This icon only"], ["background", "Background", `All ${n} icons of the ${t.f.name}`], ["frame", "Frame", `All ${n} icons of the ${t.f.name}`]].map(([key, label, title]) => {
@@ -633,9 +691,14 @@ window.ArmoryKit = (() => {
     const tags = el("div", { class: "akcelltags" }, el("span", { class: "akbadge" + (cell.unused ? "" : " on"), text: cell.unused ? "Never drawn" : cell.group }),
       ced.changed.has(ced.pick) ? el("span", { class: "akbadge arena", text: "Changed" }) : null);
     // Prompt: drawn to size by the generator
-    const prompt = el("input", { type: "text", maxlength: "300", placeholder: t.kind === "background" ? "e.g. dark steel plates" : t.kind === "frame" ? "e.g. gold riveted border" : "e.g. a golden key", "aria-label": "Describe what to draw" });
+    const prompt = el("input", { type: "text", maxlength: "300", placeholder: t.kind === "digits" || t.kind === "digit" ? "e.g. molten lava, chrome" : t.kind === "background" ? "e.g. dark steel plates" : t.kind === "frame" ? "e.g. gold riveted border" : "e.g. a golden key", "aria-label": "Describe what to draw" });
     const draw = el("button", { type: "button", class: "small", text: "Draw" });
-    draw.addEventListener("click", () => { const v = prompt.value.trim(); if (v) void drawPicture(v); else cellNote("Describe what to draw.", false); });
+    draw.addEventListener("click", async () => {
+      const v = prompt.value.trim();
+      if (!v) { cellNote("Describe what to draw.", false); return; }
+      const img = await drawPicture(v);
+      if (img && ced) putPicture(img, `Drawn: ${v}`);
+    });
     prompt.addEventListener("keydown", (e) => { if (e.key === "Enter") draw.click(); });
     // Colour: by words, or round the wheel
     const words = el("input", { type: "text", maxlength: "80", placeholder: "e.g. gold and purple", "aria-label": "Colours to use" });
@@ -731,12 +794,37 @@ window.ArmoryKit = (() => {
       const sheet = canvasOf(bmp.width, bmp.height); sheet.getContext("2d").drawImage(bmp, 0, 0);
       const original = canvasOf(bmp.width, bmp.height); original.getContext("2d").drawImage(bmp, 0, 0);
       const door = opts.doorUrl ? await load(opts.doorUrl).catch(() => null) : null;
-      ced = { map: m, sheet, original, keyed: keyBlack(sheet), door, pick: m.cells.findIndex((c) => !c.unused), changed: new Set(), layer: "contents", pictureUrl: opts.pictureUrl };
+      ced = { map: m, sheet, original, keyed: keyBlack(sheet), door, pick: m.cells.findIndex((c) => !c.unused), changed: new Set(), layer: "contents", scope: "all", pictureUrl: opts.pictureUrl };
       if (opts.kind === "icons" && bmp.width === 234 && bmp.height === 144) buildLayers();
       cellNote("");
       renderCells();
     } catch (e) { cellNote(e.message, false); }
   }
 
-  return { TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, card, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load };
+  // ---- the drawing popup: a spinner, what's being made, the time so far, and Cancel ----
+  /**
+   * Shows the popup over everything (inside an open dialog it opens on top of it) and returns
+   * { signal, done() }: pass `signal` to fetch; Cancel aborts it (the fetch rejects with AbortError)
+   * and closes the popup. Cancel stops waiting; a drawing already paid for isn't refunded.
+   */
+  function busy(title, hint = "") {
+    const ctl = new AbortController(), started = Date.now();
+    const time = el("span", { class: "akbusytime" });
+    const cancel = el("button", { type: "button", class: "ghost", text: "Cancel" });
+    const d = el("dialog", { class: "akbusy", "aria-label": title },
+      el("span", { class: "akspin", "aria-hidden": "true" }), el("b", { text: title }), time, cancel);
+    document.body.append(d);
+    const tick = () => { const s = Math.round((Date.now() - started) / 1000); time.textContent = hint ? `${s} s · ${hint}` : `${s} s`; };
+    tick();
+    const timer = setInterval(tick, 1000);
+    const done = () => { clearInterval(timer); if (d.open) d.close(); d.remove(); };
+    cancel.addEventListener("click", () => { ctl.abort(); done(); });
+    d.addEventListener("cancel", (e) => { e.preventDefault(); ctl.abort(); done(); }); // Esc cancels too
+    d.showModal();
+    cancel.focus();
+    return { signal: ctl.signal, done };
+  }
+  const aborted = (e) => e?.name === "AbortError";
+
+  return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, card, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load };
 })();

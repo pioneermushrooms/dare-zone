@@ -13,6 +13,7 @@
 // The Armory also holds banners (12×8, the game palette): not a weapon the browser game draws, but
 // the picture beside the pilot's name. The one on "every ship" is their banner, which the zone
 // shows (the server keeps it as the game's own 8-bit BMP and sets it as they enter an arena).
+import { busy as drawingPopup, aborted } from "./busy.js?v=1";
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
 const API = "/account/api/armory";
 const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
@@ -74,8 +75,9 @@ const shipLabel = (s) => (s ? `ship ${s} (${SHIPS[s - 1]})` : "every ship");
 const putOn = (name, s) => (isBanner(name) ? "wear it as your banner" : `put it on ${shipLabel(s)}`);
 
 // ---- the server --------------------------------------------------------------------------------
-async function call(path, body) {
+async function call(path, body, signal) {
   const response = await fetch(API + path, {
+    signal,
     method: body ? "POST" : "GET",
     credentials: "same-origin",
     cache: "no-store",
@@ -515,10 +517,12 @@ function showReview(next) {
 
 async function generate(request, name) {
   if (busy || !needArmory()) return;
-  setBusy(true, request.batch ? "Finding a different one…"
-    : request.mode === "prompt" ? "Drawing it… this takes up to a minute." : "Making one…");
+  setBusy(true);
+  const what = kindOf(request.kind)?.label.toLowerCase() ?? "it";
+  const pop = drawingPopup(request.batch ? "Finding a different one…" : request.mode === "prompt" ? `Drawing your ${what}…` : `Making ${what}…`,
+    request.mode === "prompt" ? "usually 20–60 s" : "");
   try {
-    const data = await call("/generate", request);
+    const data = await call("/generate", request, pop.signal);
     const sheet = await sheetFromBytes(Uint8Array.from(atob(data.sheet), (ch) => ch.charCodeAt(0)), kindOf(request.kind));
     say("Add and wear it, just add it to your Armory, or Try again for a different one.");
     // A prompt's Try again continues its run (data.batch): a take unlike the ones shown.
@@ -531,9 +535,11 @@ async function generate(request, name) {
       again: () => generate(data.batch ? { kind: fresh.kind, mode: fresh.mode, batch: data.batch, fresh } : fresh, name),
     });
   } catch (error) {
+    if (aborted(error)) { say("Cancelled."); return; }
     say(error.message, true);
     if (request.batch && pending) pending.again = () => generate(request.fresh, name); // expired: draw afresh
   } finally {
+    pop.done();
     setBusy(false);
   }
 }
