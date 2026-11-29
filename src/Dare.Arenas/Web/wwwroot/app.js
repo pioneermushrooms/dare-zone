@@ -886,35 +886,35 @@ function savedShelf(arena, slots, pick) {
   return el("div", { class: "saved" }, head, list);
 }
 
+// A picture's card, drawn by armory-kit.js like the Armory page's: name and where it comes from on
+// top, the picture (a sheet's every type, or its animation), then Watch it fly, Download, Reset.
+const imageUrl = (arena, name) => `${API}/graphics/image?arena=${encodeURIComponent(arena)}&name=${name}`;
 function gfxCard(arena, slot, owner) {
-  const canvas = iconCanvas(88, slot.label + " now");
-  const srcText = slot.source === "arena" ? "This arena's" : slot.source === "lvz" ? "From " + slot.lvzFile : "Stock";
-  const acts = el("div", { class: "acts" });
-  const card = el("div", { class: "gfxcard" },
-    el("div", { class: "head" }, el("b", { text: slot.label }), el("span", { class: "src " + slot.source, text: srcText })),
-    TYPES[slot.name] ? el("div", { class: "types" }) : el("div", { class: "thumb" }, canvas),
-    acts);
-  if (TYPES[slot.name]) void drawTypes(card.querySelector(".types"), arena, slot);
-  else drawGraphic(canvas, arena, slot, false);
-  if (FLIES.has(slot.name)) {
+  const Kit = window.ArmoryKit;
+  const badge = slot.source === "arena" ? "This arena's" : slot.source === "lvz" ? "From " + slot.lvzFile : "Default";
+  let art;
+  if (Kit.hasTypes(slot.name)) art = Kit.types(imageUrl(arena, slot.name), slot.name, slot.label);
+  else { art = iconCanvas(88, slot.label + " now"); drawGraphic(art, arena, slot, false); }
+  const buttons = [];
+  if (Kit.flies(slot.name)) {
     const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `${slot.label} at the game's own size and speed` });
-    fly.addEventListener("click", () => void openFlight(arena, slot));
-    acts.append(fly);
+    fly.addEventListener("click", () => void Kit.watch({ title: slot.label, kind: slot.name, sheetUrl: imageUrl(arena, slot.name),
+      boomUrl: (n) => imageUrl(arena, n), speedFor: (section, key) => Number(findSetting(section, key)?.value) || 0 }));
+    buttons.push(fly);
   }
-  const download = dlButton(`Download ${slot.label}`);
-  download.addEventListener("click", () => void downloadGraphic(arena, slot));
-  acts.append(download);
+  buttons.push(Kit.downloadButton(`Download ${slot.label}`, () => void downloadGraphic(arena, slot)));
   if (owner && slot.source === "arena") {
     const reset = el("button", { type: "button", class: "small danger", text: "Reset" });
     reset.addEventListener("click", async () => {
-      if (!await Dlg.confirm(`Put ${slot.label} back to the game's own picture?`, { title: "Reset picture", ok: "Reset", danger: true })) return;
+      if (!await Dlg.confirm(`Put ${slot.label} back to the default picture?`, { title: "Reset picture", ok: "Reset", danger: true })) return;
       const { body } = await postJson("/graphics/clear", { arena, name: slot.name });
       msg($("gfxmsg"), webMessage(body?.message), body?.ok);
       if (body?.ok) { loadGraphics(); refreshRestart(); }
     });
-    acts.append(reset);
+    buttons.push(reset);
   }
-  return card;
+  return Kit.card({ tag: "div", cls: "gfxcard" + (slot.source === "stock" ? " default" : ""), name: slot.label, badge,
+    badgeKind: slot.source === "arena" ? "arena" : "", art, buttons });
 }
 
 /** Tilesets: the pilot's own (the Tile Editor's library, the map editor's Tile art). An arena
@@ -959,160 +959,7 @@ async function uploadTileset(f) {
   if (body?.ok) loadGraphics();
 }
 
-// The arena's current picture (or the stock one) as the card's icon; ships' stock pictures share one file.
-// ---- a weapon sheet's rows by what they are in the game (as the client cuts them: view.rs) ----
-// [row, tag] per chip, grouped. Rows the client never draws (the powerball's trail) are left out.
-const lv = (from, n) => Array.from({ length: n }, (_, i) => [from + i, String(i + 1)]);
-const TYPES = {
-  bullets: [["Levels", lv(0, 4)], ["Bouncing", lv(5, 4)], ["Burst", [[4, "item"], [9, "going off"]]]],
-  bombs: [["Levels", lv(0, 4)], ["EMP", lv(4, 4)], ["Bouncing", lv(8, 4)], ["Thor", [[12, ""]]]],
-  mines: [["Levels", lv(0, 4)], ["EMP", lv(4, 4)]],
-  shrapnel: [["Levels", lv(0, 3)], ["Bouncing", lv(3, 3)]],
-  powerb: [["Ball", [[0, "normal"], [1, "phased"]]]],
-  flag: [["Flag", [[0, "theirs"], [1, "yours"]]]],
-  goal: [["Goal", [[0, "theirs"], [1, "yours"]]]],
-};
-
-/** One row of a sheet as an animated icon: `cols` frames of row `row` out of `rows`. */
-function showRowIcon(canvas, img, cols, rows, row) {
-  img = keyBlack(img);
-  const fh = img.height / rows;
-  icons.set(canvas, { img, sx: 0, sy: row * fh, sw: img.width, sh: fh, cols, rows: 1, n: cols });
-  drawIcon(canvas, 0);
-  if (onScreen) { onScreen.observe(canvas); observed.add(canvas); } else shown.add(canvas);
-  runIcons();
-}
-
-async function sheetOf(arena, name) {
-  const r = await fetch(`${API}/graphics/image?arena=${encodeURIComponent(arena)}&name=${name}`, { credentials: "same-origin" });
-  if (!r.ok) throw new Error(`Couldn't load ${name}.`);
-  return createImageBitmap(await r.blob());
-}
-
-/** The card's picture for a many-row sheet: each row as a chip, grouped by what the rows are. */
-async function drawTypes(box, arena, slot) {
-  const [cols, rows] = layoutOf(slot.name);
-  let img;
-  try { img = await sheetOf(arena, slot.name); } catch { return; }
-  for (const [label, chips] of TYPES[slot.name]) {
-    const line = el("div", { class: "chips" });
-    for (const [row, tag] of chips) {
-      const c = iconCanvas(26, `${slot.label}: ${label}${tag ? " " + tag : ""}`);
-      showRowIcon(c, img, cols, rows, row);
-      line.append(el("span", { class: "chip" }, c, tag ? el("span", { text: tag }) : null));
-    }
-    box.append(el("div", { class: "trow" }, el("span", { class: "lab", text: label }), line));
-  }
-}
-
-// ---- Watch it fly: one shot at the game's own size and speed ----
-// Timings are the client's (oss-client view.rs, sandbox.rs): bullets play 4 frames every 0.15 s,
-// bombs 10 frames a second; a bullet goes off as explode0 (16 px, 0.4 s), a bomb or thor as
-// explode2 (80 px, 1.25 s), an EMP bomb as empburst (80 px, 0.5 s). Speeds are the arena's
-// settings, in pixels per 10 seconds.
-const FLIES = new Set(["bullets", "bombs"]);
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
-const BOOM = { explode0: [16, 16, 0.4], explode2: [80, 80, 1.25], empburst: [80, 80, 0.5] };
-let flight = null; // { slot, sheet, booms: {}, shot, zoom, raf }
-
-function flightShots(name) {
-  if (name === "bullets") return [
-    ...[0, 1, 2, 3].map((l) => ({ label: `Level ${l + 1}`, first: l * 4, n: 4, dur: 0.15, w: 5, speed: "BulletSpeed", boom: "explode0" })),
-    ...[0, 1, 2, 3].map((l) => ({ label: `Bouncing level ${l + 1}`, first: 20 + l * 4, n: 4, dur: 0.15, w: 5, speed: "BulletSpeed", boom: "explode0" }))];
-  return [
-    ...[0, 1, 2, 3].map((l) => ({ label: `Level ${l + 1}`, first: l * 10, n: 10, dur: 1, w: 16, speed: "BombSpeed", boom: "explode2" })),
-    ...[0, 1, 2, 3].map((l) => ({ label: `EMP level ${l + 1}`, first: 40 + l * 10, n: 10, dur: 1, w: 16, speed: "BombSpeed", boom: "empburst" })),
-    ...[0, 1, 2, 3].map((l) => ({ label: `Bouncing level ${l + 1}`, first: 80 + l * 10, n: 10, dur: 1, w: 16, speed: "BombSpeed", boom: "explode2" })),
-    { label: "Thor", first: 120, n: 10, dur: 1, w: 16, speed: "BombSpeed", boom: "explode2" }];
-}
-
-/** The arena's speed for a weapon on a ship (pixels per 10 s), and whether it is the stock value. */
-function shotSpeed(ship, key) {
-  const v = Number(findSetting(ship, key)?.value);
-  if (v > 0) return [v, false];
-  return [2000, true]; // not set here: a common value, said as such
-}
-
-async function openFlight(arena, slot) {
-  const dlg = $("flydlg");
-  $("flytitle").textContent = `${slot.label}: watch it fly`;
-  $("flymsg").textContent = "Loading…";
-  const pick = $("flyshot");
-  pick.replaceChildren(...flightShots(slot.name).map((s, i) => el("option", { value: String(i), text: s.label })));
-  if (!$("flyship").options.length) $("flyship").append(...SHIPS.map((n) => el("option", { value: n, text: n })));
-  flight = { slot, sheet: null, booms: {}, shot: null, zoom: flight?.zoom ?? 1, raf: 0 };
-  dlg.showModal();
-  try {
-    const run = flight;
-    const [sheet, ...booms] = await Promise.all([sheetOf(arena, slot.name), ...Object.keys(BOOM).map((b) => sheetOf(arena, b))]);
-    if (flight !== run) return;
-    run.sheet = keyBlack(sheet);
-    Object.keys(BOOM).forEach((b, i) => { run.booms[b] = keyBlack(booms[i]); });
-    fire();
-    run.raf = requestAnimationFrame(flyFrame);
-  } catch (e) {
-    $("flymsg").textContent = e.message;
-  }
-}
-
-function fire() {
-  if (!flight?.sheet) return;
-  const s = flightShots(flight.slot.name)[Number($("flyshot").value) || 0];
-  const ship = $("flyship").value || SHIPS[0];
-  const [speed, stock] = shotSpeed(ship, s.speed);
-  flight.shot = { ...s, pxs: speed / 10, t0: performance.now(), boomAt: 0 };
-  const [bw, , bdur] = BOOM[s.boom];
-  $("flymsg").textContent = `${ship}'s ${s.speed} is ${speed}${stock ? " (this arena doesn't set it, so this uses 2000)" : ""}: ${speed / 10} pixels a second. `
-    + `The shot is ${s.w}×${s.w} pixels, ${s.n} frames every ${s.dur} s; its explosion is ${bw} pixels across and lasts ${bdur} s.`;
-}
-
-function flyFrame(now) {
-  const run = flight;
-  if (!run || !$("flydlg").open) return;
-  const stage = $("flystage");
-  const r = stage.getBoundingClientRect();
-  const W = Math.max(1, Math.round(r.width / run.zoom)), H = Math.max(1, Math.round(r.height / run.zoom));
-  if (stage.width !== W || stage.height !== H) { stage.width = W; stage.height = H; }
-  const g = stage.getContext("2d");
-  g.imageSmoothingEnabled = false;
-  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
-  for (let i = 0; i < 90; i++) { g.fillStyle = i % 6 ? "#2b3850" : "#8193b3"; g.fillRect((i * 97) % W, (i * 53) % H, 1, 1); }
-  const wall = W - 40;
-  g.fillStyle = "#3a4558";
-  for (let y = 0; y < H; y += 16) g.fillRect(wall, y + 1, 16, 14);
-  const s = run.shot;
-  if (s) {
-    const t = (now - s.t0) / 1000;
-    const x = 12 + t * s.pxs, cy = H >> 1;
-    if (x + s.w < wall) {
-      const f = s.first + Math.floor((t / s.dur) * s.n) % s.n;
-      const cols = Math.round(run.sheet.width / s.w);
-      g.drawImage(run.sheet, (f % cols) * s.w, Math.floor(f / cols) * s.w, s.w, s.w, Math.round(x), cy - (s.w >> 1), s.w, s.w);
-    } else {
-      s.boomAt ||= now;
-      const [bw, bh, bdur] = BOOM[s.boom], img = run.booms[s.boom];
-      const cols = Math.round(img.width / bw), n = cols * Math.round(img.height / bh);
-      const bt = (now - s.boomAt) / 1000;
-      if (bt < bdur) {
-        const f = Math.min(n - 1, Math.floor((bt / bdur) * n));
-        g.drawImage(img, (f % cols) * bw, Math.floor(f / cols) * bh, bw, bh, wall - (bw >> 1), cy - (bh >> 1), bw, bh);
-      } else if (bt > bdur + 0.9) fire();
-    }
-  }
-  run.raf = requestAnimationFrame(flyFrame);
-}
-
-function wireFlight() {
-  $("flyshot").addEventListener("change", fire);
-  $("flyship").addEventListener("change", fire);
-  $("flyagain").addEventListener("click", fire);
-  for (const [id, z] of [["flyz1", 1], ["flyz2", 2]]) $(id).addEventListener("click", () => {
-    if (flight) flight.zoom = z;
-    $("flyz1").setAttribute("aria-pressed", String(z === 1));
-    $("flyz2").setAttribute("aria-pressed", String(z === 2));
-  });
-  $("flydlg").addEventListener("close", () => { if (flight) cancelAnimationFrame(flight.raf); flight = null; });
-}
 
 async function drawGraphic(canvas, arena, slot) {
   try {
@@ -1237,7 +1084,6 @@ function waitingFor(run) {
 }
 
 function wireGraphics() {
-  wireFlight();
   $("gfxpromptform").addEventListener("submit", (e) => {
     e.preventDefault();
     if (!gen) return;
