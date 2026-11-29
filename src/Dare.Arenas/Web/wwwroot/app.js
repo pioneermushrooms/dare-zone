@@ -565,13 +565,13 @@ const PROMPTED = new Set(["prompt", "ship-prompt"]);
 let gfxArena = "";
 
 // What you make here is also kept on your account, as in the game's Graphics overlay: weapons in
-// your armory, ships in your shipyard (/account/api/...), so you can wear it, download it, or put it
+// your Armory (ships in its Ships section, the shipyard API; everything else in /account/api/armory),
+// so you can wear it, download it, or put it
 // on another arena later. Other graphics are only the arena's.
-const ARMORY_KINDS = new Set(["bullets", "bombs", "mines", "shrapnel", "repel", "rocket"]);
 const ACCT = "/account/api";
 let saved = null; // { armory: items[], ships: ships[] } of the signed-in pilot, or null
 const isShipSlot = (name) => /^ship[1-8]$/.test(name);
-const keepsOnAccount = (slot) => ARMORY_KINDS.has(slot.name) || isShipSlot(slot.name);
+const keepsOnAccount = () => true; // every picture an arena can replace has a home in the Armory
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
 async function loadSaved() {
@@ -579,10 +579,10 @@ async function loadSaved() {
   saved = a.body?.ok || y.body?.ok ? { armory: a.body?.ok ? a.body.items : [], ships: y.body?.ok ? y.body.ships : [] } : null;
 }
 
-/** The pilot's saved items that fit `slot`: armory items of its kind, or any shipyard ship. */
+/** The pilot's saved items that fit `slot`: Armory items of its kind, or any of their ships. */
 function savedFor(slot) {
   if (!saved) return [];
-  if (ARMORY_KINDS.has(slot.name)) return saved.armory.filter((i) => i.kind === slot.name).map((i) => ({ ...i, url: `${ACCT}/armory/sheet?id=${i.id}` }));
+  if (!isShipSlot(slot.name)) return saved.armory.filter((i) => i.kind === slot.name).map((i) => ({ ...i, url: `${ACCT}/armory/sheet?id=${i.id}` }));
   if (isShipSlot(slot.name)) return saved.ships.map((s) => ({ ...s, url: `${ACCT}/shipyard/sheet?id=${s.id}` }));
   return [];
 }
@@ -593,16 +593,15 @@ function toBase64(bytes) {
   return btoa(s);
 }
 
-/** Adds a picture to the pilot's armory (weapons) or shipyard (ships); returns a note for the message. */
+/** Adds a picture to the pilot's Armory (ships through the shipyard API); returns a note for the message. */
 async function keepOnAccount(slot, bytes, name, source, prompt = "") {
-  if (!keepsOnAccount(slot)) return "";
   const ship = isShipSlot(slot.name);
-  const where = ship ? "shipyard" : "armory";
+  const api = ship ? "shipyard" : "armory", where = "Armory";
   const payload = { name: (name || slot.label).slice(0, 40), source, sheet: toBase64(bytes) };
   if (prompt) payload.prompt = prompt; // kept, so shared ones can be found by it
   if (!ship) payload.kind = slot.name;
   try {
-    const { status, body } = await post(`${ACCT}/${where}/add`, JSON.stringify(payload), "application/json");
+    const { status, body } = await post(`${ACCT}/${api}/add`, JSON.stringify(payload), "application/json");
     if (status === 401) return ` Sign in to the site to keep it in your ${where} as well.`;
     if (!body?.ok) return ` It wasn't added to your ${where}: ${body?.message || "try again"}`;
     await loadSaved();
@@ -743,7 +742,7 @@ document.addEventListener("visibilitychange", runIcons);
 
 // ---- the Armory tab: a section per group (Ships, Weapons, Items, Effects, Map, Screen, Tilesets) ----
 // Each section has one bar (which picture, Upload, Generate) and, for ships and weapons, one shelf
-// of the pilot's own Shipyard or Armory; each picture's card keeps only its Download (and Reset).
+// of the pilot's own Armory for that section; each picture's card keeps only its Download (and Reset).
 const gfxPick = new Map(); // group -> the slot name its bar acts on
 let tilesets = null; // { max, tilesets: [] } of the signed-in pilot, or null
 
@@ -846,10 +845,10 @@ function gfxSection(arena, group, slots, owner) {
   return sec;
 }
 
-/** The pilot's own Shipyard (ships) or Armory (weapons), once per section: click one to put it on. */
+/** The pilot's own Armory for this section (its ships, weapons, items...), once: click one to put it on. */
 function savedShelf(arena, slots, pick) {
   const ships = isShipSlot(slots[0].name);
-  const where = ships ? "Shipyard" : "Armory";
+  const where = `Armory: ${slots[0].group === "Map" ? "map art" : slots[0].group.toLowerCase()}`;
   const mine = ships ? savedFor(slots[0]) : slots.flatMap((s) => savedFor(s).map((i) => ({ ...i, slot: s })));
   const head = el("div", { class: "savedhead" }, el("span", { class: "title", text: `Your ${where}` }));
   if (saved) head.append(el("span", { class: "count", text: String(mine.length) }),

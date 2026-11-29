@@ -43,19 +43,14 @@ public sealed class PilotGraphicsStoreTests : IDisposable
     }
 
     [Fact]
-    public void set_replace_clear_per_pilot()
+    public void items_and_effects_are_kept_in_the_armory_now()
     {
+        // Items, effects and map art are kept in the armory now, like weapons.
         Assert.Empty(_s.PilotGraphics(_dare.Id).Updated);
-        Assert.True(_s.SetPilotGraphic(_dare.Id, "Flag", Png(160, 32)).Ok);
-        Assert.True(_s.SetPilotGraphic(_dare.Id, "flag", Png(320, 64)).Ok); // replaces
-        Assert.True(_s.SetPilotGraphic(_dare.Id, "prizes", Png(160, 16)).Ok);
-        Assert.Equal(["flag", "prizes"], _s.PilotGraphics(_dare.Id).Updated.Keys.Order());
-        Assert.Equal(Png(320, 64), _s.PilotGraphic(_dare.Id, "FLAG"));
-        Assert.Null(_s.PilotGraphic(_other.Id, "flag")); // only this pilot's
-
-        Assert.True(_s.ClearPilotGraphic(_dare.Id, "flag").Ok);
-        Assert.Null(_s.PilotGraphic(_dare.Id, "flag"));
-        Assert.NotNull(_s.PilotGraphic(_dare.Id, "prizes"));
+        Assert.False(_s.SetPilotGraphic(_dare.Id, "flag", Png(160, 32)).Ok);
+        Assert.False(_s.SetPilotGraphic(_dare.Id, "prizes", Png(160, 16)).Ok);
+        Assert.Empty(_s.PilotGraphics(_dare.Id).Updated);
+        Assert.True(_s.ClearPilotGraphic(_dare.Id, "flag").Ok); // nothing to clear, still fine
     }
 
     [Fact]

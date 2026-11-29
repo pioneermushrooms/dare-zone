@@ -1003,3 +1003,41 @@ button.dd-btn[aria-expanded="true"] .dd-chev { transform:rotate(180deg); }
 .lbrow { display:grid; grid-template-columns:70px minmax(0, 1fr); gap:6px; align-items:center; margin:5px 0; font-size:.85rem; }
 .lbrow input[type=number] { width:6em; }
 .lbrules { display:flex; flex-wrap:wrap; gap:8px; }
+
+/* the Armory page (/account/armory): sections down the side, the section's bar, then its pictures */
+main.armory { width:min(1100px, calc(100% - 32px)); margin:0 auto 40px; display:grid; gap:16px; }
+.armhead { display:grid; gap:6px; }
+.armhead h1 { margin:0; font-family:'Barlow Condensed', 'Arial Narrow', Impact, sans-serif; font-size:2.6rem; line-height:1; text-transform:uppercase; }
+.armhead p.dim { margin:0; max-width:72ch; }
+.armbody { display:grid; grid-template-columns:190px minmax(0, 1fr); gap:16px; align-items:start; }
+.armnav { display:grid; gap:2px; position:sticky; top:12px; }
+.armnav button { display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:38px; padding:6px 12px; background:none; border:0; border-left:2px solid transparent; border-radius:0;
+  color:var(--dim); font:700 .82rem/1 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing:.16em; text-transform:uppercase; cursor:pointer; text-align:left; }
+.armnav button i { font:500 .72rem/1 var(--sans, Inter, sans-serif); font-style:normal; letter-spacing:0; color:var(--dim); }
+.armnav button[aria-pressed="true"] { color:var(--text); border-left-color:var(--accent); }
+.armnav button:hover { color:var(--text); }
+.armmain { display:grid; gap:10px; min-width:0; }
+.armbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; }
+.armbar h2 { margin:0; }
+.armacts { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.armkind { display:flex; align-items:center; gap:6px; font-size:.8rem; color:var(--dim); }
+.armkind select { font-size:.85rem; }
+a.linkbtn { display:inline-flex; align-items:center; min-height:32px; padding:4px 10px; border:1px solid var(--line2, #4a6179); border-radius:5px; color:var(--text); text-decoration:none; font-size:.8rem; }
+.armprompt { display:flex; flex-wrap:wrap; gap:6px; }
+.armprompt input { flex:1 1 260px; min-width:0; }
+.armreview { display:grid; gap:10px; padding:12px; border:1px solid var(--accent); border-radius:8px; }
+.armreview canvas { max-width:100%; image-rendering:pixelated; justify-self:start; }
+.armreview .row { display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
+.armgrid { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; }
+.armgrid li.empty { grid-column:1 / -1; padding:24px; text-align:center; color:var(--dim); border:1px dashed var(--line, #22324a); border-radius:8px; }
+.armtile { display:grid; gap:6px; justify-items:center; padding:10px 8px; border:1px solid var(--line, #22324a); border-radius:8px; min-width:0; }
+.armtile canvas { width:96px; height:96px; image-rendering:pixelated; }
+.armtile img.tileimg { width:100%; aspect-ratio:304 / 160; object-fit:contain; image-rendering:pixelated; background:#000; border-radius:4px; }
+.armtile .name { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.85rem; }
+.armtile .worn { font-size:.72rem; color:var(--dim); text-align:center; }
+.armtile .tacts { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:4px; }
+.armtile .tacts select { font-size:.75rem; max-width:110px; }
+.armtile button.icon { width:30px; height:30px; min-height:0; padding:0; background:none; border:1px solid transparent; color:var(--dim); border-radius:5px; cursor:pointer; }
+.armtile button.icon:hover, .armtile button.icon:focus-visible { border-color:var(--line2, #4a6179); color:var(--text); }
+.armtile button.icon.danger:hover { color:#ff8a8a; }
+@media (max-width:720px) { .armbody { grid-template-columns:1fr; } .armnav { position:static; grid-auto-flow:column; overflow-x:auto; } .armnav button { border-left:0; border-bottom:2px solid transparent; } .armnav button[aria-pressed="true"] { border-bottom-color:var(--accent); } }

@@ -158,8 +158,8 @@ async function keep(use, button) {
   try {
     const r = await call("/keep", { id: current.it.id, use });
     s.className = "status good";
-    s.textContent = use ? `${r.message} It shows beside your name in the game (change it in the Graphics overlay's Armory, Esc → G).`
-      : `${r.message} Wear it from the Graphics overlay's Armory (Esc → G), or press Use as my banner.`;
+    s.textContent = use ? `${r.message} It shows beside your name in the game (change it on the Armory page, or in the game: Esc → G).`
+      : `${r.message} Wear it from your Armory (the Armory page, or Esc → G in the game), or press Use as my banner.`;
   } catch (e) {
     if (e.status === 401) { location.href = signInHref(); return; }
     s.className = "status bad";

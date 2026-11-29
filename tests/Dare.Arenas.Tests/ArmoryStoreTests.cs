@@ -82,11 +82,30 @@ public sealed class ArmoryStoreTests : IDisposable
     {
         Assert.False(_s.AddArmoryItem(_dare.Id, "bombs", "x", "uploaded", Png(320, 416), out _).Ok);
         Assert.False(_s.AddArmoryItem(_dare.Id, "bullets", "x", "uploaded", Png(160, 208), out _).Ok);
-        Assert.False(_s.AddArmoryItem(_dare.Id, "prizes", "x", "uploaded", Png(160, 16), out _).Ok); // not a weapon
+        Assert.False(_s.AddArmoryItem(_dare.Id, "prizes", "x", "uploaded", Png(320, 32), out _).Ok); // items keep the stock size too
+        Assert.False(_s.AddArmoryItem(_dare.Id, "tiles", "x", "uploaded", Png(304, 160), out _).Ok); // tilesets are kept elsewhere
         Assert.False(_s.AddArmoryItem(_dare.Id, "bombs", "x", "stolen", Png(160, 208), out _).Ok);
         Assert.False(_s.AddArmoryItem(_dare.Id, "bombs", "x", "uploaded", new byte[AccountStore.MaxArmoryImageBytes + 1], out _).Ok);
         foreach (var k in AccountStore.ArmoryKinds.Where(k => k.Name != "banner")) // a banner is a 12×8 BMP (BannerTests)
             Assert.True(_s.AddArmoryItem(_dare.Id, k.Name, k.Label, "uploaded", Png((uint)k.Width, (uint)k.Height), out _).Ok, k.Name);
+    }
+
+    // Option A: one Armory. Every picture an arena can replace (but ships, kept apart) is a kind here,
+    // listed under the arena editor's own section, with Random only where the generator has a look.
+    [Fact]
+    public void every_replaceable_graphic_has_a_home_in_the_armory()
+    {
+        foreach (var slot in GameGraphics.Slots.Where(s => GameGraphics.ShipIndex(s.Name) == 0))
+        {
+            var k = AccountStore.FindArmoryKind(slot.Name);
+            Assert.NotNull(k);
+            Assert.Equal((slot.Label, slot.Group), (k!.Label, k.Group));
+        }
+        Assert.Equal("recolor", AccountStore.FindArmoryKind("goal")!.RandomMode); // drawn: no procedural look of its own
+        Assert.Equal("new", AccountStore.FindArmoryKind("explode1")!.RandomMode);
+        Assert.False(AccountStore.FindArmoryKind("gradient")!.Prompt);
+        Assert.Equal("Banners", AccountStore.FindArmoryKind("banner")!.Group);
+        Assert.Null(AccountStore.FindArmoryKind("ship1"));
     }
 
     [Fact]
@@ -101,7 +120,6 @@ public sealed class ArmoryStoreTests : IDisposable
     [Fact]
     public void weapon_pictures_saved_before_the_armory_move_into_it()
     {
-        Assert.True(_s.SetPilotGraphic(_dare.Id, "prizes", Png(160, 16)).Ok);
         _s.Dispose();
         SqliteConnection.ClearAllPools();
         // As an older server would have saved them.
@@ -109,24 +127,26 @@ public sealed class ArmoryStoreTests : IDisposable
         {
             c.Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = "INSERT INTO pilot_graphics(account_id, slot, image, updated) VALUES($a, 'bombs', $p, 'then'), ($a, 'mines', $bad, 'then')";
+            cmd.CommandText = "INSERT INTO pilot_graphics(account_id, slot, image, updated) VALUES($a, 'bombs', $p, 'then'), ($a, 'mines', $bad, 'then'), ($a, 'prizes', $prize, 'then')";
             cmd.Parameters.AddWithValue("$a", _dare.Id);
             cmd.Parameters.AddWithValue("$p", Png(160, 208, 7));
             cmd.Parameters.AddWithValue("$bad", Png(32, 32));
+            cmd.Parameters.AddWithValue("$prize", Png(160, 16, 3));
             cmd.ExecuteNonQuery();
         }
         _s = Open();
         var (items, slots) = _s.Armory(_dare.Id);
-        var bombs = Assert.Single(items);
-        Assert.Equal(("bombs", "Bombs"), (bombs.Kind, bombs.Name));
+        Assert.Equal([("bombs", "Bombs"), ("prizes", "Items (greens)")], items.Select(i => (i.Kind, i.Name)));
+        var bombs = items[0];
         Assert.Equal(bombs.Id, slots["bombs"][0]);
         Assert.Equal(Png(160, 208, 7), _s.ArmoryImage(_dare.Id, bombs.Id));
         Assert.Null(_s.PilotGraphic(_dare.Id, "bombs"));
-        Assert.NotNull(_s.PilotGraphic(_dare.Id, "prizes")); // not a weapon: left alone
+        Assert.Equal(items[1].Id, slots["prizes"][0]); // items move too, worn as before
+        Assert.Null(_s.PilotGraphic(_dare.Id, "prizes"));
         Assert.NotNull(_s.PilotGraphic(_dare.Id, "mines")); // the wrong size: left alone, never lost
         _s.Dispose();
         SqliteConnection.ClearAllPools();
         _s = Open();
-        Assert.Single(_s.Armory(_dare.Id).Items); // once
+        Assert.Equal(2, _s.Armory(_dare.Id).Items.Count); // once
     }
 }
