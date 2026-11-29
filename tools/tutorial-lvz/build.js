@@ -115,7 +115,7 @@ const OBJ_H = OBJ_TEXT_Y + Font.H + OBJ_PAD - 2 + EDGE; // the panel, without it
 const DIGIT_SCALE = 6, DIGIT_SHADOW = 4, DIGIT_GAP = 6;
 const DIGIT_Y = OBJ_GAP + OBJ_H + SHADOW + DIGIT_GAP; // from reference 6
 // The waypoint arrows: chevrons ARROW px across, their middles ARROW_RADIUS from the screen centre in their direction.
-const ARROW = 32, ARROW_RADIUS = 120;
+const ARROW = 32, ARROW_RADIUS = 60; // a compass round the ship, inside the mentor box and skip popup at 768 high
 const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW, y down
 const unit = (d) => DIRS[d].map((v) => v / Math.hypot(...DIRS[d]));
 // The HUD pointers: an arrow next to each part, pointing at it, from the part's own reference point (see COVERS):
@@ -371,8 +371,7 @@ async function buildLvz(script) {
   lvz.objects.push(Lvz.newObject({ map: true, id: ID.beacon, image: addImage("beacon.bmp", beaconSheet(), 2, 80),
     x: b.x * 16 + 8 - 24, y: b.y * 16 + 8 - 24, layer: AFTER_TILES, mode: SC, time: 0 }));
 
-  // Draft 3's guidance, last so it draws over everything. On a short screen (768 high) the S, SW and SE arrows reach
-  // into the mentor box's top; they stay on top so the way is always shown.
+  // Draft 3's guidance, last so it draws over everything
   for (const o of objectives(script)) {
     const w = objectiveWidth(o.text, keys);
     screen(o.id, addImage(`objective_${String(o.id - ID.objective).padStart(2, "0")}.bmp`, objectiveImage(o.text, keys)), REF.belowEnergy, -Math.floor(w / 2), REF.belowEnergy, OBJ_GAP);

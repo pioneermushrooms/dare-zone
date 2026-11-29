@@ -585,7 +585,7 @@ test("objective boxes: OBJECTIVE plus the text with Continuum keys, top centre u
   assert.equal(Build.OBJECTIVE_LABEL, "OBJECTIVE");
 });
 
-test("waypoint arrows: amber chevrons with a red outline, about 120 px from the centre in their direction", async () => {
+test("waypoint arrows: amber chevrons with a red outline, ringing the ship about 60 px from the centre", async () => {
   const lvz = await model();
   const images = [];
   for (let d = 0; d < 8; d++) {
@@ -604,7 +604,9 @@ test("waypoint arrows: amber chevrons with a red outline, about 120 px from the 
     for (const [name, layoutOf] of LAYOUTS) {
       const L = layoutOf(), r = await rect(lvz, o, L), [cx, cy] = L.refs[1], [mx, my] = centreOf(r);
       const dist = Math.hypot(mx - cx, my - cy);
-      assert.ok(Math.abs(dist - 120) <= 3, `${name}: arrow ${d} at ${dist.toFixed(1)} px`);
+      assert.ok(Math.abs(dist - 60) <= 3, `${name}: arrow ${d} at ${dist.toFixed(1)} px`);
+      assert.ok(!overlaps(r, [cx - 20, cy - 20, cx + 20, cy + 20]), `${name}: arrow ${d} over the ship`);
+      for (const id of [4100, 4110, 4111]) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, id)[0], L)), `${name}: arrow ${d} over ${id}`);
       assert.ok(((mx - cx) * ux + (my - cy) * uy) / dist > 0.999, `${name}: arrow ${d} is in its direction`);
     }
   }
