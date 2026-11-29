@@ -148,36 +148,36 @@ header.bar .topright { position: relative; z-index: 50; }
 
 /* NIGHT (the default; header.js sets <html data-theme="night"> unless the pilot picked Day): same shapes, deep colours.
    Nothing brighter than body text; Play is deep teal with pale text instead of the lit cyan. */
-[data-theme="night"] body > header.bar .brand, [data-theme="night"] .bar .brand .word { color: #b3b7c2; }
-[data-theme="night"] body > header.bar .brand .logo { color: #85aaa5; text-shadow: none; }
-[data-theme="night"] .bar .brand .word em { color: #85aaa5; -webkit-text-fill-color: #85aaa5; }
-[data-theme="night"] .bar .brand:hover .word { color: #c3c7d0; }
+[data-theme="night"] body > header.bar .brand, [data-theme="night"] .bar .brand .word { color: #d3d6df; }
+[data-theme="night"] body > header.bar .brand .logo { color: #8cc3bc; text-shadow: none; }
+[data-theme="night"] .bar .brand .word em { color: #8cc3bc; -webkit-text-fill-color: #8cc3bc; }
+[data-theme="night"] .bar .brand:hover .word { color: #e2e4ea; }
 [data-theme="night"] .pilotbox .pilot, [data-theme="night"] .pilotmenu a.acctbtn, [data-theme="night"] .toplinks a, [data-theme="night"] .inboxbtn,
-[data-theme="night"] .themebtn { color: #b3b7c2; border-color: #2c3142; border-bottom-color: #07080c; background: linear-gradient(180deg, #1f2331, #171a25);
+[data-theme="night"] .themebtn { color: #d3d6df; border-color: #2c3142; border-bottom-color: #07080c; background: linear-gradient(180deg, #1f2331, #171a25);
   box-shadow: inset 0 1px 0 #ffffff12, 0 2px 0 #05060a, 0 8px 16px -8px #000; }
 [data-theme="night"] .pilotbox .pilot:hover, [data-theme="night"] .pilotbox .pilot[aria-expanded="true"], [data-theme="night"] .pilotmenu a.acctbtn:hover,
 [data-theme="night"] .toplinks a:hover, [data-theme="night"] .inboxbtn:hover, [data-theme="night"] .themebtn:hover {
-  color: #c3c7d0; border-color: #3a4055; border-bottom-color: #07080c; background: linear-gradient(180deg, #252a3a, #1c202d); }
-[data-theme="night"] .pilot-label, [data-theme="night"] .pilotmenu button.current, [data-theme="night"] .toast b, [data-theme="night"] a.mention { color: #85aaa5; }
+  color: #e2e4ea; border-color: #3a4055; border-bottom-color: #07080c; background: linear-gradient(180deg, #252a3a, #1c202d); }
+[data-theme="night"] .pilot-label, [data-theme="night"] .pilotmenu button.current, [data-theme="night"] .toast b, [data-theme="night"] a.mention { color: #8cc3bc; }
 [data-theme="night"] .pilot .caret, [data-theme="night"] .pilotmenu .menuhead, [data-theme="night"] .pilotmenu .menunote,
-[data-theme="night"] .pilotmenu .signout, [data-theme="night"] .toastx { color: #7d8396; }
+[data-theme="night"] .pilotmenu .signout, [data-theme="night"] .toastx { color: #8b91a3; }
 [data-theme="night"] .pilotmenu .menunote.warn { color: #d9b47c; }
 [data-theme="night"] .pilotmenu, [data-theme="night"] .toast, [data-theme="night"] .mentionpop { background: linear-gradient(180deg, #141824, #0e1018);
   border-color: #1f2332; border-top-color: #2c3142; }
-[data-theme="night"] .toast { border-left-color: #85aaa5; color: #b3b7c2; }
-[data-theme="night"] .toast span { color: #a3a7b3; }
-[data-theme="night"] .pilotmenu a, [data-theme="night"] .pilotmenu button, [data-theme="night"] .mentionpop li { color: #b3b7c2; }
+[data-theme="night"] .toast { border-left-color: #8cc3bc; color: #d3d6df; }
+[data-theme="night"] .toast span { color: #b9bdc9; }
+[data-theme="night"] .pilotmenu a, [data-theme="night"] .pilotmenu button, [data-theme="night"] .mentionpop li { color: #d3d6df; }
 [data-theme="night"] .pilotmenu a:hover, [data-theme="night"] .pilotmenu button:hover, [data-theme="night"] .toastx:hover,
-[data-theme="night"] .mentionpop li[aria-selected="true"], [data-theme="night"] .mentionpop li:hover { color: #c3c7d0; background: #1a1e2a; }
-[data-theme="night"] .toplinks a.play { color: #a9c4c0; text-shadow: 0 1px 0 #000a; border-color: #2d3a40; border-bottom-color: #07090c;
-  background: linear-gradient(180deg, #212a30, #1a2126); box-shadow: inset 0 1px 0 #ffffff14, 0 2px 0 #05090a, 0 8px 16px -8px #000; }
-[data-theme="night"] .toplinks a.play:hover { color: #b6cfcb; border-color: #38474e; border-bottom-color: #07090c; background: linear-gradient(180deg, #262f36, #1e252b); }
+[data-theme="night"] .mentionpop li[aria-selected="true"], [data-theme="night"] .mentionpop li:hover { color: #e2e4ea; background: #1a1e2a; }
+[data-theme="night"] .toplinks a.play { color: #cfe7e2; text-shadow: 0 1px 0 #000a; border-color: #2f5a5c; border-bottom-color: #0b1819;
+  background: linear-gradient(180deg, #234547, #1a3537); box-shadow: inset 0 1px 0 #ffffff14, 0 2px 0 #05090a, 0 8px 16px -8px #000; }
+[data-theme="night"] .toplinks a.play:hover { color: #dcefeb; border-color: #3c6e6f; border-bottom-color: #0b1819; background: linear-gradient(180deg, #2a5153, #1f3e40); }
 [data-theme="night"] .toplinks a[aria-current="page"], [data-theme="night"] .inboxbtn[aria-current="page"], [data-theme="night"] .pilotmenu a.acctbtn[aria-current="page"] {
-  color: #85aaa5; border-color: #2f4a4b; border-top-color: #05060a; background: linear-gradient(180deg, #0c1013, #121a1d);
-  box-shadow: inset 0 2px 6px #000c, inset 0 -2px 0 #85aaa599; }
-[data-theme="night"] .inboxbadge { color: #a9c9b4; background: #233a2c; box-shadow: 0 0 0 2px #10131c; }
+  color: #8cc3bc; border-color: #2f4a4b; border-top-color: #05060a; background: linear-gradient(180deg, #0c1013, #121a1d);
+  box-shadow: inset 0 2px 6px #000c, inset 0 -2px 0 #8cc3bc99; }
+[data-theme="night"] .inboxbadge { color: #0c1a12; background: #7fb894; box-shadow: 0 0 0 2px #10131c; }
 [data-theme="night"] .toplinks a:focus-visible, [data-theme="night"] .inboxbtn:focus-visible, [data-theme="night"] .pilot:focus-visible,
-[data-theme="night"] .themebtn:focus-visible { outline-color: #85aaa5; }
+[data-theme="night"] .themebtn:focus-visible { outline-color: #8cc3bc; }
 
 /* the Day / Night switch: a square metal button with a sun or a moon, beside the inbox */
 .themebtn { display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; box-sizing: border-box; padding: 0; margin: 0;

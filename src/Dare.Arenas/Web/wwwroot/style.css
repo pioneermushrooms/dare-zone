@@ -1019,8 +1019,8 @@ button.dd-btn[aria-expanded="true"] .dd-chev { transform:rotate(180deg); }
    apart by tint (pale text on a deep fill), never by a lit-up fill. header.js sets <html data-theme="night">
    unless the pilot picked Day with the header's toggle. Day is everything above, untouched.
    ====================================================================================================== */
-:root[data-theme="night"] { --bg:#090b12; --panel:#10131c; --panel2:#0c0e15; --line:#1f2332; --line2:#2c3142; --text:#b3b7c2; --dim:#7d8396;
-  --accent:#85aaa5; --accent2:#9dbdb8; --hot:#b9a07c; --ok:#8fc9a4; --bad:#d99a9f; --white:#c3c7d0; --well:#0a0c12; --well-line:#191c28; }
+:root[data-theme="night"] { --bg:#090b12; --panel:#10131c; --panel2:#0c0e15; --line:#1f2332; --line2:#2c3142; --text:#d3d6df; --dim:#8b91a3;
+  --accent:#8cc3bc; --accent2:#a9d3cd; --hot:#d9b47c; --ok:#8fc9a4; --bad:#d99a9f; --white:#e2e4ea; --well:#0a0c12; --well-line:#191c28; }
 [data-theme="night"] body { background:
     radial-gradient(1px 1px at 14% 22%, #ffffff2e, transparent), radial-gradient(1px 1px at 66% 12%, #ffffff24, transparent),
     radial-gradient(1px 1px at 38% 70%, #ffffff1c, transparent), radial-gradient(1px 1px at 86% 52%, #f3e3c626, transparent),
@@ -1029,7 +1029,7 @@ button.dd-btn[aria-expanded="true"] .dd-chev { transform:rotate(180deg); }
 [data-theme="night"] body > header.bar, [data-theme="night"] .edbar { background:linear-gradient(180deg, #10131c, #0b0d14);
   box-shadow:inset 0 -1px 0 #ffffff08, 0 1px 0 #1b1f2c, 0 10px 30px -10px #000c; }
 [data-theme="night"] .edbar .logo { text-shadow:none; }
-[data-theme="night"] h1 { background:linear-gradient(180deg, #aeb2bc 30%, #6f7586); -webkit-background-clip:text; background-clip:text; }
+[data-theme="night"] h1 { background:linear-gradient(180deg, #d9dce4 30%, #8f95a7); -webkit-background-clip:text; background-clip:text; }
 [data-theme="night"] .panel, [data-theme="night"] main.panel, [data-theme="night"] .hub > nav.side, [data-theme="night"] .hub > .content, [data-theme="night"] dialog,
 [data-theme="night"] .dd-menu, [data-theme="night"] .chat.docked { background:linear-gradient(180deg, #141824 0, #10131c 140px, #0e1018); border-color:#1f2332; border-top-color:#2c3142;
   box-shadow:inset 0 1px 0 #ffffff0a, 0 1px 0 #000, 0 24px 50px -18px #000e; }
@@ -1039,28 +1039,28 @@ button.dd-btn[aria-expanded="true"] .dd-chev { transform:rotate(180deg); }
   background:linear-gradient(90deg, #1b2a2e, #151924 70%); border-color:#28363b; }
 [data-theme="night"] .tag.Suspended, [data-theme="night"] .tag.Declined { background:#24141a; }
 [data-theme="night"] .tag.Archived, [data-theme="night"] .tag.Pending { background:#241d12; }
-[data-theme="night"] .tag.draft { background:#212a30; color:#a9c4c0; }
+[data-theme="night"] .tag.draft { background:#3b2f1d; color:#e8cfa4; }
 /* buttons: same bevel, deep fills */
-[data-theme="night"] button, [data-theme="night"] .btn { color:#a9c4c0; text-shadow:0 1px 0 #000a; border-color:#2d3a40; border-bottom-color:#07090c;
-  background:linear-gradient(180deg, #212a30, #1a2126); box-shadow:inset 0 1px 0 #ffffff14, 0 2px 0 #05090a, 0 8px 16px -8px #000; }
-[data-theme="night"] button:hover:not(:disabled), [data-theme="night"] .btn:hover { color:#b6cfcb; border-color:#38474e; border-bottom-color:#07090c;
-  background:linear-gradient(180deg, #262f36, #1e252b); }
+[data-theme="night"] button, [data-theme="night"] .btn { color:#cfe7e2; text-shadow:0 1px 0 #000a; border-color:#2f5a5c; border-bottom-color:#0b1819;
+  background:linear-gradient(180deg, #234547, #1a3537); box-shadow:inset 0 1px 0 #ffffff14, 0 2px 0 #05090a, 0 8px 16px -8px #000; }
+[data-theme="night"] button:hover:not(:disabled), [data-theme="night"] .btn:hover { color:#dcefeb; border-color:#3c6e6f; border-bottom-color:#0b1819;
+  background:linear-gradient(180deg, #2a5153, #1f3e40); }
 [data-theme="night"] button.hot, [data-theme="night"] .btn.hot, [data-theme="night"] button.hot.small, [data-theme="night"] .btn.hot.small,
-[data-theme="night"] button.chip.capturing { color:#a9c4c0; text-shadow:0 1px 0 #000a; border-color:#2d3a40; border-bottom-color:#07090c;
-  background:linear-gradient(180deg, #212a30, #1a2126); box-shadow:inset 0 1px 0 #ffffff12, 0 2px 0 #05060a, 0 8px 16px -8px #000; }
+[data-theme="night"] button.chip.capturing { color:#e8cfa4; text-shadow:0 1px 0 #000a; border-color:#58462c; border-bottom-color:#140f07;
+  background:linear-gradient(180deg, #3b2f1d, #2e2416); box-shadow:inset 0 1px 0 #ffffff12, 0 2px 0 #0a0703, 0 8px 16px -8px #000; }
 [data-theme="night"] button.hot:hover:not(:disabled), [data-theme="night"] .btn.hot:hover, [data-theme="night"] button.hot.small:hover:not(:disabled),
-[data-theme="night"] .btn.hot.small:hover { color:#b6cfcb; border-color:#38474e; border-bottom-color:#07090c; background:linear-gradient(180deg, #262f36, #1e252b); }
+[data-theme="night"] .btn.hot.small:hover { color:#f0dcb8; border-color:#6d5636; border-bottom-color:#140f07; background:linear-gradient(180deg, #463822, #36291a); }
 [data-theme="night"] button.ghost, [data-theme="night"] .btn.ghost, [data-theme="night"] button.small, [data-theme="night"] .outline,
 [data-theme="night"] .fold > summary::after, [data-theme="night"] .staff .req .row a, [data-theme="night"] button.chip {
   color:var(--text); border-color:#2c3142; border-bottom-color:#07080c; background:linear-gradient(180deg, #1f2331, #171a25);
   box-shadow:inset 0 1px 0 #ffffff12, 0 2px 0 #05060a, 0 8px 16px -8px #000; }
 [data-theme="night"] button.ghost:hover:not(:disabled), [data-theme="night"] .btn.ghost:hover, [data-theme="night"] button.small:hover:not(:disabled),
 [data-theme="night"] .outline:hover, [data-theme="night"] .fold > summary:hover::after, [data-theme="night"] .staff .req .row a:hover,
-[data-theme="night"] button.chip:hover:not(:disabled) { color:#c3c7d0; border-color:#3a4055; border-bottom-color:#07080c; background:linear-gradient(180deg, #252a3a, #1c202d); }
-[data-theme="night"] button.danger, [data-theme="night"] button.small.danger { color:#bf9a9f; border-color:#2c3142; border-bottom-color:#07080c;
-  background:linear-gradient(180deg, #1f2331, #171a25); }
-[data-theme="night"] button.danger:hover:not(:disabled), [data-theme="night"] button.small.danger:hover:not(:disabled) { color:#cba8ac; border-color:#3a4055;
-  border-bottom-color:#07080c; background:linear-gradient(180deg, #252a3a, #1c202d); }
+[data-theme="night"] button.chip:hover:not(:disabled) { color:#e2e4ea; border-color:#3a4055; border-bottom-color:#07080c; background:linear-gradient(180deg, #252a3a, #1c202d); }
+[data-theme="night"] button.danger, [data-theme="night"] button.small.danger { color:#e2b0b5; border-color:#4c2b32; border-bottom-color:#12080a;
+  background:linear-gradient(180deg, #331d22, #28161a); }
+[data-theme="night"] button.danger:hover:not(:disabled), [data-theme="night"] button.small.danger:hover:not(:disabled) { color:#ecc4c8; border-color:#61363f;
+  border-bottom-color:#12080a; background:linear-gradient(180deg, #3e2228, #301a1f); }
 [data-theme="night"] button:disabled, [data-theme="night"] button.ghost:disabled, [data-theme="night"] button.small:disabled,
 [data-theme="night"] button.hot:disabled, [data-theme="night"] button.danger:disabled { color:#4d5264; background:#12141c; border-color:#1b1e29; box-shadow:inset 0 1px 0 #ffffff06; }
 [data-theme="night"] .fold[open] > summary::after { color:var(--text); }
@@ -1073,22 +1073,18 @@ button.dd-btn[aria-expanded="true"] .dd-chev { transform:rotate(180deg); }
 [data-theme="night"] .railbtn:hover:not(:disabled) { background:#171b27; }
 /* lit-up "on" fills elsewhere become deep amber with amber text */
 [data-theme="night"] .gmseg button.on, [data-theme="night"] .gmyn button.on, [data-theme="night"] .gamemode .gmlayouts button.on {
-  color:#a9c4c0; background:#212a30; border-color:#38474e; }
+  color:#e8cfa4; background:#3b2f1d; border-color:#6d5636; }
 [data-theme="night"] .gmwarn { background:#1f1a10; border-color:#4a3b1c; }
 [data-theme="night"] .dm.mine { background:linear-gradient(180deg, #1a2c2e, #142224); border-color:#2a4446; }
 [data-theme="night"] button.conv.current, [data-theme="night"] .note.unread a { background:#141a20; }
 [data-theme="night"] button.conv:hover, [data-theme="night"] .note a:hover, [data-theme="night"] .dd-list li.active, [data-theme="night"] .lblist li.on { background:#151924; }
 [data-theme="night"] .dd-list { background:#0a0c12; }
-[data-theme="night"] .wallpost.linked { box-shadow:0 0 0 2px #85aaa533; }
+[data-theme="night"] .wallpost.linked { box-shadow:0 0 0 2px #8cc3bc33; }
 /* fields */
 [data-theme="night"] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), [data-theme="night"] select, [data-theme="night"] textarea {
   color:var(--text); background-color:#08090e; border-color:#1f2332; border-top-color:#05060a; }
 [data-theme="night"] input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):focus, [data-theme="night"] select:focus,
-[data-theme="night"] textarea:focus { border-color:#3f6c6a; box-shadow:inset 0 2px 5px #000c, 0 0 0 3px #85aaa51f; }
-[data-theme="night"] select { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2385aaa5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+[data-theme="night"] textarea:focus { border-color:#3f6c6a; box-shadow:inset 0 2px 5px #000c, 0 0 0 3px #8cc3bc1f; }
+[data-theme="night"] select { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238cc3bc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 [data-theme="night"] select:hover { border-color:#2c3144; }
-[data-theme="night"] ::selection { background:#2e5658; color:#c9d6d3; }
-/* one button family at night: no amber fills, and Make an arena reads like the other menu items */
-[data-theme="night"] #restartenter:not(:disabled) { color:#a9c4c0; border-color:#2d3a40; border-bottom-color:#07090c; background:linear-gradient(180deg, #212a30, #1a2126); }
-[data-theme="night"] .hub > nav.side a[data-view="make"] { color:var(--dim); }
-[data-theme="night"] .hub > nav.side a[data-view="make"][aria-current="page"] { color:var(--text); box-shadow:inset 3px 0 0 var(--accent), inset 0 1px 0 #ffffff0d, 0 4px 12px -4px #000; }
+[data-theme="night"] ::selection { background:#2e5658; color:#e6f2ef; }

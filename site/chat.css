@@ -144,26 +144,26 @@
 @media (prefers-reduced-motion: reduce) { .chat .apick, .chat .apick-chev { transition: none; } }
 
 /* NIGHT (the default; header.js sets <html data-theme="night"> unless the pilot picked Day): same shapes, deep colours. */
-[data-theme="night"] .chat { --c-ink: #b3b7c2; --c-muted: #7d8396; --c-line: #1f2332; --c-cyan: #85aaa5; --c-warn: #b9a07c;
+[data-theme="night"] .chat { --c-ink: #d3d6df; --c-muted: #8b91a3; --c-line: #1f2332; --c-cyan: #8cc3bc; --c-warn: #d9b47c;
   background: linear-gradient(180deg, #141824e6, #0e1018d9 160px); border-color: #1f2332; border-top-color: #2c3142; }
-[data-theme="night"] .chat .chatpick select { background-color: #0a0c12; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2385aaa5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+[data-theme="night"] .chat .chatpick select { background-color: #0a0c12; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238cc3bc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 [data-theme="night"] .chat .chatpick select option { background: #10131c; }
 [data-theme="night"] .chat .ghostbtn { border-color: #2c3142; border-bottom-color: #07080c; background: linear-gradient(180deg, #1f2331, #171a25); }
-[data-theme="night"] .chat .ghostbtn:hover { color: #c3c7d0; border-color: #3a4055; border-bottom-color: #07080c; background: linear-gradient(180deg, #252a3a, #1c202d); }
+[data-theme="night"] .chat .ghostbtn:hover { color: #e2e4ea; border-color: #3a4055; border-bottom-color: #07080c; background: linear-gradient(180deg, #252a3a, #1c202d); }
 [data-theme="night"] .chat .players button.player:hover, [data-theme="night"] .chat .players button.player.picked,
 [data-theme="night"] .chat .players a.prof:hover, [data-theme="night"] .chat .players a.prof:focus-visible { background: #1a1e2a; }
 [data-theme="night"] .chat .lines time, [data-theme="night"] .chat .acount { color: #6a7084; }
-[data-theme="night"] .chat .lines .k-arena .text { color: #8fae9a; }
+[data-theme="night"] .chat .lines .k-arena .text { color: #94c4a5; }
 [data-theme="night"] .chat .lines .k-priv .from, [data-theme="night"] .chat .lines .k-priv .text, [data-theme="night"] .chat .say .to { color: #d9b47c; }
 [data-theme="night"] .chat .lines .k-freq .from, [data-theme="night"] .chat .lines .k-freq .text { color: #dcc08f; }
-[data-theme="night"] .chat .sayrow input { color: #b3b7c2; background: #08090e; border-color: #1f2332; border-top-color: #05060a; }
-[data-theme="night"] .chat .sayrow input:focus { border-color: #3f6c6a; box-shadow: inset 0 2px 5px #000c, 0 0 0 3px #85aaa51f; }
-[data-theme="night"] .chat .sayrow button, [data-theme="night"] .chat .join button { color: #a9c4c0; text-shadow: 0 1px 0 #000a; border-color: #2d3a40;
-  border-bottom-color: #07090c; background: linear-gradient(180deg, #212a30, #1a2126); box-shadow: inset 0 1px 0 #ffffff14, 0 2px 0 #05090a, 0 8px 16px -8px #000; }
-[data-theme="night"] .chat .sayrow button:hover, [data-theme="night"] .chat .join button:hover:not(:disabled) { color: #b6cfcb; border-color: #38474e;
-  border-bottom-color: #07090c; background: linear-gradient(180deg, #262f36, #1e252b); }
-[data-theme="night"] .chat .apick:hover, [data-theme="night"] .chat .apick[aria-expanded="true"] { background: #0a0c12; border-color: #2f4a4b; box-shadow: inset 0 2px 6px #000a, 0 0 0 3px #85aaa51a; }
-[data-theme="night"] .chat .acount.live { color: #a9c9b4; background: #233a2c; box-shadow: none; }
+[data-theme="night"] .chat .sayrow input { color: #d3d6df; background: #08090e; border-color: #1f2332; border-top-color: #05060a; }
+[data-theme="night"] .chat .sayrow input:focus { border-color: #3f6c6a; box-shadow: inset 0 2px 5px #000c, 0 0 0 3px #8cc3bc1f; }
+[data-theme="night"] .chat .sayrow button, [data-theme="night"] .chat .join button { color: #cfe7e2; text-shadow: 0 1px 0 #000a; border-color: #2f5a5c;
+  border-bottom-color: #0b1819; background: linear-gradient(180deg, #234547, #1a3537); box-shadow: inset 0 1px 0 #ffffff14, 0 2px 0 #05090a, 0 8px 16px -8px #000; }
+[data-theme="night"] .chat .sayrow button:hover, [data-theme="night"] .chat .join button:hover:not(:disabled) { color: #dcefeb; border-color: #3c6e6f;
+  border-bottom-color: #0b1819; background: linear-gradient(180deg, #2a5153, #1f3e40); }
+[data-theme="night"] .chat .apick:hover, [data-theme="night"] .chat .apick[aria-expanded="true"] { background: #0a0c12; border-color: #2f4a4b; box-shadow: inset 0 2px 6px #000a, 0 0 0 3px #8cc3bc1a; }
+[data-theme="night"] .chat .acount.live { color: #0c1a12; background: #7fb894; box-shadow: none; }
 [data-theme="night"] .chat .apick-menu { background: linear-gradient(180deg, #141824, #0e1018); border-color: #1f2332; border-top-color: #2c3142; }
 [data-theme="night"] .chat .apick-sort { background: #08090e; border-color: #1f2332; }
 [data-theme="night"] .chat .apick-sort button[aria-pressed="true"], [data-theme="night"] .chat .apick-list li.current { background: linear-gradient(180deg, #0c1013, #121a1d); }
