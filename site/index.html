@@ -9,18 +9,18 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Press+Start+2P&family=VT323&display=swap">
 <link rel="stylesheet" href="/header.css?v=4">
 <link rel="stylesheet" href="/chat.css?v=2">
-<link rel="stylesheet" href="/play.css?v=26">
+<link rel="stylesheet" href="/play.css?v=27">
 <link rel="stylesheet" href="/tutorial.css?v=2">
 <!-- The game, its download and Play: /play/start.mjs (from the client's build). It uses the ids below.
      Raise ?v= with every client deploy: the script passes it on to every game file it loads. -->
 <script type="module" src="/play/start.mjs?v=20"></script>
 <script type="module" src="/chat.js?v=21"></script>
 <script type="module" src="/arena-list.js?v=2"></script>
-<script type="module" src="/graphics.js?v=18"></script>
+<script type="module" src="/graphics.js?v=19"></script>
 <script type="module" src="/tutorial.js?v=2"></script>
 <script type="module" src="/loading.js?v=16"></script>
-<script type="module" src="/graphics-other.js?v=18"></script>
-<script type="module" src="/graphics-armory.js?v=21"></script>
+<script type="module" src="/graphics-other.js?v=19"></script>
+<script type="module" src="/graphics-armory.js?v=22"></script>
 <script>
 // If the page script never starts (an old cached copy, a blocked script), say so instead of a grey button.
 // Once it has started (it sets foundationSignIn first thing), a slow game download is not a failure.
@@ -231,7 +231,6 @@ setTimeout(function () {
         <div class="sheetbox">
           <p class="label" id="gfx-a-label"></p>
           <canvas class="sheet wide" id="gfx-a-sheet" width="160" height="208" aria-hidden="true"></canvas>
-          <p class="small dim" id="gfx-a-hint"></p>
         </div>
       </div>
       <div class="gfxactions" id="gfx-a-actions">
@@ -279,7 +278,6 @@ setTimeout(function () {
       <div class="otherview">
         <p class="label" id="gfx-o-label"></p>
         <canvas class="sheet wide" id="gfx-o-sheet" width="160" height="16" aria-hidden="true"></canvas>
-        <p class="small dim" id="gfx-o-hint"></p>
       </div>
       <div class="gfxactions" id="gfx-o-actions">
         <button type="button" class="ghost" id="gfx-o-clear" disabled>Use the arena's</button>
