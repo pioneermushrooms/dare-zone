@@ -314,6 +314,12 @@ public class TutorialRunTests
         Assert.Empty(TutorialRun.ActGrants(s, 9));
     }
 
+    [Fact] public void ActGrants_ShippedScript_NoneAfterTheFight()
+    {
+        var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
+        Assert.Empty(TutorialRun.ActGrants(s, s.Steps.ToList().FindIndex(x => x.Id == "flag")));
+    }
+
     [Fact] public void ActGrants_ShippedScript_RepelStepStillHasRepel()
     {
         var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
@@ -330,25 +336,86 @@ public class TutorialRunTests
         Assert.Empty(run.Handle(new Skip()).OfType<Warp>());
     }
 
-    [Fact] public void EngineOn_AfterAnEngineOffStep_SaysSo()
+    [Fact] public void FightEnd_RevokesTheFightsPrizes_OnceAndNoWarp()
     {
-        var s = Script(Step("a", 2, new(CheckKind.Rotate)), Step("fight", 2, new(CheckKind.Rotate), engineOff: true),
+        var s = Script(Step("a", 2, new(CheckKind.Rotate)), Step("fight", 2, new(CheckKind.Rotate), engineOff: true, grant: ["Shield", "Repel"]),
+            Step("more", 2, new(CheckKind.Rotate), engineOff: true, grant: ["Super", "Repel"]),
             Step("flag", 2, new(CheckKind.Rotate)), Step("next", 3, new(CheckKind.Rotate)));
         var (run, _) = Run(s);
-        Assert.Equal(new EngineOn(false), run.Start().OfType<EngineOn>().Single());
-        Assert.Single(run.Handle(new Skip()).OfType<EngineOff>());
-        Assert.Equal(new EngineOn(true), run.Handle(new Skip()).OfType<EngineOn>().Single());
-        Assert.Equal(new EngineOn(false), run.Handle(new Skip()).OfType<EngineOn>().Single());
+        Assert.Single(run.Start().OfType<EngineOn>());
+        Assert.Empty(run.Handle(new Skip()).OfType<Revoke>());
+        Assert.Empty(run.Handle(new Skip()).OfType<Revoke>());
+        var fx = run.Handle(new Skip());
+        Assert.Single(fx.OfType<EngineOn>());
+        Assert.Equal([new Revoke("Shield", 1), new Revoke("Repel", 2), new Revoke("Super", 1)], fx.OfType<Revoke>());
+        Assert.Empty(fx.OfType<Warp>());
+        Assert.Empty(run.Handle(new Skip()).OfType<Revoke>());
+        // a respawn after the fight gives none of them back
+        Assert.Empty(TutorialRun.ActGrants(s, 3));
+        Assert.Equal(["Shield", "Repel", "Super", "Repel"], TutorialRun.ActGrants(s, 2));
     }
 
-    [Fact] public void ShippedScript_TheFlagStepEndsTheShutdown()
+    [Fact] public void ShippedScript_TheFlagStepEndsTheShutdown_AndTakesSuperShieldRepel()
     {
         var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
         var flag = s.Steps.ToList().FindIndex(x => x.Id == "flag");
         var run = new TutorialRun(s, () => DateTimeOffset.UnixEpoch, false, flag - 1);
         run.Start();
-        Assert.Equal(new EngineOn(true), run.Handle(new Skip()).OfType<EngineOn>().Single());
+        var fx = run.Handle(new Skip());
+        Assert.Single(fx.OfType<EngineOn>());
+        Assert.Equal(["Shield", "Repel", "Super"], fx.OfType<Revoke>().Select(r => r.Prize));
+        Assert.Empty(fx.OfType<Warp>());
         Assert.Equal(flag, run.StepIndex);
+    }
+
+    // ---- FlagHome: bring the flag to a spot ----
+
+    private static TutorialScript FlagHome() => Script(
+        Step("flag", 2, new(CheckKind.FlagHome, X: 50, Y: 90, Radius: 5, Spot: "home")) with { Waypoint = "home" },
+        Step("next", 3, new(CheckKind.Rotate))) with
+    { Spots = new Dictionary<string, TileSpot> { ["flag"] = new(50, 10), ["home"] = new(50, 90) } };
+
+    [Fact] public void FlagHome_WithoutTheFlag_PointsAtTheFlag_AndHomeDoesNothing()
+    {
+        var (run, _) = Run(FlagHome());
+        Assert.Equal(new SetWaypoint("flag", new TileSpot(50, 10)), run.Start().OfType<SetWaypoint>().Single());
+        run.Handle(new Moved(50, 90));
+        Assert.Equal(0, run.StepIndex);
+    }
+
+    [Fact] public void FlagHome_CarryingTheFlagHome_MovesOn()
+    {
+        var (run, _) = Started(FlagHome());
+        Assert.Equal([new SetWaypoint("home", new TileSpot(50, 90))], run.Handle(new GotFlag()));
+        Assert.Empty(run.Handle(new GotFlag())); // already carried: nothing new
+        run.Handle(new Moved(50, 80));
+        Assert.Equal(0, run.StepIndex);
+        run.Handle(new Moved(52, 86)); // 4.5 away
+        Assert.Equal(1, run.StepIndex);
+    }
+
+    [Fact] public void FlagHome_LosingTheFlag_PointsBackAtIt()
+    {
+        var (run, _) = Started(FlagHome());
+        run.Handle(new GotFlag());
+        Assert.Equal([new SetWaypoint("flag", new TileSpot(50, 10))], run.Handle(new LostFlag()));
+        run.Handle(new Moved(50, 90));
+        Assert.Equal(0, run.StepIndex);
+        run.Handle(new Skip()); // Skip always works
+        Assert.Equal(1, run.StepIndex);
+    }
+
+    [Fact] public void ShippedScript_FlagStep_BringsTheFlagHome()
+    {
+        var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
+        var flag = s.Steps.ToList().FindIndex(x => x.Id == "flag");
+        var home = s.Spots["home"];
+        var (run, _) = Started(s, startStep: flag);
+        run.Handle(new Moved(home.X, home.Y));
+        Assert.Equal(flag, run.StepIndex);
+        run.Handle(new GotFlag());
+        run.Handle(new Moved(home.X, home.Y));
+        Assert.Equal(flag + 1, run.StepIndex);
     }
 
     // ---- Draft 3: objective, waypoint, point, bot line, countdown, warp on skip, energy ----

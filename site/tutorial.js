@@ -1,6 +1,6 @@
 // The zone's tutorial, as the home page shows it over the game: the mentor's box bottom-left above
 // the game's chat (Vex's portrait, name and call sign, "n/m", one line typed out with the keys on
-// keycaps), with Skip and Leave; the objective tracker top centre; the countdown before the run ends,
+// keycaps), with Skip and Leave; the objective tracker, a dim one-line strip on top of the box; the countdown before the run ends,
 // with Go now; the "Try the tutorial" offer; and, when a newcomer's first run ends, a small arena
 // chooser. The look is Chris's approved retro CRT mockup (tutorial.css); the portrait is
 // tutorial-vex.svg, inlined so its eye glow can pulse while Vex talks.
@@ -29,7 +29,7 @@
   /** The mentor's name: src/Dare.Arenas/tutorial/script.json's "mentor" (hint lines don't carry it). */
   const MENTOR = "Vex";
   /** The mentor's call sign beside the name (tools/tutorial-lvz/build.js draws the same for Continuum). */
-  const CALL_SIGN = "ACE-IN-WAITING";
+  const CALL_SIGN = "WING LEADER";
   /** Set when a tutorial ends; play/start.mjs then logs a guest in as "guest:done". */
   const DONE_KEY = "dare.tutorial.done";
   const PREFIX = "~tut~ ";
@@ -224,8 +224,8 @@
     const close = button("tut-btn ghost", "Stay here", () => { chooser.hidden = true; });
     chooser.append(el("div", "tut-head", "Where next?"), list, close);
 
-    // what to do now, top centre
-    const tracker = el("section", "tut tut-objective");
+    // what to do now: a strip on top of the mentor's box, as one unit with it (in the box, so it shows with it)
+    const tracker = el("section", "tut-objective");
     tracker.hidden = true;
     tracker.setAttribute("aria-label", "Objective");
     const goal = el("p", "tut-goal");
@@ -244,7 +244,8 @@
     goNow.title = "Leave the tutorial now";
     countdown.append(digits, heading, goNow);
 
-    doc.body.append(box, offer, chooser, tracker, countdown);
+    box.append(tracker);
+    doc.body.append(box, offer, chooser, countdown);
 
     // the line, typed out behind a block cursor while Vex's eyes pulse; a key comes up whole, on its keycap
     let typing = null, talking = null, nudge = null;

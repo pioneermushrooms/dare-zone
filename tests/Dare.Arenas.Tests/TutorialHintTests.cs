@@ -58,15 +58,17 @@ public class TutorialHintTests
 
 public class TutorialLvzTests
 {
-    [Theory]
-    [InlineData(HudPart.Radar, new short[] { 4000 })]
-    [InlineData(HudPart.Energy, new short[] { 4001 })]
-    [InlineData(HudPart.StatBox, new short[] { 4002 })]
-    [InlineData(HudPart.Items, new short[] { 4003 })]
-    [InlineData(HudPart.Chat, new short[] { 4004, 4005 })]
-    public void CoversOf(HudPart part, short[] ids) => Assert.Equal(ids, TutorialLvz.CoversOf(part));
+    [Fact] public void Beacon_ShowsOnlyInTheFlyStep()
+    {
+        var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
+        Assert.Equal(["fly"], s.Steps.Where(TutorialLvz.BeaconShown).Select(x => x.Id));
+    }
 
-    [Fact] public void AllCovers_4000To4005() => Assert.Equal(new short[] { 4000, 4001, 4002, 4003, 4004, 4005 }, TutorialLvz.AllCovers);
+    [Fact] public void AllMarkers_OnePerSpot()
+    {
+        var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
+        Assert.Equal(Enumerable.Range(4210, s.Spots.Count).Select(i => (short)i), TutorialLvz.AllMarkers(s));
+    }
 
     [Fact] public void Ids()
     {
@@ -93,7 +95,7 @@ public class TutorialLvzTests
         Assert.Equal(4219, TutorialLvz.Marker(9));
         Assert.Throws<ArgumentOutOfRangeException>(() => TutorialLvz.Marker(10));
         var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
-        Assert.Equal(["beacon", "target", "base", "flag", "safe", "ball"], s.Spots.Keys);
+        Assert.Equal(["beacon", "target", "base", "flag", "safe", "ball", "home"], s.Spots.Keys);
         Assert.Equal((short)4210, TutorialLvz.MarkerOf(s, "beacon"));
         Assert.Equal((short)4213, TutorialLvz.MarkerOf(s, "flag"));
         Assert.Equal((short)4215, TutorialLvz.MarkerOf(s, "ball"));

@@ -33,7 +33,7 @@ const overlaps = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a
 // ---- where the HUD really is ------------------------------------------------------------------------
 // The Dare client's layout, copied from crates/oss-client/src/game/hud.rs in dare-client (UI scale 1), whose
 // anchors were measured against Continuum at 1888x1016 (hud.rs the_lvz_anchors_match_continuum_at_1888x1016).
-// If hud.rs changes, change these and re-check the covers in build.js.
+// If hud.rs changes, change these and re-check the placements in build.js.
 const RADAR_MARGIN = 6; // hud.rs RADAR_MARGIN
 const radarDim = (w) => (Math.floor(Math.floor(w / 6) / 4) * 8) / 2; // hud.rs small_radar_dim (u32 maths)
 const iconsTop = (h) => Math.floor(h * 0.57 + 1 - 100) - 20; // hud.rs icons_top, ICONS_TOP_MEASURED_SHIFT 20
@@ -68,7 +68,9 @@ function hud(w, h, over = {}) {
     weapons: [w - ICON[0], top, w, top + (WEAPONS - 1) * ICON_PITCH + ICON[1]],
     chat: [0, chatTop, chatRight(w), h],
   };
-  return { w, h, refs, parts };
+  // the room for three more chat lines above them, which the mentor box leaves free (build.js UPPER_CHAT_Y)
+  const upperChat = [0, chatTop - 3 * GLYPH[1], chatRight(w), chatTop];
+  return { w, h, refs, parts, upperChat };
 }
 // Continuum, as measured at 1888x1016 (hud.rs the_lvz_anchors_match_continuum_at_1888x1016): the player list's
 // corner at (109, 29), the chat's top at 992 and the clock line "4:53pm  A1"; its specials count tab reaches 37
@@ -108,26 +110,10 @@ test("every line wraps into two lines of the bubble at most", () => {
   }
 });
 
-test("covers 4000-4005 are TopMost and server-controlled", async () => {
+test("no HUD covers: nothing in 4000-4099 (they hid the stars and made the start choppy)", async () => {
   const lvz = await model();
-  for (let id = 4000; id <= 4005; id++) {
-    const objs = byId(lvz, id);
-    assert.ok(objs.length >= 1, `cover ${id}`);
-    for (const o of objs) {
-      assert.equal(o.map, false);
-      assert.equal(o.layer, TOPMOST, `cover ${id} layer`);
-      assert.equal(o.mode, SC, `cover ${id} mode`);
-      const im = await imageOf(lvz, o);
-      // Continuum draws pure black as see-through: a cover must be opaque everywhere
-      assert.ok(im.rgba.every((v, i) => i % 4 !== 3 || v === 255), `cover ${id} is opaque`);
-      // ...and looks black: the darkest colour that still isn't black in Continuum's 16-bit (RGB565) colour
-      for (let i = 0; i < im.rgba.length; i += 4) {
-        const [r, g, b] = im.rgba.subarray(i, i + 3);
-        assert.ok((r >> 3) + (g >> 2) + (b >> 3) > 0, `cover ${id} pixel turns black (see-through) in 16-bit colour`);
-        assert.ok(r + g + b <= 4, `cover ${id} pixel ${r},${g},${b} is not black-looking`);
-      }
-    }
-  }
+  assert.deepEqual(lvz.objects.filter((o) => o.id >= 4000 && o.id < 4100).map((o) => o.id), []);
+  assert.ok(!lvz.images.some((im) => im.file.startsWith("cover_")), "no cover images");
 });
 
 test("the HUD model is hud.rs's: it gives the anchors measured against Continuum", () => {
@@ -136,46 +122,6 @@ test("the HUD model is hud.rs's: it gives the anchors measured against Continuum
   assert.equal(radarDim(1888), 312);
   assert.deepEqual(L.refs, [[0, 0], [944, 508], [1888, 1016], [109, 29], [26, 460], [26, 635], [944, 28], [0, 992],
     [1570, 698], [1802, 682], [1862, 460], [1862, 610]]);
-});
-
-test("each cover hides its whole HUD part, with at most 8px to spare, in the Dare client and Continuum", async () => {
-  const lvz = await model();
-  const SLACK = 8;
-  for (const [name, layoutOf] of LAYOUTS) {
-    const L = layoutOf();
-    for (const o of lvz.objects.filter((x) => x.id >= 4000 && x.id <= 4005)) {
-      const what = lvz.images[o.image].file.replace(/^cover_|\.bmp$/g, "");
-      const r = onScreen(await rect(lvz, o, L), L);
-      if (what === "upperchat") continue; // a band, not a part: checked below
-      const part = L.parts[what];
-      assert.ok(part, `cover ${o.id} (${what}) has a part`);
-      const where = `${name}: cover ${o.id} (${what}) ${r} over ${part}`;
-      assert.ok(r[0] <= part[0] && r[1] <= part[1] && r[2] >= part[2] && r[3] >= part[3], `${where}: part shows`);
-      for (let k = 0; k < 2; k++) assert.ok(part[k] - r[k] <= SLACK, `${where}: ${part[k] - r[k]}px spare`);
-      for (let k = 2; k < 4; k++) assert.ok(r[k] - part[k] <= SLACK, `${where}: ${r[k] - part[k]}px spare`);
-    }
-    // every part has a cover with its id: radar 4000, energy 4001, list 4002, items 4003, chat 4004
-    const idOf = { radar: 4000, energy: 4001, energynumber: 4001, statbox: 4002, items: 4003, weapons: 4003, chat: 4004 };
-    for (const [what, id] of Object.entries(idOf))
-      assert.ok(byId(lvz, id).some((o) => lvz.images[o.image].file === `cover_${what}.bmp`), `${name}: ${what} has cover ${id}`);
-    // 4005: the room for four more chat lines, straight above the chat cover and as wide
-    const [band] = byId(lvz, 4005), [chat] = byId(lvz, 4004).filter((o) => lvz.images[o.image].file === "cover_chat.bmp");
-    const [b, c] = [await rect(lvz, band, L), await rect(lvz, chat, L)];
-    assert.deepEqual([b[0], b[2], b[3], b[3] - b[1]], [c[0], c[2], c[1], 4 * GLYPH[1]], `${name}: band above the chat`);
-  }
-});
-
-test("covers don't overlap each other or the ship", async () => {
-  const lvz = await model();
-  for (const [name, layoutOf] of LAYOUTS) {
-    const L = layoutOf();
-    // a revealed part is not hidden by a cover that stays on longer: no two different covers overlap
-    const all = [];
-    for (let id = 4000; id <= 4005; id++) for (const o of byId(lvz, id)) all.push([id, onScreen(await rect(lvz, o, L), L)]);
-    for (const [ia, a] of all) for (const [ib, b] of all) if (ia < ib) assert.ok(!overlaps(a, b), `${name}: covers ${ia} and ${ib} overlap`);
-    const [cx, cy] = L.refs[1];
-    for (const [id, r] of all) assert.ok(!overlaps(r, [cx - 20, cy - 20, cx + 20, cy + 20]), `${name}: cover ${id} hides the ship`);
-  }
 });
 
 test("mentor objects are server-controlled and start off", async () => {
@@ -189,12 +135,10 @@ test("mentor objects are server-controlled and start off", async () => {
   }
   assert.ok(lvz.objects.every((o) => o.mode === SC), "every object is server-controlled");
   assert.ok(lvz.objects.every((o) => !Lvz.isReserved(o.id)), "no game-mode ids");
-  // the box: bottom-left, pinned to the chat anchor, above the chat lines; drawn after the covers
+  // the box: bottom-left, pinned to the chat anchor, above the chat lines
   const box = byId(lvz, 4100)[0];
   assert.deepEqual([box.xRef, box.yRef], [7, 7]);
   assert.ok(box.y < 0);
-  const last = (id) => lvz.objects.findIndex((o) => o.id === id);
-  for (let id = 4000; id <= 4005; id++) assert.ok(last(id) < last(4100), `cover ${id} before the box`);
   for (const id of [4101, 4102, ...lines.filter((l) => !l.id || l.id === "arena_pointer").map((l) => 5000 + l.index)]) {
     const o = byId(lvz, id)[0];
     assert.deepEqual([o.xRef, o.yRef, o.layer], [7, 7, TOPMOST], `object ${id}`);
@@ -205,7 +149,7 @@ test("mentor objects are server-controlled and start off", async () => {
   for (const [name, layoutOf] of LAYOUTS) {
     const L = layoutOf(), b = await rect(lvz, box, L);
     for (const part of ["radar", "items", "weapons", "chat", "statbox", "energy"]) assert.ok(!overlaps(b, L.parts[part]), `${name}: box ${b} over the ${part}`);
-    assert.ok(!overlaps(b, await rect(lvz, byId(lvz, 4005)[0], L)), `${name}: box over the upper chat band`);
+    assert.ok(!overlaps(b, L.upperChat), `${name}: box over the room above the chat lines`);
     assert.ok(b[0] >= 0 && b[1] > L.refs[1][1] + 40, `${name}: box ${b} clear of the ship`);
   }
   // popup prompts sit inside their popups
@@ -345,7 +289,7 @@ test("the map has the training features and matches the checked-in .lvl", () => 
   assert.ok(tiles > 0);
   const S = TrainingMap.SPOTS;
   const open = (p, r) => { for (let y = p.y - r; y <= p.y + r; y++) for (let x = p.x - r; x <= p.x + r; x++) if (at(x, y) && at(x, y) !== 171) return false; return true; };
-  for (const k of ["start", "beacon", "target", "flag", "ball", "green", "door"]) assert.ok(open(S[k], 3), `${k} is in open space`);
+  for (const k of ["start", "beacon", "target", "flag", "ball", "green", "door", "home"]) assert.ok(open(S[k], 3), `${k} is in open space`);
   assert.equal(at(S.safe.x, S.safe.y), 171);
   assert.ok(grid.some((t) => t === 172), "a goal");
   assert.ok(!grid.some((t) => t === 170), "the flag is a carried flag (Flag:SpawnX/Y), not a turf tile");
@@ -501,7 +445,10 @@ test("script coordinates and arena.conf point at the map's spots", () => {
   assert.ok(W("UpgradeThrust") >= 0.2 * W("InitialThrust") && W("MaximumThrust") > W("InitialThrust"), "thrust greens");
   assert.ok(W("UpgradeSpeed") >= 0.2 * W("InitialSpeed") && W("MaximumSpeed") > W("InitialSpeed"), "speed greens");
   assert.ok(W("MaxGuns") >= 2 && W("MaxBombs") >= 2 && +get("Bullet", "BulletDamageUpgrade") >= +get("Bullet", "BulletDamageLevel"), "gun and bomb greens");
-  assert.equal(+get("Prize", "EngineShutdownTime"), 32767);
+  // the shutdown is short and renewed by the zone, so the engines come back by themselves (ShutdownRenew 8 s)
+  assert.ok(+get("Prize", "EngineShutdownTime") > 800 && +get("Prize", "EngineShutdownTime") <= 1500, "a timed shutdown, longer than the 8 s renewal");
+  // a carried flag never drops by itself (0 = never): the flag step wants it brought home
+  assert.equal(+get("Flag", "FlagDropDelay"), 0);
   // greens appear around the map centre (Prize:MinimumVirtual tiles): that is the green field
   assert.ok(Math.hypot(S.green.x - 512, S.green.y - 512) <= 2 && +get("Prize", "MinimumVirtual") <= S.greenRadius);
   assert.ok(+get("Team", "MaxFrequency") < +get("Team", "PrivFreqStart"), "no private freqs");
@@ -512,7 +459,7 @@ test("script coordinates and arena.conf point at the map's spots", () => {
 // The ids the zone toggles (src/Dare.Arenas.Core/TutorialHint.cs TutorialLvz), pinned here as TutorialLvzTests pins them
 const OBJECTIVE_INDEX = { turn: 0, fly: 1, shoot: 2, bomb: 3, mission: 4, ambush: 5, repel: 6, shootswarm: 7, super: 8, flag: 9,
   safezone: 10, green: 11, chat: 12, ship: 13, ball: 14, end: 15 };
-const MARKER_OF = { beacon: 4210, target: 4211, base: 4212, flag: 4213, safe: 4214, ball: 4215 };
+const MARKER_OF = { beacon: 4210, target: 4211, base: 4212, flag: 4213, safe: 4214, ball: 4215, home: 4216 };
 const POINTER_OF = { radar: 4320, energy: 4321, statbox: 4322, items: 4323, chat: 4324 }; // 4320 + HudPart
 // TutorialLvz.ObjectiveIndex: the number of earlier steps that have an objective
 const objectiveIndex = (i) => (script.steps[i].objective == null ? null : script.steps.slice(0, i).filter((s) => s.objective != null).length);
@@ -551,37 +498,45 @@ test("every new id range has its objects, server-controlled, starting off, and n
   for (const id of [...Object.values(POINTER_OF), 4300, 4400, 6000]) assert.equal(byId(lvz, id)[0].map, false, `${id} is a screen object`);
 });
 
-test("objective boxes: OBJECTIVE plus the text with Continuum keys, top centre under the energy bar", async () => {
+test("objective strips: OBJECTIVE plus the text with Continuum keys, dim, on top of the mentor box as one unit", async () => {
   const lvz = await model();
   const keys = script.continuumKeys;
   assert.equal(Build.objectiveText("Shoot down the target: {gun}", keys), "Shoot down the target: Ctrl");
   assert.equal(Build.objectiveText("Push them back: {repel}", keys), "Push them back: Shift+Ctrl");
   assert.equal(Build.objectiveText("{nope} stays", keys), "{nope} stays");
-  const first = byId(lvz, 6000)[0];
+  const box = byId(lvz, 4100)[0];
   for (const [s, k] of objectiveSteps) {
     const o = byId(lvz, 6000 + k)[0];
     assert.equal(o.layer, TOPMOST, `${s.id} layer`);
-    assert.deepEqual([o.xRef, o.yRef, o.y], [first.xRef, first.yRef, first.y], `${s.id}: every objective in one place`);
+    assert.deepEqual([o.xRef, o.yRef, o.x], [box.xRef, box.yRef, box.x], `${s.id}: anchored with the mentor box, same left edge`);
     const im = await imageOf(lvz, o);
-    // the picture is the label and the filled-in text, drawn the build's way
+    assert.deepEqual([im.width, im.height], [Build.BOX_W, Build.OBJ_H], `${s.id}: the box's width, one row high`);
+    assert.ok(Build.OBJ_H <= 20, "smaller than the box: one row");
     assert.deepEqual(im.rgba, Lvz.decodeBmp(Build.bmp(Build.objectiveImage(s.objective, keys))).rgba, `${s.id} image`);
     const text = Build.objectiveText(s.objective, keys);
     assert.doesNotMatch(text, /[{}]/, `${s.id}: ${text}`);
-    // keys on amber keycaps, as in the lines
+    // dim amber on the panel's dark, a 1px border; nothing in the box's bright amber
     const colours = new Set();
     for (let i = 0; i < im.rgba.length; i += 4) colours.add(im.rgba.subarray(i, i + 3).join());
-    assert.equal(colours.has(Build.COL.keycap.join()) && colours.has(Build.COL.keycapText.join()), /\{\w+\}/.test(s.objective), `${s.id} keycaps`);
-    assert.ok(colours.has(Build.COL.edge.join()) && colours.has(Build.COL.panel.join()), `${s.id}: amber on dark`);
+    assert.ok(colours.has(Build.COL.dim.join()) && colours.has(Build.COL.panel.join()), `${s.id}: dim amber on dark`);
+    assert.ok(!colours.has(Build.COL.edge.join()) && !colours.has(Build.COL.text.join()), `${s.id}: dimmer than the box`);
+    const px = (x, y) => im.rgba.subarray((y * im.width + x) * 4, (y * im.width + x) * 4 + 3).join();
+    assert.equal(px(0, 5), Build.COL.dim.join(), `${s.id}: border`);
+    assert.notEqual(px(1, 5), Build.COL.dim.join(), `${s.id}: a 1px border`);
+    assert.ok(im.rgba.every((v, i) => i % 4 !== 3 || v === 255), `${s.id}: opaque (no see-through black)`);
+    // keys on keycaps, as in the lines
+    assert.equal(colours.has(Build.COL.keycapText.join()), /\{\w+\}/.test(s.objective), `${s.id} keycaps`);
     for (const [name, layoutOf] of LAYOUTS) {
-      const L = layoutOf(), r = await rect(lvz, o, L), panelR = [r[0], r[1], r[2] - Build.SHADOW, r[3] - Build.SHADOW];
-      assert.ok(Math.abs(centreOf(panelR)[0] - L.refs[1][0]) <= 1, `${name}: ${s.id} centred (${panelR})`);
-      assert.ok(r[1] >= L.parts.energy[3] && r[1] <= L.parts.energy[3] + 12, `${name}: ${s.id} just below the energy bar (${r})`);
+      const L = layoutOf(), r = await rect(lvz, o, L), b = await rect(lvz, box, L);
+      assert.equal(r[0], b[0], `${name}: ${s.id} left edge`);
+      assert.equal(r[3], b[1], `${name}: ${s.id} sits right on top of the box`);
       for (const part of Object.keys(L.parts)) assert.ok(!overlaps(r, L.parts[part]), `${name}: ${s.id} over the ${part}`);
       const [cx, cy] = L.refs[1];
       assert.ok(!overlaps(r, [cx - 40, cy - 40, cx + 40, cy + 40]), `${name}: ${s.id} near the ship`);
+      for (const id of [4110, 4111]) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, id)[0], L)), `${name}: ${s.id} over popup ${id}`);
+      for (const p of Build.POINTERS) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, p.id)[0], L)), `${name}: ${s.id} over pointer ${p.part}`);
     }
   }
-  // the label: "OBJECTIVE" in the panel's top row, above the text
   assert.equal(Build.OBJECTIVE_LABEL, "OBJECTIVE");
 });
 
@@ -613,7 +568,7 @@ test("waypoint arrows: solid amber arrowheads with a dark outline, ringing the s
       const dist = Math.hypot(mx - cx, my - cy);
       assert.ok(Math.abs(dist - 60) <= 3, `${name}: arrow ${d} at ${dist.toFixed(1)} px`);
       assert.ok(!overlaps(r, [cx - 20, cy - 20, cx + 20, cy + 20]), `${name}: arrow ${d} over the ship`);
-      for (const id of [4100, 4110, 4111]) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, id)[0], L)), `${name}: arrow ${d} over ${id}`);
+      for (const id of [4100, 4110, 4111, 6000]) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, id)[0], L)), `${name}: arrow ${d} over ${id}`);
       assert.ok(((mx - cx) * ux + (my - cy) * uy) / dist > 0.999, `${name}: arrow ${d} is in its direction`);
     }
   }
@@ -661,9 +616,8 @@ test("HUD pointers sit next to their part and point at it, in the Dare client an
   for (const c of ARROW_COLOURS()) assert.ok(colours.has(c), `pointer has ${c}: ${[...colours]}`);
 });
 
-test("countdown digits 0-10: large amber numbers centred under the objective box", async () => {
+test("countdown digits 0-10: large amber numbers centred under the energy bar", async () => {
   const lvz = await model();
-  const obj = byId(lvz, 6000 + OBJECTIVE_INDEX.end)[0];
   const seen = new Set();
   for (let n = 0; n <= 10; n++) {
     const o = byId(lvz, 4400 + n)[0];
@@ -675,9 +629,10 @@ test("countdown digits 0-10: large amber numbers centred under the objective box
     for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
     assert.ok(colours.has(Build.COL.edge.join()), `digit ${n} amber`);
     for (const [name, layoutOf] of LAYOUTS) {
-      const L = layoutOf(), r = await rect(lvz, o, L), b = await rect(lvz, obj, L);
+      const L = layoutOf(), r = await rect(lvz, o, L);
       assert.ok(Math.abs(centreOf(r)[0] - L.refs[1][0]) <= 3, `${name}: digit ${n} centred`);
-      assert.ok(r[1] >= b[3] && r[1] <= b[3] + 16, `${name}: digit ${n} under the objective box`);
+      assert.ok(r[1] >= L.parts.energy[3] && r[1] <= L.parts.energy[3] + 20, `${name}: digit ${n} under the energy bar`);
+      for (const part of Object.keys(L.parts)) assert.ok(!overlaps(r, L.parts[part]), `${name}: digit ${n} over the ${part}`);
       const [cx, cy] = L.refs[1];
       assert.ok(!overlaps(r, [cx - 40, cy - 40, cx + 40, cy + 40]), `${name}: digit ${n} near the ship`);
       for (const d of [0, 1, 7]) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, 4300 + d)[0], L)), `${name}: digit ${n} over arrow ${d}`);
@@ -686,9 +641,9 @@ test("countdown digits 0-10: large amber numbers centred under the objective box
   assert.equal(seen.size, 11);
 });
 
-test("the guidance draws over the covers, the mentor box and the popups", async () => {
+test("the guidance draws over the mentor box and the popups", async () => {
   const lvz = await model();
   const at = (id) => lvz.objects.findIndex((o) => o.id === id);
   const guidance = [6000, 4400, 4410, ...Object.values(POINTER_OF), ...[0, 1, 2, 3, 4, 5, 6, 7].map((d) => 4300 + d)];
-  for (const id of guidance) for (const under of [4000, 4001, 4002, 4003, 4004, 4005, 4100, 4110, 4111]) assert.ok(at(under) < at(id), `${under} before ${id}`);
+  for (const id of guidance) for (const under of [4100, 4110, 4111]) assert.ok(at(under) < at(id), `${under} before ${id}`);
 });

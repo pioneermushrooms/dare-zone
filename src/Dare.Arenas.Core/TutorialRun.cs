@@ -15,7 +15,10 @@ public sealed record EnteredSafe : TutorialEvent;
 public sealed record PickedGreen : TutorialEvent;
 public sealed record SaidPublic : TutorialEvent;
 public sealed record ChangedShip(int Ship) : TutorialEvent;
+/// <summary>The player has the flag: picked up, or found carried as a step starts (the zone asks).</summary>
 public sealed record GotFlag : TutorialEvent;
+/// <summary>The player no longer carries the flag (dropped it, died with it).</summary>
+public sealed record LostFlag : TutorialEvent;
 public sealed record ScoredGoal : TutorialEvent;
 public sealed record Died : TutorialEvent;
 /// <summary>The player's energy from a position packet, and their maximum energy (0 when unknown).</summary>
@@ -30,10 +33,15 @@ public sealed record RevealPart(HudPart Part) : TutorialEffect;
 public sealed record Grant(string Prize) : TutorialEffect;
 public sealed record EngineOff : TutorialEffect;
 /// <summary>
-/// The engines run. <paramref name="AfterShutdown"/>: the step before had them off (the swarm fight is over), so the zone
-/// resets the ship whatever happened since, and the fight's prizes (Super, Shield, Repel) don't carry on.
+/// The engines run: the zone stops renewing the timed Engine Shutdown, which then runs out by itself (no ship reset,
+/// no warp).
 /// </summary>
-public sealed record EngineOn(bool AfterShutdown = false) : TutorialEffect;
+public sealed record EngineOn : TutorialEffect;
+/// <summary>
+/// Take <paramref name="Count"/> of a prize away again (a negative prize): the fight is over, and its prizes (Super,
+/// Shield, Repel) don't carry on.
+/// </summary>
+public sealed record Revoke(string Prize, int Count) : TutorialEffect;
 /// <summary>Warp the player to a tile (the step's <see cref="TutorialStep.WarpPlayer"/>).</summary>
 public sealed record Warp(TileSpot To) : TutorialEffect;
 /// <summary>The full set of bots that should exist now; the zone diffs it against what is running.</summary>
@@ -54,7 +62,10 @@ public sealed record Finished : TutorialEffect;
 /// <summary>
 /// One player's walk through a <see cref="TutorialScript"/>. Pure: feed it events, apply the effects it returns.
 /// Dying never rewinds a step. Reach checks use Euclidean tile distance. KillAll counts the swarm bots killed over the
-/// whole act (a killed swarm bot stays out for the rest of the act), each bot once.
+/// whole act (a killed swarm bot stays out for the rest of the act), each bot once. A FlagHome step starts with the flag
+/// taken for not carried: its waypoint is the <see cref="FlagSpot"/> spot until a <see cref="GotFlag"/> (the zone sends
+/// one at once when the flag is already carried), then the step's own waypoint (home); a <see cref="LostFlag"/> turns
+/// it back. Skip always moves on.
 /// </summary>
 /// <param name="placed">
 /// The run's bots as placed (<see cref="TutorialCast.WholeCast"/>, cut short when bot names ran out); null when every
@@ -68,6 +79,8 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
     /// <summary>An EnergyBelow step with no timer of its own moves on after this when no energy reading came.</summary>
     public static readonly TimeSpan NoEnergyFallback = TimeSpan.FromSeconds(20);
     private const int FullTurn = 40;
+    /// <summary>The spot a FlagHome step points at while the flag isn't carried.</summary>
+    public const string FlagSpot = "flag";
 
     private DateTimeOffset _startedAt;
     private DateTimeOffset _nextPrompt;
@@ -78,6 +91,7 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
     private bool _energySeen;
     private int? _lastRotation;
     private int _turned;
+    private bool _flagHeld;
 
     public int StepIndex { get; private set; } = startStep;
     public bool Done { get; private set; }
@@ -93,7 +107,8 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
 
     /// <summary>
     /// The prizes the act has given by <paramref name="stepIndex"/>: the grants of that step and the act's steps before
-    /// it, in order. A respawn or ship reset loses them; the zone gives them again. Empty past the end.
+    /// it, in order, less those taken back when an engine-off stretch (the fight) ended. A respawn or ship change loses
+    /// them; the zone gives them again. Empty past the end.
     /// </summary>
     public static IReadOnlyList<string> ActGrants(TutorialScript s, int stepIndex)
     {
@@ -101,8 +116,18 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         var act = s.Steps[stepIndex].Act;
         var from = stepIndex;
         while (from > 0 && s.Steps[from - 1].Act == act) from--;
-        return s.Steps.Skip(from).Take(stepIndex - from + 1).SelectMany(st => st.Grant).ToList();
+        var grants = new List<string>();
+        for (var i = from; i <= stepIndex; i++)
+        {
+            if (FightEnds(s, i)) grants.Clear();
+            grants.AddRange(s.Steps[i].Grant);
+        }
+        return grants;
     }
+
+    /// <summary>The step after an engine-off step of its act, with the engines on: the fight is over.</summary>
+    private static bool FightEnds(TutorialScript s, int i) =>
+        i > 0 && !s.Steps[i].EngineOff && s.Steps[i - 1].EngineOff && s.Steps[i - 1].Act == s.Steps[i].Act;
 
     public IReadOnlyList<TutorialEffect> Start() => Enter();
 
@@ -121,6 +146,11 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         if (e is Killed { Role: "swarm" } k && (k.Bot < 0 || _swarmKilled.Add(k.Bot))) _swarmKills++;
 
         var step = script.Steps[StepIndex];
+        if (step.Check.Kind == CheckKind.FlagHome && e is GotFlag or LostFlag && _flagHeld != (e is GotFlag))
+        {
+            _flagHeld = e is GotFlag;
+            return [FlagHomeWaypoint(step)];
+        }
         if (IsDone(step.Check, e)) return Advance();
 
         if (e is Tick && clock() >= _nextPrompt)
@@ -142,7 +172,9 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
                 if (e is Rotated r) Turn(r.Rotation);
                 return _turned >= FullTurn;
             case CheckKind.Reach:
-                return e is Moved m && (long)(m.TileX - c.X) * (m.TileX - c.X) + (long)(m.TileY - c.Y) * (m.TileY - c.Y) <= (long)c.Radius * c.Radius;
+                return e is Moved m && Within(m, c);
+            case CheckKind.FlagHome:
+                return _flagHeld && e is Moved h && Within(h, c);
             case CheckKind.Weapon:
                 return e is Fired f && string.Equals(f.Weapon, c.Weapon, StringComparison.OrdinalIgnoreCase);
             case CheckKind.Kills:
@@ -170,6 +202,16 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
                     : !_energySeen && elapsed >= NoEnergyFallback);
             default: return false;
         }
+    }
+
+    private static bool Within(Moved m, TutorialCheck c) =>
+        (long)(m.TileX - c.X) * (m.TileX - c.X) + (long)(m.TileY - c.Y) * (m.TileY - c.Y) <= (long)c.Radius * c.Radius;
+
+    /// <summary>A FlagHome step's waypoint: home (the step's own) with the flag, else the flag's spot.</summary>
+    private SetWaypoint FlagHomeWaypoint(TutorialStep step)
+    {
+        var spot = _flagHeld || !script.Spots.ContainsKey(FlagSpot) ? step.Waypoint : FlagSpot;
+        return spot is not null && script.Spots.TryGetValue(spot, out var at) ? new SetWaypoint(spot, at) : new SetWaypoint(null, null);
     }
 
     private int SwarmNeeded()
@@ -217,6 +259,7 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         _kills = _turned = 0;
         _lastRotation = null;
         _energySeen = false;
+        _flagHeld = false;
 
         var step = script.Steps[StepIndex];
         // swarm kills count over the act: a killed bot stays out, so later steps of the act can't kill it again
@@ -229,11 +272,15 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         var fx = new List<TutorialEffect>();
         fx.AddRange(step.Reveal.Select(p => new RevealPart(p)));
         fx.AddRange(step.Grant.Select(g => new Grant(g)));
-        fx.Add(step.EngineOff ? new EngineOff() : new EngineOn(StepIndex > 0 && script.Steps[StepIndex - 1].EngineOff));
+        fx.Add(step.EngineOff ? new EngineOff() : new EngineOn());
+        // the fight is over: its prizes go again (the engines' timed shutdown runs out by itself)
+        if (FightEnds(script, StepIndex))
+            fx.AddRange(ActGrants(script, StepIndex - 1).GroupBy(g => g, StringComparer.OrdinalIgnoreCase).Select(g => new Revoke(g.Key, g.Count())));
         fx.Add(new SetCast(lean ? step.LeanCast : step.Cast));
         if (step.WarpPlayer is { } to) fx.Add(new Warp(to));
         fx.Add(new ShowObjective(step.Objective, TutorialLvz.ObjectiveIndex(script, StepIndex)));
-        fx.Add(step.Waypoint is { } spot && script.Spots.TryGetValue(spot, out var at) ? new SetWaypoint(spot, at) : new SetWaypoint(null, null));
+        fx.Add(step.Check.Kind == CheckKind.FlagHome ? FlagHomeWaypoint(step)
+            : step.Waypoint is { } spot && script.Spots.TryGetValue(spot, out var at) ? new SetWaypoint(spot, at) : new SetWaypoint(null, null));
         if (step.Point is { } part) fx.Add(new PointAt(part));
         fx.AddRange(step.Lines.Select(l => new Say(l, StepIndex + 1, script.Steps.Count)));
         if (step.BotSay is { } said) fx.Add(new BotSays(said));

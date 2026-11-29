@@ -150,7 +150,7 @@ public class TutorialScriptTests
         Assert.Equal((CheckKind.Weapon, "repel"), (St("repel").Check.Kind, St("repel").Check.Weapon));
         Assert.Equal((CheckKind.EnergyBelow, 15, 15), (St("shootswarm").Check.Kind, St("shootswarm").Check.Count, St("shootswarm").Check.OrAfterSeconds));
         Assert.Equal(CheckKind.KillAll, St("super").Check.Kind);
-        Assert.Equal(CheckKind.Flag, St("flag").Check.Kind);
+        Assert.Equal((CheckKind.FlagHome, "home", 5), (St("flag").Check.Kind, St("flag").Check.Spot, St("flag").Check.Radius));
         Assert.False(St("flag").EngineOff);
         Assert.Equal([HudPart.StatBox], St("statbox").Reveal);
         Assert.Equal(HudPart.StatBox, St("statbox").Point);
@@ -165,7 +165,7 @@ public class TutorialScriptTests
         Assert.Equal(CheckKind.BallGoal, St("ball").Check.Kind);
         Assert.Equal(10, St("end").CountdownSeconds);
         Assert.Equal(new[] { "fly", "shoot", "mission", "flag", "safezone", "ball" }, s.Steps.Where(x => x.Waypoint is not null).Select(x => x.Id));
-        Assert.Equal(new[] { "beacon", "target", "flag", "flag", "safe", "ball" }, s.Steps.Where(x => x.Waypoint is not null).Select(x => x.Waypoint));
+        Assert.Equal(new[] { "beacon", "target", "flag", "home", "safe", "ball" }, s.Steps.Where(x => x.Waypoint is not null).Select(x => x.Waypoint));
     }
 
     // Draft 3, approved as is by Chris on 2026-11-28: every word verbatim ("..." for the end objective's ellipsis: chat is ASCII).
@@ -183,7 +183,7 @@ public class TutorialScriptTests
         ("repel", ["{repel}! Shove them off you. Go on, make some space."], "Push them back: {repel}"),
         ("shootswarm", ["Now shoot them with {gun}. Careful, guns aren't free."], "Shoot them down: {gun}"),
         ("super", ["Here, this should help. Super, on the house. Infinite ammo, zero excuses. Finish them."], "Destroy every enemy"),
-        ("flag", ["Engines back. Not bad, rookie.", "Now grab that flag. It's why we came."], "Grab the enemy flag"),
+        ("flag", ["Engines back. Not bad, rookie.", "Now get that flag home. It's why we came."], "Bring the flag home"),
         ("statbox", ["That list? Everyone out here. Bounty is what you're worth. Mine's higher."], null),
         ("safezone", ["Banged up? The safe zone's on your radar. Nobody shoots in there. Rest up."], "Fly into the safe zone"),
         ("green", ["Those little boxes are greens. Enemies drop them when they die.", "Fly through one to loot their destroyed ship. You could find something nice."], "Pick up a green"),
@@ -283,5 +283,22 @@ public class TutorialScriptTests
     {
         Assert.Contains(good, Draft3Fields);
         Assert.Contains(message, Assert.Throws<FormatException>(() => TutorialScript.Parse(Draft3Fields.Replace(good, bad))).Message);
+    }
+
+    [Theory]
+    [InlineData("{\"kind\": \"flaghome\", \"spot\": \"base\"}", "flaghome check needs radius")]
+    [InlineData("{\"kind\": \"flaghome\", \"radius\": 5}", "flaghome check needs spot")]
+    public void Parse_FlagHomeNeedsSpotAndRadius(string check, string message)
+    {
+        var json = Draft3Fields.Replace("\"kind\": \"reach\", \"spot\": \"base\", \"radius\": 6", check.Trim('{', '}'));
+        Assert.NotEqual(Draft3Fields, json);
+        Assert.Contains(message, Assert.Throws<FormatException>(() => TutorialScript.Parse(json)).Message);
+    }
+
+    [Fact] public void Parse_FlagHome()
+    {
+        var json = Draft3Fields.Replace("\"kind\": \"reach\"", "\"kind\": \"flaghome\"");
+        var c = TutorialScript.Parse(json).Steps.Single(x => x.Id == "mission").Check;
+        Assert.Equal((CheckKind.FlagHome, "base", 450, 452, 6), (c.Kind, c.Spot, c.X, c.Y, c.Radius));
     }
 }

@@ -6,13 +6,14 @@ namespace Dare.Arenas.Core;
 
 public enum HudPart { Radar, Energy, StatBox, Items, Chat }
 
-public enum CheckKind { None, Rotate, Reach, Weapon, Kills, KillAll, SafeZone, Green, PublicChat, ShipChange, Flag, BallGoal, EnergyBelow }
+public enum CheckKind { None, Rotate, Reach, Weapon, Kills, KillAll, SafeZone, Green, PublicChat, ShipChange, Flag, BallGoal, EnergyBelow, FlagHome }
 
 /// <summary>
 /// What the server watches for before a step moves on. <see cref="Weapon"/> is bullet|bomb|mine|repel; Reach is in tiles,
 /// round X/Y, which the parser fills from <see cref="Spot"/> (JSON <c>"spot": "base"</c>, a name in the script's
 /// <c>spots</c>) when the check names one. EnergyBelow: the player's energy under <see cref="Count"/> percent of their
-/// maximum, or <see cref="OrAfterSeconds"/> into the step, whichever comes first.
+/// maximum, or <see cref="OrAfterSeconds"/> into the step, whichever comes first. FlagHome: reach the spot (as Reach)
+/// while carrying the flag; until the flag is carried the step wants it picked up (<see cref="TutorialRun"/>).
 /// </summary>
 public sealed record TutorialCheck(CheckKind Kind, int X = 0, int Y = 0, int Radius = 0, string? Weapon = null, int Count = 0, int OrAfterSeconds = 0,
     string? Spot = null);
@@ -175,7 +176,8 @@ public sealed partial record TutorialScript(
             spot = SpotName(sp, spots, id, $"{kind.ToString().ToLowerInvariant()} spot");
             (x, y) = (spots[spot].X, spots[spot].Y);
         }
-        if (kind == CheckKind.Reach && N("radius") < 1) throw Bad(id, "reach check needs radius");
+        if (kind is CheckKind.Reach or CheckKind.FlagHome && N("radius") < 1) throw Bad(id, $"{kind.ToString().ToLowerInvariant()} check needs radius");
+        if (kind == CheckKind.FlagHome && spot is null) throw Bad(id, "flaghome check needs spot");
         return new TutorialCheck(kind, x, y, N("radius"), weapon, count, N("orAfterSeconds"), spot);
     }
 

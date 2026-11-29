@@ -16,6 +16,7 @@
 //            (Prize:MinimumVirtual tiles around the centre)
 //   safe   - a block of safe-zone tiles
 //   ball   - Soccer:SpawnX/Y of the one ball; the goal is a mouth in the east wall nearby
+//   home   - where the flag step wants the flag brought: open space in the start area, just north of the spawn
 "use strict";
 
 const path = require("node:path");
@@ -36,6 +37,7 @@ const SPOTS = {
   safe: { x: 570, y: 450 },
   ball: { x: 560, y: 585 },
   goal: { x: 608, y: 585 },
+  home: { x: 450, y: 556 },
 };
 
 function build() {

@@ -1,7 +1,7 @@
 /* The zone's tutorial over the game (tutorial.js): the mentor's box bottom-left above the game's chat,
    the "Try the tutorial" offer in the same spot, and the arena chooser when a first run ends. Clear of the
-   radar (bottom-right); within a 16px gutter on a phone. The objective tracker sits top centre under the
-   energy bar, narrow enough to stay clear of the corners; the countdown sits below it.
+   radar (bottom-right); within a 16px gutter on a phone. The objective tracker is a dim one-line strip on top of
+   the box, its width and left edge, so the eye goes to Vex; the countdown sits top centre.
    The look is Chris's approved retro CRT mockup (2026-11-28): an amber panel on #120a00 with faint scanlines,
    a 3px amber border and a hard 4px shadow, square corners, VT323 for the words and Press Start 2P for the
    name and buttons (index.html loads both). tools/tutorial-lvz/build.js draws the same box for Continuum. */
@@ -57,13 +57,18 @@
 .tut-none { color: var(--amber-dim); font-size: 18px; }
 .tut-choose > .tut-btn { justify-self: start; }
 
-/* what to do now: top centre, below the energy bar */
-.tut-objective, .tut-countdown { left: 50%; bottom: auto; transform: translateX(-50%); }
-.tut-objective { top: 72px; width: max-content; max-width: min(460px, 44vw); padding: 6px 12px 8px; }
-.tut-label { font: 10px 'Press Start 2P', ui-monospace, monospace; text-transform: uppercase; color: var(--amber-dim); }
-.tut-goal { margin: 4px 0 0; overflow-wrap: anywhere; }
+/* what to do now: a quiet strip sitting on the box's top border, as wide as the box (border to border) */
+.tut-objective { position: absolute; left: -3px; right: -3px; bottom: calc(100% + 3px); display: flex; align-items: baseline; gap: 8px;
+  padding: 2px 10px; color: var(--amber-dim); font: 18px/20px VT323, ui-monospace, monospace; background-color: #120a00;
+  border: 1px solid var(--amber-dim); white-space: nowrap; overflow: hidden; }
+.tut-objective[hidden] { display: none; }
+.tut-objective::before { content: ""; flex: none; width: 6px; height: 6px; background: #ff3b1f; align-self: center; }
+.tut-label { flex: none; font: 8px 'Press Start 2P', ui-monospace, monospace; text-transform: uppercase; color: var(--amber-dim); }
+.tut-goal { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tut-objective .tut-key { color: var(--amber-ink); background: var(--amber-dim); }
 
 /* the run ends in N: a big amber number, the words, and Go now */
+.tut-countdown { left: 50%; bottom: auto; transform: translateX(-50%); }
 .tut-countdown { top: 26vh; width: max-content; max-width: calc(100vw - 32px); display: grid; justify-items: center; gap: 6px;
   padding: 12px 20px 14px; text-align: center; }
 .tut-digits { font: 48px/1 'Press Start 2P', ui-monospace, monospace; color: var(--amber); text-shadow: 0 0 12px #ffb00099;
@@ -77,7 +82,6 @@
   .tut-face { width: 64px; height: 64px; }
   .tut-head { font-size: 12px; }
   .tut-line { min-height: 44px; }
-  .tut-objective { top: 56px; max-width: calc(100vw - 32px); }
   .tut-digits { font-size: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {

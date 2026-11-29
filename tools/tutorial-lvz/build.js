@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the training arena's generated files from the tutorial script:
-//   deploy/arenas/#training/tutorial.lvz  the covers, mentor box, portrait, popups, beacon and one
+//   deploy/arenas/#training/tutorial.lvz  the mentor box, portrait, popups, beacon, guidance and one
 //                                         image per script line (Continuum keys filled in)
 //   deploy/arenas/#training/training.lvl  the map (tools/tutorial-lvz/map.js)
 // Run after editing src/Dare.Arenas/tutorial/script.json or site/tutorial-vex.svg:
@@ -12,9 +12,8 @@
 // in pale amber with the keys on amber keycaps. The 8x12 bitmap font (font.js) stands in for VT323 and
 // Press Start 2P (the name is drawn at twice the size).
 //
-// Object ids (the zone toggles them per player; all are ServerControlled, so they start off):
-//   4000 + HudPart  black covers: Radar 4000, Energy 4001 (bar and number), StatBox 4002, Items 4003
-//                   (left and right columns), Chat 4004; 4005 the band just above the chat lines. TopMost.
+// Object ids (the zone toggles them per player; all are ServerControlled, so they start off). There are no HUD
+// covers (4000-4005 are gone: they hid the stars and made the start choppy); the HUD pointers do the teaching.
 //   4100 mentor box, 4101/4102 portrait (eye glow bright/dim), 4110 skip popup, 4111 "Try the
 //   tutorial" popup, 4200 the beacon (a map object), 5000 + TutorialLine.Index each line.
 //   Draft 3's guidance (src/Dare.Arenas.Core/TutorialHint.cs TutorialLvz has the same arithmetic):
@@ -22,12 +21,12 @@
 //   4300 + d  the waypoint arrow for direction d (0 N, 1 NE ... 7 NW), round the screen centre
 //   4320 + HudPart  an arrow pointing at that part: radar, energy, statbox, items, chat
 //   4400 + n  the countdown digit n, 0-10
-//   6000 + k  the objective box of the k-th step that has an objective (step order)
-// Screen positions use the CLV2 reference points, which Continuum and the Dare client share. The covers are
-// sized from where the Dare client draws each part (crates/oss-client/src/game/hud.rs, whose anchors were
-// measured against Continuum), and tests/js/tutorial-lvz.test.js checks them against those numbers. The
-// mentor box is pinned to the chat's top-left (7) with a negative y, so it sits bottom-left above the chat,
-// right of the items column.
+//   6000 + k  the objective strip of the k-th step that has an objective (step order)
+// Screen positions use the CLV2 reference points, which Continuum and the Dare client share; where the Dare client
+// draws each HUD part (crates/oss-client/src/game/hud.rs, whose anchors were measured against Continuum) is in
+// tests/js/tutorial-lvz.test.js, which keeps everything here off those parts. The mentor box is pinned to the chat's
+// top-left (7) with a negative y, so it sits bottom-left above the chat (and room for four more chat lines), right
+// of the items column; the objective strip sits on top of it, as one unit.
 "use strict";
 
 const fs = require("node:fs");
@@ -47,7 +46,7 @@ const FILE_TIME = 1795737600; // fixed, so a rebuild of the same script gives th
 const TEXT_CHARS = 48, TEXT_W = TEXT_CHARS * Font.W, TEXT_H = 2 * Font.H;
 /** The call sign beside the name, and the box's buttons: UI, like the browser's (site/tutorial.js), not
  *  dialogue. Continuum can't click, so its buttons are the commands they send. */
-const CALL_SIGN = "ACE-IN-WAITING";
+const CALL_SIGN = "WING LEADER";
 const BUTTONS = [["?SKIP", true], ["?LEAVE", false]], BUTTON_H = 20;
 
 // The panel, in the mockup's numbers: border 3, padding 12, a 14 gap after the portrait, a 4px hard shadow.
@@ -61,10 +60,8 @@ const HEAD_Y = NAME_Y + INK_BOTTOM * NAME_SCALE - INK_BOTTOM; // call sign and s
 const LINE_TEXT_Y = 14; // in a box line's image, below the step number
 const LINE_H = LINE_TEXT_Y + TEXT_H; // a box line: the step number, then two rows
 const POP_W = EDGE + PAD + TEXT_W + PAD + EDGE, POP_H = EDGE + PAD + TEXT_H + PAD + EDGE;
-// Continuum draws pure black as see-through, so "black" covers are the darkest colour that isn't black once
-// Continuum's 16-bit (RGB565) colour has had it: the smallest green step, which looks black
+// Continuum draws pure black as see-through, so every image's dark is a colour that isn't black in 16-bit colour
 const COL = {
-  cover: [0, 4, 0],
   panel: [0x12, 0x0a, 0x00], scan: [32, 20, 0], // #120a00, and rgba(255,176,0,.06) over it
   edge: [0xff, 0xb0, 0x00], shadow: [0x5a, 0x3a, 0x00], well: [0x1a, 0x0f, 0x00],
   name: [0xff, 0xb0, 0x00], dim: [0xc9, 0x8a, 0x00], text: [0xff, 0xd3, 0x6b],
@@ -72,49 +69,30 @@ const COL = {
   red: [0xff, 0x3b, 0x1f], // the mockup's accent
 };
 const REF = { topLeft: 0, centre: 1, bottomRight: 2, statBox: 3, specialsTop: 4, belowEnergy: 6, chat: 7, radar: 8, weaponsTop: 10 };
-const ID = { cover: 4000, upperChat: 4005, box: 4100, portrait: [4101, 4102], skip: 4110, tryIt: 4111, beacon: 4200, line: 5000,
+const ID = { box: 4100, portrait: [4101, 4102], skip: 4110, tryIt: 4111, beacon: 4200, line: 5000,
   marker: 4210, arrow: 4300, pointer: 4320, digit: 4400, objective: 6000 };
 const MARKERS = 10, MAX_COUNTDOWN = 10; // TutorialLvz.Markers, TutorialLvz.MaxCountdown
 const POPUP_OF = { skip_popup: ID.skip, try_tutorial: ID.tryIt }; // prompts shown in a popup; the rest in the mentor box
 
-// Where things go. x/y are offsets from the reference point; w/h the image size. Each cover's source is in
-// crates/oss-client/src/game/hud.rs of the Dare client (tests/js/tutorial-lvz.test.js has the numbers):
-const UPPER_CHAT_Y = -48;
-const COVERS = [
-  // id, what, xRef, x, yRef, y, w, h
-  // the radar (screen_refs 8, radar_dim, its 1px border) and the clock line 16px above it (draw_radar);
-  // it hangs 6px from the bottom-right corner, so the cover runs off screen there at any size up to 2560 wide
-  [4000, "radar", REF.radar, -1, REF.radar, -16, 460, 460],
-  // the energy bar, 480 across centred, under its 116x28 frame (draw_energy: BAR_HALF, hlthbar)
-  [4001, "energy", REF.belowEnergy, -242, REF.topLeft, 0, 484, 30],
-  // the energy number: 16x24 digits right-aligned at the top right (draw_energy, engyfont); four digits
-  [4001, "energynumber", REF.bottomRight, -70, REF.topLeft, 0, 70, 26],
-  // the player list: reference 3 is its bottom-right corner in any view, so the cover ends there and runs
-  // off the top-left (sandbox draw_statbox, statbox.rs); with the list closed, 3 is the origin and nothing shows
-  [4002, "statbox", REF.statBox, -480, REF.statBox, -480, 482, 482],
-  // the specials: 7 icons 26 across at a 25px pitch from reference 4, the count tab out to 34 (Continuum's
-  // to 37) (draw_items)
-  [4003, "items", REF.topLeft, 0, REF.specialsTop, -2, 40, 180],
-  // the weapons and toggles: 6 icons from reference 10 at the right edge (draw_items)
-  [4003, "weapons", REF.weaponsTop, -4, REF.weaponsTop, -2, 34, 154],
-  // the chat lines: from reference 7 down past the bottom, from the left edge up to the radar's border
-  // (sandbox draw_log, chat_width: the log stops short of the radar); -2048 is the farthest an offset goes
-  [4004, "chat", REF.radar, -2048, REF.chat, 0, 2047, 300],
-  [ID.upperChat, "upperchat", REF.radar, -2048, REF.chat, UPPER_CHAT_Y, 2047, -UPPER_CHAT_Y], // four more lines' room above them
-];
-const BOX = { x: 44, y: UPPER_CHAT_Y - 4 - (BOX_H + SHADOW) }; // above the upper chat band, right of the items column
+// Where things go. x/y are offsets from the reference point; w/h the image size.
+// Three more chat lines' room above reference 7, which the box stays clear of. Not more: at 768 high the objective
+// strip on top of the box must stay below the waypoint arrow under the ship.
+const UPPER_CHAT_Y = -36;
+const BOX = { x: 44, y: UPPER_CHAT_Y - 2 - (BOX_H + SHADOW) }; // above the chat lines, right of the items column
 const PORTRAIT_AT = { x: BOX.x + EDGE + PAD + WELL, y: BOX.y + EDGE + PAD + WELL };
 const LINE_AT = { x: BOX.x + TEXT_X, y: BOX.y + HEAD_Y };
 const POPUP = { x: -POP_W / 2, y: -170 }; // centred above the ship
 const POPUP_LINE_AT = { x: POPUP.x + EDGE + PAD, y: POPUP.y + EDGE + PAD };
 
-// Draft 3's guidance. The objective box hangs from reference 6 (the middle of the energy bar's bottom edge), centred
-// and OBJ_GAP below it; the countdown digit sits centred under the box. Its "OBJECTIVE" label has the red accent.
-const OBJECTIVE_LABEL = "OBJECTIVE", OBJ_CHARS = 40, OBJ_PAD = 8, OBJ_GAP = 6, BULLET = 6;
-const OBJ_LABEL_Y = EDGE + OBJ_PAD - INK_TOP, OBJ_TEXT_Y = OBJ_LABEL_Y + Font.H + 2;
-const OBJ_H = OBJ_TEXT_Y + Font.H + OBJ_PAD - 2 + EDGE; // the panel, without its shadow
-const DIGIT_SCALE = 6, DIGIT_SHADOW = 4, DIGIT_GAP = 6;
-const DIGIT_Y = OBJ_GAP + OBJ_H + SHADOW + DIGIT_GAP; // from reference 6
+// Draft 3's guidance. The objective strip sits on top of the mentor box as one unit: the box's left edge and width
+// (without the shadow), its bottom row touching the box's top border, so the eye goes to Vex. Quieter than the box:
+// one row (a red bullet, "OBJECTIVE" and the text), dim amber, a 1px border, no shadow.
+const OBJECTIVE_LABEL = "OBJECTIVE", OBJ_CHARS = 40, OBJ_EDGE = 1, OBJ_PAD = 2, BULLET = 6;
+const OBJ_TEXT_X = OBJ_EDGE + OBJ_PAD + BULLET + 6 + (OBJECTIVE_LABEL.length + 1) * Font.W; // the text, after the label
+const OBJ_W = BOX_W, OBJ_H = OBJ_EDGE + OBJ_PAD + Font.H + OBJ_PAD + OBJ_EDGE;
+const OBJ_AT = { x: BOX.x, y: BOX.y - OBJ_H }; // from reference 7, like the box
+// The countdown digit: large, centred, DIGIT_Y below the energy bar (reference 6, the middle of its bottom edge).
+const DIGIT_SCALE = 6, DIGIT_SHADOW = 4, DIGIT_Y = 12;
 // The waypoint arrows: arrowheads (arrows.js, 24 long and 22 across, about the ship's own size, plus their 2 px
 // outline) in ARROW px images, their middles ARROW_RADIUS from the screen centre in their direction. 40 is the
 // least that holds the arrowhead turned 45 degrees; on the 60 px ring neighbours' middles are 46 apart, which
@@ -123,7 +101,7 @@ const ARROW = 40, ARROW_RADIUS = 60; // a compass round the ship, inside the men
 const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW, y down
 const unit = (d) => DIRS[d].map((v) => v / Math.hypot(...DIRS[d]));
 // The HUD pointers: the arrowhead on a short stem (arrows.js, 26 long) in POINTER px images, next to each part and
-// pointing at it, from the part's own reference point (see COVERS):
+// pointing at it, from the part's own reference point (tests/js/tutorial-lvz.test.js has where each part is):
 const POINTER = 32;
 const POINTERS = [
   // above the radar's clock line, near its left edge (the radar is 168 across at 1024 wide), pointing down
@@ -134,7 +112,7 @@ const POINTERS = [
   { id: ID.pointer + 2, part: "statbox", dir: 7, xRef: REF.statBox, x: 4, yRef: REF.statBox, y: 4 },
   // right of the specials column (count tab to 37), level with its middle, pointing left
   { id: ID.pointer + 3, part: "items", dir: 6, xRef: REF.specialsTop, x: 16, yRef: REF.specialsTop, y: (6 * 25 + 24) / 2 - POINTER / 2 },
-  // above the band over the chat lines, left of the mentor box, pointing down
+  // above the room over the chat lines, left of the mentor box, pointing down
   { id: ID.pointer + 4, part: "chat", dir: 4, xRef: REF.chat, x: 6, yRef: REF.chat, y: UPPER_CHAT_Y - 4 - POINTER },
 ];
 const MARKER = 40; // the map marker's reticle, centred on the spot's tile
@@ -224,11 +202,11 @@ function panel(w, h) {
 
 /** A line's rows from `y`, its keys on amber keycaps. A keycap reaches a pixel past the key's cells on each
  *  side, which is blank there: glyph ink is columns 1-5 of the 8-wide cell. */
-function drawRows(r, text, keys, y, { x = 0, chars = TEXT_CHARS, maxRows = 2 } = {}) {
+function drawRows(r, text, keys, y, { x = 0, chars = TEXT_CHARS, maxRows = 2, ink = COL.text, cap = COL.keycap, capInk = COL.keycapText } = {}) {
   const rows = keyedRows(text, keys, chars);
   if (rows.length > maxRows) throw new Error(`text too long (${maxRows} rows of ${chars}): ${text}`);
-  for (const { row, from, to } of keySpans(text, keys, chars)) r.rect(x + from * Font.W - 1, y + row * Font.H + 1, (to - from) * Font.W + 2, Font.H - 2, COL.keycap);
-  rows.forEach((row, i) => [...row].forEach((c, k) => r.text(plain(c), x + k * Font.W, y + i * Font.H, isKey(c) ? COL.keycapText : COL.text)));
+  for (const { row, from, to } of keySpans(text, keys, chars)) r.rect(x + from * Font.W - 1, y + row * Font.H + 1, (to - from) * Font.W + 2, Font.H - 2, cap);
+  rows.forEach((row, i) => [...row].forEach((c, k) => r.text(plain(c), x + k * Font.W, y + i * Font.H, isKey(c) ? capInk : ink)));
 }
 
 /** A mentor-box line: "n/of" right-aligned on the name's row (none for a prompt), then the line. */
@@ -290,14 +268,17 @@ function markers(script) {
 }
 /** An objective's text as Continuum shows it: one row, keys filled in. */
 const objectiveText = (text, keys) => layoutLine(text, keys, OBJ_CHARS).join(" ");
-const objectiveWidth = (text, keys) => EDGE + OBJ_PAD + Math.max(BULLET + 4 + OBJECTIVE_LABEL.length * Font.W, objectiveText(text, keys).length * Font.W) + OBJ_PAD + EDGE;
 
-/** The objective box: the mentor box's panel with a red bullet, "OBJECTIVE" and the text, its keys on keycaps. */
+/** The objective strip: the panel's dark with a 1px dim border, a red bullet, "OBJECTIVE" and the text in dim amber,
+ *  its keys on dim keycaps. As wide as the mentor box. */
 function objectiveImage(text, keys) {
-  const w = objectiveWidth(text, keys), r = panel(w, OBJ_H), x = EDGE + OBJ_PAD;
-  r.rect(x, OBJ_LABEL_Y + INK_TOP + 1, BULLET, BULLET, COL.red);
-  r.text(OBJECTIVE_LABEL, x + BULLET + 4, OBJ_LABEL_Y, COL.name);
-  drawRows(r, text, keys, OBJ_TEXT_Y, { x, chars: OBJ_CHARS, maxRows: 1 });
+  const r = raster(OBJ_W, OBJ_H, COL.dim), y = OBJ_EDGE + OBJ_PAD - 1; // the cell's ink (rows 2-11 of 12) centred
+  for (let row = OBJ_EDGE; row < OBJ_H - OBJ_EDGE; row++) r.rect(OBJ_EDGE, row, OBJ_W - 2 * OBJ_EDGE, 1, (row - OBJ_EDGE) % 3 === 0 ? COL.scan : COL.panel);
+  const x = OBJ_EDGE + OBJ_PAD;
+  r.rect(x, y + INK_TOP + 1, BULLET, BULLET, COL.red);
+  r.text(OBJECTIVE_LABEL, x + BULLET + 6, y, COL.dim);
+  if (OBJ_TEXT_X + objectiveText(text, keys).length * Font.W > OBJ_W - OBJ_EDGE - OBJ_PAD) throw new Error(`objective too long: ${text}`);
+  drawRows(r, text, keys, y, { x: OBJ_TEXT_X, chars: OBJ_CHARS, maxRows: 1, ink: COL.dim, cap: COL.dim, capInk: COL.keycapText });
   return r;
 }
 
@@ -342,9 +323,6 @@ async function buildLvz(script) {
     lvz.objects.push(Lvz.newObject({ map: false, id, image, xRef, x, yRef, y, layer: TOPMOST, mode: SC, time: 0 }));
   };
 
-  // covers first: later objects in the same layer draw over them
-  for (const [id, what, xRef, x, yRef, y, w, h] of COVERS) screen(id, addImage(`cover_${what}.bmp`, raster(w, h, COL.cover)), xRef, x, yRef, y);
-
   screen(ID.box, addImage("mentor_box.bmp", mentorBox(script.mentor)), REF.chat, BOX.x, REF.chat, BOX.y);
   Portrait.frames().forEach((p, i) => screen(ID.portrait[i], addImage(`mentor_${i ? "dim" : "bright"}.bmp`, p), REF.chat, PORTRAIT_AT.x, REF.chat, PORTRAIT_AT.y));
 
@@ -363,10 +341,8 @@ async function buildLvz(script) {
     x: b.x * 16 + 8 - 24, y: b.y * 16 + 8 - 24, layer: AFTER_TILES, mode: SC, time: 0 }));
 
   // Draft 3's guidance, last so it draws over everything
-  for (const o of objectives(script)) {
-    const w = objectiveWidth(o.text, keys);
-    screen(o.id, addImage(`objective_${String(o.id - ID.objective).padStart(2, "0")}.bmp`, objectiveImage(o.text, keys)), REF.belowEnergy, -Math.floor(w / 2), REF.belowEnergy, OBJ_GAP);
-  }
+  for (const o of objectives(script))
+    screen(o.id, addImage(`objective_${String(o.id - ID.objective).padStart(2, "0")}.bmp`, objectiveImage(o.text, keys)), REF.chat, OBJ_AT.x, REF.chat, OBJ_AT.y);
   for (let n = 0; n <= MAX_COUNTDOWN; n++) {
     const im = digitImage(n);
     screen(ID.digit + n, addImage(`countdown_${String(n).padStart(2, "0")}.bmp`, im), REF.belowEnergy, -Math.floor((im.width - DIGIT_SHADOW) / 2), REF.belowEnergy, DIGIT_Y);
@@ -395,5 +371,5 @@ async function main() {
 
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
 
-module.exports = { ARROW, POINTER, ARROW_RADIUS, DIRS, chevron, pointerArrow, mentorBox, TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, COVERS, SHADOW, OBJECTIVE_LABEL, POINTERS, forContinuum, layoutLine,
+module.exports = { ARROW, POINTER, ARROW_RADIUS, DIRS, chevron, pointerArrow, mentorBox, TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, SHADOW, BOX_W, OBJ_W, OBJ_H, OBJECTIVE_LABEL, POINTERS, forContinuum, layoutLine,
   keySpans, allLines, objectives, markers, objectiveText, objectiveImage, buildLvz, bmp };

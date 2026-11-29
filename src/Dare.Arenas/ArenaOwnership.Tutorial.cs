@@ -58,10 +58,15 @@ public sealed partial class ArenaOwnership
     private static readonly TimeSpan SkipPopupShown = TimeSpan.FromSeconds(10);
     /// <summary>How long a Continuum HUD pointer arrow stays up.</summary>
     private static readonly TimeSpan PointerShown = TimeSpan.FromSeconds(4);
-    /// <summary>The spot a player who died (or lost the engines' shutdown) respawns at.</summary>
+    /// <summary>The spot a player who died respawns at (the only time the zone moves the player after the fight).</summary>
     private const string SafeSpot = "safe";
     /// <summary>A trip not arrived by then has failed (the move to the training arena didn't happen): its slot is freed.</summary>
     private static readonly TimeSpan TripTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>
+    /// How often the Engine Shutdown prize is given again while a step has the engines off. The prize is timed
+    /// (arena.conf Prize:EngineShutdownTime, 10 s), so once the engine-off steps end the engines come back on their own.
+    /// </summary>
+    private static readonly TimeSpan ShutdownRenew = TimeSpan.FromSeconds(8);
 
     /// <summary>One player's tutorial, from arriving in the training arena until it ends.</summary>
     private sealed class TutorialSession
@@ -86,6 +91,8 @@ public sealed partial class ArenaOwnership
         public int FirstStep;
         public int Skips;
         public bool EngineOff;
+        /// <summary>When the Engine Shutdown is given again while <see cref="EngineOff"/> (mainloop).</summary>
+        public DateTimeOffset ShutdownRenewAt;
         public bool BeaconOn;
         public short? LineShown;
         /// <summary>The mentor line shown last, for a client that says it shows hints after the run began.</summary>
@@ -100,7 +107,6 @@ public sealed partial class ArenaOwnership
         /// <summary>When the player entered the tutorial arena, and how many timed re-sends of the screen were made since.</summary>
         public DateTimeOffset EnteredAt;
         public int TimedResends;
-        public readonly HashSet<HudPart> Revealed = new();
         /// <summary>The step's objective (text with placeholders, LVZ index) and waypoint, as last sent (mainloop).</summary>
         public string? ObjectiveText;
         public int? ObjectiveIndex;
@@ -159,7 +165,7 @@ public sealed partial class ArenaOwnership
             return;
         }
         _lvz = broker.GetInterface<ILvzObjects>();
-        if (_lvz is null) Log(LogLevel.Warn, "Tutorial: the LvzObjects module is not loaded; covers and mentor images won't show.");
+        if (_lvz is null) Log(LogLevel.Warn, "Tutorial: the LvzObjects module is not loaded; the mentor images won't show.");
 
         PlayerPositionPacketCallback.Register(broker, Tutorial_Position);
         KillCallback.Register(broker, Tutorial_Kill);
@@ -168,6 +174,7 @@ public sealed partial class ArenaOwnership
         ChatMessageCallback.Register(broker, Tutorial_Chat);
         ShipFreqChangeCallback.Register(broker, Tutorial_ShipFreq);
         FlagGainCallback.Register(broker, Tutorial_FlagGain);
+        FlagLostCallback.Register(broker, Tutorial_FlagLost);
         BallGoalCallback.Register(broker, Tutorial_BallGoal);
         SpawnCallback.Register(broker, Tutorial_Spawn);
         _mainloopTimer.SetTimer(TickTutorial, 1000, 1000, null);
@@ -184,6 +191,7 @@ public sealed partial class ArenaOwnership
         ChatMessageCallback.Unregister(broker, Tutorial_Chat);
         ShipFreqChangeCallback.Unregister(broker, Tutorial_ShipFreq);
         FlagGainCallback.Unregister(broker, Tutorial_FlagGain);
+        FlagLostCallback.Unregister(broker, Tutorial_FlagLost);
         BallGoalCallback.Unregister(broker, Tutorial_BallGoal);
         SpawnCallback.Unregister(broker, Tutorial_Spawn);
         if (_lvz is not null) broker.ReleaseInterface(ref _lvz);
@@ -358,8 +366,6 @@ public sealed partial class ArenaOwnership
     {
         var script = _tutorialScript!;
         var now = DateTimeOffset.UtcNow;
-        // covers first, before the ship spawns (all LVZ objects start hidden)
-        Toggle(player, TutorialLvz.AllCovers, true);
         _game.SetShipAndFreq(player, ShipType.Warbird, 0);
 
         var (_, fullCasts, _) = TutorialSettings();
@@ -430,7 +436,7 @@ public sealed partial class ArenaOwnership
         DropRun(s);
         if (player.Arena is { } here && string.Equals(here.Name, s.Arena, StringComparison.OrdinalIgnoreCase))
         {
-            var off = new List<short>(TutorialLvz.AllCovers)
+            var off = new List<short>
             {
                 TutorialLvz.MentorBox, TutorialLvz.Portrait, TutorialLvz.PortraitTalking, TutorialLvz.TryPopup, TutorialLvz.Beacon,
             };
@@ -546,6 +552,7 @@ public sealed partial class ArenaOwnership
                     continue;
                 }
                 if (s.PointerUntil is { } pointerOff && now >= pointerOff) HidePointer(s);
+                if (s.EngineOff && now >= s.ShutdownRenewAt) GiveShutdown(s);
                 // the end countdown moves the player on when it runs out, whatever is still to show (or being typed)
                 if (s.CountdownEndsAt is { } ends)
                 {
@@ -616,8 +623,7 @@ public sealed partial class ArenaOwnership
                     s.Lines.Enqueue(say);
                     break;
                 case RevealPart reveal:
-                    s.Revealed.Add(reveal.Part);
-                    Toggle(player, TutorialLvz.CoversOf(reveal.Part), false);
+                    // the whole HUD shows from the start; Continuum's teaching is the step's pointer arrow
                     if (hints) _chat.SendMessage(player, TutorialHint.Reveal(reveal.Part));
                     break;
                 case Grant grant:
@@ -626,15 +632,18 @@ public sealed partial class ArenaOwnership
                 case EngineOff:
                     // a respawn this act lifted the shutdown, so the player can fly back to the fight: it stays lifted
                     if (s.NoShutdownAct == CurrentAct(s)) break;
-                    if (!s.EngineOff) _game.GivePrize(player, Prize.Shutdown, 1);
-                    s.EngineOff = true;
+                    if (!s.EngineOff)
+                    {
+                        s.EngineOff = true;
+                        GiveShutdown(s);
+                    }
                     break;
-                case EngineOn on:
-                    // a ship reset ends the shutdown and the act's prizes with it: whenever the engines were off, and
-                    // always as the fight ends (a respawn may have lifted the shutdown, but Super, Shield and Repel stay
-                    // with the act; a flag dropped by it is picked up again, else FlagAlreadyHeld finishes the step)
-                    if (s.EngineOff || on.AfterShutdown) _game.ShipReset(player);
+                case EngineOn:
+                    // the shutdown is timed: no longer renewed, it runs out by itself (no ship reset: nothing moves)
                     s.EngineOff = false;
+                    break;
+                case Revoke revoke:
+                    TakePrize(player, revoke.Prize, revoke.Count);
                     break;
                 case SetCast cast:
                     if (s.OutAct != CurrentAct(s))
@@ -675,13 +684,32 @@ public sealed partial class ArenaOwnership
         }
 
         s.WatchEnergy = !s.Run.Done && _tutorialScript!.Steps[s.Run.StepIndex].Check.Kind == CheckKind.EnergyBelow;
-        var reach = !s.Run.Done && _tutorialScript!.Steps[s.Run.StepIndex].Check.Kind == CheckKind.Reach;
-        if (reach != s.BeaconOn)
+        var beacon = !s.Run.Done && TutorialLvz.BeaconShown(_tutorialScript!.Steps[s.Run.StepIndex]);
+        if (beacon != s.BeaconOn)
         {
-            s.BeaconOn = reach;
-            Toggle(player, [TutorialLvz.Beacon], reach);
+            s.BeaconOn = beacon;
+            Toggle(player, [TutorialLvz.Beacon], beacon);
         }
         PumpLines(s, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>The timed Engine Shutdown, now and again every <see cref="ShutdownRenew"/> while the step has the engines off.</summary>
+    private void GiveShutdown(TutorialSession s)
+    {
+        _game.GivePrize(s.Player, Prize.Shutdown, 1);
+        s.ShutdownRenewAt = DateTimeOffset.UtcNow + ShutdownRenew;
+    }
+
+    /// <summary>
+    /// Takes a prize away: the server's negative prize, which is the prize type negated with a positive count
+    /// (SubspaceServer's ?prize sends "-super" that way: S2C_PrizeReceive with type -17).
+    /// </summary>
+    private void TakePrize(Player player, string name, int count)
+    {
+        if (Enum.TryParse<Prize>(name, true, out var prize) && Enum.IsDefined(prize))
+            _game.GivePrize(player, (Prize)(-(short)prize), (short)Math.Clamp(count, 1, short.MaxValue));
+        else
+            Log(LogLevel.Warn, $"Tutorial: unknown prize '{name}' in the script.");
     }
 
     private void GiveGrant(Player player, string name)
@@ -693,17 +721,19 @@ public sealed partial class ArenaOwnership
     }
 
     /// <summary>
-    /// Sends the screen's state again: the covers (on, or off once revealed), the beacon and, for Continuum, the mentor
-    /// box with its current line and the skip popup. Toggles made in the arena-entry callback can reach the client
-    /// before it has the LVZ file; by its first position packet it is in the game. Toggles are idempotent.
+    /// Sends the screen's state again: the beacon (on only in its step) and, for Continuum, the mentor box with its
+    /// current line, the skip popup and the guidance up now, every other map marker and waypoint arrow off. Toggles made
+    /// in the arena-entry callback can reach the client before it has the LVZ file; by its first position packet it is
+    /// in the game. Toggles are idempotent.
     /// </summary>
     private void ResendScreen(TutorialSession s)
     {
-        var revealed = s.Revealed.SelectMany(TutorialLvz.CoversOf).ToHashSet();
-        var toggles = TutorialLvz.AllCovers.Select(id => new LvzObjectToggle(id, !revealed.Contains(id))).ToList();
-        toggles.Add(new(TutorialLvz.Beacon, s.BeaconOn));
+        var toggles = new List<LvzObjectToggle> { new(TutorialLvz.Beacon, s.BeaconOn) };
         if (!_hintClients.ContainsKey(s.Player))
         {
+            // only the current step's marker and arrow: none left over from a step before
+            foreach (var id in TutorialLvz.AllMarkers(_tutorialScript!).Concat(TutorialLvz.AllArrows))
+                if (id != s.MarkerShown && id != s.ArrowShown) toggles.Add(new(id, false));
             if (s.LineShown is { } line)
             {
                 toggles.Add(new(TutorialLvz.MentorBox, true));
@@ -821,10 +851,14 @@ public sealed partial class ArenaOwnership
         if (s.WaypointAt is not null) _chat.SendMessage(s.Player, TutorialHint.Waypoint(s.WaypointAt));
     }
 
-    /// <summary>A flag step that starts with the flag already carried (picked up during the fight) is done at once.</summary>
+    /// <summary>
+    /// A flag step that starts with the flag already carried (picked up on entering the base): a Flag step is done at
+    /// once, a FlagHome step points home straight away.
+    /// </summary>
     private void FlagAlreadyHeld(TutorialSession s)
     {
-        if (s.Run.Done || _tutorialScript!.Steps[s.Run.StepIndex].Check.Kind != CheckKind.Flag || s.Player.Arena is not { } arena) return;
+        if (s.Run.Done || _tutorialScript!.Steps[s.Run.StepIndex].Check.Kind is not (CheckKind.Flag or CheckKind.FlagHome) ||
+            s.Player.Arena is not { } arena) return;
         var flags = arena.GetInterface<ICarryFlagGame>();
         if (flags is null) return;
         int held;
@@ -1030,6 +1064,9 @@ public sealed partial class ArenaOwnership
     private void Tutorial_FlagGain(Arena arena, Player player, short flagId, FlagPickupReason reason) =>
         OnRun(player, run => Feed(run, new GotFlag()));
 
+    private void Tutorial_FlagLost(Arena arena, Player player, short flagId, FlagLostReason reason) =>
+        OnRun(player, run => Feed(run, new LostFlag()));
+
     private void Tutorial_BallGoal(Arena arena, Player player, byte ballId, TileCoordinates goalCoordinates) =>
         OnRun(player, run => Feed(run, new ScoredGoal()));
 
@@ -1099,24 +1136,24 @@ public sealed partial class ArenaOwnership
 
     private void Tutorial_Spawn(Player player, SpawnCallback.SpawnReason reason)
     {
-        // the zone's own ship reset (the engines coming back on) is not a respawn, unless it brought a dead player back
+        // a ship reset is not a respawn, unless it brought a dead player back
         var died = (reason & SpawnCallback.SpawnReason.AfterDeath) != 0;
         if ((reason & SpawnCallback.SpawnReason.ShipReset) != 0 && !died) return;
         if (!died && (reason & (SpawnCallback.SpawnReason.ShipChange | SpawnCallback.SpawnReason.Initial)) == 0) return;
         OnRun(player, run =>
         {
             if (!run.Started || run.Finishing || run.Run.Done) return;
-            // a ship change with the engines off brings them back too: same as a respawn, without the death line
-            if (died || run.EngineOff) Respawned(run, died);
+            if (died) Respawned(run);
+            else if (run.EngineOff) Reshipped(run);
         });
     }
 
     /// <summary>
-    /// The player respawned (died, or changed ship with the engines off): they go to the safe zone with the engines on
-    /// (the shutdown stays off for the rest of the act, so they can fly back to the fight), get the act's prizes again
-    /// (a respawn loses them), the death line, and the step's objective, waypoint and screen again.
+    /// The player died and respawned: they go to the safe zone (the one warp after the fight) with the engines on (the
+    /// shutdown stays off for the rest of the act, so they can fly back to the fight), get the act's prizes again (a
+    /// respawn loses them), the death line, and the step's objective, waypoint and screen again.
     /// </summary>
-    private void Respawned(TutorialSession s, bool died)
+    private void Respawned(TutorialSession s)
     {
         var script = _tutorialScript!;
         var player = s.Player;
@@ -1129,13 +1166,24 @@ public sealed partial class ArenaOwnership
         }
         foreach (var grant in TutorialRun.ActGrants(script, s.Run.StepIndex))
             if (!string.Equals(grant, nameof(Prize.Shutdown), StringComparison.OrdinalIgnoreCase)) GiveGrant(player, grant);
-        if (died && script.Prompts.FirstOrDefault(p => p.Id == "death") is { } line)
+        if (script.Prompts.FirstOrDefault(p => p.Id == "death") is { } line)
         {
             s.Lines.Enqueue(new Say(line, s.Run.StepIndex + 1, script.Steps.Count));
             PumpLines(s, DateTimeOffset.UtcNow);
         }
         ResendScreen(s);
         ResendGuidanceHints(s);
+    }
+
+    /// <summary>
+    /// The player changed ship with the engines off (the zone puts a Warbird back): the new ship has neither the shutdown
+    /// nor the act's prizes, so both are given again where the player is (no warp).
+    /// </summary>
+    private void Reshipped(TutorialSession s)
+    {
+        GiveShutdown(s);
+        foreach (var grant in TutorialRun.ActGrants(_tutorialScript!, s.Run.StepIndex))
+            if (!string.Equals(grant, nameof(Prize.Shutdown), StringComparison.OrdinalIgnoreCase)) GiveGrant(s.Player, grant);
     }
 
     // ---- ReconcileBots ----------------------------------------------------------------------

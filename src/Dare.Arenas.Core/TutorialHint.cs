@@ -12,7 +12,7 @@ public static class TutorialHint
     /// <summary>A mentor line: <c>~tut~ say &lt;step&gt;/&lt;of&gt; &lt;text&gt;</c>.</summary>
     public static string Say(int step, int of, string text) => $"{Prefix}say {step}/{of} {text}";
 
-    /// <summary>A HUD part's cover came off: <c>~tut~ reveal radar|energy|statbox|items|chat</c>.</summary>
+    /// <summary>A HUD part is taught now (the Dare client may light it up): <c>~tut~ reveal radar|energy|statbox|items|chat</c>.</summary>
     public static string Reveal(HudPart part) => $"{Prefix}reveal {part.ToString().ToLowerInvariant()}";
 
     /// <summary>Show the Skip / Leave buttons prominently (the start, and after a minute stuck on a step).</summary>
@@ -46,16 +46,14 @@ public static class TutorialLvz
     public const short SkipPopup = 4110;
     public const short TryPopup = 4111;
     public const short Beacon = 4200;
-    private const short CoverBase = 4000, UpperChatBand = 4005, LineBase = 5000;
+    /// <summary>The spot the beacon (<see cref="Beacon"/>) stands on: it shows only while a step's waypoint is this spot.</summary>
+    public const string BeaconSpot = "beacon";
+    private const short LineBase = 5000;
     private const short MarkerBase = 4210, ArrowBase = 4300, PointerBase = 4320, CountdownBase = 4400, ObjectiveBase = 6000;
     public const int Markers = 10, Arrows = 8, MaxCountdown = 10;
 
-    /// <summary>Every black cover: one per <see cref="HudPart"/>, plus the band above the chat lines.</summary>
-    public static readonly IReadOnlyList<short> AllCovers = [4000, 4001, 4002, 4003, 4004, UpperChatBand];
-
-    /// <summary>The covers a reveal turns off: the part's own, and for the chat the band above it too.</summary>
-    public static IReadOnlyList<short> CoversOf(HudPart part) =>
-        part == HudPart.Chat ? [(short)(CoverBase + (int)part), UpperChatBand] : [(short)(CoverBase + (int)part)];
+    /// <summary>Whether the beacon shows during a step: only while the step's waypoint is the beacon (the fly step).</summary>
+    public static bool BeaconShown(TutorialStep step) => step.Waypoint == BeaconSpot;
 
     /// <summary>The image of one mentor line or prompt.</summary>
     public static short Line(TutorialLine line) => (short)(LineBase + line.Index);
@@ -69,6 +67,10 @@ public static class TutorialLvz
     /// <summary>The map marker of the script's <paramref name="spotIndex"/>-th spot, in the order of <c>spots</c> in script.json: 4210-4219.</summary>
     public static short Marker(int spotIndex) =>
         spotIndex is >= 0 and < Markers ? (short)(MarkerBase + spotIndex) : throw new ArgumentOutOfRangeException(nameof(spotIndex));
+
+    /// <summary>Every map marker the script has (one per spot, the first ten).</summary>
+    public static IReadOnlyList<short> AllMarkers(TutorialScript script) =>
+        Enumerable.Range(0, Math.Min(script.Spots.Count, Markers)).Select(Marker).ToList();
 
     /// <summary>The map marker of a named spot; null when the script has no such spot or it is past the tenth.</summary>
     public static short? MarkerOf(TutorialScript script, string spot)
