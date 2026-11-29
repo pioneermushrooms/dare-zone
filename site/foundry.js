@@ -233,22 +233,28 @@ let kinds = [];
 let viewer = null; // { name, staff } when signed in
 let next = 0;
 let loading = 0;
-const filter = { q: "", kind: "", pilot: "" };
+const filter = { q: "", group: "", kind: "", pilot: "", sort: "new" };
+let groups = [];
+const SORTS = ["new", "kept", "pilot", "group"];
 const kindOf = (name) => kinds.find((k) => k.name === name);
 const kindText = (item) => item.kindLabel;
 
 function readAddress() {
   const q = new URLSearchParams(location.search);
   filter.q = q.get("q") ?? "";
+  filter.group = q.get("group") ?? "";
   filter.kind = q.get("kind") ?? "";
   filter.pilot = (q.get("pilot") ?? "").slice(0, 40);
+  filter.sort = SORTS.includes(q.get("sort")) ? q.get("sort") : "new";
 }
 
 function writeAddress() {
   const q = new URLSearchParams();
   if (filter.q) q.set("q", filter.q);
+  if (filter.group) q.set("group", filter.group);
   if (filter.kind) q.set("kind", filter.kind);
   if (filter.pilot) q.set("pilot", filter.pilot);
+  if (filter.sort !== "new") q.set("sort", filter.sort);
   const s = q.toString();
   // A new filter leaves any linked design (#d<id>) behind, so it isn't put back on top of results it doesn't match.
   history.replaceState(null, "", location.pathname + (s ? "?" + s : ""));
@@ -256,21 +262,52 @@ function writeAddress() {
 
 const PLURAL = { map: "Maps", tileset: "Tilesets", banner: "Banners" };
 
+/** The Category menu (each kind's group), then the Kind menu: every kind, or only that category's. */
+let kindsFor = null;
 function fillKinds() {
+  const gsel = $("group");
+  if (gsel.options.length === 1) gsel.append(...groups.map((g) => el("option", { value: g, text: g })));
+  gsel.value = groups.includes(filter.group) ? filter.group : "";
   const sel = $("kind");
-  if (sel.options.length > 1) return;
-  sel.append(el("option", { value: "ship", text: "Ships" }));
-  for (const k of kinds) if (PLURAL[k.name]) sel.append(el("option", { value: k.name, text: PLURAL[k.name] }));
-  const groups = new Map();
-  for (const k of kinds) if (k.name !== "ship" && !PLURAL[k.name]) (groups.get(k.group) ?? groups.set(k.group, []).get(k.group)).push(k);
-  for (const [g, list] of groups) sel.append(el("optgroup", { label: g }, ...list.map((k) => el("option", { value: k.name, text: k.label }))));
+  if (kindsFor !== filter.group) {
+    kindsFor = filter.group;
+    sel.replaceChildren(el("option", { value: "", text: filter.group ? `Any ${filter.group.toLowerCase()}` : "Any kind" }));
+    if (filter.group) {
+      for (const k of kinds) if (k.group === filter.group) sel.append(el("option", { value: k.name, text: k.name === "ship" ? "Ships" : PLURAL[k.name] ?? k.label }));
+    } else {
+      sel.append(el("option", { value: "ship", text: "Ships" }));
+      for (const k of kinds) if (PLURAL[k.name]) sel.append(el("option", { value: k.name, text: PLURAL[k.name] }));
+      const byGroup = new Map();
+      for (const k of kinds) if (k.name !== "ship" && !PLURAL[k.name]) (byGroup.get(k.group) ?? byGroup.set(k.group, []).get(k.group)).push(k);
+      for (const [g, list] of byGroup) sel.append(el("optgroup", { label: g }, ...list.map((k) => el("option", { value: k.name, text: k.label }))));
+    }
+    // a single-kind category (Ships, Banners) needs no second choice
+    sel.closest(".field").hidden = !!filter.group && sel.options.length <= 2;
+  }
   sel.value = filter.kind;
+  $("sort").value = filter.sort;
+}
+
+/** The Pilot menu: everyone who has shared something, with their counts; a linked pilot is kept even if not listed. */
+let pilotsLoaded = false;
+async function fillPilots() {
+  const sel = $("pilot");
+  if (!pilotsLoaded) {
+    pilotsLoaded = true;
+    try {
+      const data = await call("/gallery/pilots");
+      sel.append(...data.pilots.map((p) => el("option", { value: p.name, text: `${p.name} (${p.count})` })));
+    } catch { /* the menu keeps Everyone */ }
+  }
+  const want = filter.pilot.toLowerCase();
+  const found = [...sel.options].find((o) => o.value.toLowerCase() === want);
+  if (want && !found) sel.append(el("option", { value: filter.pilot, text: filter.pilot }));
+  sel.value = want ? (found?.value ?? filter.pilot) : "";
 }
 
 function showActive() {
   const box = $("active");
   const chips = [];
-  if (filter.pilot) chips.push(chip(`Shared by ${filter.pilot}  ✕`, () => { filter.pilot = ""; refresh(); }));
   box.replaceChildren(...chips);
   box.hidden = !chips.length;
 }
@@ -293,13 +330,16 @@ async function load(more = false) {
   const q = new URLSearchParams({ limit: String(PAGE) });
   if (filter.q) q.set("q", filter.q);
   if (filter.kind) q.set("kind", filter.kind);
+  else if (filter.group) q.set("group", filter.group);
   if (filter.pilot) q.set("pilot", filter.pilot);
-  if (more && next) q.set("before", String(next));
+  if (filter.sort !== "new") q.set("sort", filter.sort);
+  if (more && next) q.set(filter.sort === "new" ? "before" : "offset", String(next));
   if (!more) say("Loading…");
   try {
     const data = await call("/gallery?" + q);
     if (ticket !== loading) return;
     kinds = data.kinds;
+    groups = data.groups ?? [...new Set(kinds.map((k) => k.group))];
     viewer = data.viewer;
     fillKinds();
     const grid = $("grid");
@@ -317,12 +357,14 @@ async function load(more = false) {
   }
 }
 
-const filtered = () => !!(filter.q || filter.kind || filter.pilot);
+const filtered = () => !!(filter.q || filter.group || filter.kind || filter.pilot);
 
 /** Tells the banner library (foundry-banners.js) what the filters are: it shows with Kind = Banners. */
 const announce = () => document.dispatchEvent(new CustomEvent("foundry-filter", { detail: { ...filter } }));
 
 function refresh() {
+  if (kinds.length) fillKinds();
+  void fillPilots();
   writeAddress();
   showActive();
   announce();
@@ -663,7 +705,8 @@ async function share(event) {
   try {
     const r = await call("/gallery/add", body);
     dlg.close();
-    filter.q = ""; filter.kind = ""; filter.pilot = ""; $("q").value = ""; $("kind").value = "";
+    Object.assign(filter, { q: "", group: "", kind: "", pilot: "", sort: "new" }); $("q").value = "";
+    fillKinds(); void fillPilots();
     history.replaceState(null, "", location.pathname + "#d" + r.id);
     showActive();
     await load();
@@ -681,10 +724,17 @@ $("q").value = filter.q;
 let typing = 0;
 $("q").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { filter.q = $("q").value.trim(); refresh(); }, 250); });
 $("filters").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(typing); filter.q = $("q").value.trim(); refresh(); });
+$("group").addEventListener("change", () => {
+  filter.group = $("group").value;
+  if (filter.kind && kindOf(filter.kind)?.group !== filter.group) filter.kind = "";
+  refresh();
+});
 $("kind").addEventListener("change", () => {
   filter.kind = $("kind").value;
   refresh();
 });
+$("pilot").addEventListener("change", () => { filter.pilot = $("pilot").value; refresh(); });
+$("sort").addEventListener("change", () => { filter.sort = $("sort").value; refresh(); });
 $("more").addEventListener("click", () => void load(true));
 $("contribute").addEventListener("click", openShare);
 $("share-close").addEventListener("click", () => dlg.close());
@@ -702,4 +752,5 @@ $("zoom").addEventListener("click", (e) => { if (e.target === $("zoom")) $("zoom
 addEventListener("hashchange", () => void showLinked());
 showActive();
 announce();
+void fillPilots();
 void load();

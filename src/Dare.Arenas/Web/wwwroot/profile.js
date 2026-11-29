@@ -127,7 +127,7 @@ async function loadContribs(more) {
   const { body } = await getJson(url);
   if (!body || !body.ok || !Array.isArray(body.items)) return;
   $("contribs").hidden = false;
-  if (!p.show.contribs) $("contribs").querySelector("h2").firstChild.textContent = "Contributions (hidden from others) ";
+  if (!p.show.contribs) $("contribs").querySelector("h2").firstChild.textContent = "Foundry contributions (hidden from others) ";
   $("contribcount").textContent = body.count ? `(${body.count})` : "";
   const list = $("contriblist");
   for (const it of body.items) {

@@ -29,6 +29,8 @@ internal sealed partial class WebServer
             return await BannerLibraryRouteAsync(req, api).ConfigureAwait(false);
         if (api == "/gallery")
             return method == "GET" ? await GalleryListAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+        if (api == "/gallery/pilots")
+            return method == "GET" ? GalleryPilots(req) : MethodNotAllowed();
         if (api == "/gallery/image")
             return method == "GET" ? GalleryImage(req) : MethodNotAllowed();
         if (api == "/gallery/thumb")
@@ -82,7 +84,17 @@ internal sealed partial class WebServer
         return JsonReply(k.Result.Ok ? 200 : 400, new { ok = k.Result.Ok, message = k.Result.Message, kept = k.Result.Ok ? k.Kept : null, keptId = k.KeptId });
     }
 
-    /// <summary>?kind= &amp;ship= &amp;q= &amp;pilot= &amp;before= &amp;limit=: a page of designs, newest first, and the kinds there are.</summary>
+    /// <summary>Everyone who has shared a design, A–Z, with their counts: {pilots: [{name, count}]}. Account names only.</summary>
+    private Reply GalleryPilots(HttpListenerRequest req)
+    {
+        if (!_m.GalleryReadPerIp.TryTake("gallery:read:" + ClientIp(req))) return Bad(TooMany, 429);
+        return JsonReply(200, new { ok = true, pilots = _m.Accounts.GalleryContributors().Select(p => new { name = p.Name, count = p.Count }) });
+    }
+
+    /// <summary>
+    /// ?kind= | ?group= &amp;ship= &amp;q= &amp;pilot= &amp;sort=new|kept|pilot|group &amp;before= (newest) | &amp;offset= (other sorts) &amp;limit=:
+    /// a page of designs and the kinds, categories and sorts there are. `next` goes back as before= (newest) or offset=.
+    /// </summary>
     private async Task<Reply> GalleryListAsync(HttpListenerRequest req)
     {
         if (!_m.GalleryReadPerIp.TryTake("gallery:read:" + ClientIp(req))) return Bad(TooMany, 429);
@@ -90,7 +102,8 @@ internal sealed partial class WebServer
         var cur = CurrentAccount(req);
         var staff = cur is { } c && await OnMain(() => _m.IsWebStaff(c.Account.Name)).ConfigureAwait(false);
         var page = _m.Accounts.Gallery(cur?.Account.Id ?? 0, q["kind"], int.TryParse(q["ship"], out var s) ? s : 0, q["q"], q["pilot"],
-            long.TryParse(q["before"], out var before) ? before : 0, int.TryParse(q["limit"], out var limit) ? limit : 30);
+            long.TryParse(q["before"], out var before) ? before : 0, int.TryParse(q["limit"], out var limit) ? limit : 30,
+            q["group"], q["sort"], long.TryParse(q["offset"], out var offset) ? offset : 0);
         return JsonReply(200, new
         {
             ok = true,
@@ -116,6 +129,8 @@ internal sealed partial class WebServer
                 file = $"{AccountPrefix}/api/gallery/image?id={i.Id}",
             }),
             kinds = AccountStore.GalleryKinds.Select(KindJson),
+            groups = AccountStore.GalleryGroups,
+            sorts = AccountStore.GallerySorts,
             viewer = cur is { } v ? new { name = v.Account.Name, staff } : null,
         });
     }

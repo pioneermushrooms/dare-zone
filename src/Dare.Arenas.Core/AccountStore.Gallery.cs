@@ -263,13 +263,23 @@ public sealed partial class AccountStore
             string.IsNullOrWhiteSpace(name) ? savedName : name, keywords, prompt, from!, image);
     }
 
+    /// <summary>The ways the gallery can be ordered: newest (the default), most kept, contributor A–Z, category.</summary>
+    public static readonly IReadOnlyList<string> GallerySorts = ["new", "kept", "pilot", "group"];
+
+    /// <summary>The categories (each kind's group), in the order they first appear in <see cref="GalleryKinds"/>.</summary>
+    public static readonly IReadOnlyList<string> GalleryGroups = [.. GalleryKinds.Select(k => k.Group).Distinct()];
+
     /// <summary>
-    /// The gallery newest first, filtered by kind (and for ships, the ship it was made for: that
-    /// ship's plus any-ship ones), by keywords (every word must start a keyword), and by contributor.
+    /// The gallery, filtered by kind (and for ships, the ship it was made for: that ship's plus any-ship
+    /// ones) or by category (a kind's group), by keywords (every word must start a keyword), and by
+    /// contributor. Newest first pages by id (<paramref name="before"/>); the other sorts
+    /// (<see cref="GallerySorts"/>) page by <paramref name="offset"/>, and <see cref="GalleryPage.Next"/> is the next offset.
     /// </summary>
     public GalleryPage Gallery(long viewerId, string? kind = null, int ship = 0, string? query = null, string? pilot = null,
-        long before = 0, int limit = 30)
+        long before = 0, int limit = 30, string? group = null, string? sort = null, long offset = 0)
     {
+        sort = GallerySorts.Contains(sort ?? "") ? sort : "new";
+        offset = Math.Max(0, offset);
         limit = Math.Clamp(limit, 1, MaxGalleryPageSize);
         var where = new List<string>();
         var ps = new List<(string, object)>();
@@ -278,6 +288,12 @@ public sealed partial class AccountStore
             where.Add("g.kind = $k");
             ps.Add(("$k", FindGalleryKind(kind)?.Name ?? kind));
             if (ship is >= 1 and <= ShipSlots) { where.Add("g.ship IN (0, $s)"); ps.Add(("$s", ship)); }
+        }
+        else if (GalleryGroups.FirstOrDefault(g => string.Equals(g, group, StringComparison.OrdinalIgnoreCase)) is { } grp)
+        {
+            var inGroup = GalleryKinds.Where(k => k.Group == grp).Select((k, i) => (k.Name, P: $"$g{i}")).ToList();
+            where.Add($"g.kind IN ({string.Join(", ", inGroup.Select(x => x.P))})");
+            ps.AddRange(inGroup.Select(x => (x.P, (object)x.Name)));
         }
         var n = 0;
         foreach (var w in WordsOf(query ?? "").Distinct().Take(8))
@@ -295,16 +311,43 @@ public sealed partial class AccountStore
             var viewer = PersonKey(viewerId);
             var count = Scalar("SELECT COUNT(*)" + from + filter, [.. ps]);
             var items = new List<GalleryItem>();
-            var page = filter + (before > 0 ? " AND g.id < $before" : "");
+            var byId = sort == "new";
+            var page = filter + (byId && before > 0 ? " AND g.id < $before" : "");
+            var order = sort switch
+            {
+                "kept" => "g.saves DESC, g.id DESC",
+                "pilot" => GalleryCredit + " COLLATE NOCASE, g.id DESC",
+                "group" => GroupOrder + ", g.id DESC",
+                _ => "g.id DESC",
+            };
             using (var c = Cmd("SELECT g.id, g.kind, g.ship, g.name, g.keywords, g.prompt, g.source, " + GalleryCredit + ", g.person_id, g.created, g.saves" + from + page +
-                       " ORDER BY g.id DESC LIMIT $limit", [.. ps, ("$before", before), ("$limit", limit + 1)]))
+                       " ORDER BY " + order + " LIMIT $limit" + (byId ? "" : " OFFSET $offset"), [.. ps, ("$before", before), ("$limit", limit + 1), ("$offset", offset)]))
             using (var r = c.ExecuteReader())
                 while (r.Read())
                     items.Add(new GalleryItem(r.GetInt64(0), r.GetString(1), (int)r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
                         r.GetString(6), r.GetString(7), !r.IsDBNull(8) && r.GetInt64(8) == viewer, r.GetString(9), r.GetInt64(10)));
-            var next = items.Count > limit ? items[limit - 1].Id : 0;
+            var next = items.Count <= limit ? 0 : byId ? items[limit - 1].Id : offset + limit;
             if (items.Count > limit) items.RemoveAt(limit);
             return new GalleryPage(items, count, next);
+        }
+    }
+
+    // Category order for ORDER BY: each kind's group's place in GalleryGroups, then the kind's own place (built from constants, no input).
+    private static readonly string GroupOrder = "CASE g.kind " + string.Join(" ", GalleryKinds.Select((k, i) =>
+        $"WHEN '{k.Name}' THEN {GalleryGroups.ToList().IndexOf(k.Group) * 1000 + i}")) + " ELSE 999999 END";
+
+    /// <summary>Everyone who has shared something, by name, with how many designs each; for picking a contributor.</summary>
+    public IReadOnlyList<(string Name, long Count)> GalleryContributors()
+    {
+        const string sql = "SELECT " + GalleryCredit + " AS who, COUNT(*) FROM gallery_items g LEFT JOIN accounts a ON a.id = g.account_id" +
+            " WHERE " + GalleryCredit + " IS NOT NULL GROUP BY who COLLATE NOCASE ORDER BY who COLLATE NOCASE LIMIT 2000";
+        lock (_gate)
+        {
+            var list = new List<(string, long)>();
+            using var c = Cmd(sql);
+            using var r = c.ExecuteReader();
+            while (r.Read()) list.Add((r.GetString(0), r.GetInt64(1)));
+            return list;
         }
     }
 

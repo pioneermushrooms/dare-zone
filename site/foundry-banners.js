@@ -185,7 +185,7 @@ async function takeDown() {
 // ---- wiring ---------------------------------------------------------------------------------------
 document.addEventListener("foundry-filter", (event) => {
   const f = event.detail ?? {};
-  const want = f.kind === "banner" && !f.pilot;
+  const want = (f.kind === "banner" || (!f.kind && f.group === "Banners")) && !f.pilot;
   const q = (f.q ?? "").trim();
   section.hidden = !want;
   if (!want) { shown = false; return; }

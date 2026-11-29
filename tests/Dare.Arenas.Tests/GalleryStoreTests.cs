@@ -184,6 +184,34 @@ public sealed class GalleryStoreTests : IDisposable
     }
 
     [Fact]
+    public void filters_by_category_and_sorts_by_kept_contributor_and_category_with_offset_paging()
+    {
+        var ship = _s.AddGalleryItem(_other.Id, null, 0, "Ship", null, null, "uploaded", Png(360, 144)).Id;
+        var bombs = _s.AddGalleryItem(_dare.Id, null, 0, "Bombs", null, null, "uploaded", Png(160, 208)).Id;
+        var mines = _s.AddGalleryItem(_other.Id, null, 0, "Mines", null, null, "uploaded", Png(160, 128)).Id;
+        Assert.True(_s.SaveGalleryItem(_dare.Id, mines).Ok);
+
+        Assert.Contains("Weapons", AccountStore.GalleryGroups);
+        Assert.Equal("Ships", AccountStore.GalleryGroups[0]);
+        Assert.Equal([mines, bombs], _s.Gallery(0, group: "weapons").Items.Select(i => i.Id));
+        Assert.Equal([ship], _s.Gallery(0, group: "Ships").Items.Select(i => i.Id));
+        Assert.Equal(3, _s.Gallery(0, group: "no such category").Items.Count); // unknown: no filter
+
+        Assert.Equal(mines, _s.Gallery(0, sort: "kept").Items[0].Id);
+        Assert.Equal([bombs, mines, ship], _s.Gallery(0, sort: "pilot").Items.Select(i => i.Id)); // dare, then other (newest first)
+        Assert.Equal([ship, bombs, mines], _s.Gallery(0, sort: "group").Items.Select(i => i.Id)); // Ships, then Weapons in kind order
+        Assert.Equal(_s.Gallery(0).Items.Select(i => i.Id), _s.Gallery(0, sort: "nonsense").Items.Select(i => i.Id)); // unknown sort: newest
+
+        var first = _s.Gallery(0, sort: "pilot", limit: 2);
+        Assert.Equal(2, first.Next);
+        var rest = _s.Gallery(0, sort: "pilot", limit: 2, offset: first.Next);
+        Assert.Equal([ship], rest.Items.Select(i => i.Id));
+        Assert.Equal(0, rest.Next);
+
+        Assert.Equal([("dare", 1L), ("other", 2L)], _s.GalleryContributors());
+    }
+
+    [Fact]
     public void the_pilot_or_staff_can_take_one_down()
     {
         var id = _s.AddGalleryItem(_dare.Id, null, 0, "Mine", null, null, "uploaded", Png(160, 128)).Id;

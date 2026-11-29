@@ -7,11 +7,11 @@
 <title>The Foundry — SubSpace Foundation</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="/foundry.css?v=14">
+<link rel="stylesheet" href="/foundry.css?v=15">
 <link rel="stylesheet" href="/header.css?v=10">
 <script src="/arena/lvl.js" defer></script>
-<script type="module" src="/foundry-banners.js?v=2"></script>
-<script type="module" src="/foundry.js?v=9"></script>
+<script type="module" src="/foundry-banners.js?v=3"></script>
+<script type="module" src="/foundry.js?v=10"></script>
 </head>
 <body>
 <header class="bar"><a class="brand" href="/" aria-label="SubSpace Foundation home"><span class="logo" aria-hidden="true">◈</span><span class="word">SubSpace <em>Foundation</em></span></a>
@@ -27,7 +27,10 @@
   <section class="tools" aria-label="Find designs">
     <form id="filters" class="filters" role="search">
       <label class="field grow"><span>Keywords</span><input type="search" id="q" placeholder="e.g. plasma, green, wasp" autocomplete="off" maxlength="120"></label>
-      <label class="field"><span>Kind</span><select id="kind"><option value="">Everything</option></select></label>
+      <label class="field"><span>Category</span><select id="group"><option value="">Everything</option></select></label>
+      <label class="field"><span>Kind</span><select id="kind"><option value="">Any kind</option></select></label>
+      <label class="field"><span>Pilot</span><select id="pilot"><option value="">Everyone</option></select></label>
+      <label class="field"><span>Sort</span><select id="sort"><option value="new">Newest</option><option value="kept">Most kept</option><option value="pilot">Pilot A–Z</option><option value="group">Category</option></select></label>
       <button type="button" class="btn primary" id="contribute">Share a design</button>
     </form>
     <p class="chips" id="active" hidden></p>

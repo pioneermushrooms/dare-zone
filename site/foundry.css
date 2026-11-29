@@ -32,6 +32,7 @@ h1 { margin: 6px 0 8px; font: 700 clamp(2.4rem, 7vw, 4rem)/1 var(--label); lette
 /* filters */
 .tools { position: sticky; top: 0; z-index: 2; padding: 12px 0; background: linear-gradient(180deg, var(--bg) 80%, transparent); }
 .filters { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.filters #contribute { margin-left: auto; }
 .field { display: grid; gap: 4px; min-width: 0; }
 .field.grow { flex: 1 1 240px; }
 .field > span { font: 700 .8rem/1 var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
