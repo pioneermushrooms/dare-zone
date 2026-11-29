@@ -900,6 +900,26 @@ function gfxCard(arena, slot, owner) {
       boomUrl: (n) => imageUrl(arena, n), speedFor: (section, key) => Number(findSetting(section, key)?.value) || 0 }));
     buttons.push(fly);
   }
+  if (owner && Kit.hasCells(slot.name)) {
+    const cells = el("button", { type: "button", class: "small ghost", text: "Cells…", title: "Change one cell at a time" });
+    cells.addEventListener("click", () => void Kit.editCells({
+      kind: slot.name, title: `${slot.label}: cells`, sheetUrl: imageUrl(arena, slot.name), name: `${arena} ${slot.label.toLowerCase()}`.slice(0, 40),
+      doorUrl: imageUrl(arena, "icondoor"),
+      actions: [
+        { label: "Use on this arena", primary: true, run: async (bytes, name) => {
+          if (!await setGraphic(arena, slot, new Blob([bytes], { type: "image/png" }), { name, source: "uploaded" })) throw new Error($("gfxmsg").textContent || "Couldn't save it.");
+          return $("gfxmsg").textContent;
+        } },
+        { label: "Add to Armory", run: async (bytes, name) => {
+          const note = (await keepOnAccount(slot, bytes, name, "uploaded")).trim();
+          if (!note.startsWith("Added")) throw new Error(note || "It wasn't added to your Armory.");
+          return `${name} is in your Armory; this arena is unchanged.`;
+        } },
+      ],
+      done: (note) => { msg($("gfxmsg"), note, true); loadGraphics(); },
+    }));
+    buttons.push(cells);
+  }
   buttons.push(Kit.downloadButton(`Download ${slot.label}`, () => void downloadGraphic(arena, slot)));
   if (owner && slot.source === "arena") {
     const reset = el("button", { type: "button", class: "small danger", text: "Reset" });

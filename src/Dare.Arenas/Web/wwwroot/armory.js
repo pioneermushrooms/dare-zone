@@ -143,12 +143,27 @@
     return ships.length ? `On ${ships.join(", ")}` : "";
   }
 
+  /** "Cells…" for sheets of many small pictures: edit one cell at a time, then keep it as a new picture. */
+  function cellsBtn(kind, label, sheetUrl) {
+    const b = el("button", { type: "button", class: "small ghost", text: "Cells…", title: "Change one cell at a time" });
+    b.addEventListener("click", () => void Kit.editCells({
+      kind, title: `${label}: cells`, sheetUrl, name: `My ${label.toLowerCase()}`, doorUrl: boomUrl("icondoor"),
+      actions: [{ label: "Add to Armory", primary: true, run: async (bytes, name) => {
+        await post(ACCT + "/armory/add", { kind, name, source: "uploaded", sheet: b64(bytes) });
+        return `${name} is in your Armory. Wear it whenever you like.`;
+      } }],
+      done: async (note) => { say(note); await load(); render(); },
+    }));
+    return b;
+  }
+
   function itemCard(it) {
     const url = `${ACCT}/armory/sheet?id=${it.id}`;
     const wearing = (armory.slots?.[it.kind]?.[0] || 0) === it.id;
     const buttons = [];
     if (!wearing) { const w = el("button", { type: "button", class: "small", text: "Wear" }); w.addEventListener("click", () => void wearItem(it, it.id)); buttons.push(w); }
     if (Kit.flies(it.kind)) buttons.push(flyBtn({ title: it.name, kind: it.kind, sheetUrl: url }));
+    if (Kit.hasCells(it.kind)) buttons.push(cellsBtn(it.kind, kindOf(it.kind)?.label ?? it.kind, url));
     buttons.push(dl(url, it.name), removeBtn(it.name, () => void removeItem(it)));
     return Kit.card({ name: it.name, badge: wornBadge(it.kind, it.id), badgeKind: "on", art: artFor(url, it.kind, it.name), buttons });
   }
@@ -159,6 +174,7 @@
     const buttons = [];
     if (!wearing) { const w = el("button", { type: "button", class: "small", text: "Wear" }); w.addEventListener("click", () => void wearItem({ kind: k.name, name: `The default ${k.label.toLowerCase()}` }, 0)); buttons.push(w); }
     if (Kit.flies(k.name)) buttons.push(flyBtn({ title: `Default ${k.label.toLowerCase()}`, kind: k.name, sheetUrl: url }));
+    if (Kit.hasCells(k.name)) buttons.push(cellsBtn(k.name, k.label, url));
     buttons.push(dl(url, k.name));
     return Kit.card({ name: "Default", badge: wornBadge(k.name, 0), badgeKind: "on", art: artFor(url, k.name, "Default"), buttons, cls: "default" });
   }

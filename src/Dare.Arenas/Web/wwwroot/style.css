@@ -1130,3 +1130,30 @@ dialog.akfly h3 { margin:0 0 10px; }
 .gfxgroups .saved { display:grid; grid-template-columns:auto 1fr; align-items:start; gap:8px 10px; }
 .gfxgroups .savedtag { padding-top:8px; font:700 .68rem/1 var(--label); letter-spacing:.16em; text-transform:uppercase; color:var(--dim); }
 .gfxgroups .saved.tilesets { grid-template-columns:1fr; }
+/* the cell editor (armory-kit.js editCells) */
+dialog.akcells { width:min(980px, calc(100vw - 32px)); max-height:calc(100vh - 32px); background:var(--panel, var(--bg)); color:var(--text); border:1px solid var(--line2); border-radius:10px; padding:18px; }
+dialog.akcells::backdrop { background:#000a; }
+.akcellhead { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:10px; }
+.akcellhead h3 { margin:0; }
+.akcellbody { display:grid; grid-template-columns:minmax(0, 1fr) 260px; gap:18px; align-items:start; }
+@media (max-width:760px) { .akcellbody { grid-template-columns:1fr; } }
+.akcellleft { display:grid; gap:10px; min-width:0; }
+.akcellshow { display:flex; align-items:center; gap:8px; font-size:.8rem; color:var(--dim); }
+.akcellgrid { display:grid; gap:4px; overflow-x:auto; }
+.akcell { position:relative; padding:0; min-height:0; border:1px solid var(--line); border-radius:3px; background:#000; cursor:pointer; overflow:hidden; box-shadow:none; }
+.akcell canvas { display:block; width:100%; height:auto; image-rendering:pixelated; }
+.akcell.faded { opacity:.22; }
+.akcell.unused { border-style:dashed; }
+.akcell.changed { border-color:var(--hot); }
+.akcell[aria-pressed="true"] { outline:2px solid var(--accent); outline-offset:1px; }
+.akhud { border-radius:6px; overflow:hidden; background:#000; }
+.akhud canvas { display:block; width:100%; max-width:420px; image-rendering:pixelated; }
+.akcellright { display:grid; gap:8px; align-content:start; }
+.akcellbig { image-rendering:pixelated; background:#000; border-radius:6px; justify-self:start; max-width:100%; }
+.akcellright h4 { margin:0; font:700 1.1rem/1.1 var(--label); letter-spacing:.06em; text-transform:uppercase; }
+.akcelltags { display:flex; flex-wrap:wrap; gap:6px; }
+.akcellops, .akcellhue { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.akcellhue input[type="range"] { flex:1 1 120px; accent-color:var(--accent); }
+.akcellfoot { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-top:14px; padding-top:12px; border-top:1px solid var(--line); }
+.akcellfoot label { display:grid; gap:2px; font-size:.78rem; color:var(--dim); flex:1 1 200px; }
+.akcellacts { display:flex; flex-wrap:wrap; gap:6px; }

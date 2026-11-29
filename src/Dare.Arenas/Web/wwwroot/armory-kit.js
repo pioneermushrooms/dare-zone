@@ -292,5 +292,229 @@ window.ArmoryKit = (() => {
     run.raf = requestAnimationFrame(frame);
   }
 
-  return { TYPES, CELLS, hasTypes, types, sprite, card, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load };
+
+  // ---- Cells: sheets of many small pictures, each with a job in the game ----
+  // What each cell does, from the game client (oss-client hud.rs). Cells the game never draws say so.
+  const lvName = (n) => `level ${n + 1}`;
+  function iconCells() {
+    const c = [];
+    for (let i = 0; i < 18; i++) {
+      const k = i % 9, fire = k < 3 ? "single fire" : k < 6 ? "multifire on" : "multifire off", b = i >= 9;
+      c[i] = { group: "Guns", name: `Guns ${lvName(k % 3)}`, use: `Your guns at ${lvName(k % 3)}, ${fire}${b ? ", bouncing bullets" : ""}.` };
+    }
+    const bk = ["plain", "proximity", "shrapnel", "proximity and shrapnel"];
+    for (let i = 18; i < 30; i++) { const k = i - 18; c[i] = { group: "Bombs", name: `Bombs ${lvName(k % 3)}`, use: `Your bombs at ${lvName(k % 3)}, ${bk[Math.floor(k / 3)]}.` }; }
+    for (const [i, n] of [[30, "Burst"], [31, "Repel"], [40, "Decoy"], [41, "Thor"], [42, "Brick"], [43, "Rocket"], [46, "Portal"]])
+      c[i] = { group: "Counted items", name: n, use: `Down the left while you carry ${n.toLowerCase()}s, with a count beside it from 2.` };
+    for (const [i, n] of [[32, "Stealth"], [34, "Cloak"], [36, "X-radar"], [38, "Antiwarp"]]) {
+      c[i] = { group: "Toggles", name: `${n} on`, use: `${n} switched on.` };
+      c[i + 1] = { group: "Toggles", name: `${n} off`, use: `You have ${n.toLowerCase()}, switched off.` };
+    }
+    c[44] = { group: "Extra art", name: "Rocket (second picture)", use: "The game shows cell 43 for rockets and never draws this one.", unused: true };
+    c[45] = { group: "Extra art", name: "Key", use: "No item uses it, and the game never draws it.", unused: true };
+    c[48] = { group: "Empty slots", name: "Empty slot", use: "The thin marker for an empty slot in the right column is cut from this cell." };
+    c[50] = { group: "Extra art", name: "Empty box", use: "The game cuts its empty-slot marker for the left column from this row, but never draws the whole cell.", unused: true };
+    for (const i of [47, 49, 51, 52, 53]) c[i] = { group: "Extra art", name: "Blank", use: "Empty, and never drawn.", unused: true };
+    return c;
+  }
+  const CELLMAPS = {
+    icons: { w: 26, h: 24, cols: 9, cells: iconCells(), hud: true },
+    engyfont: { w: 16, h: 24, cols: 10, cells: Array.from({ length: 10 }, (_, d) => ({ group: "Digits", name: `Digit ${d}`, use: `The energy readout's ${d}.` })) },
+    icondoor: { w: 11, h: 13, cols: 12, cells: Array.from({ length: 24 }, (_, i) => (i >= 2 && i <= 10
+      ? { group: "Counts", name: `Count ${i}`, use: `Beside an item icon when you carry ${i}${i === 10 ? " or more" : ""}.` }
+      : { group: "Never drawn", name: i < 12 ? `Count ${i}` : `Cell ${i}`, use: "The game never shows this cell.", unused: true })) },
+    hlthbar: { w: 116, h: 28, cols: 2, cells: [
+      { group: "Energy bar", name: "Bar frame", use: "Drawn over the middle of the energy bar." },
+      { group: "Energy bar", name: "Second half", use: "The game never draws this half.", unused: true }] },
+  };
+  const hasCells = (kind) => !!CELLMAPS[kind];
+
+  function hueShift(data, deg) {
+    const p = data.data, k = deg / 360;
+    for (let i = 0; i < p.length; i += 4) {
+      let r = p[i] / 255, g = p[i + 1] / 255, b = p[i + 2] / 255;
+      if (!p[i] && !p[i + 1] && !p[i + 2]) continue; // black stays see-through
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+      if (max === min) continue; // greys keep their grey
+      const d = max - min, sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      let h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h = (h / 6 + k) % 1;
+      const q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat, pp = 2 * l - q;
+      const f = (t) => { t = (t + 1) % 1; return t < 1 / 6 ? pp + (q - pp) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? pp + (q - pp) * (2 / 3 - t) * 6 : pp; };
+      p[i] = Math.round(f(h + 1 / 3) * 255); p[i + 1] = Math.round(f(h) * 255); p[i + 2] = Math.round(f(h - 1 / 3) * 255);
+    }
+    return data;
+  }
+
+  let cdlg = null, ced = null; // the cell editor and its state
+  function cellDialog() {
+    if (cdlg) return cdlg;
+    cdlg = el("dialog", { class: "akcells", "aria-labelledby": "akcelltitle" },
+      el("div", { class: "akcellhead" }, el("h3", { id: "akcelltitle" }), el("span", { class: "dim small", id: "akcellcount" })),
+      el("div", { class: "akcellbody" },
+        el("div", { class: "akcellleft" },
+          el("label", { class: "akcellshow" }, "Show ", el("select", { id: "akcellgroup", "data-dd": "" })),
+          el("div", { class: "akcellgrid", id: "akcellgrid", role: "group", "aria-label": "Cells" }),
+          el("div", { class: "akhud", id: "akhud", hidden: "", "aria-label": "How the icons look in the game" })),
+        el("div", { class: "akcellright", id: "akcellright" })),
+      el("div", { class: "akcellfoot" },
+        el("label", null, "Name ", el("input", { id: "akcellname", maxlength: "40", autocomplete: "off" })),
+        el("span", { id: "akcellacts", class: "akcellacts" }),
+        el("button", { type: "button", class: "ghost", id: "akcellclose" }, "Cancel")),
+      el("p", { class: "msg", id: "akcellmsg", role: "status" }),
+      el("input", { type: "file", id: "akcellfile", accept: "image/png,image/bmp,image/gif,.png,.bmp,.gif", hidden: "" }));
+    document.body.append(cdlg);
+    const q = (id) => cdlg.querySelector("#" + id);
+    q("akcellclose").addEventListener("click", () => cdlg.close());
+    q("akcellgroup").addEventListener("change", renderCellGrid);
+    q("akcellfile").addEventListener("change", async () => {
+      const f = q("akcellfile").files[0]; q("akcellfile").value = "";
+      if (!f || !ced) return;
+      try { const img = await createImageBitmap(f); putInCell(ced.pick, img); cellNote(`${f.name} put in ${ced.map.cells[ced.pick].name}.`); }
+      catch { cellNote("That file isn't a picture the browser can read.", false); }
+    });
+    cdlg.addEventListener("close", () => { ced = null; });
+    window.Dropdown?.enhance(q("akcellgroup"));
+    return cdlg;
+  }
+  const $c = (id) => cdlg.querySelector("#" + id);
+  function cellNote(text, ok = true) { $c("akcellmsg").textContent = text; $c("akcellmsg").className = "msg " + (ok ? "ok" : "bad"); }
+
+  /** Draws cell `i` of the working sheet onto a canvas at `scale`, black see-through. */
+  function cellCanvas(i, scale) {
+    const m = ced.map, c = el("canvas", { width: String(m.w * scale), height: String(m.h * scale) });
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+    g.drawImage(ced.keyed, (i % m.cols) * m.w, Math.floor(i / m.cols) * m.h, m.w, m.h, 0, 0, c.width, c.height);
+    return c;
+  }
+  function refreshKeyed() { ced.keyed = keyBlack(ced.sheet); }
+  const changedCount = () => ced.changed.size;
+
+  function putInCell(i, img) {
+    const m = ced.map, x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h, g = ced.sheet.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    g.fillStyle = "#000"; g.fillRect(x, y, m.w, m.h);
+    const s = Math.min(m.w / img.width, m.h / img.height), w = Math.max(1, Math.round(img.width * s)), h = Math.max(1, Math.round(img.height * s));
+    g.drawImage(img, x + ((m.w - w) >> 1), y + ((m.h - h) >> 1), w, h);
+    ced.changed.add(i); refreshKeyed(); renderCells();
+  }
+  function copyCell(from, to) {
+    const m = ced.map, g = ced.sheet.getContext("2d");
+    g.drawImage(ced.sheet, (from % m.cols) * m.w, Math.floor(from / m.cols) * m.h, m.w, m.h, (to % m.cols) * m.w, Math.floor(to / m.cols) * m.h, m.w, m.h);
+    ced.changed.add(to); refreshKeyed(); renderCells();
+  }
+  function resetCell(i) {
+    const m = ced.map, x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h, g = ced.sheet.getContext("2d");
+    g.clearRect(x, y, m.w, m.h); g.drawImage(ced.original, x, y, m.w, m.h, x, y, m.w, m.h);
+    ced.changed.delete(i); refreshKeyed(); renderCells();
+  }
+  function recolourCell(i, deg) {
+    const m = ced.map, x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h, g = ced.sheet.getContext("2d");
+    g.putImageData(hueShift(g.getImageData(x, y, m.w, m.h), deg), x, y);
+    ced.changed.add(i); refreshKeyed(); renderCells();
+  }
+
+  function renderCellGrid() {
+    const m = ced.map, want = $c("akcellgroup").value || "All";
+    const scale = m.w >= 60 ? 1 : m.w >= 20 ? 2 : 3;
+    $c("akcellgrid").style.gridTemplateColumns = `repeat(${m.cols}, minmax(0, ${m.w * scale}px))`;
+    $c("akcellgrid").replaceChildren(...m.cells.map((cell, i) => {
+      const b = el("button", { type: "button", class: "akcell" + (cell.unused ? " unused" : "") + (ced.changed.has(i) ? " changed" : "") + (want !== "All" && cell.group !== want ? " faded" : ""),
+        "aria-pressed": String(i === ced.pick), "aria-label": `${cell.name}${cell.unused ? " (never drawn)" : ""}`, title: cell.name }, cellCanvas(i, scale));
+      b.addEventListener("click", () => { ced.pick = i; renderCells(); });
+      return b;
+    }));
+  }
+
+  function renderCellDetail() {
+    const m = ced.map, cell = m.cells[ced.pick], box = $c("akcellright");
+    const big = cellCanvas(ced.pick, Math.max(1, Math.floor(156 / Math.max(m.w, m.h)))); big.className = "akcellbig";
+    const tags = el("div", { class: "akcelltags" }, el("span", { class: "akbadge" + (cell.unused ? "" : " on"), text: cell.unused ? "Never drawn" : cell.group }),
+      ced.changed.has(ced.pick) ? el("span", { class: "akbadge arena", text: "Changed" }) : null);
+    const up = el("button", { type: "button", class: "small", text: "Upload…" });
+    up.addEventListener("click", () => $c("akcellfile").click());
+    const hue = el("input", { type: "range", min: "0", max: "359", step: "1", value: "120", "aria-label": "How far round the colour wheel" });
+    const rec = el("button", { type: "button", class: "small", text: "Recolour" });
+    rec.addEventListener("click", () => { recolourCell(ced.pick, Number(hue.value)); cellNote(`${cell.name} recoloured.`); });
+    const from = el("select", { "data-dd": "", "aria-label": "Copy another cell here" }, el("option", { value: "", text: "Copy from…" }),
+      ...m.cells.map((c, i) => (i === ced.pick ? null : el("option", { value: String(i), text: c.name + (c.unused ? " (never drawn)" : "") }))).filter(Boolean));
+    from.addEventListener("change", () => { const i = Number(from.value); if (from.value !== "") { copyCell(i, ced.pick); cellNote(`${m.cells[i].name} copied to ${cell.name}.`); } });
+    const reset = el("button", { type: "button", class: "small ghost", text: "Reset" });
+    reset.disabled = !ced.changed.has(ced.pick);
+    reset.addEventListener("click", () => { resetCell(ced.pick); cellNote(`${cell.name} is back to how it was.`); });
+    box.replaceChildren(big, el("h4", { text: cell.name }), tags, el("p", { class: "dim small", text: cell.use }),
+      el("div", { class: "akcellops" }, up, from, reset),
+      el("div", { class: "akcellhue" }, el("span", { class: "dim small", text: "Colour" }), hue, rec));
+    window.Dropdown?.enhance(from);
+  }
+
+  // The item icons as the game lays them out: counted items down the left (with counts),
+  // guns, bombs and toggles down the right; the empty-slot markers where nothing is carried.
+  function renderHud() {
+    const host = $c("akhud");
+    host.hidden = !ced.map.hud;
+    if (!ced.map.hud) return;
+    const k = 2, W = 420, H = 7 * 25 * k + 8, c = el("canvas", { width: String(W), height: String(H) });
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+    const icon = (i, x, y) => g.drawImage(ced.keyed, (i % 9) * 26, Math.floor(i / 9) * 24, 26, 24, x, y, 26 * k, 24 * k);
+    [[30, 3], [31, 2], [40, 0], [41, 1], [42, 5], [43, 0], [46, 2]].forEach(([i, n], r) => {
+      const y = 4 + r * 25 * k;
+      if (!n) { g.drawImage(ced.keyed, 152, 120, 4, 24, 4, y, 4 * k, 24 * k); return; }
+      icon(i, 4, y);
+      if (n > 1 && ced.door) g.drawImage(ced.door, n * 11, 0, 11, 13, 4 + 23 * k, y + 5 * k, 11 * k, 13 * k);
+    });
+    [13, 23, 32, 35, 36, null, 39].forEach((i, r) => {
+      const y = 4 + r * 25 * k;
+      if (i == null) g.drawImage(ced.keyed, 78, 120, 4, 24, W - 4 * k - 4, y, 4 * k, 24 * k); else icon(i, W - 26 * k - 4, y);
+    });
+    host.replaceChildren(c);
+  }
+
+  function renderCells() {
+    renderCellGrid(); renderCellDetail(); renderHud();
+    $c("akcellcount").textContent = changedCount() ? `${changedCount()} changed` : "";
+    for (const b of $c("akcellacts").querySelectorAll("button")) b.disabled = !changedCount();
+  }
+
+  /**
+   * Opens the cell editor. opts: { kind, title, sheetUrl, name, doorUrl?, actions: [{ label, primary?,
+   * run(bytes, name) -> Promise<string> }] }. Each action gets the edited sheet as PNG bytes.
+   */
+  async function editCells(opts) {
+    cellDialog();
+    const m = CELLMAPS[opts.kind];
+    $c("akcelltitle").textContent = opts.title;
+    $c("akcellname").value = opts.name;
+    cellNote("Loading…");
+    const groups = ["All", ...new Set(m.cells.map((c) => c.group))];
+    $c("akcellgroup").replaceChildren(...groups.map((g) => el("option", { value: g, text: g })));
+    $c("akcellacts").replaceChildren(...opts.actions.map((a) => {
+      const b = el("button", { type: "button", class: a.primary ? "hot" : "", text: a.label });
+      b.addEventListener("click", async () => {
+        if (!ced) return;
+        for (const x of $c("akcellacts").querySelectorAll("button")) x.disabled = true;
+        cellNote("Saving…");
+        try {
+          const blob = await new Promise((done) => ced.sheet.toBlob(done, "image/png"));
+          const note = await a.run(new Uint8Array(await blob.arrayBuffer()), $c("akcellname").value.trim() || opts.name);
+          cdlg.close(); opts.done?.(note);
+        } catch (e) { cellNote(e.message || "Couldn't save it.", false); for (const x of $c("akcellacts").querySelectorAll("button")) x.disabled = false; }
+      });
+      return b;
+    }));
+    cdlg.showModal();
+    try {
+      const r = await fetch(opts.sheetUrl, { credentials: "same-origin" });
+      if (!r.ok) throw new Error("Couldn't load the picture.");
+      const bmp = await createImageBitmap(await r.blob());
+      const sheet = el("canvas", { width: String(bmp.width), height: String(bmp.height) }); sheet.getContext("2d").drawImage(bmp, 0, 0);
+      const original = el("canvas", { width: String(bmp.width), height: String(bmp.height) }); original.getContext("2d").drawImage(bmp, 0, 0);
+      const door = opts.doorUrl ? await load(opts.doorUrl).catch(() => null) : null;
+      ced = { map: m, sheet, original, keyed: keyBlack(sheet), door, pick: m.cells.findIndex((c) => !c.unused), changed: new Set() };
+      cellNote("");
+      renderCells();
+    } catch (e) { cellNote(e.message, false); }
+  }
+
+  return { TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, card, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load };
 })();
