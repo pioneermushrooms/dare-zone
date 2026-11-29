@@ -86,14 +86,13 @@ function runIcons() {
 stillMotion.addEventListener?.("change", () => { for (const c of shown) drawIcon(c, 0); runIcons(); });
 document.addEventListener("visibilitychange", runIcons);
 
-/** A sheet with no transparency (the game's BMPs and many PNGs) shows black as clear, as the game does. */
+/** Pure black is see-through in SubSpace art, so it's keyed out: the icon sits on whatever is behind it. */
 function clearBlack(img) {
   const c = el("canvas", { width: String(img.width), height: String(img.height) });
   const g = c.getContext("2d", { willReadFrequently: true });
   g.drawImage(img, 0, 0);
   try {
     const data = g.getImageData(0, 0, c.width, c.height), px = data.data;
-    for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) return c;
     for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
     g.putImageData(data, 0, 0);
   } catch { /* unreadable: as it is */ }
