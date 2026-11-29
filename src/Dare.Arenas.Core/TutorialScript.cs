@@ -229,7 +229,7 @@ public sealed partial record TutorialScript(
             : throw Bad(where, $"missing {name}");
 
     private static int Int(JsonElement e, string name, string where) =>
-        e.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : throw Bad(where, $"{name} must be a number");
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : throw Bad(where, $"{name} must be a number");
 
     // Chat is single-byte text; a line is one speech bubble.
     private static string LineText(JsonElement l, string where, string what = "line") =>
