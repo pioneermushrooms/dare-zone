@@ -411,12 +411,12 @@ button.libtoggle:focus-visible { outline:2px solid var(--accent); outline-offset
 .gfxcard { display:grid; gap:8px; align-content:start; min-width:0; overflow:hidden; padding:10px; border:1px solid #344762; border-radius:8px; background:var(--panel2); }
 /* the current picture: one animated icon in a fixed box, never the whole sheet, never past the card */
 .gfxcard .thumb { display:flex; align-items:center; justify-content:center; height:104px; min-width:0; overflow:hidden; contain:strict;
-  background:transparent; border:1px solid var(--line); border-radius:5px; }
+  background:transparent; border:0; }
 canvas.icon { display:block; flex:none; max-width:100%; max-height:100%; image-rendering:pixelated; image-rendering:crisp-edges; }
 .gfxcard .head { display:flex; justify-content:space-between; align-items:baseline; gap:6px; min-width:0; }
 .gfxcard .head b { font-size:.95rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.gfxcard .src { font-size:.72rem; padding:1px 6px; border-radius:3px; border:1px solid #344762; color:var(--dim); white-space:nowrap; }
-.gfxcard .src.arena { color:var(--hot); background:none; border-color:#8c6a36; }
+.gfxcard .src { font-size:.72rem; color:var(--dim); white-space:nowrap; }
+.gfxcard .src.arena { color:var(--hot); }
 .gfxcard .hint { font-size:.75rem; color:var(--dim); }
 .gfxcard .acts { display:flex; flex-wrap:wrap; gap:6px; }
 /* the pilot's armory / shipyard on the card: as the game's Graphics overlay lists them */
@@ -424,7 +424,7 @@ canvas.icon { display:block; flex:none; max-width:100%; max-height:100%; image-r
 .gfxgroups .savedhead { display:flex; align-items:baseline; gap:8px; }
 .gfxgroups .savedhead .title { font:500 .8rem/1 var(--label); letter-spacing:.16em; text-transform:uppercase; color:var(--accent); }
 .gfxgroups .savedhead .count { font:500 .72rem/1 var(--sans); color:var(--dim); }
-.gfxgroups .savedlist { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(58px, 1fr)); gap:6px; max-height:168px; overflow-y:auto; overscroll-behavior:contain; }
+.gfxgroups .savedlist { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(58px, 1fr)); gap:6px; max-height:168px; overflow-y:auto; }
 .gfxgroups .savedlist li { min-width:0; }
 .gfxgroups .savedlist li.empty { grid-column:1 / -1; padding:10px 6px; text-align:center; font-size:.78rem; color:var(--dim); border:1px dashed #344762; border-radius:4px; }
 .gfxgroups .savedthumb { width:100%; min-height:0; min-width:0; padding:5px 3px 4px; display:grid; justify-items:center; gap:3px; overflow:hidden; cursor:pointer;
@@ -447,7 +447,11 @@ canvas.icon { display:block; flex:none; max-width:100%; max-height:100%; image-r
 .gfxgroups .savedhead .how { font:500 .72rem/1.2 var(--sans); color:var(--dim); }
 .gfxgroups .savedlist { grid-template-columns:repeat(auto-fill, minmax(72px, 1fr)); max-height:200px; }
 .gfxgroups .savedlist li { display:grid; gap:3px; }
-.gfxgroups .savedget { min-height:0; padding:2px 4px; font-size:.66rem; letter-spacing:0; text-transform:none; background:none; border:1px solid #2a3b55; color:var(--dim); border-radius:4px; cursor:pointer; }
+/* Download: an icon button (an arrow into a tray) */
+button.dlicon { display:inline-flex; align-items:center; justify-content:center; width:30px; min-width:0; height:30px; min-height:0; padding:0; background:none; border:1px solid transparent; border-radius:5px; color:var(--dim); cursor:pointer; }
+button.dlicon svg { width:16px; height:16px; }
+button.dlicon:hover, button.dlicon:focus-visible { color:var(--text); border-color:var(--line2); background:none; }
+.gfxgroups .savedget { justify-self:center; width:26px; height:24px; }
 .gfxgroups .savedget:hover, .gfxgroups .savedget:focus-visible { color:var(--text); border-color:var(--accent); }
 .gfxgroups .saved.tilesets .savedlist { grid-template-columns:repeat(auto-fill, minmax(132px, 1fr)); }
 .gfxgroups a.savedthumb { text-decoration:none; }

@@ -752,6 +752,20 @@ async function loadTilesets() {
   tilesets = body?.ok ? { max: body.max, tilesets: body.tilesets } : null;
 }
 
+/** A Download button drawn as an icon (an arrow into a tray); `label` is its name and tooltip. */
+function dlButton(label, extra = "") {
+  const b = el("button", { type: "button", class: ("dlicon " + extra).trim(), title: label, "aria-label": label });
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 11.5v2h11v-2");
+  for (const [k, v] of [["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "1.6"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]) path.setAttribute(k, v);
+  svg.append(path);
+  b.append(svg);
+  return b;
+}
+
 /** Puts one of the pilot's saved items on the arena's `slot`. */
 async function useSaved(arena, slot, item) {
   msg($("gfxmsg"), `Putting ${item.name} on ${slot.label}…`, true);
@@ -852,7 +866,7 @@ function savedShelf(arena, slots, pick) {
     img.src = it.url;
     const b = el("button", { type: "button", class: "savedthumb", title: `${it.name}: put it on ${slot.label}` }, art, el("span", { class: "name", text: it.name }));
     b.addEventListener("click", () => void useSaved(arena, slot, it));
-    const dl = el("button", { type: "button", class: "savedget", text: "Download", title: `Save ${it.name} as a file` });
+    const dl = dlButton(`Download ${it.name}`, "savedget");
     dl.addEventListener("click", () => void downloadUrl(it.url, it.name, it.name));
     list.append(el("li", null, b, dl));
   }
@@ -868,7 +882,7 @@ function gfxCard(arena, slot, owner) {
     el("div", { class: "thumb" }, canvas),
     acts);
   drawGraphic(canvas, arena, slot, false);
-  const download = el("button", { type: "button", class: "small ghost", text: "Download", title: `Save ${slot.label} as a file` });
+  const download = dlButton(`Download ${slot.label}`);
   download.addEventListener("click", () => void downloadGraphic(arena, slot));
   acts.append(download);
   if (owner && slot.source === "arena") {
@@ -909,7 +923,7 @@ function tilesetSection(arena) {
     const url = `${API}/tilesets/file?id=${t.id}`;
     const img = el("img", { class: "tilethumb", src: url, alt: "", loading: "lazy" });
     const open = el("a", { class: "savedthumb", href: editor, title: `${t.name}: put it in the map from Tile art` }, img, el("span", { class: "name", text: t.name }));
-    const dl = el("button", { type: "button", class: "savedget", text: "Download", title: `Save ${t.name} as a .bmp` });
+    const dl = dlButton(`Download ${t.name} (.bmp)`, "savedget");
     dl.addEventListener("click", () => void downloadUrl(url, t.name, t.name));
     list.append(el("li", null, open, dl));
   }
