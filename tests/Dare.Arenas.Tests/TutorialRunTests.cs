@@ -344,9 +344,10 @@ public class TutorialRunTests
         Assert.Null(TutorialRun.ActWarp(s, 9));
     }
 
-    [Fact] public void ActWarp_ShippedScript_SwarmStepsGoBackToTheRing()
+    [Fact] public void ActWarp_ShippedScript_ShootGoesToTheBeacon_TheAmbushHasNoWarp()
     {
         var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
-        Assert.Equal(new TileSpot(460, 462), TutorialRun.ActWarp(s, s.Steps.ToList().FindIndex(x => x.Id == "repel")));
+        Assert.Equal(s.Spots["beacon"], TutorialRun.ActWarp(s, s.Steps.ToList().FindIndex(x => x.Id == "shoot")));
+        Assert.Null(TutorialRun.ActWarp(s, s.Steps.ToList().FindIndex(x => x.Id == "repel")));
     }
 }

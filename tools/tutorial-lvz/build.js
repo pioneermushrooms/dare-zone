@@ -37,7 +37,7 @@ const ARENA = path.join(ROOT, "deploy/arenas/#training");
 
 const SC = Lvz.MODES.indexOf("ServerControlled"), TOPMOST = Lvz.LAYERS.indexOf("TopMost"), AFTER_TILES = Lvz.LAYERS.indexOf("AfterTiles");
 const FILE_TIME = 1795737600; // fixed, so a rebuild of the same script gives the same .lvz
-const TEXT_CHARS = 46, TEXT_W = TEXT_CHARS * Font.W, TEXT_H = 2 * Font.H;
+const TEXT_CHARS = 48, TEXT_W = TEXT_CHARS * Font.W, TEXT_H = 2 * Font.H;
 /** The call sign beside the name, and the box's buttons: UI, like the browser's (site/tutorial.js), not
  *  dialogue. Continuum can't click, so its buttons are the commands they send. */
 const CALL_SIGN = "ACE-IN-WAITING";
