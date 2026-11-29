@@ -2,7 +2,7 @@
    (play.css) floats it over the right side; the arena editor (/arena/style.css) docks it on the right. Dare.Arenas embeds
    this file and serves it as /arena/chat.css. Everything is scoped to .chat with its own colours, so a page's own button,
    input and list styles don't leak in. LINE look: no fills, outlined controls, light condensed uppercase labels. */
-.chat { --c-ink: #d9e0ea; --c-muted: #8b98ab; --c-line: #243247; --c-cyan: #5cc4da; --c-warn: #d9a04a;
+.chat { --c-ink: #eef3fa; --c-muted: #b3bfcf; --c-line: #243247; --c-cyan: #5cc4da; --c-warn: #d9a04a;
   --c-label: 'Barlow Condensed', 'Arial Narrow', Impact, sans-serif; --c-sans: Inter, system-ui, sans-serif;
   display: flex; flex-direction: column; box-sizing: border-box; color: var(--c-ink); font: 1rem/1.55 var(--c-sans);
   background: #0a0f17f2; border: 1px solid var(--c-line); border-radius: 8px; box-shadow: 0 24px 50px -18px #000e; backdrop-filter: blur(8px); }
@@ -51,7 +51,7 @@
 
 .chat .lines { list-style: none; margin: 0; padding: 8px 12px; flex: 1 1 auto; min-height: 80px; overflow-y: auto; font-size: .88rem; line-height: 1.4; }
 .chat .lines .line { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
-.chat .lines time { color: #6f819a; font-size: .72rem; margin-right: 6px; font-variant-numeric: tabular-nums; }
+.chat .lines time { color: #a3b1c4; font-size: .72rem; margin-right: 6px; font-variant-numeric: tabular-nums; }
 .chat .lines .from { color: var(--c-cyan); margin-right: 6px; cursor: pointer; }
 .chat .lines .from:hover { text-decoration: underline; }
 .chat .lines .k-arena .text { color: #7fcfa4; }
@@ -76,7 +76,7 @@
   transition: border-color .15s, color .15s, background-color .15s; }
 .chat .sayrow button:hover, .chat .join button:hover:not(:disabled) { color: var(--c-cyan); background: #5cc4da0d; border-color: var(--c-cyan); }
 .chat .sayrow button:active, .chat .join button:active:not(:disabled) { transform: translateY(1px); }
-.chat .join button:disabled { cursor: default; color: #4f5c6e; text-shadow: none; background: none; border-color: #1a2433; box-shadow: none; }
+.chat .join button:disabled { cursor: default; color: #6a798e; text-shadow: none; background: none; border-color: #1a2433; box-shadow: none; }
 .chat a:focus-visible, .chat button:focus-visible, .chat select:focus-visible { outline: 1px solid var(--c-cyan); outline-offset: 3px; }
 
 /* resize handles on every side and corner (chat.js adds them; the size is remembered). A page that docks the panel
@@ -113,7 +113,7 @@
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%235cc4da' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 8px no-repeat; }
 .chat .apick[aria-expanded="true"] .apick-chev { transform: rotate(180deg); }
 /* pilot counts: grey when empty, green outlined when someone's there (as on the home page's list) */
-.chat .acount { flex: none; min-width: 1.9em; padding: 1px 6px; border-radius: 10px; text-align: center; color: #6f819a; letter-spacing: 0;
+.chat .acount { flex: none; min-width: 1.9em; padding: 1px 6px; border-radius: 10px; text-align: center; color: #a3b1c4; letter-spacing: 0;
   font: 500 .75rem/1.4 var(--c-sans); font-variant-numeric: tabular-nums; border: 1px solid transparent; }
 .chat .acount.live { color: #7fcfa4; background: none; border-color: #2c5a47; box-shadow: none; }
 .chat .apick-menu { position: absolute; z-index: 10; top: calc(100% + 6px); left: 0; width: 15rem; display: flex; flex-direction: column;

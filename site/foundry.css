@@ -1,5 +1,5 @@
 /* The Foundry: the shared gallery of pilots' designs. Line look like play.css (the home page and Graphics overlay): no fills, outlined buttons. */
-:root { color-scheme: dark; --bg: #0a0f17; --panel: #0a0f17; --line: #243247; --ink: #d9e0ea; --muted: #8b98ab; --cyan: #5cc4da;
+:root { color-scheme: dark; --bg: #0a0f17; --panel: #0a0f17; --line: #243247; --ink: #eef3fa; --muted: #b3bfcf; --cyan: #5cc4da;
   --warn: #d9a04a; --bad: #e88a93; --well: #0a0f17; --well-line: #243247;
   --label: 'Barlow Condensed', 'Arial Narrow', Impact, sans-serif; }
 * { box-sizing: border-box; }

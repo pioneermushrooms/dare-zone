@@ -150,7 +150,7 @@ dialog .guest[hidden] { display: none; }
 .arenalist li.current .aname { color: var(--cyan); font-weight: 700; }
 .aname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acount { flex: none; min-width: 1.9em; text-align: center; font-size: .75rem; font-weight: 700; font-variant-numeric: tabular-nums;
-  color: #6f819a; padding: 1px 6px; border-radius: 10px; }
+  color: #a3b1c4; padding: 1px 6px; border-radius: 10px; }
 .acount.live { color: #07131e; background: #5ee08f; }
 .arenalist li.group { padding: 12px 14px 4px; color: var(--muted); font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
 .ghostbtn { font: 600 .8rem Inter, system-ui, sans-serif; color: var(--muted); background: transparent; border: 1px solid #344762; border-radius: 3px; padding: 4px 10px; cursor: pointer; }
@@ -275,7 +275,7 @@ dialog.gfx { width: min(980px, calc(100% - 32px)); max-height: calc(100vh - 32px
 .ld-status { margin: 0; min-height: 1.4em; font: 500 .82rem Inter, system-ui, sans-serif; letter-spacing: .24em; text-transform: uppercase; color: #b9cbe0; transition: opacity .18s; }
 .ld-status.fade { opacity: 0; }
 .ld-tip { position: absolute; left: 50%; bottom: max(28px, 6vh); transform: translateX(-50%); width: min(560px, calc(100% - 32px)); margin: 0;
-  text-align: center; font: .9rem/1.5 Inter, system-ui, sans-serif; color: #8ea2bb; transition: opacity .4s; }
+  text-align: center; font: .9rem/1.5 Inter, system-ui, sans-serif; color: #b3bfcf; transition: opacity .4s; }
 .ld-tip b { color: #71e4fa; font-weight: 600; }
 .ld-tip.fade { opacity: 0; }
 .ld-error { margin: 22px auto 0; padding: 12px 14px; max-width: 440px; border: 1px solid #ffcf7a66; border-radius: 6px; background: #1a1206cc; color: var(--warn); }
@@ -299,7 +299,7 @@ dialog.gfx { width: min(980px, calc(100% - 32px)); max-height: calc(100vh - 32px
    readable. Light-weight condensed uppercase labels. This block comes last and overrides the flat styles above.
    The loader is untouched.
    ====================================================================================================== */
-:root { --bg:#0a0f17; --panel:#0a0f17e6; --line:#243247; --line2:#3a4d68; --ink:#d9e0ea; --muted:#8b98ab; --cyan:#5cc4da; --cyan-hi:#8ad6e6;
+:root { --bg:#0a0f17; --panel:#0a0f17e6; --line:#243247; --line2:#3a4d68; --ink:#eef3fa; --muted:#b3bfcf; --cyan:#5cc4da; --cyan-hi:#8ad6e6;
   --warn:#d9a04a; --ok:#7fcfa4; --label:'Barlow Condensed', 'Arial Narrow', Impact, sans-serif; --well:#0a0f17; --well-line:#243247; }
 a:focus-visible, button:focus-visible, select:focus-visible { outline:1px solid var(--cyan); }
 /* the jump art, veiled deeper so nothing on the page glares */
@@ -350,7 +350,7 @@ h1 em { color:var(--cyan); -webkit-text-fill-color:var(--cyan); }
 #start.downloading .play-icon::before { border-left-color:currentColor; }
 #start.downloading:hover:not(:disabled) { color:var(--cyan); border-color:var(--cyan);
   background:linear-gradient(var(--cyan), var(--cyan)) left bottom / var(--p) 2px no-repeat, #5cc4da0d; }
-#start:disabled { color:#4f5c6e; text-shadow:none; background:none; border-color:#1a2433; box-shadow:none; }
+#start:disabled { color:#6a798e; text-shadow:none; background:none; border-color:#1a2433; box-shadow:none; }
 #start:disabled .play-icon::before { border-left-color:currentColor; }
 
 dialog input, .gfxprompt textarea { font-weight:400; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:5px; box-shadow:none; }
@@ -371,7 +371,7 @@ dialog button.ghost { font:500 1.02rem/1 var(--label); letter-spacing:.12em; tex
 .gfx .yardlist .on { color:var(--cyan); background:var(--bg); border:1px solid var(--cyan); font-weight:500; }
 /* pressed */
 .ghostbtn:active, dialog button:active:not(:disabled) { transform:translateY(1px); box-shadow:none; }
-dialog button:disabled { opacity:1; color:#4f5c6e; text-shadow:none; background:none; border-color:#1a2433; box-shadow:none; }
+dialog button:disabled { opacity:1; color:#6a798e; text-shadow:none; background:none; border-color:#1a2433; box-shadow:none; }
 
 /* dialogs: the page colour and a hairline */
 dialog { background:var(--bg); border:1px solid var(--line2); border-radius:10px; box-shadow:0 30px 70px -20px #000; }

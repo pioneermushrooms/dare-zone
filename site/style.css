@@ -5,12 +5,12 @@
 footer .brand{font:500 1.15rem/1 var(--label);letter-spacing:.22em}
 /* LINE (same look as /arena/style.css and play.css; draft: docs/design/site-drafts.html, "A · Hangar, line"): no fills,
    outlined buttons whose border lights on hover, hairline panels, light-weight condensed uppercase labels */
-:root{--label:'Barlow Condensed','Arial Narrow',Impact,sans-serif;--bg:#0a0f17;--panel:#0a0f17;--line:#243247;--ink:#d9e0ea;--muted:#8b98ab;--cyan:#5cc4da}
+:root{--label:'Barlow Condensed','Arial Narrow',Impact,sans-serif;--bg:#0a0f17;--panel:#0a0f17;--line:#243247;--ink:#eef3fa;--muted:#b3bfcf;--cyan:#5cc4da}
 body{background:radial-gradient(1px 1px at 12% 18%,#ffffff26,transparent),radial-gradient(1px 1px at 72% 8%,#ffffff1c,transparent),radial-gradient(1px 1px at 40% 62%,#ffffff14,transparent),var(--bg);background-attachment:fixed}
 header{background:var(--bg);border-bottom:1px solid var(--line);box-shadow:none}
 h1{font-weight:500;letter-spacing:.02em;color:var(--ink)}
 h2{font-weight:500;letter-spacing:.02em}
-.intro{color:#b4bfcd}
+.intro{color:#d3dce7}
 .eyebrow{font:500 .9rem/1.2 var(--label);letter-spacing:.2em;text-transform:uppercase}
 .lab{background:none}
 .panel,.portal,.arena-card,.tracks{background:none;border:1px solid var(--line);border-radius:8px;box-shadow:none}
