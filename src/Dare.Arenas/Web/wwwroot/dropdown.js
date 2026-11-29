@@ -126,7 +126,7 @@ window.Dropdown = (() => {
     list.id = id;
     btn.setAttribute("aria-controls", id);
     menu.append(list);
-    document.body.append(menu);
+    (btn.closest("dialog[open]") ?? document.body).append(menu); // inside an open dialog, or it sits behind it
     const st = { sel, btn, menu, list, id, items: [], active: 0, typed: "", typedAt: 0 };
     pending = st;
     render(st);
@@ -262,7 +262,7 @@ window.Dropdown = (() => {
         ul.append(li);
       }
       open.append(ul);
-      document.body.append(open);
+      (btn.closest("dialog[open]") ?? document.body).append(open);
       const r = btn.getBoundingClientRect();
       open.style.minWidth = Math.max(r.width, 160) + "px";
       const w = open.offsetWidth;

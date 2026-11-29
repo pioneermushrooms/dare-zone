@@ -30,7 +30,7 @@ public static class GameGraphics
         new("shrapnel", "Shrapnel", "Weapons", "8×8 frames, 10 to a row. Rows: levels 1–3, then bouncing 1–3.", SpriteModes),
         new("repel", "Repel", "Weapons", "The repel's ring, growing frame by frame.", BurstModes),
         new("rocket", "Rocket", "Weapons", "The rocket's trail: a flash, a glow that swells, then smoke, growing frame by frame.", BurstModes),
-        new("prizes", "Items (greens)", "Items", "16×16 frames, 10 to a row: the prize tumbling like a coin.", SpriteModes),
+        new("prizes", "Greens", "Items", "16×16 frames, 10 to a row: the prize tumbling like a coin.", SpriteModes),
         new("powerb", "Powerball", "Items", "16×16 frames: normal, phased and trail (burning out), a row each.", SpriteModes),
         new("flag", "Flag", "Items", "16×16 frames, 10 to a row, tumbling: the enemy's row, then yours.", SpriteModes),
         new("goal", "Goal", "Items", "16×16 frames, 9 to a row: the enemy's goal, then yours.", DrawnModes),

@@ -17,16 +17,6 @@
     { key: "Effects", label: "Effects" }, { key: "Map", label: "Map art" }, { key: "Screen", label: "Screen" },
     { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" },
   ];
-  // Frame cells and what a single picture plays (a row's frames, or every frame), as the game cuts it.
-  const CELLS = {
-    bullets: [5, 5, 4], bombs: [16, 16, 10], mines: [16, 16, 10], shrapnel: [8, 8, 10], repel: [96, 96, 0], rocket: [24, 24, 0],
-    banner: [12, 8, 1], prizes: [16, 16, 10], powerb: [16, 16, 10], flag: [16, 16, 10], goal: [16, 16, 9],
-    explode0: [16, 16, 0], explode1: [48, 48, 0], explode2: [80, 80, 0], empburst: [80, 80, 0], warp: [48, 48, 0],
-    warppnt: [16, 16, 10], exhaust: [16, 16, 19], shield: [16, 16, 10], super: [16, 16, 10],
-    over1: [16, 16, 0], over2: [32, 32, 0], over3: [16, 16, 0], over4: [96, 96, 0], over5: [80, 80, 0],
-    wall: [16, 16, 10], gradient: [14, 8, 1],
-  };
-
   const $ = (id) => document.getElementById(id);
   const el = (tag, props, ...kids) => {
     const e = document.createElement(tag);
@@ -61,32 +51,7 @@
   }
   const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
-  // ---- single animated pictures (ships, effects, items without types) ----------------------------
-  const anims = new Map();
-  let tick = 0;
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function layout(name, img) {
-    if (name === "ship") return { fw: img.width / 10, fh: img.height / 4, cols: 10, n: 40 };
-    const [w, h, row] = CELLS[name] ?? [img.width, img.height, 1];
-    const cols = Math.max(1, Math.floor(img.width / w)), rows = Math.max(1, Math.floor(img.height / h));
-    return { fw: w, fh: h, cols, n: row ? Math.min(row, cols) : cols * rows };
-  }
-  function draw(c, a) {
-    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height);
-    const f = tick % a.n;
-    let s = Math.min(c.width / a.fw, c.height / a.fh) * (a.fw <= 8 ? 0.6 : 0.9);
-    if (s >= 1) s = Math.floor(s);
-    const w = Math.round(a.fw * s), h = Math.round(a.fh * s);
-    g.drawImage(a.img, (f % a.cols) * a.fw, Math.floor(f / a.cols) * a.fh, a.fw, a.fh, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
-  }
-  async function animate(c, url, name) {
-    try { const img = await Kit.load(url); const a = { img, ...layout(name, img) }; anims.set(c, a); draw(c, a); } catch { /* left blank */ }
-  }
-  if (!still) setInterval(() => { tick++; for (const [c, a] of anims) if (c.isConnected) draw(c, a); else anims.delete(c); }, 80);
-  function artFor(url, name, label) {
-    if (Kit.hasTypes(name)) return Kit.types(url, name, label);
-    const c = el("canvas", { class: "big", width: "192", height: "192", "aria-hidden": "true" }); void animate(c, url, name); return c;
-  }
+  const artFor = (url, name, label) => (Kit.hasTypes(name) ? Kit.types(url, name, label) : Kit.sprite(url, name, label));
 
   // ---- loading ---------------------------------------------------------------------------------
   async function load() {
@@ -159,8 +124,7 @@
   const boomUrl = (name) => { const id = armory?.slots?.[name]?.[0]; return id ? `${ACCT}/armory/sheet?id=${id}` : `${ACCT}/graphics/image?slot=${name}&stock=1`; };
 
   function shipCard(s) {
-    const c = el("canvas", { class: "big", width: "192", height: "192", "aria-hidden": "true" });
-    void animate(c, `${ACCT}/shipyard/sheet?id=${s.id}`, "ship");
+    const c = Kit.sprite(`${ACCT}/shipyard/sheet?id=${s.id}`, "ship", s.name);
     const on = (yard.slots ?? []).map((id, i) => (id === s.id ? SHIPS[i] : "")).filter(Boolean);
     const fly = el("select", { "aria-label": `Fly ${s.name} as`, "data-dd": "" },
       el("option", { value: "", text: "Fly as…" }), ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })));

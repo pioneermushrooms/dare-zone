@@ -1117,3 +1117,16 @@ dialog.akfly h3 { margin:0 0 10px; }
 .akctl input { width:96px; }
 .akctl button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
 .akfoot { display:flex; justify-content:flex-end; margin-top:6px; }
+.aksprite { width:112px; height:112px; image-rendering:pixelated; }
+.akwait { display:block; width:112px; height:112px; }
+.aktypes.big { column-gap:28px; }
+.aktypes.big canvas { width:48px; height:48px; }
+.aktypes.big .akcol { font-size:.72rem; }
+.akspeedbox { min-width:min(260px, 100%); }
+.akspeedbox span b { color:var(--text); font-variant-numeric:tabular-nums; }
+.akspeedbox input[type="range"] { width:100%; accent-color:var(--accent); }
+/* section titles in the site's blue: EFFECTS, MAP... (arena editor), and each kind on the Armory page */
+.gfxgroups .gfxsechead h3, .grouphead h3 { color:var(--accent); }
+.gfxgroups .saved { display:grid; grid-template-columns:auto 1fr; align-items:start; gap:8px 10px; }
+.gfxgroups .savedtag { padding-top:8px; font:700 .68rem/1 var(--label); letter-spacing:.16em; text-transform:uppercase; color:var(--dim); }
+.gfxgroups .saved.tilesets { grid-template-columns:1fr; }

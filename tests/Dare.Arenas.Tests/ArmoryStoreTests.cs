@@ -136,7 +136,7 @@ public sealed class ArmoryStoreTests : IDisposable
         }
         _s = Open();
         var (items, slots) = _s.Armory(_dare.Id);
-        Assert.Equal([("bombs", "Bombs"), ("prizes", "Items (greens)")], items.Select(i => (i.Kind, i.Name)));
+        Assert.Equal([("bombs", "Bombs"), ("prizes", "Greens")], items.Select(i => (i.Kind, i.Name)));
         var bombs = items[0];
         Assert.Equal(bombs.Id, slots["bombs"][0]);
         Assert.Equal(Png(160, 208, 7), _s.ArmoryImage(_dare.Id, bombs.Id));

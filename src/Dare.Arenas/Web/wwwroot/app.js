@@ -862,15 +862,12 @@ function gfxSection(arena, group, slots, owner) {
 /** The pilot's own Armory for this section (its ships, weapons, items...), once: click one to put it on. */
 function savedShelf(arena, slots, pick) {
   const ships = isShipSlot(slots[0].name);
-  const where = `Armory: ${slots[0].group === "Map" ? "map art" : slots[0].group.toLowerCase()}`;
   const mine = ships ? savedFor(slots[0]) : slots.flatMap((s) => savedFor(s).map((i) => ({ ...i, slot: s })));
-  const head = el("div", { class: "savedhead" }, el("span", { class: "title", text: `Your ${where}` }));
-  if (saved) head.append(el("span", { class: "count", text: String(mine.length) }),
-    el("span", { class: "how", text: mine.length ? (ships ? `Click one to put it on ${pick.label}.` : "Click one to put it on this arena.") : "" }));
-  const list = el("ul", { class: "savedlist", "aria-label": `Your ${where}` });
-  if (!mine.length) {
-    list.append(el("li", { class: "empty", text: saved ? `Ones you make or upload here land in your ${where}.` : `Sign in to keep them in your ${where}.` }));
-  }
+  // Only when there is something of yours; the section's own title says what it is.
+  const box = el("div", { class: "saved" });
+  if (!mine.length) { box.hidden = true; return box; }
+  const list = el("ul", { class: "savedlist", "aria-label": `Yours, from your Armory` });
+  box.append(el("span", { class: "savedtag", text: "Yours" }), list);
   for (const it of mine) {
     const slot = it.slot ?? pick;
     const art = iconCanvas(40, it.name);
@@ -883,7 +880,7 @@ function savedShelf(arena, slots, pick) {
     dl.addEventListener("click", () => void downloadUrl(it.url, it.name, it.name));
     list.append(el("li", null, b, dl));
   }
-  return el("div", { class: "saved" }, head, list);
+  return box;
 }
 
 // A picture's card, drawn by armory-kit.js like the Armory page's: name and where it comes from on
@@ -894,7 +891,8 @@ function gfxCard(arena, slot, owner) {
   const badge = slot.source === "arena" ? "This arena's" : slot.source === "lvz" ? "From " + slot.lvzFile : "Default";
   let art;
   if (Kit.hasTypes(slot.name)) art = Kit.types(imageUrl(arena, slot.name), slot.name, slot.label);
-  else { art = iconCanvas(88, slot.label + " now"); drawGraphic(art, arena, slot, false); }
+  else if (isShipSlot(slot.name)) { art = el("span", { class: "akwait" }); void shipSprite(art, arena, slot); }
+  else art = Kit.sprite(imageUrl(arena, slot.name), slot.name, slot.label);
   const buttons = [];
   if (Kit.flies(slot.name)) {
     const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `${slot.label} at the game's own size and speed` });
@@ -934,9 +932,6 @@ function tilesetSection(arena) {
   sec.append(el("div", { class: "gfxsechead" }, el("h3", { text: "Tilesets" }), el("div", { class: "gfxbar" }, up, make, gen, file)));
   const list = el("ul", { class: "savedlist", "aria-label": "Your tilesets" });
   const sets = tilesets?.tilesets ?? [];
-  const head = el("div", { class: "savedhead" }, el("span", { class: "title", text: "Your tilesets" }));
-  if (tilesets) head.append(el("span", { class: "count", text: `${sets.length} of ${tilesets.max}` }),
-    el("span", { class: "how", text: "Put one in this arena's map from the map editor's Tile art menu, or open it in the Tile Editor." }));
   if (!sets.length) list.append(el("li", { class: "empty", text: tilesets ? "Tilesets you draw, upload or keep from the Foundry land here." : "Sign in to keep tilesets." }));
   for (const t of sets) {
     const url = `${API}/tilesets/file?id=${t.id}`;
@@ -946,7 +941,7 @@ function tilesetSection(arena) {
     dl.addEventListener("click", () => void downloadUrl(url, t.name, t.name));
     list.append(el("li", null, open, dl));
   }
-  sec.append(el("div", { class: "saved tilesets" }, head, list));
+  sec.append(el("div", { class: "saved tilesets" }, list));
   return sec;
 }
 
@@ -960,6 +955,21 @@ async function uploadTileset(f) {
 }
 
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
+
+/** A ship's card picture: the arena's own sheet, or its row of the shared stock ships sheet. */
+async function shipSprite(holder, arena, slot) {
+  try {
+    const r = await fetch(imageUrl(arena, slot.name), { credentials: "same-origin" });
+    if (!r.ok) return;
+    let img = await createImageBitmap(await r.blob());
+    if (r.headers.get("X-Graphic-Source") === "stock") {
+      const n = Number(slot.name.slice(4)), h = img.height / 8, c = el("canvas", { width: String(img.width), height: String(h) });
+      c.getContext("2d").drawImage(img, 0, (n - 1) * h, img.width, h, 0, 0, img.width, h);
+      img = c;
+    }
+    holder.replaceWith(window.ArmoryKit.sprite(window.ArmoryKit.keyBlack(img), "ship", slot.label));
+  } catch { /* left blank */ }
+}
 
 async function drawGraphic(canvas, arena, slot) {
   try {
