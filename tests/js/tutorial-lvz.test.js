@@ -477,7 +477,7 @@ test("script coordinates and arena.conf point at the map's spots", () => {
 // ---- Draft 3 guidance: objectives, waypoint arrows and markers, HUD pointers, the countdown ------------------
 // The ids the zone toggles (src/Dare.Arenas.Core/TutorialHint.cs TutorialLvz), pinned here as TutorialLvzTests pins them
 const OBJECTIVE_INDEX = { turn: 0, fly: 1, shoot: 2, bomb: 3, mission: 4, ambush: 5, repel: 6, shootswarm: 7, super: 8, flag: 9,
-  safezone: 10, green: 11, chat: 12, ship: 13, ball: 14, end: 15 };
+  green: 10, safezone: 11, chat: 12, ship: 13, ball: 14, end: 15 };
 const MARKER_OF = { beacon: 4210, target: 4211, base: 4212, flag: 4213, safe: 4214, ball: 4215, home: 4216 };
 const POINTER_OF = { radar: 4320, energy: 4321, statbox: 4322, items: 4323, chat: 4324 }; // 4320 + HudPart
 // TutorialLvz.ObjectiveIndex: the number of earlier steps that have an objective
