@@ -691,12 +691,12 @@ test("settings.json is the arena's settings (arena.conf over its #included svs),
   const conf = fs.readFileSync(path.join(ARENA, "arena.conf"), "utf8");
   const settings = Build.settingsJson(conf, Build.readZoneConf);
   assert.equal(settings["Warbird:InitialEnergy"], 1200, "arena.conf wins over svs");
-  assert.equal(settings["Bullet:BulletDamageLevel"], 20);
+  assert.equal(settings["Bullet:BulletDamageLevel"], 13, "arena.conf Bullet");
   assert.equal(settings["Spawn:Team0-X"], 450);
   assert.equal(settings["Flag:SpawnY"], 440);
   assert.equal(settings["PrizeWeight:Gun"], 100);
   assert.equal(settings["Bomb:BombDamageLevel"], 750, "from svs/misc");
-  assert.equal(settings["Warbird:InitialBounty"], 70, "from svs/ship-warbird");
+  assert.equal(settings["Warbird:InitialBounty"], 0, "arena.conf wins over svs/ship-warbird (70)");
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(ARENA, "settings.json"), "utf8")), settings,
     "run node tools/tutorial-lvz/build.js");
   const files = { "a.conf": "[A]\nB = 1\nE = 5\n" };
