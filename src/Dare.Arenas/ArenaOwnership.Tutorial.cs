@@ -606,6 +606,13 @@ public sealed partial class ArenaOwnership
     {
         if (!s.Started || s.Finishing || s.Run.Done || !_tutorials.TryGetValue(s.Player, out var current) || current != s) return;
         var before = s.Run.StepIndex;
+        if (e is Skip)
+        {
+            // a skip drops the lines still queued from the steps before, so the new step's lines start at once (and a
+            // paused step isn't held by a backlog); a step completed by playing keeps its queue, so every line is heard
+            s.Lines.Clear();
+            s.NextLineAt = DateTimeOffset.UtcNow;
+        }
         Apply(s, s.Run.Handle(e));
         if (s.Run.StepIndex != before)
         {
