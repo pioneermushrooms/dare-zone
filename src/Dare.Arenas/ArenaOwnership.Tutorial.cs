@@ -72,6 +72,15 @@ public sealed partial class ArenaOwnership
     /// </summary>
     private static readonly TimeSpan SuperRenew = TimeSpan.FromSeconds(8);
     private const string RenewedGrant = "Super";
+    /// <summary>
+    /// How often a brick goes into the base door while the fight has the engines off, one door row at a time, the two rows
+    /// taking turns (<see cref="TutorialDoor.Brick"/>). Bricks last arena.conf's Brick:BrickTime, 5 s: longer than this,
+    /// so one row is always up, and shorter than two of these (a row is gone before its next drop: a client ignores a
+    /// brick on a brick). The door is open again at most 5 s after the fight ends (or the player respawns).
+    /// </summary>
+    private static readonly TimeSpan DoorRenew = TimeSpan.FromSeconds(3);
+    /// <summary>The swarm's freq: its bricks stop the player (freq 0) and let the swarm through.</summary>
+    private const short EnemyFreq = 1;
 
     /// <summary>One player's tutorial, from arriving in the training arena until it ends.</summary>
     private sealed class TutorialSession
@@ -129,6 +138,9 @@ public sealed partial class ArenaOwnership
         public int OutAct = -1;
         /// <summary>The act in which a respawn lifted the engines' shutdown: the act's later steps don't put it back.</summary>
         public int? NoShutdownAct;
+        /// <summary>When the next brick goes into the base door (while <see cref="EngineOff"/>), and how many have.</summary>
+        public DateTimeOffset DoorRenewAt;
+        public int DoorDrops;
         /// <summary>The current step checks the energy: the position callback feeds readings (set on the mainloop).</summary>
         public volatile bool WatchEnergy;
         /// <summary>The last energy reading queued (the position callback's thread only).</summary>
@@ -147,6 +159,7 @@ public sealed partial class ArenaOwnership
 
     private TutorialScript? _tutorialScript;
     private ILvzObjects? _lvz;
+    private IBrickManager? _bricks;
     private readonly ConcurrentDictionary<Player, TutorialSession> _tutorials = new();
     private readonly ConcurrentDictionary<Player, byte> _hintClients = new();
     private readonly Dictionary<Player, TutorialTrip> _tutorialTrips = new();
@@ -171,6 +184,8 @@ public sealed partial class ArenaOwnership
         }
         _lvz = broker.GetInterface<ILvzObjects>();
         if (_lvz is null) Log(LogLevel.Warn, "Tutorial: the LvzObjects module is not loaded; the mentor images won't show.");
+        _bricks = broker.GetInterface<IBrickManager>();
+        if (_bricks is null) Log(LogLevel.Warn, "Tutorial: the Bricks module is not loaded; the base door stays open in the fight.");
 
         PlayerPositionPacketCallback.Register(broker, Tutorial_Position);
         KillCallback.Register(broker, Tutorial_Kill);
@@ -184,12 +199,14 @@ public sealed partial class ArenaOwnership
         BallGoalCallback.Register(broker, Tutorial_BallGoal);
         SpawnCallback.Register(broker, Tutorial_Spawn);
         _mainloopTimer.SetTimer(TickTutorial, 1000, 1000, null);
+        LoadTutorialFreqs(broker);
     }
 
     private void UnloadTutorial(IComponentBroker broker)
     {
         if (_tutorialScript is null) return;
         _mainloopTimer.ClearTimer(TickTutorial, null);
+        UnloadTutorialFreqs(broker);
         PlayerPositionPacketCallback.Unregister(broker, Tutorial_Position);
         KillCallback.Unregister(broker, Tutorial_Kill);
         SafeZoneCallback.Unregister(broker, Tutorial_SafeZone);
@@ -202,6 +219,7 @@ public sealed partial class ArenaOwnership
         BallGoalCallback.Unregister(broker, Tutorial_BallGoal);
         SpawnCallback.Unregister(broker, Tutorial_Spawn);
         if (_lvz is not null) broker.ReleaseInterface(ref _lvz);
+        if (_bricks is not null) broker.ReleaseInterface(ref _bricks);
         _tutorials.Clear();
         _hintClients.Clear();
         _tutorialTrips.Clear();
@@ -653,6 +671,7 @@ public sealed partial class ArenaOwnership
                     {
                         s.EngineOff = true;
                         GiveShutdown(s);
+                        StopAndShutDoor(s);
                     }
                     break;
                 case EngineOn:
@@ -673,6 +692,8 @@ public sealed partial class ArenaOwnership
                     break;
                 case Warp warp:
                     _game.WarpTo(player, (short)warp.To.X, (short)warp.To.Y);
+                    // where the player is now, until their next position (the ambush stops them where they are)
+                    (s.TileX, s.TileY) = (warp.To.X, warp.To.Y);
                     break;
                 case ShowObjective objective:
                     SetObjective(s, objective.Text, objective.Index);
@@ -710,6 +731,32 @@ public sealed partial class ArenaOwnership
         PumpLines(s, DateTimeOffset.UtcNow);
     }
 
+    /// <summary>
+    /// The engines just died (the ambush): the player is stopped dead where they are (a warp to their own tile zeroes
+    /// the ship's speed in Continuum and the Dare client; from the doorway, just inside it) and the door is bricked shut,
+    /// so momentum can't carry them off the walls and out of the base, away from the swarm.
+    /// </summary>
+    private void StopAndShutDoor(TutorialSession s)
+    {
+        if (_tutorialScript!.DoorWall is not { } wall) return;
+        if (s.TileX >= 0 && !s.Player.Flags.IsDead)
+        {
+            var at = TutorialDoor.StopAt(new TileSpot(s.TileX, s.TileY), wall);
+            _game.WarpTo(s.Player, (short)at.X, (short)at.Y);
+        }
+        ShutDoor(s, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>Drops an enemy-freq brick across the base door (the next row; again every <see cref="DoorRenew"/> while the engines are off).</summary>
+    private void ShutDoor(TutorialSession s, DateTimeOffset now)
+    {
+        s.DoorRenewAt = now + DoorRenew;
+        if (_bricks is null || _tutorialScript!.DoorWall is not { } wall || s.Player.Arena is not { } arena ||
+            !string.Equals(arena.Name, s.Arena, StringComparison.OrdinalIgnoreCase)) return;
+        var (from, to) = TutorialDoor.Brick(wall, s.DoorDrops++);
+        _bricks.DropBrick(arena, EnemyFreq, (short)from.X, (short)from.Y, (short)to.X, (short)to.Y);
+    }
+
     /// <summary>The timed Engine Shutdown (given again every tick while the step has the engines off).</summary>
     private void GiveShutdown(TutorialSession s) => _game.GivePrize(s.Player, Prize.Shutdown, 1);
 
@@ -721,6 +768,7 @@ public sealed partial class ArenaOwnership
     {
         if (s.Run.Done || s.Player.Flags.IsDead) return;
         if (s.EngineOff) GiveShutdown(s);
+        if (s.EngineOff && now >= s.DoorRenewAt) ShutDoor(s, now);
         var script = _tutorialScript!;
         if (now >= s.SuperRenewAt && script.Steps[s.Run.StepIndex].EngineOff &&
             TutorialRun.ActGrants(script, s.Run.StepIndex).Contains(RenewedGrant, StringComparer.OrdinalIgnoreCase))
@@ -872,6 +920,7 @@ public sealed partial class ArenaOwnership
             return;
         }
         SendBotLine(arena, bot, line.Text);
+        Log(LogLevel.Info, $"Tutorial: {s.Arena} [{s.Name}] the {line.Role} says \"{line.Text}\".");
     }
 
     /// <summary>The objective and waypoint again, for a client that shows hints (after a death, or on switching to hints).</summary>
@@ -1267,7 +1316,22 @@ public sealed partial class ArenaOwnership
     private void Command_tutorial(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
     {
         var part = parameters.Trim().ToString();
-        _mainloop.QueueMainWorkItem(StartTutorialCommand, (player, part));
+        if (part.Equals("done", StringComparison.OrdinalIgnoreCase)) _mainloop.QueueMainWorkItem(TutorialDoneCommand, player);
+        else _mainloop.QueueMainWorkItem(StartTutorialCommand, (player, part));
+    }
+
+    /// <summary>
+    /// <c>?tutorial done</c>: the player did the tutorial offline in the browser. An account's person is recorded as
+    /// done (guests keep that in the browser); a zone run the player is in (or on the way to) ends as ?leave ends it,
+    /// without the mentor's lines.
+    /// </summary>
+    private void TutorialDoneCommand(Player player)
+    {
+        if (player.Name is not { } name || TutorialKindOf(player, out _) is not { } kind || kind is not (EntryKind.Account or EntryKind.Guest)) return;
+        if (kind == EntryKind.Account) _accounts?.MarkTutorialOffline(name);
+        _tutorialTrips.Remove(player);
+        _tutorialOffers.Remove(player);
+        if (_tutorials.TryGetValue(player, out var s)) EndTutorial(s, "offline");
     }
 
     private void StartTutorialCommand((Player Player, string Part) args)
@@ -1282,6 +1346,12 @@ public sealed partial class ArenaOwnership
         if (_tutorials.ContainsKey(player) || _tutorialTrips.ContainsKey(player))
         {
             Reply(player, "You're in the tutorial already. ?skip skips a step, ?leave ends it.");
+            return;
+        }
+        // a capable browser client trains offline in the page; the zone's run is for the others (and for a named part)
+        if (part.Length == 0 && _hintClients.TryGetValue(player, out var cap) && cap == TutorialHint.CapOffline)
+        {
+            _chat.SendMessage(player, TutorialHint.Offline());
             return;
         }
         var step = 0;
@@ -1330,20 +1400,21 @@ public sealed partial class ArenaOwnership
             EndTutorial(s, s.Run.Done || s.Finishing || s.CountdownEndsAt is not null ? "finished" : "left");
         }, player);
 
-    [CommandHelp(Targets = CommandTarget.None, Description = "Sent by the Dare client on entering an arena: it shows the tutorial's mentor itself.")]
+    [CommandHelp(Targets = CommandTarget.None, Description = "Sent by the Dare client on entering an arena: it shows the tutorial's mentor itself. Add offline if it can train offline in the page.")]
     private void Command_tutorialclient(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target) =>
-        _mainloop.QueueMainWorkItem(p =>
+        _mainloop.QueueMainWorkItem(args =>
         {
+            var (p, offline) = args;
             if (p.Status is not (PlayerState.Playing or PlayerState.LoggedIn)) return;
             var hadHints = _hintClients.ContainsKey(p);
-            _hintClients[p] = 0;
+            _hintClients[p] = offline ? TutorialHint.CapOffline : (byte)0;
             if (_tutorials.TryGetValue(p, out var s))
             {
                 if (!s.Started) StartRun(s);
                 else if (!hadHints) SwitchToHints(s);
             }
             if (_tutorialOffers.ContainsKey(p)) SendOffer(p);
-        }, player);
+        }, (player, TutorialHint.ClientCanTrainOffline(parameters)));
 
     [CommandHelp(Targets = CommandTarget.None, Description = "Staff: how many finished or left the tutorial, and where those who left stopped.")]
     private void Command_tutorialstats(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
@@ -1355,7 +1426,7 @@ public sealed partial class ArenaOwnership
         }
         if (_accounts is null) return;
         var (finished, left, at) = _accounts.TutorialCounts();
-        Reply(player, $"Tutorial: {finished} finished, {left} left, {_tutorials.Count} running now.");
+        Reply(player, $"Tutorial: {finished} finished, {left} left, {_accounts.TutorialOfflineCount()} did it offline, {_tutorials.Count} running now.");
         if (at.Count > 0)
             Reply(player, "Tutorial: left at step " + string.Join(", ", at.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}: {kv.Value}")) + ".");
     }

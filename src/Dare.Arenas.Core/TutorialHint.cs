@@ -33,6 +33,16 @@ public static class TutorialHint
     /// <summary>A countdown to leaving: <c>~tut~ countdown &lt;seconds&gt;</c>.</summary>
     public static string Countdown(int seconds) => $"{Prefix}countdown {seconds}";
 
+    /// <summary>A hint client's capability value: it sent <c>?tutorialclient offline</c>, so it can run the offline training.</summary>
+    public const byte CapOffline = 1;
+
+    /// <summary>Whether <c>?tutorialclient</c>'s parameters announce offline training (the token <c>offline</c>).</summary>
+    public static bool ClientCanTrainOffline(ReadOnlySpan<char> parameters) =>
+        parameters.Trim().Equals("offline", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The page should run the offline training instead of a zone run (<c>?tutorial</c> from a capable browser client).</summary>
+    public static string Offline() => Prefix + "offline";
+
     /// <summary>The tutorial is over; <c>list</c> when nobody is on, so the client opens the arena list.</summary>
     public static string End(bool showArenaList) => Prefix + (showArenaList ? "end list" : "end none");
 }
@@ -50,7 +60,7 @@ public static class TutorialLvz
     public const string BeaconSpot = "beacon";
     private const short LineBase = 5000;
     private const short MarkerBase = 4210, ArrowBase = 4300, PointerBase = 4320, CountdownBase = 4400, ObjectiveBase = 6000;
-    public const int Markers = 10, Arrows = 8, MaxCountdown = 10;
+    public const int Markers = 10, Arrows = 16, MaxCountdown = 10;
 
     /// <summary>Whether the beacon shows during a step: only while the step's waypoint is the beacon (the fly step).</summary>
     public static bool BeaconShown(TutorialStep step) => step.Waypoint == BeaconSpot;
@@ -58,7 +68,7 @@ public static class TutorialLvz
     /// <summary>The image of one mentor line or prompt.</summary>
     public static short Line(TutorialLine line) => (short)(LineBase + line.Index);
 
-    /// <summary>The waypoint's screen arrow for a direction 0-7 (N, NE, E, SE, S, SW, W, NW; <see cref="TutorialWaypoint.ArrowFor"/>): 4300-4307.</summary>
+    /// <summary>The waypoint's screen arrow for a direction 0-15 (0 N, then every 22.5 degrees clockwise; <see cref="TutorialWaypoint.ArrowFor"/>): 4300-4315.</summary>
     public static short Arrow(int direction) =>
         direction is >= 0 and < Arrows ? (short)(ArrowBase + direction) : throw new ArgumentOutOfRangeException(nameof(direction));
 
@@ -112,7 +122,7 @@ public static class TutorialWaypoint
     public const int OnScreenTiles = 20;
 
     /// <summary>
-    /// The direction from the player to the target, 0-7 for N, NE, E, SE, S, SW, W, NW (y grows southward), or null when
+    /// The direction from the player to the target, 0-15 (0 N, then every 22.5 degrees clockwise; y grows southward), or null when
     /// the target is within <see cref="OnScreenTiles"/> (Euclidean).
     /// </summary>
     public static int? ArrowFor(TileSpot player, TileSpot target)
@@ -120,6 +130,7 @@ public static class TutorialWaypoint
         double dx = target.X - player.X, dy = target.Y - player.Y;
         if (dx * dx + dy * dy <= OnScreenTiles * OnScreenTiles) return null;
         var degrees = Math.Atan2(dx, -dy) * 180 / Math.PI; // 0 north, clockwise
-        return ((int)Math.Round(degrees / 45) % 8 + 8) % 8;
+        var step = 360.0 / TutorialLvz.Arrows;
+        return ((int)Math.Round(degrees / step) % TutorialLvz.Arrows + TutorialLvz.Arrows) % TutorialLvz.Arrows;
     }
 }

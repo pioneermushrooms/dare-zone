@@ -23,12 +23,12 @@ public class TutorialCastTests
     [Fact] public void ShippedScript_EveryBotSayRoleIsSeatedInItsStepsCasts()
     {
         var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
-        var said = s.Steps.Where(st => st.BotSay is not null).ToList();
+        var said = s.Steps.SelectMany(st => new[] { st.BotSay, st.BotReply }.OfType<BotLine>().Select(l => (st, l))).ToList();
         Assert.NotEmpty(said);
-        foreach (var st in said)
+        foreach (var (st, line) in said)
         {
-            Assert.True(TutorialCast.Speaker(st.Cast, st.BotSay!.Role) >= 0, st.Id);
-            Assert.True(TutorialCast.Speaker(st.LeanCast, st.BotSay.Role) >= 0, st.Id);
+            Assert.True(TutorialCast.Speaker(st.Cast, line.Role) >= 0, st.Id);
+            Assert.True(TutorialCast.Speaker(st.LeanCast, line.Role) >= 0, st.Id);
         }
     }
 

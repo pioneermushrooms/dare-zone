@@ -46,6 +46,19 @@ arrives before the zone sends `?tutorialclient` to a zone that doesn't know it, 
 mentor box waits for hints that never come. `site/index.html` bumps the `start.mjs?v=` cache
 buster with each client change, so browsers fetch the new client once it is deployed.
 
+The browser's offline training also needs the site's `/tutorial/script.json`, `training.lvl` and
+`settings.json`. Both site deploys stage them into `site/tutorial/` from the zone's script and
+`deploy/arenas/#training` (`deploy/stage-tutorial.sh`); rerun `tools/tutorial-lvz/build.js` after
+changing the map or `arena.conf`. Ship **the client first, then the site right after**:
+- The site commit bumps `start.mjs?v=`. A site that goes first makes browsers fetch the old client
+  and wasm under the new `?v=` URLs. Caddy sends no Cache-Control, so a browser may keep that stale
+  client under those URLs after the new one ships.
+- Client first is harmless. The old page (still loading `?v=` of the previous build, which the
+  server answers with the new files) has no `foundationTrainingGate`, so Play flies as before, and
+  nothing sets `dare.tutorial.unrecorded`, so no `?tutorial done` is sent. Its `tutorial.js` reads
+  `~tut~ offline` as an unknown hint and ignores it. The only gap: until the site ships, a typed
+  `?tutorial` from the new client gets `~tut~ offline` instead of a zone run, so nothing happens.
+
 ## Zone settings: the tutorial and bots
 
 `[Tutorial]` in the zone's global config (`?tutorialstats` shows how many finished, left and are running):

@@ -161,7 +161,7 @@ async function call(path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401) { yard = null; throw new Error("Sign in to keep a shipyard."); }
+  if (response.status === 401) { yard = null; throw new Error("Sign in to keep ships in your Armory."); }
   if (!response.ok || data.ok === false) throw new Error(data.message || "That didn't work. Try again.");
   return data;
 }
@@ -213,7 +213,7 @@ async function showCurrent() {
   applyTo.value = String(selected);
   const id = yard?.slots?.[selected - 1] ?? 0;
   const own = id ? yard.ships.find((s) => s.id === id) : null;
-  currentLabel.textContent = own ? `${SHIPS[selected - 1]}: ${own.name} (from your shipyard)` : `${SHIPS[selected - 1]}: the game's own ship`;
+  currentLabel.textContent = own ? `${SHIPS[selected - 1]}: ${own.name} (from your Armory)` : `${SHIPS[selected - 1]}: the game's own ship`;
   $("gfx-restore").disabled = !own;
   const drawn = globalThis.dareShips?.sheet(selected);
   let sheet = drawn ? sheetFromRgba(drawn) : null;
@@ -310,7 +310,7 @@ async function downloadShip(ship) {
 }
 
 async function removeShip(ship) {
-  if (busy || !confirm(`Remove ${ship.name} from your shipyard?`)) return;
+  if (busy || !confirm(`Remove ${ship.name} from your Armory?`)) return;
   setBusy(true, `Removing ${ship.name}…`);
   try {
     const slots = yard.slots.map((id, i) => (id === ship.id ? i + 1 : 0)).filter(Boolean);
@@ -379,8 +379,8 @@ async function generate(request, name) {
     // Try again continues this run (data.batch): the server picks a ship unlike the ones shown,
     // from ships already drawn when it can (instant), or draws a fresh batch (1-3 minutes).
     say(data.ready === false && data.batch
-      ? "Approve it to add it to your shipyard. Try again may take a few minutes (a fresh batch)."
-      : "Approve it to add it to your shipyard, or Try again for a different one.");
+      ? "Approve it to add it to your Armory. Try again may take a few minutes (a fresh batch)."
+      : "Approve it to add it to your Armory, or Try again for a different one.");
     const fresh = request.batch ? request.fresh : request;
     showReview({
       sheet,
@@ -400,7 +400,7 @@ async function upload(file) {
   if (!file || busy || !needYard()) return;
   try {
     const sheet = await sheetFromBlob(file);
-    say("Check it, then approve it to add it to your shipyard.");
+    say("Check it, then approve it to add it to your Armory.");
     showReview({ sheet, name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) || "Uploaded ship", source: "uploaded", again: null });
   } catch (error) {
     say(error.message || "That file isn't an image the browser can read.", true);
@@ -410,7 +410,7 @@ async function upload(file) {
 async function approve() {
   if (!pending || busy) return;
   const slot = Number(applyTo.value) || selected;
-  setBusy(true, "Adding it to your shipyard…");
+  setBusy(true, "Adding it to your Armory…");
   try {
     const bytes = await pngBytes(pending.sheet);
     const added = await call("/add", { name: pending.name, source: pending.source, prompt: pending.prompt || undefined, sheet: base64(bytes) });
@@ -419,7 +419,7 @@ async function approve() {
     selected = slot;
     showReview(null);
     await nextFrame();
-    say(`Added to your shipyard and put on ship ${slot} (${SHIPS[slot - 1]}).`);
+    say(`Added to your Armory and put on ship ${slot} (${SHIPS[slot - 1]}).`);
   } catch (error) {
     say(error.message, true);
   } finally {

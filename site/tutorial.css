@@ -1,19 +1,21 @@
-/* The zone's tutorial over the game (tutorial.js): the mentor's box bottom-left above the game's chat,
+/* The zone's tutorial over the game (tutorial.js), and the browser's offline training's cards, step dots,
+   keycap strip and Skip tutorial (at the end of this file): the mentor's box bottom-left above the game's chat,
    the "Try the tutorial" offer in the same spot, and the arena chooser when a first run ends. Clear of the
    radar (bottom-right); within a 16px gutter on a phone. The objective tracker is a dim one-line strip on top of
    the box, its width and left edge, so the eye goes to Vex; the countdown sits top centre.
    The look is Chris's approved retro CRT mockup (2026-11-28): an amber panel on #120a00 with faint scanlines,
    a 3px amber border and a hard 4px shadow, square corners, VT323 for the words and Press Start 2P for the
    name and buttons (index.html loads both). tools/tutorial-lvz/build.js draws the same box for Continuum. */
-.tut { --tut-bottom: calc(18vh + 40px); --amber: #ffb000; --amber-dim: #c98a00; --amber-deep: #5a3a00; --amber-ink: #1a0f00;
-  position: fixed; left: 16px; bottom: var(--tut-bottom); z-index: 20;
-  width: min(500px, calc(100vw - 32px)); max-width: calc(100vw - 32px); color: #ffd36b;
-  font: 22px/24px VT323, ui-monospace, monospace; background-color: #120a00;
+.tut, .tut-card, .tut-hud { --amber: #ffb000; --amber-dim: #c98a00; --amber-deep: #5a3a00; --amber-ink: #1a0f00; }
+.tut, .tut-card { color: #ffd36b; font: 22px/24px VT323, ui-monospace, monospace; background-color: #120a00;
   background-image: repeating-linear-gradient(0deg, rgba(255, 176, 0, .06) 0, rgba(255, 176, 0, .06) 1px, transparent 1px, transparent 3px);
   border: 3px solid var(--amber); border-radius: 0; box-shadow: 4px 4px 0 var(--amber-deep);
   user-select: none; -webkit-user-select: none; }
+.tut { --tut-bottom: calc(18vh + 40px);
+  position: fixed; left: 16px; bottom: var(--tut-bottom); z-index: 20;
+  width: min(500px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
 .tut[hidden], body:not(.playing) .tut { display: none; }
-.tut, .tut * { box-sizing: border-box; }
+.tut, .tut *, .tut-card, .tut-card *, .tut-hud, .tut-hud * { box-sizing: border-box; }
 
 .tut-box, .tut-offer { display: grid; grid-template-columns: 112px 1fr; gap: 14px; padding: 12px; }
 /* tutorial-vex.svg, inlined; CRT scanlines over it */
@@ -76,6 +78,50 @@
 @keyframes tut-tick { 50% { color: #ffd36b; } }
 .tut-heading { margin: 0; color: #ffd36b; }
 
+/* ---- the offline training (Subspace Reloaded's layering): cards, step dots, keycaps, Skip tutorial ---- */
+/* a card over the page (the welcome, above the loader's warp) or over the game (the end) */
+.tut-shade { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px;
+  background: rgba(2, 4, 10, .55); }
+.tut-shade[hidden] { display: none; }
+.tut-card { display: grid; justify-items: center; gap: 12px; width: min(440px, 100%); padding: 20px 20px 22px; text-align: center; }
+.tut-title { margin: 0; font: 18px/1.4 'Press Start 2P', ui-monospace, monospace; color: var(--amber); text-shadow: 0 0 10px #ffb00066; }
+.tut-card .tut-face { width: 128px; height: 128px; }
+.tut-who { font: 10px 'Press Start 2P', ui-monospace, monospace; color: var(--amber-dim); }
+.tut-card .tut-line { min-height: 0; }
+.tut-card .tut-buttons { justify-content: center; }
+.tut-card .tut-btn { min-height: 40px; padding: 0 16px; }
+.tut-card .tut-btn:focus-visible { outline: 2px solid #ffd36b; outline-offset: 3px; }
+
+.tut-hud { position: fixed; z-index: 20; color: #ffd36b; user-select: none; -webkit-user-select: none; }
+.tut-hud[hidden], body:not(.playing) .tut-hud { display: none; }
+/* top centre: the step dots, the act's title under them */
+.tut-steps { top: 16px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); display: grid; justify-items: center; gap: 8px;
+  pointer-events: none; }
+.tut-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.tut-dot { width: 10px; height: 10px; border: 2px solid var(--amber-dim); background: transparent; }
+.tut-dot.done { background: var(--amber-dim); }
+.tut-dot.now { border-color: var(--amber); background: var(--amber); box-shadow: 0 0 8px #ffb000aa; }
+.tut-act { font: 12px 'Press Start 2P', ui-monospace, monospace; color: var(--amber); text-shadow: 0 2px 0 #000, 0 0 10px #ffb00066; }
+/* bottom centre: the step's keys, big, and the objective dim under them (clear of Vex's box and the radar) */
+.tut-keys { bottom: 6vh; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 32px));
+  display: grid; justify-items: center; gap: 10px; pointer-events: none; }
+.tut-caps { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.tut-caps:empty { display: none; }
+.tut-cap { display: grid; justify-items: center; gap: 4px; }
+.tut-bigkey { min-width: 56px; padding: 10px 14px 8px; font: 16px/1 'Press Start 2P', ui-monospace, monospace; color: var(--amber-ink);
+  background: var(--amber); border: 0; border-bottom: 5px solid var(--amber-deep); box-shadow: 0 0 0 2px var(--amber-ink), 0 0 16px #ffb00055;
+  text-align: center; white-space: nowrap; }
+.tut-capname { font: 16px/1 VT323, ui-monospace, monospace; color: var(--amber-dim); text-shadow: 0 1px 0 #000; }
+.tut-keysgoal { margin: 0; padding: 3px 12px; font: 20px/22px VT323, ui-monospace, monospace; color: var(--amber-dim); text-align: center;
+  background: #120a00cc; border: 1px solid var(--amber-deep); }
+.tut-keysgoal[hidden] { display: none; }
+.tut-keysgoal .tut-key { color: var(--amber-ink); background: var(--amber-dim); }
+/* top right, always */
+.tut-skipall { top: 16px; right: 16px; font: 10px 'Press Start 2P', ui-monospace, monospace; text-transform: uppercase; min-height: 32px;
+  padding: 0 12px; color: var(--amber); background: #120a00cc; border: 2px solid var(--amber); border-radius: 0; cursor: pointer;
+  touch-action: manipulation; }
+.tut-skipall:hover { color: #ffd36b; border-color: #ffd36b; }
+
 @media (max-width: 560px) {
   .tut { --tut-bottom: calc(14vh + 32px); font-size: 20px; line-height: 22px; }
   .tut-box, .tut-offer { grid-template-columns: 64px 1fr; gap: 10px; padding: 10px; }
@@ -83,6 +129,10 @@
   .tut-head { font-size: 12px; }
   .tut-line { min-height: 44px; }
   .tut-digits { font-size: 36px; }
+  .tut-title { font-size: 14px; }
+  .tut-card .tut-face { width: 96px; height: 96px; }
+  .tut-steps { top: 56px; } /* under Skip tutorial */
+  .tut-bigkey { min-width: 44px; padding: 8px 10px 6px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tut-btn.nudge { animation: none; box-shadow: 0 0 0 3px #ffb00066; }

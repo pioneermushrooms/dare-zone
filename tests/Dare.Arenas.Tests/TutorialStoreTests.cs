@@ -152,4 +152,58 @@ public sealed class TutorialStoreTests : IDisposable
         Assert.Equal(2, left);
         Assert.Equal(2, at[4]);
     }
+
+    [Fact]
+    public void MarkOffline_NewPerson_GetsOutcomeOffline_AndCounts()
+    {
+        var s = Open();
+        SignUp(s, "Rookie", "rookie@example.com");
+        Assert.Null(s.TutorialOf("Rookie"));
+        s.MarkTutorialOffline("Rookie");
+        Assert.Equal("offline", s.TutorialOf("Rookie")!.Outcome);
+        Assert.True(TutorialEntry.IsDone(s.TutorialOf("Rookie")));
+        Assert.Equal(1, s.TutorialOfflineCount());
+        Assert.Equal((TutorialStart.No, 0), TutorialEntry.Decide(EntryKind.Account, s.TutorialOf("Rookie"), false, true, true, true));
+    }
+
+    [Fact]
+    public void MarkOffline_KeepsAnExistingOutcome()
+    {
+        var s = Open();
+        SignUp(s, "Rookie", "rookie@example.com");
+        s.NoteGameLogin("Rookie");
+        s.SetTutorialOutcome("Rookie", "finished");
+        s.MarkTutorialOffline("Rookie");
+        Assert.Equal("finished", s.TutorialOf("Rookie")!.Outcome);
+        Assert.Equal(0, s.TutorialOfflineCount());
+    }
+
+    [Fact]
+    public void MarkOffline_ARunUnderWay_IsMarkedDone()
+    {
+        var s = Open();
+        SignUp(s, "Rookie", "rookie@example.com");
+        s.NoteGameLogin("Rookie");
+        s.SetTutorialProgress("Rookie", 3, 1);
+        s.MarkTutorialOffline("Rookie");
+        Assert.Equal("offline", s.TutorialOf("Rookie")!.Outcome);
+    }
+
+    [Fact]
+    public void MarkOffline_UnknownName_DoesNothing()
+    {
+        var s = Open();
+        s.MarkTutorialOffline("Nobody");
+        Assert.Equal(0, s.TutorialOfflineCount());
+    }
+
+    [Fact]
+    public void MarkOffline_BelongsToThePerson_NotTheName()
+    {
+        var s = Open();
+        SignUp(s, "Rookie", "rookie@example.com");
+        Assert.True(s.AddPilot(s.Find("Rookie")!.Id, "Second", out _).Ok);
+        s.MarkTutorialOffline("Second");
+        Assert.Equal("offline", s.TutorialOf("Rookie")!.Outcome);
+    }
 }

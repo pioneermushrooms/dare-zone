@@ -197,9 +197,9 @@ public sealed class GalleryStoreTests : IDisposable
         Assert.False(_s.RemoveGalleryItem(_dare.Id, own, staff: false).Ok);
     }
 
-    // A kept copy goes where that kind lives: shipyard, armory, or the pilot's own other graphics.
+    // A kept copy goes where that kind lives: ships to the shipyard, everything else to the armory.
     [Fact]
-    public void keeping_a_copy_goes_to_the_shipyard_armory_or_graphics()
+    public void keeping_a_copy_goes_to_the_shipyard_or_armory()
     {
         var ship = _s.AddGalleryItem(_dare.Id, null, 2, "Dart", null, null, "uploaded", Png(360, 144)).Id;
         var bombs = _s.AddGalleryItem(_dare.Id, null, 0, "Orbs", null, null, "uploaded", Png(160, 208)).Id;
@@ -209,8 +209,9 @@ public sealed class GalleryStoreTests : IDisposable
         Assert.True(_s.SaveGalleryItem(_other.Id, bombs).Ok);
         Assert.True(_s.SaveGalleryItem(_other.Id, boom).Ok);
         Assert.Equal("Dart", _s.Shipyard(_other.Id).Ships.Single().Name);
-        Assert.Equal(("bombs", "Orbs"), (_s.Armory(_other.Id).Items.Single().Kind, _s.Armory(_other.Id).Items.Single().Name));
-        Assert.Equal(_s.GalleryImage(boom)!.Value.Image, _s.PilotGraphic(_other.Id, "explode1"));
+        var kept = _s.Armory(_other.Id).Items;
+        Assert.Equal([("bombs", "Orbs"), ("explode1", "Boom")], kept.Select(i => (i.Kind, i.Name)));
+        Assert.Equal(_s.GalleryImage(boom)!.Value.Image, _s.ArmoryImage(_other.Id, kept[1].Id));
         Assert.Equal(1, _s.Gallery(0).Items.Single(i => i.Id == ship).Saves);
         Assert.False(_s.SaveGalleryItem(_other.Id, 999).Ok);
     }

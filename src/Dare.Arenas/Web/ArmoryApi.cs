@@ -14,6 +14,8 @@ namespace Dare.Arenas;
 // ---------------------------------------------------------------------------------------------
 internal sealed partial class WebServer
 {
+    private const int MaxArmoryJsonBytes = 1400 * 1024; // a base64 sheet of up to 1 MB
+
     private async Task<Reply> ArmoryRouteAsync(HttpListenerRequest req, string api)
     {
         var method = req.HttpMethod;
@@ -23,7 +25,7 @@ internal sealed partial class WebServer
             return method == "GET" ? ArmorySheet(req) : MethodNotAllowed();
         if (method != "POST") return MethodNotAllowed();
         if (AccountPostCheck(req) is { } refused) return refused;
-        var (body, error) = await ReadJsonAsync(req, api == "/armory/add" ? MaxShipJsonBytes : MaxJsonBytes).ConfigureAwait(false);
+        var (body, error) = await ReadJsonAsync(req, api == "/armory/add" ? MaxArmoryJsonBytes : MaxJsonBytes).ConfigureAwait(false);
         if (body is null) return error!;
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
         var id = cur.Account.Id;
@@ -52,6 +54,7 @@ internal sealed partial class WebServer
                 width = k.Width,
                 height = k.Height,
                 perShip = k.PerShip,
+                group = k.Group,
                 generate = !k.Generate ? [] : k.Prompt ? new[] { "random", "prompt" } : ["random"],
             }),
             items = items.Select(i => new { id = i.Id, kind = i.Kind, name = i.Name, source = i.Source, created = i.Created, prompt = i.Prompt }),
@@ -99,7 +102,7 @@ internal sealed partial class WebServer
     /// "batch" (from an earlier prompted answer) is Try again: a take unlike the ones shown.</summary>
     private async Task<Reply> GenerateWeaponAsync(HttpListenerRequest req, long accountId, JsonElement? body)
     {
-        if (AccountStore.FindArmoryKind(Str(body, "kind")) is not { } kind) return Bad("That isn't one of the weapons.");
+        if (AccountStore.FindArmoryKind(Str(body, "kind")) is not { } kind) return Bad("That isn't something the armory keeps.");
         if (!kind.Generate) return Bad($"{kind.Label}s aren't generated: upload one, or keep one from the Foundry.");
         var mode = Str(body, "mode");
         var prompt = (Str(body, "prompt") ?? "").Trim();
@@ -115,7 +118,7 @@ internal sealed partial class WebServer
         else if (mode == "random")
         {
             if (!_m.ShipRandomPerAccount.TryTake("armory:random:" + accountId)) return Bad(TooMany, 429);
-            serviceMode = "new";
+            serviceMode = kind.RandomMode;
         }
         else if (mode == "prompt" && kind.Prompt)
         {

@@ -108,7 +108,7 @@ test("the countdown's Go now leaves, and its words count down", () => {
 });
 
 // ---- the page, on a small stand-in for the DOM (just what mount uses) --------------------------
-function fakePage() {
+function fakePage(opts = {}) {
   class Node {
     constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {}; this.hidden = false; this._text = ""; this.className = "";
       const self = this;
@@ -131,18 +131,45 @@ function fakePage() {
       return null;
     }
   }
+  Node.prototype.all = function (pred, out = []) {
+    if (pred(this)) out.push(this);
+    for (const c of this.children) c.all?.(pred, out);
+    return out;
+  };
   const text = (t) => ({ textContent: t });
   const body = new Node("body");
-  body.className = "playing";
+  body.className = opts.playing === false ? "" : "playing";
   const sent = [];
+  const storage = () => {
+    const m = new Map();
+    return { m, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  };
+  const fetched = [];
+  const assigned = [];
+  const started = [];
   const win = {
     document: { body, createElement: (tag) => new Node(tag), createTextNode: text },
     MutationObserver: class { observe() {} },
     dareTutorial: { command: (cmd) => sent.push(cmd), keyFor: (a) => KEYS[a] ?? "" },
-    localStorage: { setItem() {} },
+    localStorage: storage(),
+    sessionStorage: storage(),
+    location: { assign: (url) => assigned.push(url) },
+    foundationArenaRows: () => opts.rows ?? [],
+    dareStartTraining: async (...args) => { started.push(args); },
   };
+  if (opts.fetch) {
+    win.fetch = async (url, init = {}) => {
+      fetched.push({ url, init });
+      const answer = opts.fetch(url, init);
+      if (answer instanceof Error) throw answer;
+      const { status = 200, body: data = "" } = answer ?? { status: 404 };
+      return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(data), text: async () => String(data),
+        arrayBuffer: async () => new Uint8Array([...String(data)].map((c) => c.charCodeAt(0))).buffer };
+    };
+  }
   Tutorial.mount(win);
-  return { win, body, sent, find: (cls) => body.find(cls) };
+  const buttonNamed = (label) => body.all((n) => n.tag === "button" && n.textContent === label)[0];
+  return { win, body, sent, fetched, assigned, started, find: (cls) => body.find(cls), buttonNamed };
 }
 
 test("the objective tracker shows the line with the player's keys, and an empty one clears it", () => {
@@ -184,4 +211,238 @@ test("the countdown shows the seconds, Go now sends ?leave, and the end takes it
   win.foundationTutorial("~tut~ end none");
   assert.equal(box.hidden, true);
   assert.equal(find("tut-objective").hidden, true);
+});
+
+// ---- the offline training ----------------------------------------------------------------------
+test("a newcomer is a guest this browser hasn't trained, or an account the site says never played", () => {
+  assert.equal(Tutorial.isNewcomer({ localDone: false, profile: null }), true);
+  assert.equal(Tutorial.isNewcomer({ localDone: true, profile: null }), false);
+  assert.equal(Tutorial.isNewcomer({ localDone: false, profile: { name: "Rook", tutorialDone: false } }), true);
+  assert.equal(Tutorial.isNewcomer({ localDone: false, profile: { name: "Rook", tutorialDone: true } }), false);
+  // a site that doesn't say: done
+  assert.equal(Tutorial.isNewcomer({ localDone: false, profile: { name: "Rook" } }), false);
+  assert.equal(Tutorial.isNewcomer({ localDone: true, profile: { name: "Rook", tutorialDone: false } }), false);
+});
+
+test("the keycap strip shows the player's own keys, each action once", () => {
+  assert.deepEqual(Tutorial.keycaps(["gun", "bomb", "gun"], keyFor), [{ action: "gun", key: "Ctrl" }, { action: "bomb", key: "Tab" }]);
+  assert.deepEqual(Tutorial.keycaps(["repel"], keyFor), [{ action: "repel", key: "Shift+Ctrl" }]);
+  // no answer from the game: the action's name
+  assert.deepEqual(Tutorial.keycaps(["warp"], keyFor), [{ action: "warp", key: "warp" }]);
+  assert.deepEqual(Tutorial.keycaps(["gun"], () => { throw new Error("no game"); }), [{ action: "gun", key: "gun" }]);
+  assert.deepEqual(Tutorial.keycaps(["<b>", ""], keyFor), []);
+  assert.deepEqual(Tutorial.keycaps(undefined, keyFor), []);
+});
+
+test("the step dots: done, now, next", () => {
+  assert.deepEqual(Tutorial.stepDots(3, 5), ["done", "done", "now", "next", "next"]);
+  assert.deepEqual(Tutorial.stepDots(1, 1), ["now"]);
+  assert.equal(Tutorial.stepDots(1, 20).length, 20);
+});
+
+test("Fly in Foundation goes to the busiest open arena, or the arena list when nobody is on", () => {
+  const rows = [
+    { value: "", name: "public", players: 3, mine: false },
+    { value: "duel 2", name: "duel 2", players: 9, mine: false }, // not a name ?go takes
+    { value: "duel", name: "duel", players: 5, mine: false },
+    { value: "#training2", name: "#training2", players: 40, mine: false },
+    { value: "#mine", name: "#mine", players: null, mine: true },
+  ];
+  assert.equal(Tutorial.flyUrl(rows), "/?arena=duel&enter=1");
+  assert.equal(Tutorial.flyUrl([{ value: "", name: "public", players: 2, mine: false }]), "/?arena=&enter=1");
+  assert.equal(Tutorial.flyUrl([{ value: "#lounge", name: "#lounge", players: 1, mine: false }]), "/?arena=%23lounge&enter=1");
+  assert.equal(Tutorial.flyUrl([{ value: "", name: "public", players: 0, mine: false }]), "/");
+  assert.equal(Tutorial.flyUrl(undefined), "/");
+});
+
+test("the training's hint lines read the same as the game sends them", () => {
+  assert.deepEqual(Tutorial.parseHint("~tut~ steps 8 20 THE AMBUSH"), { kind: "steps", step: 8, of: 20, act: "THE AMBUSH" });
+  assert.deepEqual(Tutorial.parseHint("~tut~ steps 1 20"), { kind: "steps", step: 1, of: 20, act: "" });
+  assert.deepEqual(Tutorial.parseHint("~tut~ keys left right"), { kind: "keys", actions: ["left", "right"] });
+  assert.deepEqual(Tutorial.parseHint("~tut~ keys"), { kind: "keys", actions: [] });
+  assert.deepEqual(Tutorial.parseHint("~tut~ finished"), { kind: "finished" });
+  assert.deepEqual(Tutorial.parseHint("~tut~ welcome"), { kind: "welcome" });
+  assert.deepEqual(Tutorial.parseHint("~tut~ offline"), { kind: "offline" });
+  for (const junk of ["~tut~ steps", "~tut~ steps 0 20 X", "~tut~ steps 21 20 X", "~tut~ steps a b", "~tut~ finished now", "~tut~ offline x"]) {
+    assert.equal(Tutorial.parseHint(junk), null, junk);
+  }
+});
+
+const FILES = { "/tutorial/script.json": '{"steps":[]}', "/tutorial/training.lvl": "BM", "/tutorial/settings.json": '{"Warbird:InitialEnergy":1200}' };
+const site = (me, done = { status: 200, body: '{"ok":true}' }) => (url, init) => {
+  if (url === "/account/api/me") return me ? { body: JSON.stringify(me) } : { status: 401, body: "{}" };
+  if (url === "/arena/api/tutorial/done" && init.method === "POST") return done;
+  if (url in FILES) return { body: FILES[url] };
+  return { status: 404 };
+};
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test("a newcomer's Play shows the welcome card, and START TRAINING starts the training with its three files", async () => {
+  const page = fakePage({ playing: false, fetch: site(null) });
+  const gate = page.win.foundationTrainingGate();
+  await tick();
+  const card = page.find("tut-welcome");
+  assert.equal(page.find("tut-shade").hidden, false);
+  assert.equal(page.find("tut-title").textContent, "WELCOME, PILOT");
+  assert.equal(page.find("tut-who").textContent, "VEX — WING LEADER");
+  assert.equal(card.find("tut-line").textContent, "Five minutes of training before you fly. Vex is waiting.");
+  assert.ok(page.buttonNamed("Skip, I've played before"));
+  page.buttonNamed("START TRAINING").click();
+  assert.equal(await gate, "train");
+  assert.equal(page.find("tut-shade").hidden, true);
+  assert.deepEqual(page.fetched.map((f) => f.url).filter((u) => u.startsWith("/tutorial/")), Tutorial.TRAINING_FILES);
+  assert.equal(page.started.length, 1);
+  const [script, level, settings] = page.started[0];
+  assert.equal(script, FILES["/tutorial/script.json"]);
+  assert.ok(level instanceof Uint8Array);
+  assert.deepEqual([...level], [66, 77]);
+  assert.equal(settings, FILES["/tutorial/settings.json"]);
+  assert.equal(page.find("tut-skipall").hidden, false);
+  assert.equal(page.find("tut-skipall").textContent, "Skip tutorial →");
+});
+
+test("a guest's Skip, I've played before marks this browser done, asks the site nothing, and flies", async () => {
+  const page = fakePage({ playing: false, fetch: site(null) });
+  const gate = page.win.foundationTrainingGate();
+  await tick();
+  page.buttonNamed("Skip, I've played before").click();
+  assert.equal(await gate, "play");
+  assert.equal(page.win.localStorage.getItem(Tutorial.DONE_KEY), "1");
+  // the zone hears it from the first signed-in pilot to fly in
+  assert.equal(page.win.localStorage.getItem(Tutorial.UNRECORDED_KEY), "1");
+  assert.equal(page.fetched.some((f) => f.url === "/arena/api/tutorial/done"), false);
+  assert.equal(page.started.length, 0);
+});
+
+test("an account's Skip marks the person done on the site", async () => {
+  const page = fakePage({ playing: false, fetch: site({ name: "Rook", tutorialDone: false }) });
+  const gate = page.win.foundationTrainingGate();
+  await tick();
+  page.buttonNamed("Skip, I've played before").click();
+  assert.equal(await gate, "play");
+  const post = page.fetched.find((f) => f.url === "/arena/api/tutorial/done");
+  assert.equal(post.init.method, "POST");
+  assert.equal(post.init.headers["X-Requested-With"], "dare-arena");
+  assert.equal(post.init.credentials, "same-origin");
+  assert.equal(page.win.localStorage.getItem(Tutorial.DONE_KEY), "1");
+  assert.equal(page.win.localStorage.getItem(Tutorial.UNRECORDED_KEY), null);
+});
+
+test("the site failing to record it is no matter: the zone is told on the way in instead", async () => {
+  for (const done of [{ status: 500, body: "{}" }, new Error("offline")]) {
+    const page = fakePage({ playing: false, fetch: site({ name: "Rook", tutorialDone: false }, done) });
+    const gate = page.win.foundationTrainingGate();
+    await tick();
+    page.buttonNamed("Skip, I've played before").click();
+    assert.equal(await gate, "play");
+    assert.equal(page.win.localStorage.getItem(Tutorial.DONE_KEY), "1");
+    assert.equal(page.win.localStorage.getItem(Tutorial.UNRECORDED_KEY), "1");
+  }
+});
+
+test("no card for a pilot who has played, or a browser that has trained", async () => {
+  for (const me of [{ name: "Ace", tutorialDone: true }, { name: "Ace" }]) {
+    const page = fakePage({ playing: false, fetch: site(me) });
+    assert.equal(await page.win.foundationTrainingGate(), "play");
+    assert.equal(page.find("tut-shade").hidden, true);
+  }
+  const page = fakePage({ playing: false, fetch: site(null) });
+  page.win.localStorage.setItem(Tutorial.DONE_KEY, "1");
+  assert.equal(await page.win.foundationTrainingGate(), "play");
+  assert.equal(page.fetched.some((f) => f.url === "/account/api/me"), false);
+});
+
+test("a training that can't start (a file missing) falls back to flying", async () => {
+  const page = fakePage({ playing: false, fetch: (url, init) => (url === "/tutorial/training.lvl" ? { status: 404 } : site(null)(url, init)) });
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const gate = page.win.foundationTrainingGate();
+    await tick();
+    page.buttonNamed("START TRAINING").click();
+    assert.equal(await gate, "play");
+  } finally { console.warn = warn; }
+  assert.equal(page.started.length, 0);
+  assert.equal(page.find("tut-skipall").hidden, true);
+});
+
+async function inTraining(opts = {}) {
+  const page = fakePage({ fetch: site(opts.me ?? null), rows: opts.rows });
+  page.win.sessionStorage.setItem(Tutorial.TRAIN_KEY, "1"); // straight in, no card
+  assert.equal(await page.win.foundationTrainingGate(), "train");
+  return page;
+}
+
+test("in the training: step dots and act title, the step's keys on big keycaps, the objective dim under them", async () => {
+  const page = await inTraining();
+  const { win, find } = page;
+  win.foundationTutorial("~tut~ steps 3 20 CONTROLS");
+  assert.equal(find("tut-steps").hidden, false);
+  assert.equal(find("tut-act").textContent, "CONTROLS");
+  const dots = find("tut-dots").children.map((d) => d.className);
+  assert.equal(dots.length, 20);
+  assert.deepEqual(dots.slice(0, 4), ["tut-dot done", "tut-dot done", "tut-dot now", "tut-dot next"]);
+  win.foundationTutorial("~tut~ keys gun afterburner");
+  assert.equal(find("tut-keys").hidden, false);
+  assert.deepEqual(find("tut-caps").children.map((c) => c.find("tut-bigkey").textContent), ["Ctrl", "Shift"]);
+  win.foundationTutorial("~tut~ objective Shoot down the target: {gun}");
+  assert.equal(find("tut-keysgoal").textContent, "Shoot down the target: Ctrl");
+  // the objective is under the keycaps now, not on Vex's box
+  assert.equal(find("tut-objective").hidden, true);
+  // a step with no key: just the objective
+  win.foundationTutorial("~tut~ keys");
+  assert.equal(find("tut-caps").children.length, 0);
+  assert.equal(find("tut-keys").hidden, false);
+  win.foundationTutorial("~tut~ objective");
+  assert.equal(find("tut-keys").hidden, true);
+  // Vex's box still talks
+  win.foundationTutorial("~tut~ say 3/20 Hello");
+  assert.equal(find("tut-box").hidden, false);
+});
+
+test("finished shows the end card; Train again restarts, Fly in Foundation marks done and flies to the busiest arena", async () => {
+  const rows = [{ value: "", name: "public", players: 1, mine: false }, { value: "duel", name: "duel", players: 4, mine: false }];
+  const page = await inTraining({ me: { name: "Rook", tutorialDone: false }, rows });
+  const { win, find } = page;
+  const end = find("tut-end");
+  win.foundationTutorial("~tut~ countdown 10");
+  win.foundationTutorial("~tut~ finished");
+  assert.equal(find("tut-countdown").hidden, true);
+  assert.equal(end.find("tut-title").textContent, "You're ready, rookie.");
+  const shade = page.body.all((n) => n.className === "tut-shade" && n.children.includes(end))[0];
+  assert.equal(shade.hidden, false);
+  page.buttonNamed("Train again").click();
+  assert.deepEqual(page.sent, ["again"]);
+  assert.equal(shade.hidden, true);
+  win.foundationTutorial("~tut~ finished");
+  page.buttonNamed("Fly in Foundation").click();
+  await tick(); await tick();
+  assert.ok(page.fetched.some((f) => f.url === "/arena/api/tutorial/done" && f.init.method === "POST"));
+  assert.equal(win.localStorage.getItem(Tutorial.DONE_KEY), "1");
+  assert.deepEqual(page.assigned, ["/?arena=duel&enter=1"]);
+});
+
+test("Skip tutorial marks a guest done in this browser and goes to Play", async () => {
+  const page = await inTraining();
+  page.buttonNamed("Skip tutorial →").click();
+  await tick(); await tick();
+  assert.equal(page.win.localStorage.getItem(Tutorial.DONE_KEY), "1");
+  assert.equal(page.fetched.some((f) => f.url === "/arena/api/tutorial/done"), false);
+  assert.deepEqual(page.assigned, [Tutorial.PLAY_URL]);
+});
+
+test("the training's end (Leave in Vex's box) marks done and goes to Play", async () => {
+  const page = await inTraining({ me: { name: "Rook", tutorialDone: false } });
+  page.win.foundationTutorial("~tut~ end none");
+  await tick(); await tick();
+  assert.equal(page.win.localStorage.getItem(Tutorial.DONE_KEY), "1");
+  assert.ok(page.fetched.some((f) => f.url === "/arena/api/tutorial/done"));
+  assert.deepEqual(page.assigned, [Tutorial.PLAY_URL]);
+});
+
+test("online, the zone's offline hint (?tutorial typed) reloads into the training", () => {
+  const page = fakePage({ fetch: site(null) });
+  page.win.foundationTutorial("~tut~ offline");
+  assert.equal(page.win.sessionStorage.getItem(Tutorial.TRAIN_KEY), "1");
+  assert.deepEqual(page.assigned, [Tutorial.PLAY_URL]);
 });

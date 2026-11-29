@@ -281,6 +281,15 @@ for path in "$STAGE/site/"*; do
   f=${path##*/}
   if cmp -s "$path" "$SITE/$f"; then echo "$f unchanged"; else install -m 644 "$path" "$SITE/$f"; echo "$f installed"; fi
 done
+# the offline training's files (/tutorial/: deploy/stage-tutorial.sh)
+if [ -d "$STAGE/site/tutorial" ]; then
+  mkdir -p "$SITE/tutorial"
+  for path in "$STAGE/site/tutorial/"*; do
+    [ -f "$path" ] && [ ! -L "$path" ] || continue
+    f=tutorial/${path##*/}
+    if cmp -s "$path" "$SITE/$f"; then echo "$f unchanged"; else install -m 644 "$path" "$SITE/$f"; echo "$f installed"; fi
+  done
+fi
 
 # ---- 3. caddy -----------------------------------------------------------------------------
 step "caddy ($CADDYFILE)"

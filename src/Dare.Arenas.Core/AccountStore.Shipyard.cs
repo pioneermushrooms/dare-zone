@@ -64,11 +64,11 @@ public sealed partial class AccountStore
             if (Scalar("SELECT COUNT(*) FROM accounts WHERE id = $id AND status = 'active'", ("$id", accountId)) == 0)
                 return Fail("Sign in again first.");
             if (Scalar("SELECT COUNT(*) FROM shipyard_ships WHERE person_id = $p", ("$p", PersonKey(accountId))) >= MaxShipyardShips)
-                return Fail($"Your shipyard is full ({MaxShipyardShips} ships). Remove one first.");
+                return Fail($"Your Armory holds {MaxShipyardShips} ships at most. Remove one first.");
             Run("INSERT INTO shipyard_ships(account_id, person_id, name, source, png, created, prompt) VALUES($a, $who, $n, $s, $p, $c, $pr)", ("$who", PersonKey(accountId)),
                 ("$a", accountId), ("$n", clean), ("$s", source), ("$p", png), ("$c", Now()), ("$pr", CleanPrompt(prompt)));
             id = Scalar("SELECT last_insert_rowid()");
-            return Ok("Added to your shipyard.");
+            return Ok("Added to your Armory.");
         });
         shipId = id;
         return r;
@@ -78,10 +78,10 @@ public sealed partial class AccountStore
     public Result RemoveShipyardShip(long accountId, long shipId) => Tx(() =>
     {
         if (Scalar("SELECT COUNT(*) FROM shipyard_ships WHERE id = $id AND person_id = $p", ("$id", shipId), ("$p", PersonKey(accountId))) == 0)
-            return Fail("That ship isn't in your shipyard.");
+            return Fail("That ship isn't in your Armory.");
         Run("DELETE FROM shipyard_slots WHERE ship_id = $id", ("$id", shipId)); // every name of the account that had it in a slot
         Run("DELETE FROM shipyard_ships WHERE id = $id", ("$id", shipId));
-        return Ok("Removed from your shipyard.");
+        return Ok("Removed from your Armory.");
     });
 
     /// <summary>Puts ship <paramref name="shipId"/> on <paramref name="slot"/> (1..8), or the game's own ship back with 0.</summary>
@@ -96,7 +96,7 @@ public sealed partial class AccountStore
                 return Ok($"Ship {slot} is back to the default.");
             }
             if (Scalar("SELECT COUNT(*) FROM shipyard_ships WHERE id = $id AND person_id = $p", ("$id", shipId), ("$p", PersonKey(accountId))) == 0)
-                return Fail("That ship isn't in your shipyard.");
+                return Fail("That ship isn't in your Armory.");
             Run("INSERT OR REPLACE INTO shipyard_slots(account_id, slot, ship_id) VALUES($a, $s, $id)",
                 ("$a", accountId), ("$s", slot), ("$id", shipId));
             return Ok($"Applied to ship {slot}.");

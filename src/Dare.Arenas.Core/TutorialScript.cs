@@ -31,7 +31,8 @@ public sealed record CastLine(string Role, string Seat, string Script)
     public TileSpot? At { get; init; }
 }
 
-/// <summary>A line a cast bot says in public chat as a step starts (JSON <c>"botSay": {"role": "teammate", "text": "..."}</c>).</summary>
+/// <summary>A line a cast bot says in public chat: as a step starts (JSON <c>"botSay"</c>) or as the player completes it
+/// (<c>"botReply"</c>), both <c>{"role": "teammate", "text": "..."}</c>.</summary>
 public sealed record BotLine(string Role, string Text);
 
 /// <summary>
@@ -62,6 +63,12 @@ public sealed record TutorialStep(
     /// <summary>What one of the step's cast bots says as the step starts (JSON <c>"botSay"</c>).</summary>
     public BotLine? BotSay { get; init; }
 
+    /// <summary>
+    /// What one of the step's cast bots says when the player completes the step's check (JSON <c>"botReply"</c>, the
+    /// same shape as <c>"botSay"</c>): the teammate answering the player's hi. Not said when the step is skipped.
+    /// </summary>
+    public BotLine? BotReply { get; init; }
+
     /// <summary>A countdown shown as the step starts, in seconds (JSON <c>"countdownSeconds"</c>); 0 for none.</summary>
     public int CountdownSeconds { get; init; }
 }
@@ -79,6 +86,21 @@ public sealed partial record TutorialScript(
     private static readonly string[] Roles = ["target", "swarm", "teammate"];
 
     public IReadOnlyDictionary<string, TileSpot> Spots { get; init; } = new Dictionary<string, TileSpot>();
+
+    /// <summary>
+    /// The acts' titles (JSON <c>"acts": {"1": "CONTROLS"}</c>), shown over the browser tutorial's step dots. Optional;
+    /// each key is an act some step has, each title plain ASCII of at most <see cref="MaxActTitle"/> characters.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> Acts { get; init; } = new Dictionary<int, string>();
+
+    public const int MaxActTitle = 24;
+
+    /// <summary>
+    /// The enemy base's door, as the corners of the tiles the zone bricks over (JSON <c>"doorWall": {"from": "x y",
+    /// "to": "x y"}</c>): while the fight has the engines off, enemy-freq bricks fill it so the player can't drift
+    /// out. One brick a row, so the two corners share no row or share it all (rows from.Y to to.Y, columns from.X to to.X).
+    /// </summary>
+    public (TileSpot From, TileSpot To)? DoorWall { get; init; }
 
     public IEnumerable<TutorialLine> AllLines() => Steps.SelectMany(s => s.Lines).Concat(Prompts);
 
@@ -102,6 +124,17 @@ public sealed partial record TutorialScript(
         if (root.TryGetProperty("spots", out var sp) && sp.ValueKind == JsonValueKind.Object)
             foreach (var p in sp.EnumerateObject())
                 spots[string.IsNullOrWhiteSpace(p.Name) ? throw Bad("spots", "empty spot name") : p.Name] = Spot(sp, p.Name, "spots")!.Value;
+
+        (TileSpot, TileSpot)? doorWall = null;
+        if (root.TryGetProperty("doorWall", out var dw))
+        {
+            if (dw.ValueKind != JsonValueKind.Object) throw Bad("doorWall", "must be {\"from\": \"x y\", \"to\": \"x y\"}");
+            var from = Spot(dw, "from", "doorWall") ?? throw Bad("doorWall", "needs from");
+            var to = Spot(dw, "to", "doorWall") ?? throw Bad("doorWall", "needs to");
+            if (to.X < from.X || to.Y < from.Y || to.X - from.X > 30 || to.Y - from.Y > 3)
+                throw Bad("doorWall", "to must be right of and below from, at most 31 tiles wide and 4 rows");
+            doorWall = (from, to);
+        }
 
         var index = 0;
         var steps = new List<TutorialStep>();
@@ -129,7 +162,8 @@ public sealed partial record TutorialScript(
                 Waypoint = waypoint,
                 Point = point,
                 WarpOnSkip = Spot(s, "warpOnSkip", id),
-                BotSay = BotSay(s, id),
+                BotSay = BotSay(s, id, "botSay"),
+                BotReply = BotSay(s, id, "botReply"),
                 CountdownSeconds = countdown,
             });
         }
@@ -141,7 +175,24 @@ public sealed partial record TutorialScript(
             if (prompts.Any(x => x.Id == pid)) throw Bad(pid, "duplicate prompt id");
             prompts.Add(new TutorialLine(index++, LineText(p.TryGetProperty("text", out var t) ? t : default, pid), pid));
         }
-        return new TutorialScript(mentor, keys, steps, prompts) { Spots = spots };
+        return new TutorialScript(mentor, keys, steps, prompts) { Spots = spots, Acts = ActTitles(root, steps), DoorWall = doorWall };
+    }
+
+    private static Dictionary<int, string> ActTitles(JsonElement root, List<TutorialStep> steps)
+    {
+        var acts = new Dictionary<int, string>();
+        if (!root.TryGetProperty("acts", out var a)) return acts;
+        if (a.ValueKind != JsonValueKind.Object) throw Bad("acts", "must be an object of act number to title");
+        foreach (var p in a.EnumerateObject())
+        {
+            if (!int.TryParse(p.Name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var act) ||
+                !steps.Any(s => s.Act == act))
+                throw Bad("acts", $"'{p.Name}' is not an act of the steps");
+            var title = LineText(p.Value, "acts", $"act {act}'s title");
+            if (title.Length > MaxActTitle) throw Bad("acts", $"act {act}'s title is longer than {MaxActTitle} characters");
+            acts[act] = title;
+        }
+        return acts;
     }
 
     private static string SpotName(JsonElement e, IReadOnlyDictionary<string, TileSpot> spots, string id, string what)
@@ -150,14 +201,14 @@ public sealed partial record TutorialScript(
         return spots.ContainsKey(name) ? name : throw Bad(id, $"{what} '{name}' is not a spot");
     }
 
-    private static BotLine? BotSay(JsonElement s, string id)
+    private static BotLine? BotSay(JsonElement s, string id, string key)
     {
-        if (!s.TryGetProperty("botSay", out var b)) return null;
+        if (!s.TryGetProperty(key, out var b)) return null;
         string? Field(string n) => b.ValueKind == JsonValueKind.Object && b.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var (role, text) = (Field("role"), Field("text"));
-        if (string.IsNullOrWhiteSpace(role) || string.IsNullOrWhiteSpace(text)) throw Bad(id, "botSay needs role and text");
-        if (!Roles.Contains(role)) throw Bad(id, $"unknown botSay role '{role}'");
-        return new BotLine(role, LineText(b.GetProperty("text"), id, "botSay text"));
+        if (string.IsNullOrWhiteSpace(role) || string.IsNullOrWhiteSpace(text)) throw Bad(id, $"{key} needs role and text");
+        if (!Roles.Contains(role)) throw Bad(id, $"unknown {key} role '{role}'");
+        return new BotLine(role, LineText(b.GetProperty("text"), id, $"{key} text"));
     }
 
     private static TutorialCheck Check(JsonElement s, string id, IReadOnlyDictionary<string, TileSpot> spots)
@@ -229,7 +280,7 @@ public sealed partial record TutorialScript(
             : throw Bad(where, $"missing {name}");
 
     private static int Int(JsonElement e, string name, string where) =>
-        e.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : throw Bad(where, $"{name} must be a number");
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : throw Bad(where, $"{name} must be a number");
 
     // Chat is single-byte text; a line is one speech bubble.
     private static string LineText(JsonElement l, string where, string what = "line") =>

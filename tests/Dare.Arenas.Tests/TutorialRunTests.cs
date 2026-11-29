@@ -486,6 +486,31 @@ public class TutorialRunTests
         Assert.Equal(new ShowObjective("Third", 1), run.Handle(new Skip()).OfType<ShowObjective>().Single());
     }
 
+    [Fact] public void Completing_AStepWithABotReply_TheBotAnswersFirst_ThenTheNextStep()
+    {
+        var s = new TutorialScript("Vex", new Dictionary<string, string>(), [
+            Step("chat", 3, new(CheckKind.PublicChat), cast: [Mate]) with { BotReply = Hi },
+            Step("next", 3, new(CheckKind.Rotate)),
+        ], []);
+        var run = Run(s).Run;
+        Assert.Empty(run.Start().OfType<BotSays>()); // nothing said before the player speaks
+        var fx = run.Handle(new SaidPublic());
+        Assert.Equal(1, run.StepIndex);
+        Assert.IsType<BotSays>(fx[0]);
+        Assert.Equal(Hi, ((BotSays)fx[0]).Line);
+        Assert.Single(fx.OfType<BotSays>());
+    }
+
+    [Fact] public void Skipping_AStepWithABotReply_SaysNothing()
+    {
+        var s = new TutorialScript("Vex", new Dictionary<string, string>(), [
+            Step("chat", 3, new(CheckKind.PublicChat), cast: [Mate]) with { BotReply = Hi },
+            Step("next", 3, new(CheckKind.Rotate)),
+        ], []);
+        var (run, _) = Started(s);
+        Assert.Empty(run.Handle(new Skip()).OfType<BotSays>());
+    }
+
     [Fact] public void Skip_OfAStepWithWarpOnSkip_WarpsThereFirst()
     {
         var s = Script(Step("m", 2, new(CheckKind.Rotate)) with { WarpOnSkip = new TileSpot(450, 455) }, Step("n", 2, new(CheckKind.Rotate)));
@@ -604,10 +629,11 @@ public class TutorialRunTests
 public class TutorialWaypointTests
 {
     [Theory]
-    [InlineData(0, -50, 0)] [InlineData(40, -40, 1)] [InlineData(50, 0, 2)] [InlineData(40, 40, 3)]
-    [InlineData(0, 50, 4)] [InlineData(-40, 40, 5)] [InlineData(-50, 0, 6)] [InlineData(-40, -40, 7)]
-    [InlineData(10, -50, 0)] [InlineData(-10, -50, 0)] [InlineData(50, -12, 2)]
-    public void ArrowFor_EightDirections(int dx, int dy, int dir) =>
+    [InlineData(0, -50, 0)] [InlineData(40, -40, 2)] [InlineData(50, 0, 4)] [InlineData(40, 40, 6)]
+    [InlineData(0, 50, 8)] [InlineData(-40, 40, 10)] [InlineData(-50, 0, 12)] [InlineData(-40, -40, 14)]
+    [InlineData(20, -50, 1)] [InlineData(50, -20, 3)] [InlineData(-20, 50, 9)] [InlineData(-20, -50, 15)]
+    [InlineData(5, -50, 0)] [InlineData(-5, -50, 0)] [InlineData(50, -5, 4)]
+    public void ArrowFor_SixteenDirections(int dx, int dy, int dir) =>
         Assert.Equal(dir, TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(500 + dx, 500 + dy)));
 
     [Theory]
@@ -616,5 +642,5 @@ public class TutorialWaypointTests
         Assert.Null(TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(500 + dx, 500 + dy)));
 
     [Fact] public void ArrowFor_JustPastTwentyTiles_Points() =>
-        Assert.Equal(2, TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(521, 500)));
+        Assert.Equal(4, TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(521, 500)));
 }
