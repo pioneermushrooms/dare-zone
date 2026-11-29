@@ -35,6 +35,7 @@ const path = require("node:path");
 const Lvz = require("../../src/Dare.Arenas/Web/wwwroot/lvz.js");
 const Font = require("./font.js");
 const Portrait = require("./portrait.js");
+const Arrows = require("./arrows.js");
 const TrainingMap = require("./map.js");
 
 const ROOT = path.join(__dirname, "../..");
@@ -114,11 +115,15 @@ const OBJ_LABEL_Y = EDGE + OBJ_PAD - INK_TOP, OBJ_TEXT_Y = OBJ_LABEL_Y + Font.H 
 const OBJ_H = OBJ_TEXT_Y + Font.H + OBJ_PAD - 2 + EDGE; // the panel, without its shadow
 const DIGIT_SCALE = 6, DIGIT_SHADOW = 4, DIGIT_GAP = 6;
 const DIGIT_Y = OBJ_GAP + OBJ_H + SHADOW + DIGIT_GAP; // from reference 6
-// The waypoint arrows: chevrons ARROW px across, their middles ARROW_RADIUS from the screen centre in their direction.
-const ARROW = 32, ARROW_RADIUS = 60; // a compass round the ship, inside the mentor box and skip popup at 768 high
+// The waypoint arrows: arrowheads (arrows.js, 24 long and 22 across, about the ship's own size, plus their 2 px
+// outline) in ARROW px images, their middles ARROW_RADIUS from the screen centre in their direction. 40 is the
+// least that holds the arrowhead turned 45 degrees; on the 60 px ring neighbours' middles are 46 apart, which
+// leaves a clear gap between them.
+const ARROW = 40, ARROW_RADIUS = 60; // a compass round the ship, inside the mentor box and skip popup at 768 high
 const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW, y down
 const unit = (d) => DIRS[d].map((v) => v / Math.hypot(...DIRS[d]));
-// The HUD pointers: an arrow next to each part, pointing at it, from the part's own reference point (see COVERS):
+// The HUD pointers: the arrowhead on a short stem (arrows.js, 26 long) in POINTER px images, next to each part and
+// pointing at it, from the part's own reference point (see COVERS):
 const POINTER = 32;
 const POINTERS = [
   // above the radar's clock line, near its left edge (the radar is 168 across at 1024 wide), pointing down
@@ -296,24 +301,10 @@ function objectiveImage(text, keys) {
   return r;
 }
 
-/** Strokes along segments [[u0, v0], [u1, v1]] drawn turned to direction `dir` (u along it, v across), in a size x size
- *  image: amber within 2.2 px of a stroke, a red outline out to 3.8. */
-function strokes(size, segments, dir) {
-  const r = raster(size, size), [ux, uy] = unit(dir);
-  const along = ([au, av], [bu, bv], u, v) => {
-    const du = bu - au, dv = bv - av, t = Math.max(0, Math.min(1, ((u - au) * du + (v - av) * dv) / (du * du + dv * dv)));
-    return Math.hypot(u - au - t * du, v - av - t * dv);
-  };
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const px = x + 0.5 - size / 2, py = y + 0.5 - size / 2, u = px * ux + py * uy, v = py * ux - px * uy;
-    const d = Math.min(...segments.map(([a, b]) => along(a, b, u, v)));
-    if (d <= 2.2) r.set(x, y, COL.edge);
-    else if (d <= 3.8) r.set(x, y, COL.red);
-  }
-  return r;
-}
-const chevron = (dir) => strokes(ARROW, [[[10, 0], [-6, 10]], [[10, 0], [-6, -10]]], dir);
-const pointerArrow = (dir) => strokes(POINTER, [[[-11, 0], [11, 0]], [[11, 0], [3, 8]], [[11, 0], [3, -8]]], dir);
+/** A waypoint arrow and a HUD pointer: the amber arrowheads of arrows.js, turned to direction `dir`. */
+const chevron = (dir) => toRaster(Arrows.arrowhead(DIRS[dir], ARROW));
+const pointerArrow = (dir) => toRaster(Arrows.pointer(DIRS[dir], POINTER));
+function toRaster(p) { const r = raster(p.width, p.height); r.rgb.set(p.rgb); return r; }
 
 /** The map marker: an amber ring with red ticks at the four points and an amber dot in the middle. */
 function markerImage() {
@@ -404,5 +395,5 @@ async function main() {
 
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
 
-module.exports = { TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, COVERS, SHADOW, OBJECTIVE_LABEL, POINTERS, forContinuum, layoutLine,
+module.exports = { ARROW, POINTER, ARROW_RADIUS, DIRS, chevron, pointerArrow, mentorBox, TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, COVERS, SHADOW, OBJECTIVE_LABEL, POINTERS, forContinuum, layoutLine,
   keySpans, allLines, objectives, markers, objectiveText, objectiveImage, buildLvz, bmp };

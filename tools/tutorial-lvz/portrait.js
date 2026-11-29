@@ -40,6 +40,7 @@ function parseSvg(text) {
   return shapes;
 }
 
+/** Whether (x, y) is inside the polygon `points` (even-odd). Also the tutorial's arrows' fill (arrows.js). */
 function inside(points, x, y) {
   let odd = false;
   for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
@@ -111,4 +112,4 @@ function frames(svgText = fs.readFileSync(SVG, "utf8")) {
   return [render(shapes, GLOW.bright), render(shapes, GLOW.dim)];
 }
 
-module.exports = { SIZE, SVG, parseSvg, frames };
+module.exports = { SIZE, SVG, parseSvg, frames, inside };

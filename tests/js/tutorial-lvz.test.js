@@ -585,7 +585,10 @@ test("objective boxes: OBJECTIVE plus the text with Continuum keys, top centre u
   assert.equal(Build.OBJECTIVE_LABEL, "OBJECTIVE");
 });
 
-test("waypoint arrows: amber chevrons with a red outline, ringing the ship about 60 px from the centre", async () => {
+// The arrows' and pointers' amber family (tools/tutorial-lvz/arrows.js): body, light and shade, and the dark outline
+const ARROW_COLOURS = () => { const A = require(path.join(ROOT, "tools/tutorial-lvz/arrows.js")).COL; return [A.body, A.light, A.shade, A.line].map((c) => c.join()); };
+
+test("waypoint arrows: solid amber arrowheads with a dark outline, ringing the ship about 60 px from the centre", async () => {
   const lvz = await model();
   const images = [];
   for (let d = 0; d < 8; d++) {
@@ -595,12 +598,16 @@ test("waypoint arrows: amber chevrons with a red outline, ringing the ship about
     images.push(im.rgba.join());
     const colours = new Set();
     for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
-    assert.ok(colours.has(Build.COL.edge.join()) && colours.has(Build.COL.red.join()), `arrow ${d} colours ${[...colours]}`);
-    // the ink leans the way it points: its tip is further out than the image's middle
-    let sx = 0, sy = 0, n = 0;
-    for (let y = 0; y < im.height; y++) for (let x = 0; x < im.width; x++) if (im.rgba[(y * im.width + x) * 4 + 3]) { sx += x + 0.5; sy += y + 0.5; n++; }
+    for (const c of [...ARROW_COLOURS(), Build.COL.red.join()]) assert.ok(colours.has(c), `arrow ${d} has ${c}: ${[...colours]}`);
+    // it points its way: the ink reaches further out ahead than behind, and is narrow ahead and wide behind
     const [ux, uy] = DIRS[d].map((v) => v / Math.hypot(...DIRS[d]));
-    assert.ok((sx / n - im.width / 2) * ux + (sy / n - im.height / 2) * uy > 0.5, `arrow ${d} ink leans its way`);
+    let ahead = 0, behind = 0, wideAhead = 0, wideBehind = 0;
+    for (let y = 0; y < im.height; y++) for (let x = 0; x < im.width; x++) {
+      if (!im.rgba[(y * im.width + x) * 4 + 3]) continue;
+      const px = x + 0.5 - im.width / 2, py = y + 0.5 - im.height / 2, u = px * ux + py * uy, v = Math.abs(py * ux - px * uy);
+      if (u > 0) { ahead = Math.max(ahead, u); if (u > 6) wideAhead = Math.max(wideAhead, v); } else { behind = Math.max(behind, -u); wideBehind = Math.max(wideBehind, v); }
+    }
+    assert.ok(ahead > behind && wideAhead < wideBehind / 2, `arrow ${d} points its way (${ahead} ${behind} ${wideAhead} ${wideBehind})`);
     for (const [name, layoutOf] of LAYOUTS) {
       const L = layoutOf(), r = await rect(lvz, o, L), [cx, cy] = L.refs[1], [mx, my] = centreOf(r);
       const dist = Math.hypot(mx - cx, my - cy);
@@ -651,7 +658,7 @@ test("HUD pointers sit next to their part and point at it, in the Dare client an
   }
   const colours = new Set(), im = await imageOf(lvz, byId(lvz, 4320)[0]);
   for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
-  assert.ok(colours.has(Build.COL.edge.join()) && colours.has(Build.COL.red.join()), "amber with a red outline");
+  for (const c of ARROW_COLOURS()) assert.ok(colours.has(c), `pointer has ${c}: ${[...colours]}`);
 });
 
 test("countdown digits 0-10: large amber numbers centred under the objective box", async () => {
