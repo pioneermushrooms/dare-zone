@@ -62,12 +62,16 @@ public sealed partial class ArenaOwnership
     private const string SafeSpot = "safe";
     /// <summary>A trip not arrived by then has failed (the move to the training arena didn't happen): its slot is freed.</summary>
     private static readonly TimeSpan TripTimeout = TimeSpan.FromSeconds(30);
+    // The Engine Shutdown prize is given again on every tick (1 s) while a step has the engines off and the player is
+    // alive. The prize is timed (arena.conf Prize:EngineShutdownTime, 3 s), so once the engine-off steps end the engines
+    // come back on their own within 3 s, and a respawn isn't left frozen.
     /// <summary>
-    /// How often the Engine Shutdown prize is given again while a step has the engines off. The prize is timed
-    /// (arena.conf Prize:EngineShutdownTime, 3 s), so once the engine-off steps end the engines come back on their own
-    /// within 3 s.
+    /// How often Super is given again during the fight's steps that have it. Its length is random up to arena.conf's
+    /// Warbird SuperTime (45 s; the Dare client keeps the later end), so renewing keeps it up until the swarm is down,
+    /// and it runs out by itself at most SuperTime after the fight (it can't be taken back: see <see cref="Revoke"/>).
     /// </summary>
-    private static readonly TimeSpan ShutdownRenew = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan SuperRenew = TimeSpan.FromSeconds(8);
+    private const string RenewedGrant = "Super";
 
     /// <summary>One player's tutorial, from arriving in the training arena until it ends.</summary>
     private sealed class TutorialSession
@@ -92,8 +96,8 @@ public sealed partial class ArenaOwnership
         public int FirstStep;
         public int Skips;
         public bool EngineOff;
-        /// <summary>When the Engine Shutdown is given again while <see cref="EngineOff"/> (mainloop).</summary>
-        public DateTimeOffset ShutdownRenewAt;
+        /// <summary>When Super is given again during the fight (mainloop).</summary>
+        public DateTimeOffset SuperRenewAt;
         public bool BeaconOn;
         public short? LineShown;
         /// <summary>The mentor line shown last, for a client that says it shows hints after the run began.</summary>
@@ -176,6 +180,7 @@ public sealed partial class ArenaOwnership
         ShipFreqChangeCallback.Register(broker, Tutorial_ShipFreq);
         FlagGainCallback.Register(broker, Tutorial_FlagGain);
         FlagLostCallback.Register(broker, Tutorial_FlagLost);
+        FlagOnMapCallback.Register(broker, Tutorial_FlagOnMap);
         BallGoalCallback.Register(broker, Tutorial_BallGoal);
         SpawnCallback.Register(broker, Tutorial_Spawn);
         _mainloopTimer.SetTimer(TickTutorial, 1000, 1000, null);
@@ -193,6 +198,7 @@ public sealed partial class ArenaOwnership
         ShipFreqChangeCallback.Unregister(broker, Tutorial_ShipFreq);
         FlagGainCallback.Unregister(broker, Tutorial_FlagGain);
         FlagLostCallback.Unregister(broker, Tutorial_FlagLost);
+        FlagOnMapCallback.Unregister(broker, Tutorial_FlagOnMap);
         BallGoalCallback.Unregister(broker, Tutorial_BallGoal);
         SpawnCallback.Unregister(broker, Tutorial_Spawn);
         if (_lvz is not null) broker.ReleaseInterface(ref _lvz);
@@ -553,7 +559,7 @@ public sealed partial class ArenaOwnership
                     continue;
                 }
                 if (s.PointerUntil is { } pointerOff && now >= pointerOff) HidePointer(s);
-                if (s.EngineOff && now >= s.ShutdownRenewAt) GiveShutdown(s);
+                RenewTimed(s, now);
                 // the end countdown moves the player on when it runs out, whatever is still to show (or being typed)
                 if (s.CountdownEndsAt is { } ends)
                 {
@@ -631,6 +637,7 @@ public sealed partial class ArenaOwnership
                     break;
                 case Grant grant:
                     GiveGrant(player, grant.Prize);
+                    if (string.Equals(grant.Prize, RenewedGrant, StringComparison.OrdinalIgnoreCase)) s.SuperRenewAt = DateTimeOffset.UtcNow + SuperRenew;
                     break;
                 case EngineOff:
                     // a respawn this act lifted the shutdown, so the player can fly back to the fight: it stays lifted
@@ -696,16 +703,30 @@ public sealed partial class ArenaOwnership
         PumpLines(s, DateTimeOffset.UtcNow);
     }
 
-    /// <summary>The timed Engine Shutdown, now and again every <see cref="ShutdownRenew"/> while the step has the engines off.</summary>
-    private void GiveShutdown(TutorialSession s)
+    /// <summary>The timed Engine Shutdown (given again every tick while the step has the engines off).</summary>
+    private void GiveShutdown(TutorialSession s) => _game.GivePrize(s.Player, Prize.Shutdown, 1);
+
+    /// <summary>
+    /// Each tick, while the player is alive: the Engine Shutdown again while the engines are off, and Super again every
+    /// <see cref="SuperRenew"/> during a fight step (engines off in the script) whose act has given it.
+    /// </summary>
+    private void RenewTimed(TutorialSession s, DateTimeOffset now)
     {
-        _game.GivePrize(s.Player, Prize.Shutdown, 1);
-        s.ShutdownRenewAt = DateTimeOffset.UtcNow + ShutdownRenew;
+        if (s.Run.Done || s.Player.Flags.IsDead) return;
+        if (s.EngineOff) GiveShutdown(s);
+        var script = _tutorialScript!;
+        if (now >= s.SuperRenewAt && script.Steps[s.Run.StepIndex].EngineOff &&
+            TutorialRun.ActGrants(script, s.Run.StepIndex).Contains(RenewedGrant, StringComparer.OrdinalIgnoreCase))
+        {
+            GiveGrant(s.Player, RenewedGrant);
+            s.SuperRenewAt = now + SuperRenew;
+        }
     }
 
     /// <summary>
     /// Takes a prize away: the server's negative prize, which is the prize type negated with a positive count
-    /// (SubspaceServer's ?prize sends "-super" that way: S2C_PrizeReceive with type -17).
+    /// (SubspaceServer's ?prize sends "-repel" that way: S2C_PrizeReceive with type -21). Counted items only: a negative
+    /// Super or Shield gives it in the Dare client.
     /// </summary>
     private void TakePrize(Player player, string name, int count)
     {
@@ -1083,6 +1104,16 @@ public sealed partial class ArenaOwnership
 
     private void Tutorial_FlagLost(Arena arena, Player player, short flagId, FlagLostReason reason) =>
         OnRun(player, run => Feed(run, new LostFlag()));
+
+    /// <summary>The flag lies on the map (dropped, or spawned): the flag step points at it there.</summary>
+    private void Tutorial_FlagOnMap(Arena arena, short flagId, TileCoordinates coordinates, short freq)
+    {
+        if (coordinates == TileCoordinates.FlagOutsideMapCoordinates || !TutorialCast.IsTutorialArena(arena.Name)) return;
+        var at = new TileSpot(coordinates.X, coordinates.Y);
+        foreach (var s in _tutorials.Values)
+            if (string.Equals(s.Arena, arena.Name, StringComparison.OrdinalIgnoreCase))
+                OnRun(s.Player, run => Feed(run, new FlagOnMap(at)));
+    }
 
     private void Tutorial_BallGoal(Arena arena, Player player, byte ballId, TileCoordinates goalCoordinates) =>
         OnRun(player, run => Feed(run, new ScoredGoal()));

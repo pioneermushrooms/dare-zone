@@ -19,6 +19,8 @@ public sealed record ChangedShip(int Ship) : TutorialEvent;
 public sealed record GotFlag : TutorialEvent;
 /// <summary>The player no longer carries the flag (dropped it, died with it).</summary>
 public sealed record LostFlag : TutorialEvent;
+/// <summary>The flag lies on the map at this tile (dropped, or spawned): it isn't carried.</summary>
+public sealed record FlagOnMap(TileSpot At) : TutorialEvent;
 public sealed record ScoredGoal : TutorialEvent;
 public sealed record Died : TutorialEvent;
 /// <summary>The player's energy from a position packet, and their maximum energy (0 when unknown).</summary>
@@ -38,8 +40,9 @@ public sealed record EngineOff : TutorialEffect;
 /// </summary>
 public sealed record EngineOn : TutorialEffect;
 /// <summary>
-/// Take <paramref name="Count"/> of a prize away again (a negative prize): the fight is over, and its prizes (Super,
-/// Shield, Repel) don't carry on.
+/// Take <paramref name="Count"/> of a prize away again (a negative prize): the fight is over, and its prizes don't carry
+/// on. Only counted items (<see cref="TutorialRun.Revocable"/>, the Repel): a negative Super or Shield gives them in the
+/// Dare client, so those run out on their own (arena.conf SuperTime, ShieldsTime).
 /// </summary>
 public sealed record Revoke(string Prize, int Count) : TutorialEffect;
 /// <summary>Warp the player to a tile (the step's <see cref="TutorialStep.WarpPlayer"/>).</summary>
@@ -63,9 +66,10 @@ public sealed record Finished : TutorialEffect;
 /// One player's walk through a <see cref="TutorialScript"/>. Pure: feed it events, apply the effects it returns.
 /// Dying never rewinds a step. Reach checks use Euclidean tile distance. KillAll counts the swarm bots killed over the
 /// whole act (a killed swarm bot stays out for the rest of the act), each bot once. A FlagHome step starts with the flag
-/// taken for not carried: its waypoint is the <see cref="FlagSpot"/> spot until a <see cref="GotFlag"/> (the zone sends
-/// one at once when the flag is already carried), then the step's own waypoint (home); a <see cref="LostFlag"/> turns
-/// it back. Skip always moves on.
+/// taken for not carried: its waypoint is the flag (the tile of the last <see cref="FlagOnMap"/>, else the
+/// <see cref="FlagSpot"/> spot) until a <see cref="GotFlag"/> (the zone sends one at once when the flag is already
+/// carried), then the step's own waypoint (home); a <see cref="LostFlag"/> or <see cref="FlagOnMap"/> turns it back to
+/// the flag. Skip always moves on.
 /// </summary>
 /// <param name="placed">
 /// The run's bots as placed (<see cref="TutorialCast.WholeCast"/>, cut short when bot names ran out); null when every
@@ -81,6 +85,8 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
     private const int FullTurn = 40;
     /// <summary>The spot a FlagHome step points at while the flag isn't carried.</summary>
     public const string FlagSpot = "flag";
+    /// <summary>The grants a fight's end takes back with a negative prize: counted items only (see <see cref="Revoke"/>).</summary>
+    public static readonly IReadOnlySet<string> Revocable = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Repel" };
 
     private DateTimeOffset _startedAt;
     private DateTimeOffset _nextPrompt;
@@ -92,6 +98,8 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
     private int? _lastRotation;
     private int _turned;
     private bool _flagHeld;
+    /// <summary>Where the flag lies on the map, from the last <see cref="FlagOnMap"/>; null when unknown or carried.</summary>
+    private TileSpot? _flagAt;
 
     public int StepIndex { get; private set; } = startStep;
     public bool Done { get; private set; }
@@ -146,10 +154,20 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         if (e is Killed { Role: "swarm" } k && (k.Bot < 0 || _swarmKilled.Add(k.Bot))) _swarmKills++;
 
         var step = script.Steps[StepIndex];
-        if (step.Check.Kind == CheckKind.FlagHome && e is GotFlag or LostFlag && _flagHeld != (e is GotFlag))
+        // where the flag is, in every step (the flag step needs it); a flag on the map is not carried
+        if (e is FlagOnMap or GotFlag or LostFlag)
         {
-            _flagHeld = e is GotFlag;
-            return [FlagHomeWaypoint(step)];
+            if (e is FlagOnMap on) _flagAt = on.At;
+            if (e is GotFlag) _flagAt = null;
+            if (step.Check.Kind == CheckKind.FlagHome)
+            {
+                var held = e is GotFlag; // LostFlag and FlagOnMap: not carried
+                if (held != _flagHeld || e is FlagOnMap)
+                {
+                    _flagHeld = held;
+                    return [FlagHomeWaypoint(step)];
+                }
+            }
         }
         if (IsDone(step.Check, e)) return Advance();
 
@@ -207,9 +225,15 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
     private static bool Within(Moved m, TutorialCheck c) =>
         (long)(m.TileX - c.X) * (m.TileX - c.X) + (long)(m.TileY - c.Y) * (m.TileY - c.Y) <= (long)c.Radius * c.Radius;
 
-    /// <summary>A FlagHome step's waypoint: home (the step's own) with the flag, else the flag's spot.</summary>
+    /// <summary>
+    /// A FlagHome step's waypoint: home (the step's own) with the flag; else the flag where it lies, as the
+    /// <see cref="FlagSpot"/> spot (with its map marker) when it lies there or nothing better is known, or as a bare tile
+    /// (the arrow and hint only: no marker stands there).
+    /// </summary>
     private SetWaypoint FlagHomeWaypoint(TutorialStep step)
     {
+        if (!_flagHeld && _flagAt is { } lies && !(script.Spots.TryGetValue(FlagSpot, out var spawn) && spawn == lies))
+            return new SetWaypoint(null, lies);
         var spot = _flagHeld || !script.Spots.ContainsKey(FlagSpot) ? step.Waypoint : FlagSpot;
         return spot is not null && script.Spots.TryGetValue(spot, out var at) ? new SetWaypoint(spot, at) : new SetWaypoint(null, null);
     }
@@ -275,7 +299,8 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         fx.Add(step.EngineOff ? new EngineOff() : new EngineOn());
         // the fight is over: its prizes go again (the engines' timed shutdown runs out by itself)
         if (FightEnds(script, StepIndex))
-            fx.AddRange(ActGrants(script, StepIndex - 1).GroupBy(g => g, StringComparer.OrdinalIgnoreCase).Select(g => new Revoke(g.Key, g.Count())));
+            fx.AddRange(ActGrants(script, StepIndex - 1).Where(Revocable.Contains).GroupBy(g => g, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new Revoke(g.Key, g.Count())));
         fx.Add(new SetCast(lean ? step.LeanCast : step.Cast));
         if (step.WarpPlayer is { } to) fx.Add(new Warp(to));
         fx.Add(new ShowObjective(step.Objective, TutorialLvz.ObjectiveIndex(script, StepIndex)));

@@ -447,6 +447,9 @@ test("script coordinates and arena.conf point at the map's spots", () => {
   assert.ok(W("MaxGuns") >= 2 && W("MaxBombs") >= 2 && +get("Bullet", "BulletDamageUpgrade") >= +get("Bullet", "BulletDamageLevel"), "gun and bomb greens");
   // the shutdown is short and renewed by the zone, so the engines come back by themselves (ShutdownRenew 2 s)
   assert.ok(+get("Prize", "EngineShutdownTime") > 200 && +get("Prize", "EngineShutdownTime") <= 300, "a timed shutdown of at most 3 s, longer than the 2 s renewal");
+  // the fight's Shields and Super run out soon after it (they can't be taken back): ticks, Super random up to SuperTime
+  assert.ok(W("ShieldsTime") >= 3000 && W("ShieldsTime") <= 6000, "Shields last 30-60 s");
+  assert.ok(W("SuperTime") >= 3000 && W("SuperTime") <= 6000, "Super lasts at most 30-60 s");
   // a carried flag never drops by itself (0 = never): the flag step wants it brought home
   assert.equal(+get("Flag", "FlagDropDelay"), 0);
   // greens appear around the map centre (Prize:MinimumVirtual tiles): that is the green field

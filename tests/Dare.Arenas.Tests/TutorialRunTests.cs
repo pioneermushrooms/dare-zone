@@ -336,7 +336,7 @@ public class TutorialRunTests
         Assert.Empty(run.Handle(new Skip()).OfType<Warp>());
     }
 
-    [Fact] public void FightEnd_RevokesTheFightsPrizes_OnceAndNoWarp()
+    [Fact] public void FightEnd_RevokesTheFightsRepels_OnceAndNoWarp()
     {
         var s = Script(Step("a", 2, new(CheckKind.Rotate)), Step("fight", 2, new(CheckKind.Rotate), engineOff: true, grant: ["Shield", "Repel"]),
             Step("more", 2, new(CheckKind.Rotate), engineOff: true, grant: ["Super", "Repel"]),
@@ -347,7 +347,8 @@ public class TutorialRunTests
         Assert.Empty(run.Handle(new Skip()).OfType<Revoke>());
         var fx = run.Handle(new Skip());
         Assert.Single(fx.OfType<EngineOn>());
-        Assert.Equal([new Revoke("Shield", 1), new Revoke("Repel", 2), new Revoke("Super", 1)], fx.OfType<Revoke>());
+        // only the Repels: a negative Super or Shield gives them in the Dare client; they run out by themselves
+        Assert.Equal([new Revoke("Repel", 2)], fx.OfType<Revoke>());
         Assert.Empty(fx.OfType<Warp>());
         Assert.Empty(run.Handle(new Skip()).OfType<Revoke>());
         // a respawn after the fight gives none of them back
@@ -355,7 +356,7 @@ public class TutorialRunTests
         Assert.Equal(["Shield", "Repel", "Super", "Repel"], TutorialRun.ActGrants(s, 2));
     }
 
-    [Fact] public void ShippedScript_TheFlagStepEndsTheShutdown_AndTakesSuperShieldRepel()
+    [Fact] public void ShippedScript_TheFlagStepEndsTheShutdown_AndTakesOnlyTheRepel()
     {
         var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
         var flag = s.Steps.ToList().FindIndex(x => x.Id == "flag");
@@ -363,7 +364,7 @@ public class TutorialRunTests
         run.Start();
         var fx = run.Handle(new Skip());
         Assert.Single(fx.OfType<EngineOn>());
-        Assert.Equal(["Shield", "Repel", "Super"], fx.OfType<Revoke>().Select(r => r.Prize));
+        Assert.Equal([new Revoke("Repel", 1)], fx.OfType<Revoke>());
         Assert.Empty(fx.OfType<Warp>());
         Assert.Equal(flag, run.StepIndex);
     }
@@ -403,6 +404,32 @@ public class TutorialRunTests
         Assert.Equal(0, run.StepIndex);
         run.Handle(new Skip()); // Skip always works
         Assert.Equal(1, run.StepIndex);
+    }
+
+    [Fact] public void FlagHome_DroppedFlag_PointsAtWhereItLies_ThenHomeOncePickedUp()
+    {
+        var (run, _) = Started(FlagHome());
+        run.Handle(new GotFlag());
+        run.Handle(new LostFlag());
+        // dropped somewhere: the bare tile (no marker stands there), not the spawn spot
+        Assert.Equal([new SetWaypoint(null, new TileSpot(30, 40))], run.Handle(new FlagOnMap(new TileSpot(30, 40))));
+        Assert.Equal([new SetWaypoint("home", new TileSpot(50, 90))], run.Handle(new GotFlag()));
+        // back at its spawn (a reset): the flag spot, with its marker
+        Assert.Equal([new SetWaypoint("flag", new TileSpot(50, 10))], run.Handle(new FlagOnMap(new TileSpot(50, 10))));
+    }
+
+    [Fact] public void FlagHome_FlagDroppedBeforeTheStep_StartsPointingWhereItLies()
+    {
+        var s = Script(Step("before", 2, new(CheckKind.Rotate)), FlagHome().Steps[0], FlagHome().Steps[1]) with { Spots = FlagHome().Spots };
+        var (run, _) = Started(s);
+        Assert.Empty(run.Handle(new FlagOnMap(new TileSpot(20, 20)))); // not the flag step: nothing to point at yet
+        Assert.Equal(new SetWaypoint(null, new TileSpot(20, 20)), run.Handle(new Skip()).OfType<SetWaypoint>().Single());
+        run.Handle(new GotFlag());
+        // picked up in an earlier step: where it lay is forgotten
+        var (run2, _) = Started(s);
+        run2.Handle(new FlagOnMap(new TileSpot(20, 20)));
+        run2.Handle(new GotFlag());
+        Assert.Equal(new SetWaypoint("flag", new TileSpot(50, 10)), run2.Handle(new Skip()).OfType<SetWaypoint>().Single());
     }
 
     [Fact] public void ShippedScript_FlagStep_BringsTheFlagHome()
