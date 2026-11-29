@@ -80,6 +80,13 @@ public sealed partial record TutorialScript(
 
     public IReadOnlyDictionary<string, TileSpot> Spots { get; init; } = new Dictionary<string, TileSpot>();
 
+    /// <summary>
+    /// The enemy base's door, as the corners of the tiles the zone bricks over (JSON <c>"doorWall": {"from": "x y",
+    /// "to": "x y"}</c>): while the fight has the engines off, enemy-freq bricks fill it so the player can't drift
+    /// out. One brick a row, so the two corners share no row or share it all (rows from.Y to to.Y, columns from.X to to.X).
+    /// </summary>
+    public (TileSpot From, TileSpot To)? DoorWall { get; init; }
+
     public IEnumerable<TutorialLine> AllLines() => Steps.SelectMany(s => s.Lines).Concat(Prompts);
 
     /// <summary>Replaces <c>{action}</c> with the Continuum key name; unknown placeholders stay as written.</summary>
@@ -102,6 +109,17 @@ public sealed partial record TutorialScript(
         if (root.TryGetProperty("spots", out var sp) && sp.ValueKind == JsonValueKind.Object)
             foreach (var p in sp.EnumerateObject())
                 spots[string.IsNullOrWhiteSpace(p.Name) ? throw Bad("spots", "empty spot name") : p.Name] = Spot(sp, p.Name, "spots")!.Value;
+
+        (TileSpot, TileSpot)? doorWall = null;
+        if (root.TryGetProperty("doorWall", out var dw))
+        {
+            if (dw.ValueKind != JsonValueKind.Object) throw Bad("doorWall", "must be {\"from\": \"x y\", \"to\": \"x y\"}");
+            var from = Spot(dw, "from", "doorWall") ?? throw Bad("doorWall", "needs from");
+            var to = Spot(dw, "to", "doorWall") ?? throw Bad("doorWall", "needs to");
+            if (to.X < from.X || to.Y < from.Y || to.X - from.X > 30 || to.Y - from.Y > 3)
+                throw Bad("doorWall", "to must be right of and below from, at most 31 tiles wide and 4 rows");
+            doorWall = (from, to);
+        }
 
         var index = 0;
         var steps = new List<TutorialStep>();
@@ -141,7 +159,7 @@ public sealed partial record TutorialScript(
             if (prompts.Any(x => x.Id == pid)) throw Bad(pid, "duplicate prompt id");
             prompts.Add(new TutorialLine(index++, LineText(p.TryGetProperty("text", out var t) ? t : default, pid), pid));
         }
-        return new TutorialScript(mentor, keys, steps, prompts) { Spots = spots };
+        return new TutorialScript(mentor, keys, steps, prompts) { Spots = spots, DoorWall = doorWall };
     }
 
     private static string SpotName(JsonElement e, IReadOnlyDictionary<string, TileSpot> spots, string id, string what)

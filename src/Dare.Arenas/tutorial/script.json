@@ -2,6 +2,7 @@
   "mentor": "Vex",
   "continuumKeys": {"gun": "Ctrl", "bomb": "Tab", "repel": "Shift+Ctrl", "afterburner": "Shift", "left": "Left", "right": "Right", "forward": "Up", "backward": "Down"},
   "spots": {"beacon": "450 512", "target": "458 506", "base": "450 452", "flag": "450 440", "safe": "570 450", "ball": "560 585", "home": "450 556"},
+  "doorWall": {"from": "447 458", "to": "453 459"},
   "steps": [
     {"id": "hello", "act": 1, "lines": ["Vex here. Top of the leaderboard, in case you were wondering. You weren't? Rude.", "Command says I babysit you. Fine. Try to keep up, rookie."], "pauseSeconds": 0, "check": {"kind": "none"}},
     {"id": "turn", "act": 1, "lines": ["{left} and {right} turn the ship. Spin all the way around. I'm timing you."], "objective": "Spin a full circle: {left} / {right}", "check": {"kind": "rotate"}},

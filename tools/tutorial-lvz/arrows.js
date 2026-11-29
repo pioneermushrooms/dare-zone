@@ -65,11 +65,12 @@ function colourAt(points, angle, px, py, pip = false, es = edges(points)) {
 }
 
 /** A size x size picture { width, height, rgb } of the shape pointing `angle`, its middle at the image's middle;
- *  unset pixels are 0,0,0 (see-through). Throws if the ink would touch the image's edge. */
-function picture(points, angle, size, pip = false) {
-  const rgb = new Uint8Array(size * size * 3), es = edges(points);
+ *  unset pixels are 0,0,0 (see-through); `shift` moves the shape that many px along its way (the arrow's pulse).
+ *  Throws if the ink would touch the image's edge. */
+function picture(points, angle, size, pip = false, shift = 0) {
+  const rgb = new Uint8Array(size * size * 3), es = edges(points), sx = shift * Math.cos(angle), sy = shift * Math.sin(angle);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const c = colourAt(points, angle, x + 0.5 - size / 2, y + 0.5 - size / 2, pip, es);
+    const c = colourAt(points, angle, x + 0.5 - size / 2 - sx, y + 0.5 - size / 2 - sy, pip, es);
     if (!c) continue;
     if (x === 0 || y === 0 || x === size - 1 || y === size - 1) throw new Error(`shape too big for a ${size} px image`);
     rgb.set(c, (y * size + x) * 3);
@@ -78,7 +79,7 @@ function picture(points, angle, size, pip = false) {
 }
 
 const angleOf = ([dx, dy]) => Math.atan2(dy, dx);
-const arrowhead = (dir, size) => picture(ARROWHEAD, angleOf(dir), size, true);
+const arrowhead = (dir, size, shift = 0) => picture(ARROWHEAD, angleOf(dir), size, true, shift);
 const pointer = (dir, size) => picture(POINTER_SHAPE, angleOf(dir), size, false);
 
 module.exports = { COL, OUTLINE, BEVEL, ARROWHEAD, POINTER_SHAPE, PIP, colourAt, picture, arrowhead, pointer };

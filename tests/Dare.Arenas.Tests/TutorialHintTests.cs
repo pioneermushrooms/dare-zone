@@ -83,10 +83,10 @@ public class TutorialLvzTests
 
     [Fact] public void Arrows_4300To4307_NToNw()
     {
-        Assert.Equal(Enumerable.Range(4300, 8).Select(i => (short)i), TutorialLvz.AllArrows);
+        Assert.Equal(Enumerable.Range(4300, 16).Select(i => (short)i), TutorialLvz.AllArrows);
         Assert.Equal(4300, TutorialLvz.Arrow(0));
-        Assert.Equal(4307, TutorialLvz.Arrow(7));
-        Assert.Throws<ArgumentOutOfRangeException>(() => TutorialLvz.Arrow(8));
+        Assert.Equal(4315, TutorialLvz.Arrow(15));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TutorialLvz.Arrow(16));
     }
 
     [Fact] public void Markers_4210To4219_InScriptSpotOrder()

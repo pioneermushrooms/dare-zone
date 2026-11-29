@@ -604,10 +604,11 @@ public class TutorialRunTests
 public class TutorialWaypointTests
 {
     [Theory]
-    [InlineData(0, -50, 0)] [InlineData(40, -40, 1)] [InlineData(50, 0, 2)] [InlineData(40, 40, 3)]
-    [InlineData(0, 50, 4)] [InlineData(-40, 40, 5)] [InlineData(-50, 0, 6)] [InlineData(-40, -40, 7)]
-    [InlineData(10, -50, 0)] [InlineData(-10, -50, 0)] [InlineData(50, -12, 2)]
-    public void ArrowFor_EightDirections(int dx, int dy, int dir) =>
+    [InlineData(0, -50, 0)] [InlineData(40, -40, 2)] [InlineData(50, 0, 4)] [InlineData(40, 40, 6)]
+    [InlineData(0, 50, 8)] [InlineData(-40, 40, 10)] [InlineData(-50, 0, 12)] [InlineData(-40, -40, 14)]
+    [InlineData(20, -50, 1)] [InlineData(50, -20, 3)] [InlineData(-20, 50, 9)] [InlineData(-20, -50, 15)]
+    [InlineData(5, -50, 0)] [InlineData(-5, -50, 0)] [InlineData(50, -5, 4)]
+    public void ArrowFor_SixteenDirections(int dx, int dy, int dir) =>
         Assert.Equal(dir, TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(500 + dx, 500 + dy)));
 
     [Theory]
@@ -616,5 +617,5 @@ public class TutorialWaypointTests
         Assert.Null(TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(500 + dx, 500 + dy)));
 
     [Fact] public void ArrowFor_JustPastTwentyTiles_Points() =>
-        Assert.Equal(2, TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(521, 500)));
+        Assert.Equal(4, TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(521, 500)));
 }
