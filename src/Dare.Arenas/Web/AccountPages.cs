@@ -114,6 +114,7 @@ internal sealed partial class WebServer
         ["/account/style.css"] = "style.css",
         ["/account/header.css"] = "header.css",
         ["/account/header.js"] = "header.js",
+        ["/account/theme.js"] = "theme.js",
     };
 
     internal static readonly string[] AccountStaticFiles =

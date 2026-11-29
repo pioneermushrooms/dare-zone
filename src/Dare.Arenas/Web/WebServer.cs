@@ -448,6 +448,7 @@ internal sealed partial class WebServer : IDisposable
             case "/style.css": return Get(method, () => Static("style.css"));
             case "/header.css": return Get(method, () => Static("header.css"));
             case "/header.js": return Get(method, () => Static("header.js"));
+            case "/theme.js": return Get(method, () => Static("theme.js"));
             case "/chat.css": return Get(method, () => Static("chat.css"));
             case "/chat.js": return Get(method, () => Static("chat.js"));
             case "/login": return method == "GET" ? Login(req) : MethodNotAllowed();
@@ -1204,7 +1205,7 @@ internal sealed partial class WebServer : IDisposable
     {
         var asm = Assembly.GetExecutingAssembly();
         var map = new Dictionary<string, (byte[], string)>(StringComparer.Ordinal);
-        foreach (var name in new[] { "index.html", "arena.html", "app.js", "style.css", "staff.html", "staff.js", "map.html", "lvl.js", "lvlgen.js", "autotile.js", "editor.js", "dialogs.js", "dropdown.js", "tiles.bm2", "tileart.js", "tileart-styles.js", "drawtools.js", "standard-tiles.bmp", "header.css", "header.js", "chat.css", "chat.js" }.Concat(AccountStaticFiles).Concat(TileEditorFiles).Concat(GameModeFiles))
+        foreach (var name in new[] { "index.html", "arena.html", "app.js", "style.css", "staff.html", "staff.js", "map.html", "lvl.js", "lvlgen.js", "autotile.js", "editor.js", "dialogs.js", "dropdown.js", "tiles.bm2", "tileart.js", "tileart-styles.js", "drawtools.js", "standard-tiles.bmp", "header.css", "header.js", "theme.js", "chat.css", "chat.js" }.Concat(AccountStaticFiles).Concat(TileEditorFiles).Concat(GameModeFiles))
         {
             using var s = asm.GetManifestResourceStream("wwwroot/" + name)
                           ?? throw new InvalidOperationException($"embedded resource wwwroot/{name} is missing");

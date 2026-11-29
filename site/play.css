@@ -413,8 +413,8 @@ dialog label input, dialog label textarea { font:500 1rem Inter, system-ui, sans
    nothing brighter than body text; main actions deep teal with pale text. header.js sets
    <html data-theme="night"> unless the pilot picked Day. The loader is untouched.
    ====================================================================================================== */
-:root[data-theme="night"] { --bg: #090b12; --panel: #10131ce6; --line: #1f2332; --ink: #d3d6df; --muted: #8b91a3;
-  --cyan: #8cc3bc; --cyan-hi: #a9d3cd; --warn: #d9b47c; --well: #0a0c12; --well-line: #191c28; }
+:root[data-theme="night"] { --bg: #090b12; --panel: #10131ce6; --line: #1f2332; --ink: #b3b7c2; --muted: #7d8396;
+  --cyan: #85aaa5; --cyan-hi: #9dbdb8; --warn: #b9a07c; --well: #0a0c12; --well-line: #191c28; }
 [data-theme="night"] .brand .logo { text-shadow: none; }
 [data-theme="night"] .ghostbtn, [data-theme="night"] dialog button.ghost, [data-theme="night"] .gfx .shiplist button, [data-theme="night"] .gfxtabs .tab,
 [data-theme="night"] .gfx .slotlist button, [data-theme="night"] .gfx .yardlist .thumb, [data-theme="night"] #start.downloading {
@@ -422,27 +422,27 @@ dialog label input, dialog label textarea { font:500 1rem Inter, system-ui, sans
 [data-theme="night"] #start.downloading { background: linear-gradient(var(--cyan), var(--cyan)) left bottom / var(--p) 4px no-repeat, linear-gradient(180deg, #1f2331, #171a25); }
 [data-theme="night"] .ghostbtn:hover, [data-theme="night"] dialog button.ghost:hover:not(:disabled), [data-theme="night"] .gfx .shiplist button:hover:not(:disabled),
 [data-theme="night"] .gfxtabs .tab:hover, [data-theme="night"] .gfx .slotlist button:hover, [data-theme="night"] .gfx .yardlist .thumb:hover:not(:disabled) {
-  color: #e2e4ea; border-color: #3a4055; border-bottom-color: #07080c; background: linear-gradient(180deg, #252a3a, #1c202d); }
+  color: #c3c7d0; border-color: #3a4055; border-bottom-color: #07080c; background: linear-gradient(180deg, #252a3a, #1c202d); }
 [data-theme="night"] #start.downloading:hover:not(:disabled) { border-color: #3a4055; border-bottom-color: #07080c;
   background: linear-gradient(var(--cyan), var(--cyan)) left bottom / var(--p) 4px no-repeat, linear-gradient(180deg, #252a3a, #1c202d); }
 [data-theme="night"] .gfxtabs .tab[aria-current="page"], [data-theme="night"] .gfx .shiplist button[aria-pressed="true"],
 [data-theme="night"] .gfx .slotlist button[aria-pressed="true"], [data-theme="night"] .sortby button[aria-pressed="true"] {
   background: linear-gradient(180deg, #0c1013, #121a1d); border-color: #2f4a4b; }
-[data-theme="night"] h1, [data-theme="night"] .destname { background: linear-gradient(180deg, #d9dce4 30%, #8f95a7); -webkit-background-clip: text; background-clip: text; }
+[data-theme="night"] h1, [data-theme="night"] .destname { background: linear-gradient(180deg, #aeb2bc 30%, #6f7586); -webkit-background-clip: text; background-clip: text; }
 [data-theme="night"] .arena { border-top-color: #05060a; }
-[data-theme="night"] .arena select, [data-theme="night"] .gfx select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238cc3bc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+[data-theme="night"] .arena select, [data-theme="night"] .gfx select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2385aaa5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 [data-theme="night"] .gfx select { background-color: #08090e; }
 /* the big Enter and the dialogs' main actions: deep teal, pale text */
 [data-theme="night"] #start:not(.downloading):not(:disabled), [data-theme="night"] dialog button:where(:not(.ghost, .ghostbtn, .tab, .thumb, .remove, .download)) {
-  color: #cfe7e2; text-shadow: 0 1px 0 #000a; border-color: #2f5a5c; border-bottom-color: #0b1819; background: linear-gradient(180deg, #234547, #1a3537);
+  color: #a9c4c0; text-shadow: 0 1px 0 #000a; border-color: #2d3a40; border-bottom-color: #07090c; background: linear-gradient(180deg, #212a30, #1a2126);
   box-shadow: inset 0 1px 0 #ffffff14, 0 3px 0 #05090a, 0 12px 22px -10px #000; }
 [data-theme="night"] #start:not(.downloading):hover:not(:disabled),
 [data-theme="night"] dialog button:where(:not(.ghost, .ghostbtn, .tab, .thumb, .remove, .download)):hover:not(:disabled) {
-  color: #dcefeb; border-color: #3c6e6f; border-bottom-color: #0b1819; background: linear-gradient(180deg, #2a5153, #1f3e40); }
+  color: #b6cfcb; border-color: #38474e; border-bottom-color: #07090c; background: linear-gradient(180deg, #262f36, #1e252b); }
 [data-theme="night"] .play-icon { box-shadow: inset 0 2px 4px #000c, 0 1px 0 #ffffff14; }
 [data-theme="night"] #start:disabled, [data-theme="night"] dialog button:disabled { color: #4d5264; background: #12141c; border-color: #1b1e29; box-shadow: inset 0 1px 0 #ffffff06; }
 [data-theme="night"] dialog input, [data-theme="night"] .gfxprompt textarea { color: var(--ink); background: #08090e; border-color: #1f2332; border-top-color: #05060a; }
-[data-theme="night"] dialog input:focus, [data-theme="night"] .gfxprompt textarea:focus { border-color: #3f6c6a; box-shadow: inset 0 2px 5px #000c, 0 0 0 3px #8cc3bc1f; }
+[data-theme="night"] dialog input:focus, [data-theme="night"] .gfxprompt textarea:focus { border-color: #3f6c6a; box-shadow: inset 0 2px 5px #000c, 0 0 0 3px #85aaa51f; }
 [data-theme="night"] dialog { background: linear-gradient(180deg, #141824 0, #10131c 140px, #0e1018); border-color: #1f2332; border-top-color: #2c3142; }
 [data-theme="night"] .card, [data-theme="night"] .dest { background: linear-gradient(180deg, #141824e6, #0e1018e0 140px); border-color: #1f2332; border-top-color: #2c3142; }
 [data-theme="night"] .dest { border-left-color: var(--cyan); }
@@ -450,7 +450,7 @@ dialog label input, dialog label textarea { font:500 1rem Inter, system-ui, sans
 [data-theme="night"] .arenalist li[role=option]:hover { background: #151924; }
 [data-theme="night"] .arenalist li.current { background: linear-gradient(90deg, #141a20, #0e1116); }
 [data-theme="night"] .acount.live { box-shadow: none; }
-[data-theme="night"] ::selection { background: #2e5658; color: #e6f2ef; }
+[data-theme="night"] ::selection { background: #2e5658; color: #c9d6d3; }
 /* the warp-tunnel art: a heavier veil at night so its bright streaks don't glare in a dark room */
 [data-theme="night"] #entry { background: linear-gradient(90deg, #090b12f8 0%, #090b12d8 42%, #090b1280 80%), linear-gradient(0deg, #090b12 0%, transparent 40%),
     linear-gradient(#090b1266, #090b1266), url(/jump.webp) 62% 45% / cover no-repeat, var(--bg); }
