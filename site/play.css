@@ -292,118 +292,123 @@ dialog.gfx { width: min(980px, calc(100% - 32px)); max-height: calc(100vh - 32px
 .gfx .frontrow .ghostbtn { min-height: 0; }
 
 /* ======================================================================================================
-   HANGAR: the site's look since 2026-11-26 (same as /arena/style.css; draft: docs/design/site-drafts.html).
-   Bevelled metal controls lit from above that press down on click, condensed uppercase labels, layered
-   panels, inset fields. This block comes last and overrides the flat styles above. The loader is untouched.
+   LINE: the site's look since 2026-11-29 (same as /arena/style.css; draft: docs/design/site-drafts.html, "A · Hangar, line").
+   One theme for day and night: no fill colours. Buttons are outlines with soft-white labels; the border colour says
+   what a button does (cyan = the main action, slate = everything else) and hover lights the border and the label.
+   Things over the jump art (Next stop, the cards, the arena list, dialogs) sit on the page colour so text stays
+   readable. Light-weight condensed uppercase labels. This block comes last and overrides the flat styles above.
+   The loader is untouched.
    ====================================================================================================== */
-:root { --label:'Barlow Condensed', 'Arial Narrow', Impact, sans-serif; --well:#070d18; --well-line:#1a2840; }
+:root { --bg:#0a0f17; --panel:#0a0f17e6; --line:#243247; --line2:#3a4d68; --ink:#d9e0ea; --muted:#8b98ab; --cyan:#5cc4da; --cyan-hi:#8ad6e6;
+  --warn:#d9a04a; --ok:#7fcfa4; --label:'Barlow Condensed', 'Arial Narrow', Impact, sans-serif; --well:#0a0f17; --well-line:#243247; }
+a:focus-visible, button:focus-visible, select:focus-visible { outline:1px solid var(--cyan); }
+/* the jump art, veiled deeper so nothing on the page glares */
+#entry { background: linear-gradient(90deg, #0a0f17fa 0%, #0a0f17e0 42%, #0a0f1780 80%), linear-gradient(0deg, #0a0f17 0%, transparent 40%),
+    url(/jump.webp) 62% 45% / cover no-repeat, var(--bg); }
 
 /* the top bar: brand, links and the pilot button */
-.brand .logo { text-shadow:0 0 8px #71e4fa40; }
+.brand .logo { text-shadow:none; }
+/* slate outline buttons */
 .ghostbtn, dialog button.ghost, .gfx .shiplist button, .gfxtabs .tab, .gfx .slotlist button, .gfx .yardlist .thumb {
-  color:var(--ink); text-shadow:0 1px 0 #000a; border:1px solid #34496a; border-bottom-color:#0a1320; border-radius:5px;
-  background:linear-gradient(180deg, #22344f, #172539); backdrop-filter:none;
-  box-shadow:inset 0 1px 0 #ffffff1f, 0 2px 0 #04080e, 0 8px 16px -8px #000;
-  transition:transform .08s, box-shadow .15s, background .15s, border-color .15s, color .15s; }
+  color:var(--ink); text-shadow:none; border:1px solid var(--line2); border-radius:5px; background:none; backdrop-filter:none; box-shadow:none;
+  transition:border-color .15s, color .15s, background-color .15s; }
 .ghostbtn:hover, dialog button.ghost:hover:not(:disabled),
 .gfx .shiplist button:hover:not(:disabled), .gfxtabs .tab:hover, .gfx .slotlist button:hover, .gfx .yardlist .thumb:hover:not(:disabled) {
-  color:#fff; border-color:#4f7298; border-bottom-color:#0a1320; background:linear-gradient(180deg, #2a4062, #1b2c44); }
-.ghostbtn, .gfxtabs .tab { font:700 1rem/1 var(--label); letter-spacing:.1em; text-transform:uppercase; }
-.ghostbtn { padding:6px 12px; font-size:.88rem; letter-spacing:.08em; }
-/* chosen: pressed in, lit cyan */
+  color:#fff; border-color:#6f86a6; background:#ffffff06; }
+.ghostbtn, .gfxtabs .tab { font:500 1rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; }
+.ghostbtn { padding:6px 12px; font-size:.88rem; letter-spacing:.1em; }
+/* chosen: a cyan outline */
 .gfxtabs .tab[aria-current="page"], .gfx .shiplist button[aria-pressed="true"], .gfx .slotlist button[aria-pressed="true"] {
-  color:var(--cyan); background:linear-gradient(180deg, #0c1a2a, #12243a); border-color:#3f6a8c; border-top-color:#05090f;
-  box-shadow:inset 0 2px 6px #000c, inset 0 -2px 0 var(--cyan); }
+  color:var(--cyan); background:none; border-color:var(--cyan); box-shadow:none; }
 
 /* the title */
-h1 { font-weight:800; background:linear-gradient(180deg, #fff 30%, #a9bdd4); -webkit-background-clip:text; background-clip:text;
-  color:transparent; filter:drop-shadow(0 2px 0 #000) drop-shadow(0 10px 24px #000a); }
+h1 { font-weight:500; color:var(--ink); }
 h1 em { color:var(--cyan); -webkit-text-fill-color:var(--cyan); }
 
-/* the arena picker: a sunk well with a themed chevron */
-.arena { background:var(--well); border-color:var(--well-line); border-top-color:#05090f; border-radius:6px;
-  box-shadow:inset 0 2px 6px #000a, 0 1px 0 #ffffff0a; }
-.arena span { font:700 .85rem/1 var(--label); letter-spacing:.2em; }
+/* the arena picker: outlined, with a cyan chevron */
+.arena { background:none; border:1px solid var(--line); border-radius:6px; box-shadow:none; }
+.arena:hover { border-color:var(--line2); }
+.arena span { font:500 .85rem/1 var(--label); letter-spacing:.2em; }
 .arena select, .gfx select { appearance:none; -webkit-appearance:none; padding-right:30px;
-  background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2371e4fa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 8px center / 12px 8px no-repeat; }
-.arena select { font:700 1.15rem var(--label); letter-spacing:.08em; text-transform:uppercase; }
-.gfx select { background-color:#060b15; padding-right:32px; }
+  background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%235cc4da' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 8px center / 12px 8px no-repeat; }
+.arena select { font:500 1.15rem var(--label); letter-spacing:.08em; text-transform:uppercase; }
+.arena select option, .gfx select option { background:var(--bg); color:var(--ink); }
+.gfx select { font-weight:400; border:1px solid var(--line); padding-right:32px; }
 
-/* Enter: the big cyan bevel */
-#start { font:800 1.45rem/1 var(--label); letter-spacing:.14em; text-transform:uppercase; border-radius:6px;
-  color:#03222c; text-shadow:0 1px 0 #ffffff60; border:1px solid #9cf0ff; border-bottom-color:#1f8aa3;
-  background:linear-gradient(180deg, #93e8f8, #5fd3ec 55%, #48c1dd);
-  box-shadow:inset 0 1px 0 #ffffff80, inset 0 -3px 0 #2ea6c4, 0 3px 0 #0b4a5c, 0 12px 22px -10px #000;
-  transition:transform .08s, box-shadow .15s, background .15s; }
-#start:hover:not(:disabled) { background:linear-gradient(180deg, #adf2fa, #72dbf1 55%, #55c9e4); border-color:#adf2fa; border-bottom-color:#1f8aa3; }
-#start:active:not(:disabled) { transform:translateY(3px); box-shadow:inset 0 1px 0 #ffffff60, inset 0 -2px 0 #2ea6c4, 0 0 0 #0b4a5c, 0 6px 12px -8px #000; }
-.play-icon { box-shadow:inset 0 2px 4px #000c, 0 1px 0 #ffffff60; }
-/* downloading: dark metal with the progress line along the bottom; still pressable */
-#start.downloading { color:var(--ink); text-shadow:0 1px 0 #000a; border-color:#34496a; border-bottom-color:#0a1320;
-  background:linear-gradient(var(--cyan), var(--cyan)) left bottom / var(--p) 4px no-repeat, linear-gradient(180deg, #22344f, #172539);
-  box-shadow:inset 0 1px 0 #ffffff1f, 0 3px 0 #04080e, 0 12px 22px -10px #000; }
-#start.downloading:hover:not(:disabled) { border-color:#4f7298; border-bottom-color:#0a1320;
-  background:linear-gradient(var(--cyan), var(--cyan)) left bottom / var(--p) 4px no-repeat, linear-gradient(180deg, #2a4062, #1b2c44); }
-#start:disabled { color:#5d6e86; text-shadow:none; background:#111b2a; border-color:#1d2a3d; box-shadow:inset 0 1px 0 #ffffff08; }
+/* Enter: the main action, a cyan outline that lights on hover */
+#start { font:500 1.45rem/1 var(--label); letter-spacing:.16em; text-transform:uppercase; border-radius:6px;
+  color:var(--ink); text-shadow:none; border:1px solid #2f7f91; background:none; box-shadow:none;
+  transition:border-color .15s, color .15s, background-color .15s; }
+#start:hover:not(:disabled) { color:var(--cyan); border-color:var(--cyan); background:#5cc4da0d; }
+#start:active:not(:disabled) { transform:translateY(1px); }
+.play-icon { background:none; border:1px solid currentColor; box-shadow:none; }
+.play-icon::before { border-left-color:currentColor; }
+/* downloading: the progress line along the bottom; still pressable */
+#start.downloading { color:var(--ink); border-color:var(--line2);
+  background:linear-gradient(var(--cyan), var(--cyan)) left bottom / var(--p) 2px no-repeat; box-shadow:none; }
+#start.downloading .play-icon { background:none; }
+#start.downloading .play-icon::before { border-left-color:currentColor; }
+#start.downloading:hover:not(:disabled) { color:var(--cyan); border-color:var(--cyan);
+  background:linear-gradient(var(--cyan), var(--cyan)) left bottom / var(--p) 2px no-repeat, #5cc4da0d; }
+#start:disabled { color:#4f5c6e; text-shadow:none; background:none; border-color:#1a2433; box-shadow:none; }
+#start:disabled .play-icon::before { border-left-color:currentColor; }
 
-dialog input, .gfxprompt textarea { color:#fff; background:#060b15; border:1px solid #22324a; border-top-color:#05090f; border-radius:5px;
-  box-shadow:inset 0 2px 5px #000c, 0 1px 0 #ffffff0d; }
-dialog input:focus, .gfxprompt textarea:focus { outline:0; border-color:var(--cyan); box-shadow:inset 0 2px 5px #000c, 0 0 0 3px #71e4fa33; }
+dialog input, .gfxprompt textarea { font-weight:400; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:5px; box-shadow:none; }
+dialog input:hover, .gfxprompt textarea:hover { border-color:var(--line2); }
+dialog input:focus, .gfxprompt textarea:focus { outline:0; border-color:var(--cyan); box-shadow:none; }
 
-/* cyan buttons: the dialogs' main actions (Send and Chat: chat.css) */
+/* cyan outline: the dialogs' main actions (Send and Chat: chat.css) */
 dialog button:where(:not(.ghost, .ghostbtn, .tab, .thumb, .remove, .download)) {
-  font:700 1.02rem/1 var(--label); letter-spacing:.1em; text-transform:uppercase; border-radius:5px;
-  color:#03222c; text-shadow:0 1px 0 #ffffff60; border:1px solid #9cf0ff; border-bottom-color:#1f8aa3;
-  background:linear-gradient(180deg, #93e8f8, #5fd3ec 55%, #48c1dd);
-  box-shadow:inset 0 1px 0 #ffffff80, inset 0 -2px 0 #2ea6c4, 0 2px 0 #0b4a5c, 0 8px 16px -8px #000;
-  transition:transform .08s, box-shadow .15s, background .15s; }
+  font:500 1.02rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; border-radius:5px;
+  color:var(--ink); text-shadow:none; border:1px solid #2f7f91; background:none; box-shadow:none;
+  transition:border-color .15s, color .15s, background-color .15s; }
 dialog button:where(:not(.ghost, .ghostbtn, .tab, .thumb, .remove, .download)):hover:not(:disabled) {
-  background:linear-gradient(180deg, #adf2fa, #72dbf1 55%, #55c9e4); border-color:#adf2fa; border-bottom-color:#1f8aa3; }
-dialog button.ghost { font:700 1.02rem/1 var(--label); letter-spacing:.1em; text-transform:uppercase; }
+  color:var(--cyan); border-color:var(--cyan); background:#5cc4da0d; }
+dialog button.ghost { font:500 1.02rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; color:var(--muted); border-color:var(--line); }
 /* the graphics overlay's list buttons keep normal case: they are ship and picture names */
-.gfx .shiplist button, .gfx .slotlist button { font:600 .85rem Inter, system-ui, sans-serif; text-transform:none; letter-spacing:0; }
-.gfx .yardlist .thumb { box-shadow:inset 0 1px 0 #ffffff12, 0 2px 0 #04080e; }
-.gfx .yardlist .remove, .gfx .yardlist .download { box-shadow:none; text-shadow:none; }
+.gfx .shiplist button, .gfx .slotlist button { font:400 .85rem Inter, system-ui, sans-serif; text-transform:none; letter-spacing:0; }
+.gfx .yardlist .remove, .gfx .yardlist .download { box-shadow:none; text-shadow:none; background:#0a0f17cc; }
+.gfx .yardlist .on { color:var(--cyan); background:var(--bg); border:1px solid var(--cyan); font-weight:500; }
 /* pressed */
-.ghostbtn:active, dialog button:active:not(:disabled) {
-  transform:translateY(2px); box-shadow:inset 0 1px 0 #ffffff14, 0 0 0 #000, 0 4px 10px -6px #000; }
-dialog button:disabled { opacity:1; color:#5d6e86; text-shadow:none; background:#111b2a; border-color:#1d2a3d; box-shadow:inset 0 1px 0 #ffffff08; }
+.ghostbtn:active, dialog button:active:not(:disabled) { transform:translateY(1px); box-shadow:none; }
+dialog button:disabled { opacity:1; color:#4f5c6e; text-shadow:none; background:none; border-color:#1a2433; box-shadow:none; }
 
-/* dialogs: layered panels */
-dialog { background:linear-gradient(180deg, #13203a 0, #0d1728 140px, #0b1422); border-color:#22324a; border-top-color:#3a5576; border-radius:10px;
-  box-shadow:inset 0 1px 0 #ffffff12, 0 1px 0 #000, 0 30px 70px -20px #000; }
-dialog h2 { font-weight:800; text-shadow:0 2px 0 #000; }
-dialog label { font:700 .85rem/1.2 var(--label); letter-spacing:.18em; text-transform:uppercase; }
-dialog label input, dialog label textarea { font:500 1rem Inter, system-ui, sans-serif; letter-spacing:0; text-transform:none; }
-.gfx label.check, .gfx .useown, .gfx .applyto { font:600 .85rem Inter, system-ui, sans-serif; letter-spacing:0; text-transform:none; }
-.gfxhead { border-bottom-color:#000; box-shadow:0 1px 0 #ffffff0d; }
-.gfxyard { background:var(--well); border-left-color:#000; box-shadow:inset 0 2px 8px #000a; }
-.gfxyard h3, .gfx .slotlist h4 { font-family:var(--label); font-size:.85rem; letter-spacing:.2em; }
-.gfxreview, .genchoice { background:var(--well); border-color:var(--well-line); box-shadow:inset 0 2px 6px #000a; }
-.card { background:linear-gradient(180deg, #13203ae6, #0b1422e6); border-color:#22324a; border-top-color:#3a5576; border-radius:8px;
-  box-shadow:inset 0 1px 0 #ffffff12, 0 18px 40px -18px #000e; }
+/* dialogs: the page colour and a hairline */
+dialog { background:var(--bg); border:1px solid var(--line2); border-radius:10px; box-shadow:0 30px 70px -20px #000; }
+dialog h2 { font-weight:500; text-shadow:none; }
+dialog label { font:500 .85rem/1.2 var(--label); letter-spacing:.18em; text-transform:uppercase; }
+dialog label input, dialog label textarea { font:400 1rem Inter, system-ui, sans-serif; letter-spacing:0; text-transform:none; }
+.gfx label.check, .gfx .useown, .gfx .applyto { font:400 .85rem Inter, system-ui, sans-serif; letter-spacing:0; text-transform:none; }
+.gfxhead { border-bottom-color:var(--line); box-shadow:none; }
+.gfxyard { background:none; border-left-color:var(--line); box-shadow:none; }
+.gfxyard h3, .gfx .slotlist h4 { font-family:var(--label); font-weight:500; font-size:.85rem; letter-spacing:.2em; }
+.gfxreview, .genchoice { background:none; border-color:var(--line); box-shadow:none; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:none; }
+.card b { font-weight:500; }
+.card:hover { border-color:var(--line2); }
 @media (prefers-reduced-motion:reduce) { #start, .ghostbtn, dialog button { transition:none; } }
 /* Armory: which ship a weapon sheet is for; a ship with its own shows a dot */
 .gfx .shiplist.forship button { font-size: .78rem; min-height: 30px; padding: 4px 8px; }
 .gfx .shiplist.forship button.has::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--cyan); vertical-align: 1px; }
 
-/* HANGAR: the title in the top bar, the Next stop card, and the arena list attached to the chat */
-.dest { background:linear-gradient(180deg, #13203ae6, #0b1422e0 140px); border-color:#22324a; border-top-color:#3a5576; border-left:3px solid var(--cyan);
-  border-radius:8px; box-shadow:inset 0 1px 0 #ffffff12, 0 1px 0 #000, 0 24px 50px -18px #000e; }
-.dest .kicker { font:700 .9rem/1 var(--label); letter-spacing:.24em; }
-.destname { color:transparent; background:linear-gradient(180deg, #fff 30%, #a9bdd4); -webkit-background-clip:text; background-clip:text;
-  filter:drop-shadow(0 2px 0 #000); padding-bottom:2px; }
-.arenas { background:var(--well); border-right-color:#000; border-radius:8px 0 0 8px; box-shadow:1px 0 0 #ffffff0a, inset 0 2px 8px #000a; }
-.arenashead { border-bottom-color:#000; box-shadow:0 1px 0 #ffffff0d; }
-.arenashead h3 { font:700 1rem/1 var(--label); letter-spacing:.2em; }
-.sortby { border-color:#22324a; border-top-color:#05090f; border-radius:5px; background:#060b15; box-shadow:inset 0 2px 4px #000c; }
-.sortby button { font:700 .8rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; padding:5px 9px; }
-.sortby button + button { border-left-color:#000; }
-.sortby button[aria-pressed="true"] { color:var(--cyan); background:linear-gradient(180deg, #0c1a2a, #12243a); box-shadow:inset 0 -2px 0 var(--cyan); }
-.arenalist li[role=option] { font-weight:600; }
-.arenalist li[role=option]:hover { background:#0f1a2c; }
-/* picked: pressed in, lit cyan */
-.arenalist li.current { background:linear-gradient(90deg, #12243a, #0c1a2a); box-shadow:inset 0 2px 6px #0009; }
-.arenalist li.group { font:700 .8rem/1.2 var(--label); letter-spacing:.2em; }
-.acount.live { box-shadow:0 0 8px #5ee08f66; }
+/* the title in the top bar, the Next stop card, and the arena list attached to the chat */
+.dest { background:var(--panel); border:1px solid var(--line); border-left:2px solid var(--cyan); border-radius:8px; box-shadow:none; }
+.dest .kicker { font:500 .9rem/1 var(--label); letter-spacing:.24em; }
+.destname { font-weight:500; color:var(--ink); background:none; -webkit-text-fill-color:var(--ink); filter:none; padding-bottom:2px; }
+.destmeta.live::before { background:var(--ok); box-shadow:none; }
+.arenas { background:none; border-right-color:var(--line); border-radius:8px 0 0 8px; box-shadow:none; }
+.arenashead { border-bottom-color:var(--line); box-shadow:none; }
+.arenashead h3 { font:500 1rem/1 var(--label); letter-spacing:.2em; }
+.sortby { border:1px solid var(--line); border-radius:5px; background:none; box-shadow:none; }
+.sortby button { font:500 .8rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; padding:5px 9px; }
+.sortby button + button { border-left:1px solid var(--line); }
+.sortby button[aria-pressed="true"] { color:var(--cyan); background:none; box-shadow:inset 0 -1px 0 var(--cyan); }
+.arenalist li[role=option] { font-weight:400; }
+.arenalist li[role=option]:hover { background:#ffffff08; }
+/* picked: a thin cyan edge */
+.arenalist li.current { background:none; box-shadow:none; border-left-width:2px; }
+.arenalist li.current .aname { font-weight:500; }
+.acount { font-weight:500; }
+.arenalist li.group { font:500 .8rem/1.2 var(--label); letter-spacing:.2em; }
+.acount.live { color:var(--ok); background:none; box-shadow:inset 0 0 0 1px #2c5a47; }
 @media (max-width:860px) { .arenas { border-radius:8px 8px 0 0; } }
