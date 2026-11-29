@@ -757,7 +757,10 @@ function gfxSection(arena, group, slots, owner) {
       if (f) openUpload(arena, pick, f);
     });
     gen = el("button", { type: "button", class: "small", text: "Generate" });
-    window.Dropdown?.menu(gen, () => genItems(pick), (mode) => openGenerator(arena, pick, mode));
+    // Sheets of many small pictures (icons, digits...) are made cell by cell: Generate offers that first.
+    window.Dropdown?.menu(gen, () => [
+      ...(window.ArmoryKit?.hasCells(pick.name) ? [{ value: "cells", text: "Cell by cell…", title: "Prompt, colour or upload each cell (digits keep their shapes)" }] : []),
+      ...genItems(pick)], (mode) => (mode === "cells" ? openArenaCells(arena, pick) : openGenerator(arena, pick, mode)));
     head.append(el("div", { class: "gfxbar" }, which, up, gen, file));
     if (which) window.Dropdown?.enhance(which);
     for (const [name, card] of cards) {
@@ -794,6 +797,26 @@ function savedShelf(arena, slots, pick) {
   return box;
 }
 
+/** The cell editor on one of the arena's sheets of many small pictures: used on the arena, or kept. */
+function openArenaCells(arena, slot) {
+  void window.ArmoryKit.editCells({
+    kind: slot.name, title: `${slot.label}: cells`, sheetUrl: imageUrl(arena, slot.name), name: `${arena} ${slot.label.toLowerCase()}`.slice(0, 40),
+    doorUrl: imageUrl(arena, "icondoor"), pictureUrl: API + "/graphics/picture",
+    actions: [
+      { label: "Use on this arena", primary: true, run: async (bytes, name) => {
+        if (!await setGraphic(arena, slot, new Blob([bytes], { type: "image/png" }), { name, source: "uploaded" })) throw new Error($("gfxmsg").textContent || "Couldn't save it.");
+        return $("gfxmsg").textContent;
+      } },
+      { label: "Add to Armory", run: async (bytes, name) => {
+        const note = (await keepOnAccount(slot, bytes, name, "uploaded")).trim();
+        if (!note.startsWith("Added")) throw new Error(note || "It wasn't added to your Armory.");
+        return `${name} is in your Armory; this arena is unchanged.`;
+      } },
+    ],
+    done: (note) => { msg($("gfxmsg"), note, true); loadGraphics(); },
+  });
+}
+
 // A picture's card, drawn by armory-kit.js like the Armory page's: name and where it comes from on
 // top, the picture (a sheet's every type, or its animation), then Watch it fly, Download, Reset.
 const imageUrl = (arena, name) => `${API}/graphics/image?arena=${encodeURIComponent(arena)}&name=${name}`;
@@ -812,26 +835,12 @@ function gfxCard(arena, slot, owner) {
     buttons.push(fly);
   }
   if (owner && Kit.hasCells(slot.name)) {
-    const cells = el("button", { type: "button", class: "small ghost", text: "Cells…", title: "Change one cell at a time" });
-    cells.addEventListener("click", () => void Kit.editCells({
-      kind: slot.name, title: `${slot.label}: cells`, sheetUrl: imageUrl(arena, slot.name), name: `${arena} ${slot.label.toLowerCase()}`.slice(0, 40),
-      doorUrl: imageUrl(arena, "icondoor"), pictureUrl: API + "/graphics/picture",
-      actions: [
-        { label: "Use on this arena", primary: true, run: async (bytes, name) => {
-          if (!await setGraphic(arena, slot, new Blob([bytes], { type: "image/png" }), { name, source: "uploaded" })) throw new Error($("gfxmsg").textContent || "Couldn't save it.");
-          return $("gfxmsg").textContent;
-        } },
-        { label: "Add to Armory", run: async (bytes, name) => {
-          const note = (await keepOnAccount(slot, bytes, name, "uploaded")).trim();
-          if (!note.startsWith("Added")) throw new Error(note || "It wasn't added to your Armory.");
-          return `${name} is in your Armory; this arena is unchanged.`;
-        } },
-      ],
-      done: (note) => { msg($("gfxmsg"), note, true); loadGraphics(); },
-    }));
+    const cells = el("button", { type: "button", class: "small ghost", text: "Edit…", title: "Change it cell by cell: prompt, colour, upload" });
+    cells.addEventListener("click", () => openArenaCells(arena, slot));
     buttons.push(cells);
   }
   buttons.push(Kit.downloadButton(`Download ${slot.label}`, () => void downloadGraphic(arena, slot)));
+
   if (owner && slot.source === "arena") {
     const reset = el("button", { type: "button", class: "small danger", text: "Reset" });
     reset.addEventListener("click", async () => {

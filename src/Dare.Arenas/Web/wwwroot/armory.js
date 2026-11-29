@@ -78,7 +78,7 @@
   function renderNav() {
     $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "tilesets" || kindsIn(s.key).length).map((s) => {
       const b = el("button", { type: "button", "aria-pressed": String(s.key === section) }, el("span", { text: s.label }), el("i", { text: String(countOf(s.key)) }));
-      b.addEventListener("click", () => { if (busy) return; section = s.key; location.hash = s.key.toLowerCase(); say(""); showReview(null); $("promptform").hidden = true; render(); });
+      b.addEventListener("click", () => { if (busy) return; section = s.key; location.hash = s.key.toLowerCase(); say(""); render(); });
       return b;
     }));
     $("capacity").textContent = armory ? `${armory.items.length} of ${armory.max} pictures, ${yard?.ships.length ?? 0} of ${yard?.max ?? 24} ships` : "";
@@ -96,13 +96,17 @@
     const up = el("button", { type: "button", class: "small", text: "Upload…" });
     up.addEventListener("click", () => { kind = k; $("file").accept = k === "tileset" ? ".bmp,.bm2,image/bmp" : ".png,.bmp,.bm2,image/png,image/bmp"; $("file").click(); });
     const acts = el("div", { class: "armacts" }, up);
-    const items = k === "tileset" ? [] : genItems(k);
+    // Sheets of many small pictures (icons, digits...) are made cell by cell: Generate opens that,
+    // starting from the one you wear (or the default).
+    const cellItems = Kit.hasCells(k) ? [{ value: "cells", text: "Cell by cell…", title: "Prompt, colour or upload each cell (digits keep their shapes)" }] : [];
+    const items = k === "tileset" ? [] : [...cellItems, ...genItems(k)];
     if (items.length) {
       const gen = el("button", { type: "button", class: "small", text: "Generate" });
       window.Dropdown?.menu(gen, items, (mode) => {
         kind = k;
-        if (mode === "random") void generate("random");
-        else { $("promptlabel").textContent = `Describe your ${k === "ship" ? "ship" : label.toLowerCase()}`; $("promptform").hidden = false; $("prompt").focus(); }
+        if (mode === "cells") { const id = armory?.slots?.[k]?.[0]; openCells(k, label, id ? `${ACCT}/armory/sheet?id=${id}` : `${ACCT}/graphics/image?slot=${k}&stock=1`); }
+        else if (mode === "random") void generate("random");
+        else openPrompt(k === "ship" ? "ship" : label.toLowerCase());
       });
       acts.append(gen);
     }
@@ -159,17 +163,20 @@
     return ships.length ? `On ${ships.join(", ")}` : "";
   }
 
-  /** "Cells…" for sheets of many small pictures: edit one cell at a time, then keep it as a new picture. */
-  function cellsBtn(kind, label, sheetUrl) {
-    const b = el("button", { type: "button", class: "small ghost", text: "Cells…", title: "Change one cell at a time" });
-    b.addEventListener("click", () => void Kit.editCells({
+  /** The cell editor for sheets of many small pictures: edit cell by cell, then keep it as a new picture. */
+  function openCells(kind, label, sheetUrl) {
+    void Kit.editCells({
       kind, title: `${label}: cells`, sheetUrl, name: `My ${label.toLowerCase()}`, doorUrl: boomUrl("icondoor"), pictureUrl: ACCT + "/armory/picture",
       actions: [{ label: "Add to Armory", primary: true, run: async (bytes, name) => {
         await post(ACCT + "/armory/add", { kind, name, source: "uploaded", sheet: b64(bytes) });
         return `${name} is in your Armory. Wear it whenever you like.`;
       } }],
       done: async (note) => { say(note); await load(); render(); },
-    }));
+    });
+  }
+  function cellsBtn(kind, label, sheetUrl) {
+    const b = el("button", { type: "button", class: "small ghost", text: "Edit…", title: "Change it cell by cell: prompt, colour, upload" });
+    b.addEventListener("click", () => openCells(kind, label, sheetUrl));
     return b;
   }
 
@@ -227,7 +234,8 @@
   async function act(text, fn) {
     if (busy) return;
     busy = true; say(text);
-    try { const m = await fn(); say(m || "Done."); } catch (e) { say(e.message, false); }
+    try { const m = await fn(); say(m || "Done."); }
+    catch (e) { if ($("gendlg").open) { genNote(e.message, false); say(""); } else say(e.message, false); }
     finally { busy = false; await load(); render(); }
   }
   const wearShip = (s, n) => act(`Flying ${s.name} as ${SHIPS[n - 1]}…`, async () => { await post(ACCT + "/shipyard/slot", { slot: n, id: s.id }); return `${s.name} flies as ${SHIPS[n - 1]} now.`; });
@@ -252,10 +260,24 @@
   }
 
   // ---- making new ones: Upload, Generate (Random, Prompt); shown before it's kept -----------------
+  const genNote = (text, ok = true) => { $("genmsg").textContent = text || ""; $("genmsg").className = "msg " + (ok ? "ok" : "bad"); };
+  /** The new-picture window at its first step: what to draw. */
+  function openPrompt(what) {
+    pending = null;
+    $("reviewtitle").textContent = `New ${what}: describe it`;
+    $("promptlabel").textContent = `Describe your ${what}`;
+    $("promptform").hidden = false; $("review").hidden = true; $("keep").hidden = true; $("again").hidden = true;
+    $("discard").textContent = "Cancel"; genNote("");
+    if (!$("gendlg").open) $("gendlg").showModal();
+    $("prompt").focus();
+  }
+  /** The new-picture window showing the picture, to keep or not; null closes it. */
   async function showReview(next) {
     pending = next;
-    $("review").hidden = !next;
-    if (!next) return;
+    if (!next) { if ($("gendlg").open) $("gendlg").close(); return; }
+    $("promptform").hidden = true; $("review").hidden = false; $("keep").hidden = false;
+    $("discard").textContent = "Discard"; genNote(next.note || "");
+    if (!$("gendlg").open) $("gendlg").showModal();
     const img = Kit.keyBlack(await createImageBitmap(new Blob([next.bytes])));
     const c = $("reviewcanvas"), k = Math.max(1, Math.min(4, Math.floor(Math.min(640 / img.width, 360 / img.height)) || 1));
     c.width = img.width * k; c.height = img.height * k;
@@ -278,7 +300,10 @@
       await showReview({ bytes: fromB64(body.sheet), kind: forKind, title: `New ${what}`, source: mode === "prompt" ? "generated" : "random", prompt,
         name: `New ${what}`, again: () => { kind = forKind; return generate(mode, prompt, body.batch || null); } });
       say("");
-    } catch (e) { say(Kit.aborted(e) ? "Cancelled." : e.message, Kit.aborted(e)); }
+    } catch (e) {
+      const text = Kit.aborted(e) ? "Cancelled." : e.message;
+      if ($("gendlg").open) genNote(text, Kit.aborted(e)); else say(text, Kit.aborted(e));
+    }
     finally { pop.done(); busy = false; }
   }
 
@@ -307,20 +332,19 @@
     if (!f) return;
     const bytes = new Uint8Array(await f.arrayBuffer());
     const what = kind === "ship" ? "ship" : kind === "tileset" ? "tileset" : kindOf(kind)?.label.toLowerCase() ?? kind;
-    try { await showReview({ bytes, kind, title: `Upload: ${what}`, source: "uploaded", prompt: "", name: f.name.replace(/\.[^.]+$/, "").slice(0, 40), again: null }); say(kind === "tileset" ? "" : "It must keep the game's size and frame layout."); }
+    try { await showReview({ bytes, kind, title: `Upload: ${what}`, source: "uploaded", prompt: "", name: f.name.replace(/\.[^.]+$/, "").slice(0, 40), again: null, note: kind === "tileset" ? "" : "It must keep the game's size and frame layout." }); }
     catch { say("That file isn't a picture the browser can read.", false); }
   });
-  $("promptcancel").addEventListener("click", () => { $("promptform").hidden = true; });
   $("promptform").addEventListener("submit", (e) => {
     e.preventDefault();
     const text = $("prompt").value.trim();
-    if (!text) { say("Describe what to draw.", false); return; }
-    $("promptform").hidden = true;
+    if (!text) { genNote("Describe what to draw.", false); return; }
     void generate("prompt", text);
   });
   $("keep").addEventListener("click", () => void keep());
-  $("again").addEventListener("click", () => { const a = pending?.again; void showReview(null); void a?.(); });
-  $("discard").addEventListener("click", () => { void showReview(null); say("Discarded. Nothing was kept."); });
+  $("again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
+  $("discard").addEventListener("click", () => { const had = !!pending; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
+  $("gendlg").addEventListener("close", () => { pending = null; });
 
   (async () => {
     const want = location.hash.slice(1).toLowerCase();
