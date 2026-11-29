@@ -70,6 +70,9 @@ h1 em { font-style: normal; color: var(--cyan); }
 #status { min-height: 1.5em; margin: 14px 0 0; color: var(--muted); font-size: .9rem; }
 #status.error { color: var(--warn); }
 .newhere { margin: 6px 0 0; color: var(--muted); font-size: .9rem; }
+/* the game's licence and source, small, along the bottom left (never under the chat dock) */
+.credits { margin: 0; max-width: min(560px, calc(100vw - var(--dock-w, 0px) - var(--dock-right, 0px) - var(--pad) - 24px));
+  color: var(--muted); font-size: .75rem; line-height: 1.4; }
 
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 720px; }
 .card { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; min-height: 96px; text-decoration: none; color: var(--ink);

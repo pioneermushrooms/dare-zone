@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=Press+Start+2P&family=VT323&display=swap">
 <link rel="stylesheet" href="/header.css?v=7">
 <link rel="stylesheet" href="/chat.css?v=5">
-<link rel="stylesheet" href="/play.css?v=30">
+<link rel="stylesheet" href="/play.css?v=31">
 <link rel="stylesheet" href="/tutorial.css?v=4">
 <!-- The game, its download and Play: /play/start.mjs (from the client's build). It uses the ids below.
      Raise ?v= with every client deploy: the script passes it on to every game file it loads. -->
@@ -121,6 +121,18 @@ setTimeout(function () {
     </div>
     </div>
   </aside>
+
+  <!-- The game is free software (GPL-2.0-or-later): its source, exactly as served, is linked here.
+       /play/build.json names the commit; the plain repository link is the fallback. -->
+  <p class="credits" id="credits">The game client is free software (<a href="/play/LICENSE.txt">GPL v2 or later</a>):
+    <a id="credits-source" href="https://github.com/pioneermushrooms/dare-client">source</a>. Built on
+    <a href="https://github.com/DangerMouseUK/oss-client">Open SubSpace</a> by DangerMouse.
+    Graphics and sounds: SubSpace and Continuum's own (<a href="/play/ASSETS.md">about them</a>).</p>
+  <script>
+  fetch("/play/build.json", { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : {}; }).then(function (b) {
+    if (b && b.source) document.getElementById("credits-source").href = b.source;
+  }).catch(function () {});
+  </script>
 
 </div>
 
