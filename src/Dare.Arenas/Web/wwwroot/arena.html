@@ -315,6 +315,20 @@
   </div>
 </dialog>
 
+<dialog id="flydlg" class="gfxdlg flydlg" aria-labelledby="flytitle">
+  <h3 id="flytitle">Watch it fly</h3>
+  <div class="flystage"><canvas id="flystage" aria-label="The shot crossing space at the game's own size"></canvas></div>
+  <div class="row flyctl">
+    <label class="dlg-field">Shot <select id="flyshot"></select></label>
+    <label class="dlg-field">Fired by <select id="flyship"></select></label>
+    <button type="button" class="small ghost" id="flyz1" aria-pressed="true" title="One game pixel to one screen pixel, as pilots see it">1×</button>
+    <button type="button" class="small ghost" id="flyz2" aria-pressed="false">2×</button>
+    <button type="button" class="small" id="flyagain">Fire again</button>
+  </div>
+  <p class="dim small" id="flymsg" role="status"></p>
+  <div class="row dlg-actions"><button type="button" class="ghost" data-close>Close</button></div>
+</dialog>
+
 <dialog id="diffdlg" class="diffdlg" aria-labelledby="difftitle">
   <form method="dialog" id="diffform">
     <h3 id="difftitle">Apply settings</h3>
