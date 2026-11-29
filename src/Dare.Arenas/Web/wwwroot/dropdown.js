@@ -230,7 +230,11 @@ window.Dropdown = (() => {
       btn.setAttribute("aria-expanded", "false");
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("keydown", keys, true);
+      document.removeEventListener("scroll", scrolled, true);
     };
+    // Scrolling the page (not the menu itself) closes it, as the dropdowns do: a menu pinned to the
+    // screen would drift away from its button.
+    const scrolled = (e) => { if (open && !open.contains(e.target)) shut(); };
     const outside = (e) => { if (open && !open.contains(e.target) && !btn.contains(e.target)) shut(); };
     const keys = (e) => {
       if (!open) return;
@@ -273,7 +277,8 @@ window.Dropdown = (() => {
       btn.setAttribute("aria-expanded", "true");
       document.addEventListener("pointerdown", outside, true);
       document.addEventListener("keydown", keys, true);
-      ul.querySelector("li")?.focus();
+      document.addEventListener("scroll", scrolled, true);
+      ul.querySelector("li")?.focus({ preventScroll: true });
     });
     window.addEventListener("resize", shut);
     return { close: shut };
