@@ -4,10 +4,10 @@
 //   node tools/tutorial-lvz/contact-sheet.js <out-dir>
 // writes
 //   sheet-real.png  1024x768 as in the game: space with stars, a strip of real wall tiles (standard-tiles.bmp),
-//                   the ship at the centre, the 8 arrows on their 60 px ring, the 5 pointers where build.js puts
+//                   the ship at the centre, the 16 arrows on their ring (first frame of each pulse), the 5 pointers where build.js puts
 //                   them (faint placeholders for the HUD parts) and the mentor box, all at real size, all taken
 //                   from the built .lvz's own objects and images
-//   sheet-zoom.png  the 8 arrows and 5 pointers at 4x (nearest neighbour) on space and on tiles, labelled
+//   sheet-zoom.png  the 16 arrows (both pulse frames) and 5 pointers at 4x (nearest neighbour) on space and on tiles, labelled
 // Node built-ins only.
 "use strict";
 
@@ -123,7 +123,14 @@ async function main() {
   const obj = (id) => lvz.objects.find((o) => o.id === id);
   const imageOf = async (o) => Lvz.decodeBmp(await Lvz.fileData(lvz.files.find((f) => f.name === lvz.images[o.image].file)));
   const L = hud1024();
-  const place = async (c, id) => { const o = obj(id); c.blit(await imageOf(o), L.refs[o.xRef][0] + o.x, L.refs[o.yRef][1] + o.y); };
+  // the first frame of a multi-frame image (the arrows' pulse), as the game shows it at first
+  const firstFrame = (im, cols) => {
+    if (cols <= 1) return im;
+    const w = im.width / cols, rgba = new Uint8Array(w * im.height * 4);
+    for (let y = 0; y < im.height; y++) rgba.set(im.rgba.subarray(y * im.width * 4, (y * im.width + w) * 4), y * w * 4);
+    return { ...im, width: w, rgba };
+  };
+  const place = async (c, id) => { const o = obj(id); c.blit(firstFrame(await imageOf(o), lvz.images[o.image].cols || 1), L.refs[o.xRef][0] + o.x, L.refs[o.yRef][1] + o.y); };
 
   // sheet-real.png
   const real = canvas(L.w, L.h);
@@ -140,32 +147,34 @@ async function main() {
   await place(real, Build.ID.box);
   await place(real, Build.ID.portrait[0]);
   await place(real, Build.ID.line); // the first line, for scale
-  for (let d = 0; d < 8; d++) await place(real, Build.ID.arrow + d);
+  for (let d = 0; d < Build.ARROW_DIRS; d++) await place(real, Build.ID.arrow + d);
   for (const p of Build.POINTERS) await place(real, p.id);
   real.text(`1024x768, real size`, 600, 500, [200, 200, 200]);
-  real.text(`arrows: ${Build.ARROW}px images, ${Build.ARROW_RADIUS}px ring`, 600, 514, [200, 200, 200]);
+  real.text(`arrows: ${Build.ARROW}px frames, ${Build.ARROW_RADIUS}px ring (${Build.ARROW_RADIUS_DIAG}/${Build.ARROW_RADIUS_LOW} below)`, 600, 514, [200, 200, 200]);
   real.text(`pointers: ${Build.POINTER}px images`, 600, 528, [200, 200, 200]);
   fs.writeFileSync(path.join(out, "sheet-real.png"), png(real));
 
   // sheet-zoom.png
-  const K = 4, NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], GAP = 16, LABEL = 18;
-  const cellA = Build.ARROW * K, cellP = Build.POINTER * K, band = LABEL + cellA + LABEL + GAP + cellP + LABEL + GAP;
-  const W = GAP + 8 * (cellA + GAP), H = GAP + 2 * band;
+  const K = 4, NAMES = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"], GAP = 16, LABEL = 18, PER_ROW = 8;
+  const ARROW_NAMES = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+  const cellA = 2 * Build.ARROW * K, rowA = cellA / 2 + LABEL + GAP, cellP = Build.POINTER * K;
+  const band = LABEL + 2 * rowA + cellP + LABEL + GAP;
+  const W = GAP + PER_ROW * (cellA + GAP), H = GAP + 2 * band;
   const zoom = canvas(W, H, [20, 20, 24]);
-  const arrows = await Promise.all(NAMES.map((_, d) => imageOf(obj(Build.ID.arrow + d))));
+  const arrows = await Promise.all(ARROW_NAMES.map((_, d) => imageOf(obj(Build.ID.arrow + d))));
   const pointers = await Promise.all(Build.POINTERS.map((p) => imageOf(obj(p.id))));
   for (const [b, bg] of [[0, "space"], [1, "tiles"]]) {
     const y0 = GAP + b * band;
     zoom.text(`on ${bg}, 4x`, GAP, y0, [230, 230, 230]);
     const back = (x, y, w, h) => { if (bg === "space") { zoom.rect(x, y, w, h, SPACE); } else tileBand(zoom, x, y, w, h, K); };
-    for (let d = 0; d < 8; d++) {
-      const x = GAP + d * (cellA + GAP), y = y0 + LABEL;
-      back(x, y, cellA, cellA);
+    for (let d = 0; d < ARROW_NAMES.length; d++) {
+      const x = GAP + (d % PER_ROW) * (cellA + GAP), y = y0 + LABEL + Math.floor(d / PER_ROW) * rowA;
+      back(x, y, cellA, cellA / 2);
       zoom.blit(arrows[d], x, y, K);
-      zoom.text(`${4300 + d} ${NAMES[d]}`, x, y + cellA + 4, [200, 200, 200]);
+      zoom.text(`${4300 + d} ${ARROW_NAMES[d]} (pulse in, out)`, x, y + cellA / 2 + 4, [200, 200, 200]);
     }
     Build.POINTERS.forEach((p, i) => {
-      const x = GAP + i * (cellA + GAP), y = y0 + LABEL + cellA + LABEL + GAP;
+      const x = GAP + i * (cellA + GAP), y = y0 + LABEL + 2 * rowA;
       back(x, y, cellP, cellP);
       zoom.blit(pointers[i], x, y, K);
       zoom.text(`${p.id} ${p.part} ${NAMES[p.dir]}`, x, y + cellP + 4, [200, 200, 200]);

@@ -417,6 +417,7 @@ public sealed partial class ArenaOwnership
                 lineup.Add((bots.First(b => b.Label == placement.Label), placement, pass));
             }
             run.Passes.KeepOnly(lineup.Select(e => e.Bot.Label).ToList());
+            if (run.Fixed is not null) NoteTutorialTeams(lineup.Select(e => e.Placement));
 
             // a tutorial cast (fixed placements) takes orders from nobody
             var text = run.Fixed is not null ? TutorialCast.RenderLineup(arena, lineup) : BotLineup.Render(arena, owner, lineup);

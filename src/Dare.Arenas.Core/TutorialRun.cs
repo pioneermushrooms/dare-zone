@@ -169,7 +169,12 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
                 }
             }
         }
-        if (IsDone(step.Check, e)) return Advance();
+        if (IsDone(step.Check, e))
+        {
+            // the step's bot answers what the player just did (the teammate's reply to their hi), then the next step
+            var next = Advance();
+            return step.BotReply is { } reply ? [new BotSays(reply), .. next] : next;
+        }
 
         if (e is Tick && clock() >= _nextPrompt)
         {

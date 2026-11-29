@@ -11,6 +11,8 @@
 //            centre of the mission's Reach check (radius 7 in script.json: the door's row is in it).
 //            The bots (Spawn:Team1) spawn in it and the ambush swarm is put round the flag.
 //   door   - just inside the door, where a skipped mission puts the player (script.json warpOnSkip)
+//   doorWall - the door's gap in the base's south wall (both wall rows, the door's columns): the tiles the
+//            zone bricks over while the fight has the engines off (script.json doorWall), so the player can't drift out
 //   flag   - Flag:SpawnX/Y of the one carried flag, inside the base
 //   green  - the green field: open space at the map centre, where Continuum puts greens
 //            (Prize:MinimumVirtual tiles around the centre)
@@ -30,8 +32,9 @@ const SPOTS = {
   start: { x: 450, y: 562 },
   beacon: { x: 450, y: 512 },
   target: { x: 458, y: 506 },
-  base: { x: 450, y: 452, room: { x0: 425, y0: 424, x1: 474, y1: 459 }, doorHalf: 3 },
+  base: { x: 450, y: 452, room: { x0: 425, y0: 424, x1: 474, y1: 459 } },
   door: { x: 450, y: 455 },
+  doorWall: { x0: 447, y0: 458, x1: 453, y1: 459 },
   flag: { x: 450, y: 440 },
   green: { x: 512, y: 512 }, greenRadius: 20,
   safe: { x: 570, y: 450 },
@@ -51,10 +54,11 @@ function build() {
   rect(lo, lo, lo + 1, hi, WALL); rect(hi - 1, lo, hi, hi, WALL);
 
   // the enemy base: walls two thick round the room, a door in the south wall facing the start
-  const { room: B, doorHalf } = SPOTS.base;
+  const { room: B } = SPOTS.base;
   rect(B.x0, B.y0, B.x1, B.y0 + 1, WALL); rect(B.x0, B.y1 - 1, B.x1, B.y1, WALL);
   rect(B.x0, B.y0, B.x0 + 1, B.y1, WALL); rect(B.x1 - 1, B.y0, B.x1, B.y1, WALL);
-  rect(SPOTS.door.x - doorHalf, B.y1 - 1, SPOTS.door.x + doorHalf, B.y1, 0);
+  const D = SPOTS.doorWall;
+  rect(D.x0, D.y0, D.x1, D.y1, 0);
 
   // safe zone, in a three-sided bay
   const s = SPOTS.safe;

@@ -21,7 +21,8 @@
 //   tutorial" popup, 4200 the beacon (a map object), 5000 + TutorialLine.Index each line.
 //   Draft 3's guidance (src/Dare.Arenas.Core/TutorialHint.cs TutorialLvz has the same arithmetic):
 //   4210 + i  the map marker of the script's i-th spot (script.json "spots", in file order)
-//   4300 + d  the waypoint arrow for direction d (0 N, 1 NE ... 7 NW), round the screen centre
+//   4300 + d  the waypoint arrow for direction d (0 N, then every 22.5 degrees clockwise to 15 NNW), round the
+//             screen centre, a 2-frame pulse
 //   4320 + HudPart  an arrow pointing at that part: radar, energy, statbox, items, chat
 //   4400 + n  the countdown digit n, 0-10
 //   6000 + k  the objective strip of the k-th step that has an objective (step order)
@@ -97,12 +98,26 @@ const OBJ_AT = { x: BOX.x, y: BOX.y - OBJ_H }; // from reference 7, like the box
 // The countdown digit: large, centred, DIGIT_Y below the energy bar (reference 6, the middle of its bottom edge).
 const DIGIT_SCALE = 6, DIGIT_SHADOW = 4, DIGIT_Y = 12;
 // The waypoint arrows: arrowheads (arrows.js, 24 long and 22 across, about the ship's own size, plus their 2 px
-// outline) in ARROW px images, their middles ARROW_RADIUS from the screen centre in their direction. 40 is the
-// least that holds the arrowhead turned 45 degrees; on the 60 px ring neighbours' middles are 46 apart, which
-// leaves a clear gap between them.
-const ARROW = 40, ARROW_RADIUS = 60; // a compass round the ship, inside the mentor box and skip popup at 768 high
+// outline), 16 directions (0 N, then every 22.5 degrees clockwise), on a ring ARROW_RADIUS from the screen centre: far
+// enough out to read as a pointer, not part of the ship, and so fine a step that the arrow follows the way round.
+// Each is a 2-frame pulse (ARROW_PULSE apart along its way, ARROW_PULSE_TIME a cycle) that draws the eye: frame 0
+// in, frame 1 out. ARROW is the image (one frame): it holds the arrowhead at any angle plus the pulse.
+// At 1024x768 the ring is squeezed from above by the skip popup (its bottom 112 px over the centre: hence 90, not more)
+// and from below by the objective strip on the mentor box (its top 82 px under the centre, and the box reaches 60 px
+// right of the centre). So the arrows pointing down sit closer in: S and the two either side ARROW_RADIUS_LOW (their
+// inner edge still 40 px from the centre, clear of the ship), SE and SW ARROW_RADIUS_DIAG; tests/js/tutorial-lvz.test.js
+// checks every direction against the box, the popups and the ship at 1024x768, 1920x1080 and Continuum's 1888x1016.
+const ARROW = 40, ARROW_RADIUS = 90, ARROW_RADIUS_DIAG = 86, ARROW_RADIUS_LOW = 62, ARROW_PULSE = 4, ARROW_PULSE_TIME = 50;
+const ARROW_DIRS = 16;
+/** Unit vector of arrow direction d (0 N, clockwise, y down). */
+const arrowDir = (d) => { const a = (d * 2 * Math.PI) / ARROW_DIRS; return [Math.sin(a), -Math.cos(a)]; };
+/** The ring radius for arrow direction d: the ones pointing down closer in, clear of the mentor box at 1024x768. */
+const arrowRadius = (d) => {
+  const off = Math.abs(d - ARROW_DIRS / 2); // 0 S, 1 SSE/SSW, 2 SE/SW
+  return off <= 1 ? ARROW_RADIUS_LOW : off === 2 ? ARROW_RADIUS_DIAG : ARROW_RADIUS;
+};
+// The HUD pointers' directions: 0 N, 1 NE ... 7 NW.
 const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW, y down
-const unit = (d) => DIRS[d].map((v) => v / Math.hypot(...DIRS[d]));
 // The HUD pointers: the arrowhead on a short stem (arrows.js, 26 long) in POINTER px images, next to each part and
 // pointing at it, from the part's own reference point (tests/js/tutorial-lvz.test.js has where each part is):
 const POINTER = 32;
@@ -285,8 +300,19 @@ function objectiveImage(text, keys) {
   return r;
 }
 
-/** A waypoint arrow and a HUD pointer: the amber arrowheads of arrows.js, turned to direction `dir`. */
-const chevron = (dir) => toRaster(Arrows.arrowhead(DIRS[dir], ARROW));
+/** A waypoint arrow (16 directions: a 2-frame pulse sheet, in then out) and a HUD pointer (8): the amber arrowheads
+ *  of arrows.js, turned to direction `dir`. */
+function chevron(dir) {
+  const r = raster(ARROW * 2, ARROW);
+  [-ARROW_PULSE / 2, ARROW_PULSE / 2].forEach((shift, f) => {
+    const p = Arrows.arrowhead(arrowDir(dir), ARROW, shift);
+    for (let y = 0; y < ARROW; y++) for (let x = 0; x < ARROW; x++) {
+      const i = (y * ARROW + x) * 3;
+      if (p.rgb[i] || p.rgb[i + 1] || p.rgb[i + 2]) r.set(f * ARROW + x, y, [p.rgb[i], p.rgb[i + 1], p.rgb[i + 2]]);
+    }
+  });
+  return r;
+}
 const pointerArrow = (dir) => toRaster(Arrows.pointer(DIRS[dir], POINTER));
 function toRaster(p) { const r = raster(p.width, p.height); r.rgb.set(p.rgb); return r; }
 
@@ -350,9 +376,9 @@ async function buildLvz(script) {
     const im = digitImage(n);
     screen(ID.digit + n, addImage(`countdown_${String(n).padStart(2, "0")}.bmp`, im), REF.belowEnergy, -Math.floor((im.width - DIGIT_SHADOW) / 2), REF.belowEnergy, DIGIT_Y);
   }
-  for (let d = 0; d < DIRS.length; d++) {
-    const [ux, uy] = unit(d);
-    screen(ID.arrow + d, addImage(`arrow_${d}.bmp`, chevron(d)), REF.centre, Math.round(ARROW_RADIUS * ux) - ARROW / 2, REF.centre, Math.round(ARROW_RADIUS * uy) - ARROW / 2);
+  for (let d = 0; d < ARROW_DIRS; d++) {
+    const [ux, uy] = arrowDir(d), rad = arrowRadius(d);
+    screen(ID.arrow + d, addImage(`arrow_${String(d).padStart(2, "0")}.bmp`, chevron(d), 2, ARROW_PULSE_TIME), REF.centre, Math.round(rad * ux) - ARROW / 2, REF.centre, Math.round(rad * uy) - ARROW / 2);
   }
   for (const p of POINTERS) screen(p.id, addImage(`pointer_${p.part}.bmp`, pointerArrow(p.dir)), p.xRef, p.x, p.yRef, p.y);
   const markerPic = addImage("marker.bmp", markerImage());
@@ -406,5 +432,5 @@ async function main() {
 
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
 
-module.exports = { ARROW, POINTER, ARROW_RADIUS, DIRS, chevron, pointerArrow, mentorBox, TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, SHADOW, BOX_W, OBJ_W, OBJ_H, OBJECTIVE_LABEL, POINTERS, forContinuum, layoutLine,
+module.exports = { ARROW, POINTER, ARROW_RADIUS, ARROW_RADIUS_DIAG, ARROW_RADIUS_LOW, ARROW_PULSE, ARROW_PULSE_TIME, ARROW_DIRS, arrowDir, arrowRadius, DIRS, chevron, pointerArrow, mentorBox, TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, SHADOW, BOX_W, OBJ_W, OBJ_H, OBJECTIVE_LABEL, POINTERS, forContinuum, layoutLine,
   keySpans, allLines, objectives, markers, objectiveText, objectiveImage, buildLvz, bmp, settingsJson, readZoneConf };
