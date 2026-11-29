@@ -1,7 +1,8 @@
 // The zone's tutorial, as the home page shows it over the game: the mentor's box bottom-left above
 // the game's chat (Vex's portrait, name and call sign, "n/m", one line typed out with the keys on
-// keycaps), with Skip and Leave; the "Try the tutorial" offer; and, when a newcomer's first run ends, a
-// small arena chooser. The look is Chris's approved retro CRT mockup (tutorial.css); the portrait is
+// keycaps), with Skip and Leave; the objective tracker top centre; the countdown before the run ends,
+// with Go now; the "Try the tutorial" offer; and, when a newcomer's first run ends, a small arena
+// chooser. The look is Chris's approved retro CRT mockup (tutorial.css); the portrait is
 // tutorial-vex.svg, inlined so its eye glow can pulse while Vex talks.
 //
 // The game (play/start.mjs) hands over the zone's hint lines through globalThis.foundationTutorial,
@@ -11,8 +12,11 @@
 //   reveal <part>          a HUD part was uncovered (the game draws the glow; nothing to do here)
 //   prompt skip | try      point out Skip | offer the tutorial
 //   end list | none        it's over: offer the arena list | don't
+//   objective [<text>]     what to do now, {action}s and all; no text clears it
+//   waypoint <x> <y> | none, point <part>   the game draws these (an arrow and radar dot; a glow)
+//   countdown <seconds>    the run ends then: "Heading out in N", and Go now (?leave) to go at once
 // and an empty line when the player leaves an arena, which ends whatever the box was showing there
-// (a ?go out of the tutorial gets no "end"); the chooser stays, since "end list" comes just before
+// (a ?go out of the tutorial gets no "end"), the objective and countdown among it; the chooser stays, since "end list" comes just before
 // the zone moves the player on.
 // The buttons are for the mouse and touch only: nothing here takes the keyboard from the game.
 //
@@ -33,8 +37,13 @@
   /** The zone's name for the main public arena (the page lists it as ""). */
   const MAIN_PUBLIC = "0";
 
+  /** Tiles across (and down) a map. */
+  const MAP_TILES = 1024;
+
   /** A hint line, read: { kind: "say", step, of, text } | { kind: "reveal", part } |
-   *  { kind: "prompt", prompt } | { kind: "end", list } | null for anything else. */
+   *  { kind: "prompt", prompt } | { kind: "end", list } | { kind: "objective", text } |
+   *  { kind: "waypoint", at: { x, y } | null } | { kind: "point", part } | { kind: "countdown", seconds } |
+   *  null for anything else. */
   function parseHint(line) {
     if (typeof line !== "string" || !line.startsWith(PREFIX)) return null;
     const body = line.slice(PREFIX.length);
@@ -52,6 +61,16 @@
       case "reveal": return PARTS.has(rest) ? { kind: "reveal", part: rest } : null;
       case "prompt": return rest === "skip" || rest === "try" ? { kind: "prompt", prompt: rest } : null;
       case "end": return rest === "list" || rest === "none" ? { kind: "end", list: rest === "list" } : null;
+      case "objective": return { kind: "objective", text: rest };
+      case "waypoint": {
+        if (rest === "none") return { kind: "waypoint", at: null };
+        const m = /^(\d+) (\d+)$/.exec(rest);
+        if (!m) return null;
+        const x = Number(m[1]), y = Number(m[2]);
+        return x < MAP_TILES && y < MAP_TILES ? { kind: "waypoint", at: { x, y } } : null;
+      }
+      case "point": return PARTS.has(rest) ? { kind: "point", part: rest } : null;
+      case "countdown": return /^\d+$/.test(rest) ? { kind: "countdown", seconds: Number(rest) } : null;
       default: return null;
     }
   }
@@ -86,12 +105,12 @@
     return keySegments(text, keyFor).map((s) => s.t).join("");
   }
 
-  /** The line a button sends: skip, leave, try (the tutorial), or go to `arena`; null for
-   *  anything else (the game refuses every other line too). */
+  /** The line a button sends: skip, leave, go now (the countdown's: leave at once), try (the
+   *  tutorial), or go to `arena`; null for anything else (the game refuses every other line too). */
   function commandFor(button, arena) {
     switch (button) {
       case "skip": return "?skip";
-      case "leave": return "?leave";
+      case "leave": case "gonow": return "?leave";
       case "try": return "?tutorial";
       case "go": {
         const name = arena ? String(arena) : MAIN_PUBLIC;
@@ -109,6 +128,11 @@
       .map((a) => ({ name: a.name || "public", players: a.players ?? 0, command: commandFor("go", a.value) }))
       .filter((a) => a.command)
       .sort((a, b) => b.players - a.players || a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
+  }
+
+  /** The countdown's words for `seconds` left. */
+  function countdownText(seconds) {
+    return `Heading out in ${Math.max(0, seconds | 0)}`;
   }
 
   // ---- the page ------------------------------------------------------------------------------
@@ -200,7 +224,27 @@
     const close = button("tut-btn ghost", "Stay here", () => { chooser.hidden = true; });
     chooser.append(el("div", "tut-head", "Where next?"), list, close);
 
-    doc.body.append(box, offer, chooser);
+    // what to do now, top centre
+    const tracker = el("section", "tut tut-objective");
+    tracker.hidden = true;
+    tracker.setAttribute("aria-label", "Objective");
+    const goal = el("p", "tut-goal");
+    goal.setAttribute("aria-live", "polite");
+    tracker.append(el("div", "tut-label", "Objective"), goal);
+
+    // the run ends in a few seconds: count it down, or go at once
+    const countdown = el("section", "tut tut-countdown");
+    countdown.hidden = true;
+    countdown.setAttribute("aria-label", "Leaving the tutorial");
+    const digits = el("div", "tut-digits");
+    digits.setAttribute("aria-hidden", "true");
+    const heading = el("p", "tut-heading");
+    heading.setAttribute("aria-live", "polite");
+    const goNow = button("tut-btn", "Go now", () => send(commandFor("gonow")));
+    goNow.title = "Leave the tutorial now";
+    countdown.append(digits, heading, goNow);
+
+    doc.body.append(box, offer, chooser, tracker, countdown);
 
     // the line, typed out behind a block cursor while Vex's eyes pulse; a key comes up whole, on its keycap
     let typing = null, talking = null, nudge = null;
@@ -242,6 +286,36 @@
       talking = setInterval(() => face.classList.toggle("dim"), TALK_MS);
     }
 
+    function objective(text) {
+      const segments = keySegments(text, keyFor);
+      if (!segments.length) { tracker.hidden = true; goal.replaceChildren(); return; }
+      goal.replaceChildren(...segments.map((s) => (s.key ? el("kbd", "tut-key", s.t) : doc.createTextNode(s.t))));
+      tracker.hidden = false;
+    }
+
+    let ticking = null, left = 0;
+    const showLeft = () => {
+      digits.textContent = String(left);
+      heading.textContent = countdownText(left);
+    };
+    function startCountdown(seconds) {
+      clearInterval(ticking);
+      left = seconds;
+      showLeft();
+      countdown.hidden = false;
+      // the zone ends the run at 0; until its "end" comes, 0 stays up
+      ticking = setInterval(() => {
+        left = Math.max(0, left - 1);
+        showLeft();
+        if (!left) { clearInterval(ticking); ticking = null; }
+      }, 1000);
+    }
+    function stopCountdown() {
+      clearInterval(ticking);
+      ticking = null;
+      countdown.hidden = true;
+    }
+
     function nudgeSkip() {
       clearTimeout(nudge);
       skip.classList.add("nudge");
@@ -279,6 +353,8 @@
       skip.classList.remove("nudge");
       box.hidden = true;
       offer.hidden = true;
+      objective("");
+      stopCountdown();
     }
     // back on the home page: nothing of the tutorial stays up
     new win.MutationObserver(() => {
@@ -293,9 +369,11 @@
       else if (hint.kind === "prompt" && hint.prompt === "skip") nudgeSkip();
       else if (hint.kind === "prompt" && hint.prompt === "try") { chooser.hidden = true; offer.hidden = false; }
       else if (hint.kind === "end") end(hint.list);
-      // reveal: the game draws the glow round the part itself
+      else if (hint.kind === "objective") objective(hint.text);
+      else if (hint.kind === "countdown") startCountdown(hint.seconds);
+      // reveal, point and waypoint: the game draws them itself
     };
   }
 
-  return { MENTOR, CALL_SIGN, DONE_KEY, parseHint, keySegments, fillKeys, commandFor, arenaChoices, mount };
+  return { MENTOR, CALL_SIGN, DONE_KEY, parseHint, keySegments, fillKeys, commandFor, countdownText, arenaChoices, mount };
 });
