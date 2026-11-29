@@ -343,52 +343,36 @@ code { font-family:'JetBrains Mono', ui-monospace, monospace; font-size:.88em; }
 [data-draft="c"] .field { font:700 .78rem var(--label); letter-spacing:.12em; text-transform:uppercase; color:var(--dim); }
 
 /* =====================================================================================================
-   A + NIGHT — Hangar exactly (type, shapes, bevels, layout); only the colours change. For a dark room:
-   nothing is brighter than body text, actions are told apart by tint (pale text on a deep fill), never
-   by a lit-up fill. On the site this is the same Hangar CSS plus this layer under [data-theme="night"].
+   A · HANGAR, TUNED — one theme for day and night. Hangar's shapes, type and bevels unchanged; what glared is fixed:
+   mid-tone accent fills with white labels instead of pastel fills (still the clearest thing on the page, no glow),
+   soft-white solid headings instead of the white shine, deep navy (not black) with surfaces lifted by tone, and
+   accents rationed: cyan = the one main action, amber = make/create, red = destroy, everything else dark metal.
    ===================================================================================================== */
-[data-draft="a"][data-tone="night"] { --page:#090b12; --ink:#d3d6df; --dim:#8b91a3; --accent:#8cc3bc; --hot:#d9b47c;
-  --wall:#46506a; --wall2:#272d3d; --mapbg:#07080d; --flag:#c9a26a;
+[data-draft="a"][data-tone="tuned"] { --page:#0b1018; --ink:#e3e8f0; --dim:#94a3b8; --accent:#5fc6dc; --hot:#e0a64a;
+  --wall:#3a5878; --wall2:#22354d; --mapbg:#060a10; --flag:#e0a64a;
   background:
-    radial-gradient(1px 1px at 14% 22%, #ffffff2e, transparent), radial-gradient(1px 1px at 66% 12%, #ffffff24, transparent),
-    radial-gradient(1px 1px at 38% 70%, #ffffff1c, transparent), radial-gradient(1px 1px at 86% 52%, #f3e3c626, transparent),
-    radial-gradient(1px 1px at 26% 92%, #ffffff1c, transparent), radial-gradient(900px 520px at 88% -8%, #1d1726 0%, transparent 65%),
-    radial-gradient(800px 600px at -10% 40%, #0e1a20 0%, transparent 60%), var(--page); }
-[data-tone="night"] .top { background:linear-gradient(180deg, #10131c, #0b0d14); box-shadow:inset 0 -1px 0 #ffffff08, 0 1px 0 #1b1f2c, 0 10px 30px -10px #000c; }
-[data-tone="night"] .logo { text-shadow:none; }
-[data-tone="night"] h1 { background:linear-gradient(180deg, #d9dce4 30%, #8f95a7); -webkit-background-clip:text; background-clip:text; }
-[data-tone="night"] .side, [data-tone="night"] .content { background:linear-gradient(180deg, #141824 0, #10131c 140px, #0e1018);
-  border-color:#1f2332; border-top-color:#2c3142; box-shadow:inset 0 1px 0 #ffffff0a, 0 1px 0 #000, 0 24px 50px -18px #000e; }
-[data-tone="night"] .side a:hover { background:#ffffff06; }
-[data-tone="night"] .side a.on { color:var(--ink); background:linear-gradient(90deg, #1b2a2e, #151924 70%); border-color:#28363b;
-  box-shadow:inset 3px 0 0 var(--accent), inset 0 1px 0 #ffffff0d, 0 4px 12px -4px #000; }
-[data-tone="night"] .ctx, [data-tone="night"] .facts { background:#0a0c12; border-color:#191c28; }
-[data-tone="night"] .thumb canvas { box-shadow:0 0 0 1px #262b3a, 0 0 0 5px #0d0f16, 0 0 0 6px #1f2332, 0 18px 40px -10px #000; }
-[data-tone="night"] .facts dd { color:var(--ink); }
-[data-tone="night"] code { background:#0a0c12; border-color:#1f2332; }
-/* buttons: same bevel, deep fills */
-[data-tone="night"] .btn { color:var(--ink); border-color:#2c3142; border-bottom-color:#07080c;
-  background:linear-gradient(180deg, #1f2331, #171a25); box-shadow:inset 0 1px 0 #ffffff12, 0 2px 0 #05060a, 0 8px 16px -8px #000; }
-[data-tone="night"] .btn:hover:not(:disabled) { border-color:#3a4055; border-bottom-color:#07080c; background:linear-gradient(180deg, #252a3a, #1c202d); }
-[data-tone="night"] .btn:active:not(:disabled) { box-shadow:inset 0 1px 0 #ffffff0a, 0 0 0 #05060a, 0 4px 10px -6px #000; }
-[data-tone="night"] .btn.primary { color:#cfe7e2; text-shadow:0 1px 0 #000a; border-color:#2f5a5c; border-bottom-color:#0b1819;
-  background:linear-gradient(180deg, #234547, #1a3537); box-shadow:inset 0 1px 0 #ffffff14, 0 2px 0 #05090a, 0 8px 16px -8px #000; }
-[data-tone="night"] .btn.primary:hover:not(:disabled) { border-color:#3c6e6f; border-bottom-color:#0b1819; background:linear-gradient(180deg, #2a5153, #1f3e40); }
-[data-tone="night"] .btn.hot { color:#e8cfa4; text-shadow:0 1px 0 #000a; border-color:#58462c; border-bottom-color:#140f07;
-  background:linear-gradient(180deg, #3b2f1d, #2e2416); box-shadow:inset 0 1px 0 #ffffff12, 0 2px 0 #0a0703, 0 8px 16px -8px #000; }
-[data-tone="night"] .btn.hot:hover:not(:disabled) { border-color:#6d5636; border-bottom-color:#140f07; background:linear-gradient(180deg, #463822, #36291a); }
-[data-tone="night"] .btn.danger { color:#e2b0b5; border-color:#4c2b32; border-bottom-color:#12080a; background:linear-gradient(180deg, #331d22, #28161a); }
-[data-tone="night"] .btn.danger:hover:not(:disabled) { border-color:#61363f; border-bottom-color:#12080a; background:linear-gradient(180deg, #3e2228, #301a1f); }
-[data-tone="night"] .btn.ghost { background:transparent; box-shadow:none; border-color:#262a39; color:var(--dim); }
-[data-tone="night"] .btn.ghost:hover:not(:disabled) { background:#ffffff06; border-color:#3a4055; color:var(--ink); }
-[data-tone="night"] .btn:disabled { color:#4d5264; background:#12141c; border-color:#1b1e29; box-shadow:inset 0 1px 0 #ffffff06; }
-[data-tone="night"] .top .btn.nav.on { border-color:#2f3d42; border-bottom-color:#07080c; background:linear-gradient(180deg, #1c262b, #151c21);
-  box-shadow:inset 0 1px 0 #ffffff12, inset 0 -2px 0 #8cc3bc99, 0 2px 0 #05060a; }
-[data-tone="night"] input, [data-tone="night"] select { color:var(--ink); background-color:#08090e; border-color:#1f2332; border-top-color:#05060a; }
-[data-tone="night"] input:focus, [data-tone="night"] select:focus { border-color:#3f6c6a; box-shadow:inset 0 2px 5px #000c, 0 0 0 3px #8cc3bc1f; }
-[data-tone="night"] select { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238cc3bc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
-[data-tone="night"] select:hover { border-color:#2c3144; }
-[data-tone="night"] ::selection { background:#2e5658; color:#e6f2ef; }
+    radial-gradient(1px 1px at 12% 18%, #ffffff30, transparent), radial-gradient(1px 1px at 72% 8%, #ffffff24, transparent),
+    radial-gradient(1px 1px at 40% 62%, #ffffff1a, transparent), radial-gradient(1px 1px at 24% 88%, #ffffff1e, transparent),
+    radial-gradient(1200px 600px at 70% -10%, #102438 0%, transparent 60%), var(--page); }
+[data-tone="tuned"] .top { background:linear-gradient(180deg, #111a28, #0d141f); }
+[data-tone="tuned"] .logo { text-shadow:none; }
+[data-tone="tuned"] h1 { background:none; color:var(--ink); -webkit-text-fill-color:var(--ink); filter:drop-shadow(0 2px 0 #000); }
+[data-tone="tuned"] .side, [data-tone="tuned"] .content { background:linear-gradient(180deg, #141e2e 0, #111926 140px, #0f1622);
+  border-color:#1f2b3d; border-top-color:#2c3c55; }
+[data-tone="tuned"] .side a.on { color:var(--ink); }
+[data-tone="tuned"] .facts dd { color:var(--ink); }
+[data-tone="tuned"] .ctx, [data-tone="tuned"] .facts { background:#080d15; border-color:#1a2536; }
+/* main action: mid-tone cyan, white label */
+[data-tone="tuned"] .btn.primary { color:#fff; text-shadow:0 1px 0 #0007; border-color:#2a9db7; border-bottom-color:#0a3d4b;
+  background:linear-gradient(180deg, #1f8ea8, #187790); box-shadow:inset 0 1px 0 #ffffff2e, 0 2px 0 #062a34, 0 8px 16px -8px #000; }
+[data-tone="tuned"] .btn.primary:hover:not(:disabled) { color:#fff; border-color:#36acc6; border-bottom-color:#0a3d4b; background:linear-gradient(180deg, #2498b2, #1b8099); }
+/* make/create: mid-tone amber, white label */
+[data-tone="tuned"] .btn.hot { color:#fff; text-shadow:0 1px 0 #0007; border-color:#b57a24; border-bottom-color:#4a2c06;
+  background:linear-gradient(180deg, #9e6618, #865412); box-shadow:inset 0 1px 0 #ffffff2a, 0 2px 0 #301c03, 0 8px 16px -8px #000; }
+[data-tone="tuned"] .btn.hot:hover:not(:disabled) { color:#fff; border-color:#c4882c; border-bottom-color:#4a2c06; background:linear-gradient(180deg, #a86e1c, #8f5b15); }
+[data-tone="tuned"] .btn.danger { color:#ffc4c8; }
+[data-tone="tuned"] .top .btn.nav.on { box-shadow:inset 0 1px 0 #ffffff1f, inset 0 -2px 0 var(--accent), 0 2px 0 #04080e; }
+[data-tone="tuned"] input, [data-tone="tuned"] select { color:var(--ink); }
 </style>
 </head>
 <body>
@@ -400,7 +384,7 @@ code { font-family:'JetBrains Mono', ui-monospace, monospace; font-size:.88em; }
     <button type="button" data-pick="a">A · Hangar</button>
     <button type="button" data-pick="b">B · HUD</button>
     <button type="button" data-pick="c">C · Forge</button>
-    <button type="button" data-pick="n">A · Hangar Night</button>
+    <button type="button" data-pick="n">A · Hangar, tuned</button>
   </div>
   <span class="about" id="about"></span>
   <span><kbd>1</kbd>–<kbd>5</kbd> to switch</span>
@@ -493,7 +477,7 @@ const about = {
   current: "The site today: flat fills, 1px outlines, Inter labels at .8–.9rem.",
   a: "Hangar: bevelled metal buttons lit from above, condensed uppercase labels, layered panels with real shadows. Same colours, more weight. Easiest to adopt.",
   b: "HUD: cockpit display. Chamfered plates, bracketed glass panels, glowing edges, Chakra Petch + mono readouts. The most in-universe.",
-  n: "Hangar Night: Hangar unchanged except the colours, for a dark room. Nothing is brighter than the body text; main actions are deep teal with pale text instead of a lit-up fill.",
+  n: "Hangar, tuned: one theme for day and night. Same shapes and type; mid-tone accent fills with white labels instead of pastel ones, solid soft-white headings, deep navy, accents rationed (cyan = main action, amber = create).",
   c: "Forge: chunky slabs with a hard under-edge that press down, heavy Oxanium type, amber main actions. The most game-menu and tactile.",
 };
 const order = ["current", "a", "b", "c", "n"];
@@ -523,7 +507,7 @@ function drawMap() {
 }
 function pick(d) {
   site.dataset.draft = d === "n" ? "a" : d;
-  if (d === "n") site.dataset.tone = "night"; else delete site.dataset.tone;
+  if (d === "n") site.dataset.tone = "tuned"; else delete site.dataset.tone;
   document.querySelectorAll("[data-pick]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pick === d)));
   document.getElementById("about").textContent = about[d];
   history.replaceState(null, "", "#" + d);
