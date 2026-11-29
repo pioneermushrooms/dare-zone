@@ -507,3 +507,179 @@ test("script coordinates and arena.conf point at the map's spots", () => {
   assert.ok(+get("Team", "MaxFrequency") < +get("Team", "PrivFreqStart"), "no private freqs");
   assert.equal(+get("Kill", "FixedKillReward"), 0);
 });
+
+// ---- Draft 3 guidance: objectives, waypoint arrows and markers, HUD pointers, the countdown ------------------
+// The ids the zone toggles (src/Dare.Arenas.Core/TutorialHint.cs TutorialLvz), pinned here as TutorialLvzTests pins them
+const OBJECTIVE_INDEX = { turn: 0, fly: 1, shoot: 2, bomb: 3, mission: 4, ambush: 5, repel: 6, shootswarm: 7, super: 8, flag: 9,
+  safezone: 10, green: 11, chat: 12, ship: 13, ball: 14, end: 15 };
+const MARKER_OF = { beacon: 4210, target: 4211, base: 4212, flag: 4213, safe: 4214, ball: 4215 };
+const POINTER_OF = { radar: 4320, energy: 4321, statbox: 4322, items: 4323, chat: 4324 }; // 4320 + HudPart
+// TutorialLvz.ObjectiveIndex: the number of earlier steps that have an objective
+const objectiveIndex = (i) => (script.steps[i].objective == null ? null : script.steps.slice(0, i).filter((s) => s.objective != null).length);
+const objectiveSteps = script.steps.map((s, i) => [s, objectiveIndex(i)]).filter(([, k]) => k !== null);
+const inside = (a, b) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3];
+const centreOf = (r) => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
+const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW, y down
+
+test("the id mapping matches the zone's TutorialLvz for the shipped script", () => {
+  for (const [id, k] of Object.entries(OBJECTIVE_INDEX)) assert.equal(objectiveIndex(script.steps.findIndex((s) => s.id === id)), k, id);
+  assert.equal(objectiveSteps.length, Object.keys(OBJECTIVE_INDEX).length);
+  assert.deepEqual(Build.objectives(script).map((o) => [o.id, o.text]), objectiveSteps.map(([s, k]) => [6000 + k, s.objective]));
+  assert.deepEqual(Object.fromEntries(Build.markers(script).map((m) => [m.spot, m.id])), MARKER_OF);
+  assert.deepEqual(Object.keys(MARKER_OF), Object.keys(script.spots), "marker = 4210 + the spot's place in script.json's spots");
+  assert.ok(lines.length < 1000, "lines 5000+index stay below the objectives at 6000");
+});
+
+test("every new id range has its objects, server-controlled, starting off, and nothing past them", async () => {
+  const lvz = await model();
+  const ranges = [
+    ["arrows", 4300, 8], ["markers", 4210, Object.keys(script.spots).length], ["pointers", 4320, 5],
+    ["objectives", 6000, objectiveSteps.length], ["countdown digits", 4400, 11],
+  ];
+  for (const [what, from, n] of ranges) {
+    for (let id = from; id < from + n; id++) {
+      const objs = byId(lvz, id);
+      assert.equal(objs.length, 1, `${what}: object ${id}`);
+      assert.equal(objs[0].mode, SC, `${what}: ${id} mode`);
+      assert.equal(objs[0].time, 0, `${what}: ${id} stays until turned off`);
+      assert.ok(!Lvz.isReserved(id) && (id < 2000 || id > 2999), `${what}: ${id} outside 2000-2999`);
+      const im = await imageOf(lvz, objs[0]);
+      assert.ok(im.rgba.some((v, i) => i % 4 === 3 && v), `${what}: ${id} has something to see`);
+    }
+    assert.equal(byId(lvz, from + n).length, 0, `${what}: nothing at ${from + n}`);
+  }
+  for (const id of [...Object.values(POINTER_OF), 4300, 4400, 6000]) assert.equal(byId(lvz, id)[0].map, false, `${id} is a screen object`);
+});
+
+test("objective boxes: OBJECTIVE plus the text with Continuum keys, top centre under the energy bar", async () => {
+  const lvz = await model();
+  const keys = script.continuumKeys;
+  assert.equal(Build.objectiveText("Shoot down the target: {gun}", keys), "Shoot down the target: Ctrl");
+  assert.equal(Build.objectiveText("Push them back: {repel}", keys), "Push them back: Shift+Ctrl");
+  assert.equal(Build.objectiveText("{nope} stays", keys), "{nope} stays");
+  const first = byId(lvz, 6000)[0];
+  for (const [s, k] of objectiveSteps) {
+    const o = byId(lvz, 6000 + k)[0];
+    assert.equal(o.layer, TOPMOST, `${s.id} layer`);
+    assert.deepEqual([o.xRef, o.yRef, o.y], [first.xRef, first.yRef, first.y], `${s.id}: every objective in one place`);
+    const im = await imageOf(lvz, o);
+    // the picture is the label and the filled-in text, drawn the build's way
+    assert.deepEqual(im.rgba, Lvz.decodeBmp(Build.bmp(Build.objectiveImage(s.objective, keys))).rgba, `${s.id} image`);
+    const text = Build.objectiveText(s.objective, keys);
+    assert.doesNotMatch(text, /[{}]/, `${s.id}: ${text}`);
+    // keys on amber keycaps, as in the lines
+    const colours = new Set();
+    for (let i = 0; i < im.rgba.length; i += 4) colours.add(im.rgba.subarray(i, i + 3).join());
+    assert.equal(colours.has(Build.COL.keycap.join()) && colours.has(Build.COL.keycapText.join()), /\{\w+\}/.test(s.objective), `${s.id} keycaps`);
+    assert.ok(colours.has(Build.COL.edge.join()) && colours.has(Build.COL.panel.join()), `${s.id}: amber on dark`);
+    for (const [name, layoutOf] of LAYOUTS) {
+      const L = layoutOf(), r = await rect(lvz, o, L), panelR = [r[0], r[1], r[2] - Build.SHADOW, r[3] - Build.SHADOW];
+      assert.ok(Math.abs(centreOf(panelR)[0] - L.refs[1][0]) <= 1, `${name}: ${s.id} centred (${panelR})`);
+      assert.ok(r[1] >= L.parts.energy[3] && r[1] <= L.parts.energy[3] + 12, `${name}: ${s.id} just below the energy bar (${r})`);
+      for (const part of Object.keys(L.parts)) assert.ok(!overlaps(r, L.parts[part]), `${name}: ${s.id} over the ${part}`);
+      const [cx, cy] = L.refs[1];
+      assert.ok(!overlaps(r, [cx - 40, cy - 40, cx + 40, cy + 40]), `${name}: ${s.id} near the ship`);
+    }
+  }
+  // the label: "OBJECTIVE" in the panel's top row, above the text
+  assert.equal(Build.OBJECTIVE_LABEL, "OBJECTIVE");
+});
+
+test("waypoint arrows: amber chevrons with a red outline, about 120 px from the centre in their direction", async () => {
+  const lvz = await model();
+  const images = [];
+  for (let d = 0; d < 8; d++) {
+    const o = byId(lvz, 4300 + d)[0];
+    assert.deepEqual([o.xRef, o.yRef, o.layer], [1, 1, TOPMOST], `arrow ${d}`);
+    const im = await imageOf(lvz, o);
+    images.push(im.rgba.join());
+    const colours = new Set();
+    for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
+    assert.ok(colours.has(Build.COL.edge.join()) && colours.has(Build.COL.red.join()), `arrow ${d} colours ${[...colours]}`);
+    // the ink leans the way it points: its tip is further out than the image's middle
+    let sx = 0, sy = 0, n = 0;
+    for (let y = 0; y < im.height; y++) for (let x = 0; x < im.width; x++) if (im.rgba[(y * im.width + x) * 4 + 3]) { sx += x + 0.5; sy += y + 0.5; n++; }
+    const [ux, uy] = DIRS[d].map((v) => v / Math.hypot(...DIRS[d]));
+    assert.ok((sx / n - im.width / 2) * ux + (sy / n - im.height / 2) * uy > 0.5, `arrow ${d} ink leans its way`);
+    for (const [name, layoutOf] of LAYOUTS) {
+      const L = layoutOf(), r = await rect(lvz, o, L), [cx, cy] = L.refs[1], [mx, my] = centreOf(r);
+      const dist = Math.hypot(mx - cx, my - cy);
+      assert.ok(Math.abs(dist - 120) <= 3, `${name}: arrow ${d} at ${dist.toFixed(1)} px`);
+      assert.ok(((mx - cx) * ux + (my - cy) * uy) / dist > 0.999, `${name}: arrow ${d} is in its direction`);
+    }
+  }
+  assert.equal(new Set(images).size, 8, "eight different arrows");
+});
+
+test("waypoint markers: a reticle on the map at each spot, centred on its tile", async () => {
+  const lvz = await model();
+  for (const [name, id] of Object.entries(MARKER_OF)) {
+    const o = byId(lvz, id)[0];
+    assert.equal(o.map, true, `marker ${name} is a map object`);
+    const im = await imageOf(lvz, o);
+    const [tx, ty] = script.spots[name].split(" ").map(Number);
+    assert.deepEqual([o.x + im.width / 2, o.y + im.height / 2], [tx * 16 + 8, ty * 16 + 8], `marker ${name}`);
+    // a ring: ink round the edge, the space between ring and centre see-through
+    const a = (x, y) => im.rgba[(y * im.width + x) * 4 + 3];
+    const c = im.width / 2;
+    assert.ok(a(c, c) === 255 && a(c + 6, c) === 0, `marker ${name}: a centre dot inside an empty ring`);
+  }
+});
+
+test("HUD pointers sit next to their part and point at it, in the Dare client and Continuum", async () => {
+  const lvz = await model();
+  const box = byId(lvz, 4100)[0];
+  for (const [what, id] of Object.entries(POINTER_OF)) {
+    const o = byId(lvz, id)[0], dir = Build.POINTERS.find((p) => p.id === id).dir;
+    assert.equal(o.layer, TOPMOST, `pointer ${what}`);
+    const [ux, uy] = DIRS[dir].map((v) => v / Math.hypot(...DIRS[dir]));
+    for (const [name, layoutOf] of LAYOUTS) {
+      const L = layoutOf(), r = await rect(lvz, o, L), target = L.parts[what];
+      assert.ok(inside(r, [0, 0, L.w, L.h]), `${name}: pointer ${what} ${r} on screen`);
+      for (const [p, pr] of Object.entries(L.parts)) assert.ok(!overlaps(r, pr), `${name}: pointer ${what} over the ${p}`);
+      assert.ok(!overlaps(r, await rect(lvz, box, L)), `${name}: pointer ${what} over the mentor box`);
+      const [cx, cy] = L.refs[1];
+      assert.ok(!overlaps(r, [cx - 40, cy - 40, cx + 40, cy + 40]), `${name}: pointer ${what} near the ship`);
+      // a step its way from the pointer's middle reaches the part soon
+      const [mx, my] = centreOf(r);
+      let hit = null;
+      for (let t = 0; t <= 72 && hit === null; t++) { const [x, y] = [mx + ux * t, my + uy * t]; if (x >= target[0] && x < target[2] && y >= target[1] && y < target[3]) hit = t; }
+      assert.ok(hit !== null, `${name}: pointer ${what} at ${r} points at ${target}`);
+    }
+  }
+  const colours = new Set(), im = await imageOf(lvz, byId(lvz, 4320)[0]);
+  for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
+  assert.ok(colours.has(Build.COL.edge.join()) && colours.has(Build.COL.red.join()), "amber with a red outline");
+});
+
+test("countdown digits 0-10: large amber numbers centred under the objective box", async () => {
+  const lvz = await model();
+  const obj = byId(lvz, 6000 + OBJECTIVE_INDEX.end)[0];
+  const seen = new Set();
+  for (let n = 0; n <= 10; n++) {
+    const o = byId(lvz, 4400 + n)[0];
+    assert.equal(o.layer, TOPMOST);
+    const im = await imageOf(lvz, o);
+    seen.add(im.rgba.join());
+    assert.ok(im.height >= 40, `digit ${n} is large`);
+    const colours = new Set();
+    for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
+    assert.ok(colours.has(Build.COL.edge.join()), `digit ${n} amber`);
+    for (const [name, layoutOf] of LAYOUTS) {
+      const L = layoutOf(), r = await rect(lvz, o, L), b = await rect(lvz, obj, L);
+      assert.ok(Math.abs(centreOf(r)[0] - L.refs[1][0]) <= 3, `${name}: digit ${n} centred`);
+      assert.ok(r[1] >= b[3] && r[1] <= b[3] + 16, `${name}: digit ${n} under the objective box`);
+      const [cx, cy] = L.refs[1];
+      assert.ok(!overlaps(r, [cx - 40, cy - 40, cx + 40, cy + 40]), `${name}: digit ${n} near the ship`);
+      for (const d of [0, 1, 7]) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, 4300 + d)[0], L)), `${name}: digit ${n} over arrow ${d}`);
+    }
+  }
+  assert.equal(seen.size, 11);
+});
+
+test("the guidance draws over the covers, the mentor box and the popups", async () => {
+  const lvz = await model();
+  const at = (id) => lvz.objects.findIndex((o) => o.id === id);
+  const guidance = [6000, 4400, 4410, ...Object.values(POINTER_OF), ...[0, 1, 2, 3, 4, 5, 6, 7].map((d) => 4300 + d)];
+  for (const id of guidance) for (const under of [4000, 4001, 4002, 4003, 4004, 4005, 4100, 4110, 4111]) assert.ok(at(under) < at(id), `${under} before ${id}`);
+});

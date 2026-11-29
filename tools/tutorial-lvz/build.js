@@ -17,6 +17,12 @@
 //                   (left and right columns), Chat 4004; 4005 the band just above the chat lines. TopMost.
 //   4100 mentor box, 4101/4102 portrait (eye glow bright/dim), 4110 skip popup, 4111 "Try the
 //   tutorial" popup, 4200 the beacon (a map object), 5000 + TutorialLine.Index each line.
+//   Draft 3's guidance (src/Dare.Arenas.Core/TutorialHint.cs TutorialLvz has the same arithmetic):
+//   4210 + i  the map marker of the script's i-th spot (script.json "spots", in file order)
+//   4300 + d  the waypoint arrow for direction d (0 N, 1 NE ... 7 NW), round the screen centre
+//   4320 + HudPart  an arrow pointing at that part: radar, energy, statbox, items, chat
+//   4400 + n  the countdown digit n, 0-10
+//   6000 + k  the objective box of the k-th step that has an objective (step order)
 // Screen positions use the CLV2 reference points, which Continuum and the Dare client share. The covers are
 // sized from where the Dare client draws each part (crates/oss-client/src/game/hud.rs, whose anchors were
 // measured against Continuum), and tests/js/tutorial-lvz.test.js checks them against those numbers. The
@@ -48,7 +54,7 @@ const EDGE = 3, PAD = 12, GAP = 14, SHADOW = 4;
 const FACE = Portrait.SIZE, WELL = 2, FACE_BOX = WELL + FACE + WELL; // the portrait in a 2px #5a3a00 well
 const TEXT_X = EDGE + PAD + FACE_BOX + GAP; // the text column, from the box's left
 const BOX_W = TEXT_X + TEXT_W + PAD + EDGE, BOX_H = EDGE + PAD + FACE_BOX + PAD + EDGE;
-const INK_TOP = 2, INK_BOTTOM = 9; // a glyph's ink rows in its 8x12 cell, descenders aside (font.js)
+const INK_LEFT = 1, INK_TOP = 2, INK_BOTTOM = 9; // a glyph's ink rows in its 8x12 cell, descenders aside (font.js)
 const NAME_SCALE = 2, NAME_Y = EDGE + PAD - INK_TOP * NAME_SCALE; // the name's ink starts at the padding
 const HEAD_Y = NAME_Y + INK_BOTTOM * NAME_SCALE - INK_BOTTOM; // call sign and step: their ink ends where the name's does
 const LINE_TEXT_Y = 14; // in a box line's image, below the step number
@@ -62,9 +68,12 @@ const COL = {
   edge: [0xff, 0xb0, 0x00], shadow: [0x5a, 0x3a, 0x00], well: [0x1a, 0x0f, 0x00],
   name: [0xff, 0xb0, 0x00], dim: [0xc9, 0x8a, 0x00], text: [0xff, 0xd3, 0x6b],
   keycap: [0xff, 0xb0, 0x00], keycapText: [0x1a, 0x0f, 0x00], beacon: [80, 232, 255],
+  red: [0xff, 0x3b, 0x1f], // the mockup's accent
 };
 const REF = { topLeft: 0, centre: 1, bottomRight: 2, statBox: 3, specialsTop: 4, belowEnergy: 6, chat: 7, radar: 8, weaponsTop: 10 };
-const ID = { cover: 4000, upperChat: 4005, box: 4100, portrait: [4101, 4102], skip: 4110, tryIt: 4111, beacon: 4200, line: 5000 };
+const ID = { cover: 4000, upperChat: 4005, box: 4100, portrait: [4101, 4102], skip: 4110, tryIt: 4111, beacon: 4200, line: 5000,
+  marker: 4210, arrow: 4300, pointer: 4320, digit: 4400, objective: 6000 };
+const MARKERS = 10, MAX_COUNTDOWN = 10; // TutorialLvz.Markers, TutorialLvz.MaxCountdown
 const POPUP_OF = { skip_popup: ID.skip, try_tutorial: ID.tryIt }; // prompts shown in a popup; the rest in the mentor box
 
 // Where things go. x/y are offsets from the reference point; w/h the image size. Each cover's source is in
@@ -98,6 +107,33 @@ const LINE_AT = { x: BOX.x + TEXT_X, y: BOX.y + HEAD_Y };
 const POPUP = { x: -POP_W / 2, y: -170 }; // centred above the ship
 const POPUP_LINE_AT = { x: POPUP.x + EDGE + PAD, y: POPUP.y + EDGE + PAD };
 
+// Draft 3's guidance. The objective box hangs from reference 6 (the middle of the energy bar's bottom edge), centred
+// and OBJ_GAP below it; the countdown digit sits centred under the box. Its "OBJECTIVE" label has the red accent.
+const OBJECTIVE_LABEL = "OBJECTIVE", OBJ_CHARS = 40, OBJ_PAD = 8, OBJ_GAP = 6, BULLET = 6;
+const OBJ_LABEL_Y = EDGE + OBJ_PAD - INK_TOP, OBJ_TEXT_Y = OBJ_LABEL_Y + Font.H + 2;
+const OBJ_H = OBJ_TEXT_Y + Font.H + OBJ_PAD - 2 + EDGE; // the panel, without its shadow
+const DIGIT_SCALE = 6, DIGIT_SHADOW = 4, DIGIT_GAP = 6;
+const DIGIT_Y = OBJ_GAP + OBJ_H + SHADOW + DIGIT_GAP; // from reference 6
+// The waypoint arrows: chevrons ARROW px across, their middles ARROW_RADIUS from the screen centre in their direction.
+const ARROW = 32, ARROW_RADIUS = 120;
+const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW, y down
+const unit = (d) => DIRS[d].map((v) => v / Math.hypot(...DIRS[d]));
+// The HUD pointers: an arrow next to each part, pointing at it, from the part's own reference point (see COVERS):
+const POINTER = 32;
+const POINTERS = [
+  // above the radar's clock line, near its left edge (the radar is 168 across at 1024 wide), pointing down
+  { id: ID.pointer + 0, part: "radar", dir: 4, xRef: REF.radar, x: 24, yRef: REF.radar, y: -16 - 6 - POINTER },
+  // right of the energy bar's right end (it is 480 across, centred), pointing left
+  { id: ID.pointer + 1, part: "energy", dir: 6, xRef: REF.belowEnergy, x: 240 + 6, yRef: REF.topLeft, y: 0 },
+  // off the player list's bottom-right corner (reference 3), pointing back at it
+  { id: ID.pointer + 2, part: "statbox", dir: 7, xRef: REF.statBox, x: 4, yRef: REF.statBox, y: 4 },
+  // right of the specials column (count tab to 37), level with its middle, pointing left
+  { id: ID.pointer + 3, part: "items", dir: 6, xRef: REF.specialsTop, x: 16, yRef: REF.specialsTop, y: (6 * 25 + 24) / 2 - POINTER / 2 },
+  // above the band over the chat lines, left of the mentor box, pointing down
+  { id: ID.pointer + 4, part: "chat", dir: 4, xRef: REF.chat, x: 6, yRef: REF.chat, y: UPPER_CHAT_Y - 4 - POINTER },
+];
+const MARKER = 40; // the map marker's reticle, centred on the spot's tile
+
 // ---- text ------------------------------------------------------------------------------------------
 /** Like TutorialScript.ForContinuum: {action} -> the Continuum key; unknown placeholders stay. */
 const forContinuum = (text, keys) => text.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(keys, k) ? keys[k] : m));
@@ -108,13 +144,13 @@ const markKey = (s) => [...s].map((c) => String.fromCharCode(KEY + c.charCodeAt(
 const isKey = (c) => c.charCodeAt(0) >= KEY;
 const plain = (c) => (isKey(c) ? String.fromCharCode(c.charCodeAt(0) - KEY) : c);
 /** A line as the rows of its bubble, its keys' characters marked (see markKey). */
-const keyedRows = (text, keys) => Font.wrap(text.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(keys, k) ? markKey(keys[k]) : m)), TEXT_CHARS);
+const keyedRows = (text, keys, chars = TEXT_CHARS) => Font.wrap(text.replace(/\{(\w+)\}/g, (m, k) => (Object.hasOwn(keys, k) ? markKey(keys[k]) : m)), chars);
 /** A line as the rows of its bubble. */
-const layoutLine = (text, keys) => keyedRows(text, keys).map((r) => [...r].map(plain).join(""));
+const layoutLine = (text, keys, chars = TEXT_CHARS) => keyedRows(text, keys, chars).map((r) => [...r].map(plain).join(""));
 /** Where a line's keycaps go: [{ row, from, to }], in characters. */
-function keySpans(text, keys) {
+function keySpans(text, keys, chars = TEXT_CHARS) {
   const out = [];
-  keyedRows(text, keys).forEach((r, row) => {
+  keyedRows(text, keys, chars).forEach((r, row) => {
     const cs = [...r];
     for (let i = 0; i < cs.length; i++) {
       if (!isKey(cs[i]) || (i > 0 && isKey(cs[i - 1]))) continue;
@@ -183,11 +219,11 @@ function panel(w, h) {
 
 /** A line's rows from `y`, its keys on amber keycaps. A keycap reaches a pixel past the key's cells on each
  *  side, which is blank there: glyph ink is columns 1-5 of the 8-wide cell. */
-function drawRows(r, text, keys, y) {
-  const rows = keyedRows(text, keys);
-  if (rows.length > 2) throw new Error(`line too long for the bubble (two rows of ${TEXT_CHARS}): ${text}`);
-  for (const { row, from, to } of keySpans(text, keys)) r.rect(from * Font.W - 1, y + row * Font.H + 1, (to - from) * Font.W + 2, Font.H - 2, COL.keycap);
-  rows.forEach((row, i) => [...row].forEach((c, k) => r.text(plain(c), k * Font.W, y + i * Font.H, isKey(c) ? COL.keycapText : COL.text)));
+function drawRows(r, text, keys, y, { x = 0, chars = TEXT_CHARS, maxRows = 2 } = {}) {
+  const rows = keyedRows(text, keys, chars);
+  if (rows.length > maxRows) throw new Error(`text too long (${maxRows} rows of ${chars}): ${text}`);
+  for (const { row, from, to } of keySpans(text, keys, chars)) r.rect(x + from * Font.W - 1, y + row * Font.H + 1, (to - from) * Font.W + 2, Font.H - 2, COL.keycap);
+  rows.forEach((row, i) => [...row].forEach((c, k) => r.text(plain(c), x + k * Font.W, y + i * Font.H, isKey(c) ? COL.keycapText : COL.text)));
 }
 
 /** A mentor-box line: "n/of" right-aligned on the name's row (none for a prompt), then the line. */
@@ -237,6 +273,69 @@ function beaconSheet() { // two frames: a ring, then a wider fainter ring
   return r;
 }
 
+// ---- Draft 3's guidance ------------------------------------------------------------------------------
+/** The objectives, as TutorialLvz numbers them: 6000 + the step's place among the steps that have one. */
+const objectives = (script) => script.steps.filter((s) => s.objective != null).map((s, k) => ({ id: ID.objective + k, step: s.id, text: s.objective }));
+/** The map markers: 4210 + the spot's place in script.json's spots (TutorialLvz.MarkerOf), the first ten. */
+function markers(script) {
+  return Object.entries(script.spots || {}).slice(0, MARKERS).map(([spot, at], i) => {
+    const [x, y] = at.split(" ").map(Number);
+    return { id: ID.marker + i, spot, x, y };
+  });
+}
+/** An objective's text as Continuum shows it: one row, keys filled in. */
+const objectiveText = (text, keys) => layoutLine(text, keys, OBJ_CHARS).join(" ");
+const objectiveWidth = (text, keys) => EDGE + OBJ_PAD + Math.max(BULLET + 4 + OBJECTIVE_LABEL.length * Font.W, objectiveText(text, keys).length * Font.W) + OBJ_PAD + EDGE;
+
+/** The objective box: the mentor box's panel with a red bullet, "OBJECTIVE" and the text, its keys on keycaps. */
+function objectiveImage(text, keys) {
+  const w = objectiveWidth(text, keys), r = panel(w, OBJ_H), x = EDGE + OBJ_PAD;
+  r.rect(x, OBJ_LABEL_Y + INK_TOP + 1, BULLET, BULLET, COL.red);
+  r.text(OBJECTIVE_LABEL, x + BULLET + 4, OBJ_LABEL_Y, COL.name);
+  drawRows(r, text, keys, OBJ_TEXT_Y, { x, chars: OBJ_CHARS, maxRows: 1 });
+  return r;
+}
+
+/** Strokes along segments [[u0, v0], [u1, v1]] drawn turned to direction `dir` (u along it, v across), in a size x size
+ *  image: amber within 2.2 px of a stroke, a red outline out to 3.8. */
+function strokes(size, segments, dir) {
+  const r = raster(size, size), [ux, uy] = unit(dir);
+  const along = ([au, av], [bu, bv], u, v) => {
+    const du = bu - au, dv = bv - av, t = Math.max(0, Math.min(1, ((u - au) * du + (v - av) * dv) / (du * du + dv * dv)));
+    return Math.hypot(u - au - t * du, v - av - t * dv);
+  };
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const px = x + 0.5 - size / 2, py = y + 0.5 - size / 2, u = px * ux + py * uy, v = py * ux - px * uy;
+    const d = Math.min(...segments.map(([a, b]) => along(a, b, u, v)));
+    if (d <= 2.2) r.set(x, y, COL.edge);
+    else if (d <= 3.8) r.set(x, y, COL.red);
+  }
+  return r;
+}
+const chevron = (dir) => strokes(ARROW, [[[10, 0], [-6, 10]], [[10, 0], [-6, -10]]], dir);
+const pointerArrow = (dir) => strokes(POINTER, [[[-11, 0], [11, 0]], [[11, 0], [3, 8]], [[11, 0], [3, -8]]], dir);
+
+/** The map marker: an amber ring with red ticks at the four points and an amber dot in the middle. */
+function markerImage() {
+  const r = raster(MARKER, MARKER), c = MARKER / 2;
+  for (let y = 0; y < MARKER; y++) for (let x = 0; x < MARKER; x++) {
+    const dx = x + 0.5 - c, dy = y + 0.5 - c, d = Math.hypot(dx, dy);
+    if (Math.abs(d - 14) < 1.5 || d < 2.5) r.set(x, y, COL.edge);
+    else if ((Math.abs(dx) < 1.5 || Math.abs(dy) < 1.5) && d >= 9 && d < c) r.set(x, y, COL.red);
+  }
+  return r;
+}
+
+/** A countdown number: the font at DIGIT_SCALE in amber over a hard #5a3a00 shadow, cropped to the glyphs' ink
+ *  (columns 1-5, rows 2-9 of each 8x12 cell). */
+function digitImage(n) {
+  const s = String(n), S = DIGIT_SCALE, w = (s.length * Font.W - 3) * S, h = (INK_BOTTOM - INK_TOP + 1) * S;
+  const r = raster(w + DIGIT_SHADOW, h + DIGIT_SHADOW);
+  r.text(s, -INK_LEFT * S + DIGIT_SHADOW, -INK_TOP * S + DIGIT_SHADOW, COL.shadow, S);
+  r.text(s, -INK_LEFT * S, -INK_TOP * S, COL.edge, S);
+  return r;
+}
+
 // ---- the .lvz --------------------------------------------------------------------------------------------
 async function buildLvz(script) {
   const lvz = Lvz.blank();
@@ -272,6 +371,25 @@ async function buildLvz(script) {
   lvz.objects.push(Lvz.newObject({ map: true, id: ID.beacon, image: addImage("beacon.bmp", beaconSheet(), 2, 80),
     x: b.x * 16 + 8 - 24, y: b.y * 16 + 8 - 24, layer: AFTER_TILES, mode: SC, time: 0 }));
 
+  // Draft 3's guidance, last so it draws over everything. On a short screen (768 high) the S, SW and SE arrows reach
+  // into the mentor box's top; they stay on top so the way is always shown.
+  for (const o of objectives(script)) {
+    const w = objectiveWidth(o.text, keys);
+    screen(o.id, addImage(`objective_${String(o.id - ID.objective).padStart(2, "0")}.bmp`, objectiveImage(o.text, keys)), REF.belowEnergy, -Math.floor(w / 2), REF.belowEnergy, OBJ_GAP);
+  }
+  for (let n = 0; n <= MAX_COUNTDOWN; n++) {
+    const im = digitImage(n);
+    screen(ID.digit + n, addImage(`countdown_${String(n).padStart(2, "0")}.bmp`, im), REF.belowEnergy, -Math.floor((im.width - DIGIT_SHADOW) / 2), REF.belowEnergy, DIGIT_Y);
+  }
+  for (let d = 0; d < DIRS.length; d++) {
+    const [ux, uy] = unit(d);
+    screen(ID.arrow + d, addImage(`arrow_${d}.bmp`, chevron(d)), REF.centre, Math.round(ARROW_RADIUS * ux) - ARROW / 2, REF.centre, Math.round(ARROW_RADIUS * uy) - ARROW / 2);
+  }
+  for (const p of POINTERS) screen(p.id, addImage(`pointer_${p.part}.bmp`, pointerArrow(p.dir)), p.xRef, p.x, p.yRef, p.y);
+  const markerPic = addImage("marker.bmp", markerImage());
+  for (const m of markers(script))
+    lvz.objects.push(Lvz.newObject({ map: true, id: m.id, image: markerPic, x: m.x * 16 + 8 - MARKER / 2, y: m.y * 16 + 8 - MARKER / 2, layer: AFTER_TILES, mode: SC, time: 0 }));
+
   if (lvz.images.length > 256) throw new Error("more than 256 images");
   return lvz;
 }
@@ -287,4 +405,5 @@ async function main() {
 
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
 
-module.exports = { TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, COVERS, forContinuum, layoutLine, keySpans, allLines, buildLvz, bmp };
+module.exports = { TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, COVERS, SHADOW, OBJECTIVE_LABEL, POINTERS, forContinuum, layoutLine,
+  keySpans, allLines, objectives, markers, objectiveText, objectiveImage, buildLvz, bmp };
