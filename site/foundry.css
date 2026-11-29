@@ -100,6 +100,8 @@ dialog.bannerbox { width: min(460px, calc(100vw - 24px)); }
 .card .tags .chip { min-height: 24px; padding: 0 8px; font-size: .72rem; }
 .card .acts { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 12px 12px; }
 .card .acts .btn { flex: 1 1 auto; }
+.card .acts .have { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 4px 10px;
+  font: 700 .9rem/1 var(--label); letter-spacing: .1em; text-transform: uppercase; color: #9df0b5; }
 .empty { grid-column: 1 / -1; padding: 28px; text-align: center; color: var(--muted); border: 1px dashed #3a4d68; border-radius: 6px; }
 .more { text-align: center; margin: 18px 0 0; }
 

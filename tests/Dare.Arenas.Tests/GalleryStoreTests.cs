@@ -244,6 +244,30 @@ public sealed class GalleryStoreTests : IDisposable
         Assert.False(_s.SaveGalleryItem(_other.Id, 999).Ok);
     }
 
+    [Fact]
+    public void a_design_the_viewer_already_has_is_marked_and_not_added_twice()
+    {
+        var ship = _s.AddGalleryItem(_dare.Id, null, 0, "Dart", null, null, "uploaded", Png(360, 144)).Id;
+        var bombs = _s.AddGalleryItem(_dare.Id, null, 0, "Orbs", null, null, "uploaded", Png(160, 208)).Id;
+        bool Has(long viewer, long id) => _s.Gallery(viewer).Items.Single(i => i.Id == id).Have;
+
+        Assert.False(Has(_other.Id, ship));
+        Assert.False(Has(_other.Id, bombs));
+        Assert.True(_s.SaveGalleryItem(_other.Id, ship).Ok);
+        Assert.True(_s.SaveGalleryItem(_other.Id, bombs).Ok);
+        Assert.True(Has(_other.Id, ship));
+        Assert.True(Has(_other.Id, bombs));
+        Assert.False(Has(0, bombs)); // signed out: nobody has anything
+        Assert.False(Has(_dare.Id, bombs)); // shared from a file: not in the sharer's own Armory
+
+        var again = _s.SaveGalleryItem(_other.Id, bombs);
+        Assert.False(again.Ok);
+        Assert.Contains("already in your Armory", again.Message);
+        Assert.Single(_s.Armory(_other.Id).Items);
+        Assert.Single(_s.Shipyard(_other.Id).Ships);
+        Assert.Equal(1, _s.Gallery(0).Items.Single(i => i.Id == bombs).Saves);
+    }
+
     // Sharing from your own armory or shipyard brings the prompt along, so others can find it by it.
     [Fact]
     public void sharing_a_saved_sheet_keeps_its_prompt_as_keywords()

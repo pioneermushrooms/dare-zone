@@ -31,7 +31,7 @@ public sealed record GalleryFileKind(GalleryKind Kind, int MaxBytes, GalleryFits
 
 /// <summary>One shared design. <see cref="By"/> is the contributing pilot name, and nothing else about them.</summary>
 public sealed record GalleryItem(long Id, string Kind, int Ship, string Name, string Keywords, string Prompt, string Source,
-    string By, bool Mine, string Created, long Saves);
+    string By, bool Mine, string Created, long Saves, bool Have = false);
 
 /// <summary>A contribution's outcome. <see cref="Choices"/> lists the kinds a sheet could be when it fits more than one.</summary>
 public sealed record GalleryAddResult(bool Ok, string Message, long Id, IReadOnlyList<string> Choices);
@@ -320,17 +320,26 @@ public sealed partial class AccountStore
                 "group" => GroupOrder + ", g.id DESC",
                 _ => "g.id DESC",
             };
-            using (var c = Cmd("SELECT g.id, g.kind, g.ship, g.name, g.keywords, g.prompt, g.source, " + GalleryCredit + ", g.person_id, g.created, g.saves" + from + page +
-                       " ORDER BY " + order + " LIMIT $limit" + (byId ? "" : " OFFSET $offset"), [.. ps, ("$before", before), ("$limit", limit + 1), ("$offset", offset)]))
+            using (var c = Cmd("SELECT g.id, g.kind, g.ship, g.name, g.keywords, g.prompt, g.source, " + GalleryCredit + ", g.person_id, g.created, g.saves, " + HaveIt + from + page +
+                       " ORDER BY " + order + " LIMIT $limit" + (byId ? "" : " OFFSET $offset"), [.. ps, ("$before", before), ("$limit", limit + 1), ("$offset", offset), ("$viewer", viewer), ("$viewerAccount", viewerId)]))
             using (var r = c.ExecuteReader())
                 while (r.Read())
                     items.Add(new GalleryItem(r.GetInt64(0), r.GetString(1), (int)r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
-                        r.GetString(6), r.GetString(7), !r.IsDBNull(8) && r.GetInt64(8) == viewer, r.GetString(9), r.GetInt64(10)));
+                        r.GetString(6), r.GetString(7), !r.IsDBNull(8) && r.GetInt64(8) == viewer, r.GetString(9), r.GetInt64(10), r.GetInt64(11) != 0));
             var next = items.Count <= limit ? 0 : byId ? items[limit - 1].Id : offset + limit;
             if (items.Count > limit) items.RemoveAt(limit);
             return new GalleryPage(items, count, next);
         }
     }
+
+    // Whether the viewer ($viewer: their person key; $viewerAccount: the signed-in name) already has design g:
+    // the same picture in their Shipyard or Armory (any of their names), or as their own picture for that graphic.
+    private const string HaveIt = """
+        (CASE WHEN $viewer = 0 THEN 0
+              WHEN g.kind = 'ship' THEN EXISTS(SELECT 1 FROM shipyard_ships y WHERE y.person_id = $viewer AND y.png = g.png)
+              ELSE EXISTS(SELECT 1 FROM armory_items i WHERE i.person_id = $viewer AND i.kind = g.kind AND i.png = g.png)
+                OR EXISTS(SELECT 1 FROM pilot_graphics pg WHERE pg.account_id = $viewerAccount AND pg.slot = g.kind AND pg.image = g.png) END)
+        """;
 
     // Category order for ORDER BY: each kind's group's place in GalleryGroups, then the kind's own place (built from constants, no input).
     private static readonly string GroupOrder = "CASE g.kind " + string.Join(" ", GalleryKinds.Select((k, i) =>
@@ -406,6 +415,18 @@ public sealed partial class AccountStore
             (kind, name, prompt, image) = (r.GetString(0), r.GetString(1), r.GetString(2), (byte[])r.GetValue(3));
         }
         var k = FindGalleryKind(kind);
+        lock (_gate)
+        {
+            var have = Scalar("SELECT " + HaveIt + " FROM gallery_items g WHERE g.id = $id",
+                ("$id", itemId), ("$viewer", PersonKey(accountId)), ("$viewerAccount", accountId));
+            if (have != 0)
+                return Fail(k?.Save switch
+                {
+                    "shipyard" => "That ship is already in your Shipyard.",
+                    "armory" => "That's already in your Armory.",
+                    _ => $"That's already your {LabelOf(kind).ToLowerInvariant()}.",
+                });
+        }
         var result = k?.Save switch
         {
             "shipyard" => AddShipyardShip(accountId, name, "uploaded", image, out _, prompt),

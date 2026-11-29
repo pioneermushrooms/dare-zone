@@ -121,6 +121,7 @@ internal sealed partial class WebServer
                 source = i.Source,
                 by = i.By,
                 mine = i.Mine,
+                have = i.Have, // the viewer already has it (Shipyard, Armory, or their own picture for that graphic)
                 created = i.Created,
                 saves = i.Saves,
                 // a picture to show: a map's preview (built when it was shared), else the design itself

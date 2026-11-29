@@ -322,8 +322,9 @@ function card(it) {
     el("p", { class: "meta" }, el("span", { class: "kind", text: kindText(it) }), " · ", by),
     tags);
   const acts = el("div", { class: "acts" });
-  const keep = el("button", { type: "button", class: "btn small primary", text: keepLabel(k) });
-  keep.addEventListener("click", () => void keepIt(it, k, keep));
+  // only offered when the viewer doesn't have it yet (the server says so: it.have)
+  const keep = it.have ? haveNote(k) : el("button", { type: "button", class: "btn small primary", text: keepLabel(k) });
+  if (!it.have) keep.addEventListener("click", () => void keepIt(it, k, keep));
   const dl = el("a", { class: "btn small", href: `${it.file ?? it.image}&download=1`, download: "", text: "Download",
     title: k?.file ? `The .${k.file} file` : undefined });
   acts.append(keep);
@@ -343,8 +344,11 @@ function card(it) {
   return li;
 }
 
-const KEEP = { shipyard: "Keep in my Armory", armory: "Keep in my Armory", maps: "Keep in my maps", tilesets: "Keep in my tilesets" };
+const KEEP = { shipyard: "Add to my Armory", armory: "Add to my Armory", maps: "Add to my maps", tilesets: "Add to my tilesets" };
 const keepLabel = (k) => KEEP[k?.save] ?? `Use as my ${(k?.label ?? "graphic").toLowerCase()}`;
+/** What a card says instead of the add button once the viewer has the design. */
+const haveLabel = (k) => (k?.save === "graphics" ? `Your ${(k?.label ?? "graphic").toLowerCase()} now` : "In your Armory");
+const haveNote = (k) => el("span", { class: "have", text: "✓ " + haveLabel(k) });
 
 async function keepIt(it, k, button) {
   if (!viewer) { location.href = signInHref(); return; }
@@ -362,6 +366,7 @@ async function keepIt(it, k, button) {
       return;
     }
     say(`${it.name}: ${r.message}${k?.save === "graphics" ? "" : " Wear it from your Armory (the Armory page, or Esc → G in the game)."}`, "good");
+    if (k?.save !== "maps" && k?.save !== "tilesets") { button.replaceWith(haveNote(k)); return; }
   } catch (e) {
     say(e.message, "bad");
   } finally {
