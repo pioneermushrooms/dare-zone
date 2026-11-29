@@ -379,8 +379,8 @@ async function generate(request, name) {
     // Try again continues this run (data.batch): the server picks a ship unlike the ones shown,
     // from ships already drawn when it can (instant), or draws a fresh batch (1-3 minutes).
     say(data.ready === false && data.batch
-      ? "Approve it to add it to your Armory. Try again may take a few minutes (a fresh batch)."
-      : "Approve it to add it to your Armory, or Try again for a different one.");
+      ? "Add and wear it, or just add it to your Armory. Try again may take a few minutes (a fresh batch)."
+      : "Add and wear it, just add it to your Armory, or Try again for a different one.");
     const fresh = request.batch ? request.fresh : request;
     showReview({
       sheet,
@@ -400,26 +400,29 @@ async function upload(file) {
   if (!file || busy || !needYard()) return;
   try {
     const sheet = await sheetFromBlob(file);
-    say("Check it, then approve it to add it to your Armory.");
+    say("Check it, then add it to your Armory (and wear it, if you like).");
     showReview({ sheet, name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) || "Uploaded ship", source: "uploaded", again: null });
   } catch (error) {
     say(error.message || "That file isn't an image the browser can read.", true);
   }
 }
 
-async function approve() {
+/** Keeps the reviewed ship in the Armory; `wear` also puts it on the ship chosen in Apply to. */
+async function approve(wear = true) {
   if (!pending || busy) return;
   const slot = Number(applyTo.value) || selected;
   setBusy(true, "Adding it to your Armory…");
   try {
     const bytes = await pngBytes(pending.sheet);
     const added = await call("/add", { name: pending.name, source: pending.source, prompt: pending.prompt || undefined, sheet: base64(bytes) });
-    await call("/slot", { slot, id: added.id });
-    globalThis.dareShips?.set(slot, bytes);
-    selected = slot;
+    if (wear) {
+      await call("/slot", { slot, id: added.id });
+      globalThis.dareShips?.set(slot, bytes);
+      selected = slot;
+    }
     showReview(null);
     await nextFrame();
-    say(`Added to your Armory and put on ship ${slot} (${SHIPS[slot - 1]}).`);
+    say(wear ? `Added to your Armory and put on ship ${slot} (${SHIPS[slot - 1]}).` : `${pending?.name ?? "It"} is in your Armory. Put it on a ship whenever you like.`);
   } catch (error) {
     say(error.message, true);
   } finally {
@@ -475,6 +478,7 @@ reviewSheet.addEventListener("click", (event) => {
 $("gfx-front-left").addEventListener("click", () => setFront(-1));
 $("gfx-front-right").addEventListener("click", () => setFront(1));
 $("gfx-approve").addEventListener("click", () => void approve());
+$("gfx-keep").addEventListener("click", () => void approve(false));
 $("gfx-again").addEventListener("click", () => { const again = pending?.again; showReview(null); void again?.(); });
 $("gfx-decline").addEventListener("click", () => { showReview(null); say("Declined. Nothing was saved."); });
 $("gfx-signin").addEventListener("click", async () => {

@@ -131,6 +131,8 @@ public sealed partial class ArenaOwnership
         public DateTimeOffset? PointerUntil;
         /// <summary>When the end countdown runs out and the player is moved on (null: no countdown).</summary>
         public DateTimeOffset? CountdownEndsAt;
+        /// <summary>The end step's countdown, in seconds, waiting for the mentor's lines to finish (null: none waiting).</summary>
+        public int? CountdownPending;
         /// <summary>The player's tile, as the mainloop last heard it (-1: not yet).</summary>
         public int TileX = -1, TileY = -1;
         /// <summary>Swarm bots (cast indexes) killed this act: spectating for the rest of <see cref="OutAct"/>.</summary>
@@ -578,6 +580,9 @@ public sealed partial class ArenaOwnership
                 }
                 if (s.PointerUntil is { } pointerOff && now >= pointerOff) HidePointer(s);
                 RenewTimed(s, now);
+                // the end countdown starts once the mentor has finished: the last line shown and its read time over
+                if (s.CountdownPending is { } seconds && s.Lines.Count == 0 && now >= s.NextLineAt)
+                    StartCountdown(s, seconds, now);
                 // the end countdown moves the player on when it runs out, whatever is still to show (or being typed)
                 if (s.CountdownEndsAt is { } ends)
                 {
@@ -591,7 +596,8 @@ public sealed partial class ArenaOwnership
                 if (s.Finishing)
                 {
                     PumpLines(s, now);
-                    if (s.Lines.Count == 0 && now >= s.NextLineAt) EndTutorial(s, "finished");
+                    if (s.Lines.Count == 0 && now >= s.NextLineAt && s.CountdownPending is null && s.CountdownEndsAt is null)
+                        EndTutorial(s, "finished");
                     continue;
                 }
                 PumpLines(s, now);
@@ -630,6 +636,9 @@ public sealed partial class ArenaOwnership
             // paused step isn't held by a backlog); a step completed by playing keeps its queue, so every line is heard
             s.Lines.Clear();
             s.NextLineAt = DateTimeOffset.UtcNow;
+            // and the end countdown with them: skipping the end step leaves at once, as it always has
+            s.CountdownPending = null;
+            s.CountdownEndsAt = null;
         }
         Apply(s, s.Run.Handle(e));
         if (s.Run.StepIndex != before)
@@ -662,6 +671,7 @@ public sealed partial class ArenaOwnership
                     break;
                 case Grant grant:
                     GiveGrant(player, grant.Prize);
+                    Log(LogLevel.Info, $"Tutorial: {s.Arena} [{player.Name}] given {grant.Prize}.");
                     if (string.Equals(grant.Prize, RenewedGrant, StringComparison.OrdinalIgnoreCase)) s.SuperRenewAt = DateTimeOffset.UtcNow + SuperRenew;
                     break;
                 case EngineOff:
@@ -708,9 +718,8 @@ public sealed partial class ArenaOwnership
                     SayAsBot(s, botSays.Line);
                     break;
                 case Countdown countdown:
-                    s.CountdownEndsAt = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(countdown.Seconds);
-                    if (hints) _chat.SendMessage(player, TutorialHint.Countdown(countdown.Seconds));
-                    else ShowDigit(s, countdown.Seconds);
+                    // not yet: it starts on the tick after the step's lines have shown and been read (StartCountdown)
+                    s.CountdownPending = countdown.Seconds;
                     break;
                 case ShowSkipPrompt:
                     ShowSkipPopup(s);
@@ -895,6 +904,16 @@ public sealed partial class ArenaOwnership
     {
         s.PointerUntil = null;
         Swap(s.Player, ref s.PointerShown, null);
+    }
+
+    /// <summary>The end countdown starts now: the LVZ digit, or the hint client's own countdown.</summary>
+    private void StartCountdown(TutorialSession s, int seconds, DateTimeOffset now)
+    {
+        s.CountdownPending = null;
+        s.CountdownEndsAt = now + TimeSpan.FromSeconds(seconds);
+        if (_hintClients.ContainsKey(s.Player)) _chat.SendMessage(s.Player, TutorialHint.Countdown(seconds));
+        else ShowDigit(s, seconds);
+        Log(LogLevel.Info, $"Tutorial: {s.Player.Name} heads out in {seconds} s (the mentor has finished).");
     }
 
     /// <summary>Continuum's countdown digit (capped at the highest digit the LVZ has).</summary>
@@ -1397,7 +1416,7 @@ public sealed partial class ArenaOwnership
             }
             Reply(p, "You left the tutorial. Type ?tutorial any time to see it again.");
             // ?leave during the end countdown is the end coming early
-            EndTutorial(s, s.Run.Done || s.Finishing || s.CountdownEndsAt is not null ? "finished" : "left");
+            EndTutorial(s, s.Run.Done || s.Finishing || s.CountdownEndsAt is not null || s.CountdownPending is not null ? "finished" : "left");
         }, player);
 
     [CommandHelp(Targets = CommandTarget.None, Description = "Sent by the Dare client on entering an arena: it shows the tutorial's mentor itself. Add offline if it can train offline in the page.")]

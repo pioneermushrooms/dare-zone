@@ -20,7 +20,7 @@ public class TutorialScriptTests
 
     // SS.Packets.Game.Prize names Core can't reference; the plugin maps these strings to the enum.
     private static readonly string[] PrizeNames =
-        ["Recharge", "Energy", "Rotation", "Stealth", "Cloak", "XRadar", "Warp", "Gun", "Bomb", "Bounce", "Thrust", "Speed",
+        ["Recharge", "Energy", "Rotation", "Stealth", "Cloak", "XRadar", "Warp", "Gun", "Bomb", "Bounce", "Thrust", "Speed", "FullCharge",
          "Shutdown", "Multifire", "Prox", "Super", "Shield", "Shrapnel", "Antiwarp", "Repel", "Burst", "Decoy", "Thor",
          "Multiprize", "Brick", "Rocket", "Portal"];
 
@@ -120,6 +120,8 @@ public class TutorialScriptTests
         Assert.All(s.Steps.SelectMany(x => x.Grant), g => Assert.Contains(g, PrizeNames));
         Assert.Equal(new[] { "Super" }, s.Steps[11].Grant);
         Assert.Equal(new[] { "Shield", "Repel" }, s.Steps[8].Grant);
+        // the bomb step fills the bar: target practice can leave less than a bomb costs (300)
+        Assert.Equal(new[] { "FullCharge" }, s.Steps.Single(x => x.Id == "bomb").Grant);
     }
 
     [Fact]
@@ -197,8 +199,8 @@ public class TutorialScriptTests
         ("super", ["Here, this should help. Super, on the house. Infinite ammo, zero excuses. Finish them."], "Destroy every enemy"),
         ("flag", ["Engines back. Not bad, rookie.", "Now get that flag home. It's why we came."], "Bring the flag home"),
         ("statbox", ["That list? Everyone out here. Bounty is what you're worth. Mine's higher."], null),
-        ("safezone", ["Banged up? The safe zone's on your radar. Nobody shoots in there. Rest up."], "Fly into the safe zone"),
         ("green", ["Those little boxes are greens. Enemies drop them when they die.", "Fly through one to loot their destroyed ship. You could find something nice."], "Pick up a green"),
+        ("safezone", ["Banged up? The safe zone's on your radar. Nobody shoots in there. Rest up."], "Fly into the safe zone"),
         ("chat", ["Say hi to our friend. Press Enter, type something, then Enter again to send.", "Be nice."], "Say hi in chat"),
         ("ship", ["Press Esc, then a number between 1 and 8 to swap your ship. Try one.", "Then crawl back to the Warbird, ship 1."], "Change ship, then back to ship 1"),
         ("ball", ["The ball: fly over it, {gun} shoots it. Put it in the goal. Like I would."], "Score a goal"),

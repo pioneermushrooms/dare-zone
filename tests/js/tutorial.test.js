@@ -446,3 +446,22 @@ test("online, the zone's offline hint (?tutorial typed) reloads into the trainin
   assert.equal(page.win.sessionStorage.getItem(Tutorial.TRAIN_KEY), "1");
   assert.deepEqual(page.assigned, [Tutorial.PLAY_URL]);
 });
+
+// The page's layout over the game (site/tutorial.css): read as text, there being no layout engine here.
+test("the training's overlays keep clear of the HUD and line up with Vex's box", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../site/tutorial.css"), "utf8");
+  const rule = (selector) => {
+    const m = css.match(new RegExp(`^\\${selector} \\{([^}]*)\\}`, "m"));
+    assert.ok(m, `${selector} has a rule`);
+    return m[1];
+  };
+  // the step dots start below the game's energy bar (its frame is 28 px tall at the usual HUD size)
+  const top = Number(rule(".tut-steps").match(/(?:^|[\s;])top:\s*(\d+)px/)[1]);
+  assert.ok(top >= 32, `the dots start at ${top}px, on the energy bar`);
+  // the objective popup's bottom edge is the box's: the same --tut-bottom, beside the box and left of the radar
+  assert.match(rule(".tut"), /bottom:\s*var\(--tut-bottom\)/);
+  const keys = rule(".tut-keys");
+  assert.match(keys, /bottom:\s*var\(--tut-bottom\)/);
+  assert.match(keys, /left:\s*calc\(32px \+ var\(--tut-width\)\)/);
+  assert.match(keys, /right:\s*calc\(100vw \/ 6/);
+});
