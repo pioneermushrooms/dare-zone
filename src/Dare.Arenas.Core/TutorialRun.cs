@@ -29,7 +29,11 @@ public sealed record Say(TutorialLine Line, int Step, int Of) : TutorialEffect;
 public sealed record RevealPart(HudPart Part) : TutorialEffect;
 public sealed record Grant(string Prize) : TutorialEffect;
 public sealed record EngineOff : TutorialEffect;
-public sealed record EngineOn : TutorialEffect;
+/// <summary>
+/// The engines run. <paramref name="AfterShutdown"/>: the step before had them off (the swarm fight is over), so the zone
+/// resets the ship whatever happened since, and the fight's prizes (Super, Shield, Repel) don't carry on.
+/// </summary>
+public sealed record EngineOn(bool AfterShutdown = false) : TutorialEffect;
 /// <summary>Warp the player to a tile (the step's <see cref="TutorialStep.WarpPlayer"/>).</summary>
 public sealed record Warp(TileSpot To) : TutorialEffect;
 /// <summary>The full set of bots that should exist now; the zone diffs it against what is running.</summary>
@@ -98,20 +102,6 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         var from = stepIndex;
         while (from > 0 && s.Steps[from - 1].Act == act) from--;
         return s.Steps.Skip(from).Take(stepIndex - from + 1).SelectMany(st => st.Grant).ToList();
-    }
-
-    /// <summary>
-    /// Where a respawned player belongs: the last <see cref="TutorialStep.WarpPlayer"/> of the act so far (up to and
-    /// including <paramref name="stepIndex"/>), or null. The zone no longer uses it for respawns (Draft 3 sends a respawned
-    /// player to the safe zone with the shutdown lifted).
-    /// </summary>
-    public static TileSpot? ActWarp(TutorialScript s, int stepIndex)
-    {
-        if (stepIndex < 0 || stepIndex >= s.Steps.Count) return null;
-        var act = s.Steps[stepIndex].Act;
-        for (var i = stepIndex; i >= 0 && s.Steps[i].Act == act; i--)
-            if (s.Steps[i].WarpPlayer is { } to) return to;
-        return null;
     }
 
     public IReadOnlyList<TutorialEffect> Start() => Enter();
@@ -239,7 +229,7 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         var fx = new List<TutorialEffect>();
         fx.AddRange(step.Reveal.Select(p => new RevealPart(p)));
         fx.AddRange(step.Grant.Select(g => new Grant(g)));
-        fx.Add(step.EngineOff ? new EngineOff() : new EngineOn());
+        fx.Add(step.EngineOff ? new EngineOff() : new EngineOn(StepIndex > 0 && script.Steps[StepIndex - 1].EngineOff));
         fx.Add(new SetCast(lean ? step.LeanCast : step.Cast));
         if (step.WarpPlayer is { } to) fx.Add(new Warp(to));
         fx.Add(new ShowObjective(step.Objective, TutorialLvz.ObjectiveIndex(script, StepIndex)));

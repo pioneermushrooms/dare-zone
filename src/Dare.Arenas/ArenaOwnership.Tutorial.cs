@@ -629,9 +629,11 @@ public sealed partial class ArenaOwnership
                     if (!s.EngineOff) _game.GivePrize(player, Prize.Shutdown, 1);
                     s.EngineOff = true;
                     break;
-                case EngineOn:
-                    // a ship reset ends the shutdown (and the act's prizes with it); only when the engines were off
-                    if (s.EngineOff) _game.ShipReset(player);
+                case EngineOn on:
+                    // a ship reset ends the shutdown and the act's prizes with it: whenever the engines were off, and
+                    // always as the fight ends (a respawn may have lifted the shutdown, but Super, Shield and Repel stay
+                    // with the act; a flag dropped by it is picked up again, else FlagAlreadyHeld finishes the step)
+                    if (s.EngineOff || on.AfterShutdown) _game.ShipReset(player);
                     s.EngineOff = false;
                     break;
                 case SetCast cast:
@@ -1003,6 +1005,9 @@ public sealed partial class ArenaOwnership
                     run.OutBots.Add(i);
                     run.CastNow = TutorialCast.WithOut(run.CastNow, run.OutBots);
                     if (killed.Ship != ShipType.Spec) _game.SetShip(killed, ShipType.Spec);
+                    // the host's lineup still seats it: send the new one now, before the host re-seats the bot
+                    try { ReconcileBots(); }
+                    catch (Exception ex) { Log(LogLevel.Error, $"Tutorial: lineup after a swarm kill in {run.Arena}: {ex.Message}"); }
                 }
                 Feed(run, new Killed(role, i));
             });
@@ -1094,9 +1099,9 @@ public sealed partial class ArenaOwnership
 
     private void Tutorial_Spawn(Player player, SpawnCallback.SpawnReason reason)
     {
-        // the zone's own ship reset (the engines coming back on) is not a respawn
-        if ((reason & SpawnCallback.SpawnReason.ShipReset) != 0) return;
+        // the zone's own ship reset (the engines coming back on) is not a respawn, unless it brought a dead player back
         var died = (reason & SpawnCallback.SpawnReason.AfterDeath) != 0;
+        if ((reason & SpawnCallback.SpawnReason.ShipReset) != 0 && !died) return;
         if (!died && (reason & (SpawnCallback.SpawnReason.ShipChange | SpawnCallback.SpawnReason.Initial)) == 0) return;
         OnRun(player, run =>
         {

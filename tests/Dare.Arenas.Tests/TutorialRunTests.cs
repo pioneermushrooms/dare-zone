@@ -330,26 +330,25 @@ public class TutorialRunTests
         Assert.Empty(run.Handle(new Skip()).OfType<Warp>());
     }
 
-    [Fact] public void ActWarp_TheActsLastWarpUpToTheStep_NotLaterOnesOrOtherActs()
+    [Fact] public void EngineOn_AfterAnEngineOffStep_SaysSo()
     {
-        var s = Script(
-            Step("a", 1, new(CheckKind.None)) with { WarpPlayer = new TileSpot(1, 1) },
-            Step("b", 2, new(CheckKind.None)),
-            Step("c", 2, new(CheckKind.None)) with { WarpPlayer = new TileSpot(2, 2) },
-            Step("d", 2, new(CheckKind.None)),
-            Step("e", 2, new(CheckKind.None)) with { WarpPlayer = new TileSpot(3, 3) });
-        Assert.Equal(new TileSpot(1, 1), TutorialRun.ActWarp(s, 0));
-        Assert.Null(TutorialRun.ActWarp(s, 1));
-        Assert.Equal(new TileSpot(2, 2), TutorialRun.ActWarp(s, 3));
-        Assert.Equal(new TileSpot(3, 3), TutorialRun.ActWarp(s, 4));
-        Assert.Null(TutorialRun.ActWarp(s, 9));
+        var s = Script(Step("a", 2, new(CheckKind.Rotate)), Step("fight", 2, new(CheckKind.Rotate), engineOff: true),
+            Step("flag", 2, new(CheckKind.Rotate)), Step("next", 3, new(CheckKind.Rotate)));
+        var (run, _) = Run(s);
+        Assert.Equal(new EngineOn(false), run.Start().OfType<EngineOn>().Single());
+        Assert.Single(run.Handle(new Skip()).OfType<EngineOff>());
+        Assert.Equal(new EngineOn(true), run.Handle(new Skip()).OfType<EngineOn>().Single());
+        Assert.Equal(new EngineOn(false), run.Handle(new Skip()).OfType<EngineOn>().Single());
     }
 
-    [Fact] public void ActWarp_ShippedScript_ShootGoesToTheBeacon_TheAmbushHasNoWarp()
+    [Fact] public void ShippedScript_TheFlagStepEndsTheShutdown()
     {
         var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
-        Assert.Equal(s.Spots["beacon"], TutorialRun.ActWarp(s, s.Steps.ToList().FindIndex(x => x.Id == "shoot")));
-        Assert.Null(TutorialRun.ActWarp(s, s.Steps.ToList().FindIndex(x => x.Id == "repel")));
+        var flag = s.Steps.ToList().FindIndex(x => x.Id == "flag");
+        var run = new TutorialRun(s, () => DateTimeOffset.UnixEpoch, false, flag - 1);
+        run.Start();
+        Assert.Equal(new EngineOn(true), run.Handle(new Skip()).OfType<EngineOn>().Single());
+        Assert.Equal(flag, run.StepIndex);
     }
 
     // ---- Draft 3: objective, waypoint, point, bot line, countdown, warp on skip, energy ----
