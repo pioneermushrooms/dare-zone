@@ -4,7 +4,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; background: var(--bg); color: var(--ink); font: 1rem/1.55 Inter, system-ui, sans-serif; }
 body.playing { overflow: hidden; }
-html:has(body.playing) { scrollbar-gutter: auto; } /* the game fills the whole window */
+html { scrollbar-gutter: auto; } /* the homepage never scrolls (and the game fills the window): no empty scrollbar strip at the edge */
 a { color: var(--cyan); text-underline-offset: 3px; }
 a:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 
