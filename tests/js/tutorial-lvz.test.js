@@ -445,8 +445,8 @@ test("script coordinates and arena.conf point at the map's spots", () => {
   assert.ok(W("UpgradeThrust") >= 0.2 * W("InitialThrust") && W("MaximumThrust") > W("InitialThrust"), "thrust greens");
   assert.ok(W("UpgradeSpeed") >= 0.2 * W("InitialSpeed") && W("MaximumSpeed") > W("InitialSpeed"), "speed greens");
   assert.ok(W("MaxGuns") >= 2 && W("MaxBombs") >= 2 && +get("Bullet", "BulletDamageUpgrade") >= +get("Bullet", "BulletDamageLevel"), "gun and bomb greens");
-  // the shutdown is short and renewed by the zone, so the engines come back by themselves (ShutdownRenew 8 s)
-  assert.ok(+get("Prize", "EngineShutdownTime") > 800 && +get("Prize", "EngineShutdownTime") <= 1500, "a timed shutdown, longer than the 8 s renewal");
+  // the shutdown is short and renewed by the zone, so the engines come back by themselves (ShutdownRenew 2 s)
+  assert.ok(+get("Prize", "EngineShutdownTime") > 200 && +get("Prize", "EngineShutdownTime") <= 300, "a timed shutdown of at most 3 s, longer than the 2 s renewal");
   // a carried flag never drops by itself (0 = never): the flag step wants it brought home
   assert.equal(+get("Flag", "FlagDropDelay"), 0);
   // greens appear around the map centre (Prize:MinimumVirtual tiles): that is the green field

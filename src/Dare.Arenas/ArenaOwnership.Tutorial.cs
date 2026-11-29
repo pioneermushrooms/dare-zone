@@ -64,9 +64,10 @@ public sealed partial class ArenaOwnership
     private static readonly TimeSpan TripTimeout = TimeSpan.FromSeconds(30);
     /// <summary>
     /// How often the Engine Shutdown prize is given again while a step has the engines off. The prize is timed
-    /// (arena.conf Prize:EngineShutdownTime, 10 s), so once the engine-off steps end the engines come back on their own.
+    /// (arena.conf Prize:EngineShutdownTime, 3 s), so once the engine-off steps end the engines come back on their own
+    /// within 3 s.
     /// </summary>
-    private static readonly TimeSpan ShutdownRenew = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan ShutdownRenew = TimeSpan.FromSeconds(2);
 
     /// <summary>One player's tutorial, from arriving in the training arena until it ends.</summary>
     private sealed class TutorialSession
@@ -603,6 +604,8 @@ public sealed partial class ArenaOwnership
         if (s.Run.StepIndex != before)
         {
             if (e is Skip) s.Skips++;
+            // the flag was brought home (or the step skipped): it goes back to its spawn, not carried through act 3
+            if (_tutorialScript!.Steps[before].Check.Kind == CheckKind.FlagHome) ReturnFlag(s);
             RecordProgress(s);
             LogStep(s);
             if (s.SkipPopupUntil is not null) HideSkipPopup(s);
@@ -865,6 +868,20 @@ public sealed partial class ArenaOwnership
         try { held = flags.GetFlagCount(s.Player); }
         finally { arena.ReleaseInterface(ref flags); }
         if (held > 0) Feed(s, new GotFlag());
+    }
+
+    /// <summary>
+    /// Takes the flag off the player and puts it back at its spawn: the server's flag game reset (what ?flagreset does),
+    /// with no winner, so no ship is reset; Flag:AutoStart (on by default) starts the game again at Flag:SpawnX/Y. The
+    /// training arena is the player's own, so nobody else's flag moves.
+    /// </summary>
+    private void ReturnFlag(TutorialSession s)
+    {
+        if (s.Player.Arena is not { } arena || !string.Equals(arena.Name, s.Arena, StringComparison.OrdinalIgnoreCase)) return;
+        var flags = arena.GetInterface<IFlagGame>();
+        if (flags is null) return;
+        try { flags.ResetGame(arena); }
+        finally { arena.ReleaseInterface(ref flags); }
     }
 
     /// <summary>The player's maximum energy: their ship's InitialEnergy (no energy greens before the fight), or more if read.</summary>
