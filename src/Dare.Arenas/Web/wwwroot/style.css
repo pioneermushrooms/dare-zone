@@ -736,8 +736,8 @@ dl.howto dd { margin:4px 0 0; color:var(--dim); line-height:1.5; }
 .edside .gendensity input[type=range] { flex:1 1 90px; min-width:0; accent-color:var(--accent); }
 
 /* ---- public pilot profile (/pilot/<name>) ----
-   Two columns: who this is on the left (picture top-left, name, bio, then arenas and ships), what they made and
-   their wall on the right. One column on narrow screens. */
+   Two columns: who this is on the left (picture top-left, name, bio, then their Foundry contributions and arenas),
+   their wall on the right. One column on narrow screens, the wall last. */
 .pilotpage { width:min(1180px, calc(100% - 32px)); margin:0 auto; padding-bottom:24px; display:grid;
   grid-template-columns:minmax(280px, 340px) minmax(0, 1fr); gap:16px; align-items:start; }
 .pilotpage .panel { width:auto; margin:0 0 16px; }

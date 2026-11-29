@@ -48,7 +48,7 @@ public sealed class PilotProfileTests : IDisposable
     public void defaults_show_everything_and_no_bio()
     {
         var p = _s.ProfileSettings(_dare.Id);
-        Assert.Equal(new PilotProfileSettings("", null, true, true, true, false), p);
+        Assert.Equal(new PilotProfileSettings("", null, true, true, false), p);
         var pub = _s.PublicPilot("big dare", privileged: false)!;
         Assert.Equal("Big Dare", pub.Name); // stored casing
         Assert.Equal(new DateTimeOffset(2026, 3, 14, 12, 0, 0, TimeSpan.Zero), pub.Since);
@@ -68,22 +68,20 @@ public sealed class PilotProfileTests : IDisposable
     public void owner_saves_bio_avatar_and_switches()
     {
         var hawk = Ship(_dare.Id);
-        var r = _s.SaveProfile(_dare.Id, "  I fly <b>warbirds</b>.\u0007  ", hawk, showContribs: false, showArenas: true, showShips: false);
+        var r = _s.SaveProfile(_dare.Id, "  I fly <b>warbirds</b>.\u0007  ", hawk, showContribs: false, showArenas: true);
         Assert.True(r.Ok, r.Message);
-        Assert.Equal(new PilotProfileSettings("I fly <b>warbirds</b>.", hawk, false, true, false, false), _s.ProfileSettings(_dare.Id));
+        Assert.Equal(new PilotProfileSettings("I fly <b>warbirds</b>.", hawk, false, true, false), _s.ProfileSettings(_dare.Id));
         var pub = _s.PublicPilot("Big Dare", false)!;
         Assert.Equal("I fly <b>warbirds</b>.", pub.Bio);
         Assert.Equal(hawk, pub.Avatar);
         Assert.False(pub.ShowContribs);
-        Assert.False(pub.ShowShips);
-        Assert.Empty(pub.Ships); // hidden
     }
 
     [Fact]
     public void bio_over_280_is_refused()
     {
-        Assert.True(_s.SaveProfile(_dare.Id, new string('a', 280), null, true, true, true).Ok);
-        var r = _s.SaveProfile(_dare.Id, new string('a', 281), null, true, true, true);
+        Assert.True(_s.SaveProfile(_dare.Id, new string('a', 280), null, true, true).Ok);
+        var r = _s.SaveProfile(_dare.Id, new string('a', 281), null, true, true);
         Assert.False(r.Ok);
         Assert.Equal(280, _s.ProfileSettings(_dare.Id).Bio.Length);
     }
@@ -92,11 +90,11 @@ public sealed class PilotProfileTests : IDisposable
     public void avatar_must_be_one_of_the_accounts_ships()
     {
         Assert.True(_s.AddPilot(_dare.Id, "Other Me", out var other).Ok);
-        Assert.True(_s.SaveProfile(_dare.Id, "", Ship(other!.Id), true, true, true).Ok); // the account's, made by another name
+        Assert.True(_s.SaveProfile(_dare.Id, "", Ship(other!.Id), true, true).Ok); // the account's, made by another name
         Assert.True(_s.CreateWithoutEmail("stranger", "hunter22pw", out var stranger).Ok);
         var theirs = Ship(stranger!.Id);
-        Assert.False(_s.SaveProfile(_dare.Id, "", theirs, true, true, true).Ok);
-        Assert.False(_s.SaveProfile(_dare.Id, "", 9999, true, true, true).Ok);
+        Assert.False(_s.SaveProfile(_dare.Id, "", theirs, true, true).Ok);
+        Assert.False(_s.SaveProfile(_dare.Id, "", 9999, true, true).Ok);
         Assert.NotNull(_s.ProfileSettings(_dare.Id).AvatarShip);
     }
 
@@ -104,7 +102,7 @@ public sealed class PilotProfileTests : IDisposable
     public void public_view_is_per_name_and_names_no_siblings()
     {
         Assert.True(_s.AddPilot(_dare.Id, "Second Name", out var second).Ok);
-        Assert.True(_s.SaveProfile(second!.Id, "second bio", null, true, true, true).Ok);
+        Assert.True(_s.SaveProfile(second!.Id, "second bio", null, true, true).Ok);
         var pub = _s.PublicPilot("Big Dare", false)!;
         Assert.Equal("", pub.Bio); // each name stands alone
         var flat = System.Text.Json.JsonSerializer.Serialize(pub);
@@ -116,38 +114,25 @@ public sealed class PilotProfileTests : IDisposable
     }
 
     [Fact]
-    public void ships_are_the_slotted_ones_only()
+    public void ship_sheet_only_for_the_avatar_never_other_ships()
     {
-        var a = Ship(_dare.Id, "Alpha");
-        Ship(_dare.Id, "Unused");
-        Assert.True(_s.SetShipyardSlot(_dare.Id, 3, a).Ok);
-        var pub = _s.PublicPilot("Big Dare", false)!;
-        Assert.Equal(["Alpha"], pub.Ships.Select(x => x.Name));
-    }
-
-    [Fact]
-    public void ship_sheet_only_for_slotted_or_avatar_ships()
-    {
-        var slotted = Ship(_dare.Id, "Slotted");
+        var slotted = Ship(_dare.Id, "Slotted"); // flown, but not shared: a profile never shows it
         var avatar = Ship(_dare.Id, "Avatar");
-        var unused = Ship(_dare.Id, "Unused");
         Assert.True(_s.SetShipyardSlot(_dare.Id, 1, slotted).Ok);
-        Assert.True(_s.SaveProfile(_dare.Id, "", avatar, true, true, showShips: true).Ok);
-        Assert.NotNull(_s.ProfileShipSheet("big dare", slotted));
+        Assert.Null(_s.ProfileShipSheet("big dare", avatar)); // no avatar picked yet
+        Assert.True(_s.SaveProfile(_dare.Id, "", avatar, true, true).Ok);
         Assert.NotNull(_s.ProfileShipSheet("big dare", avatar));
-        Assert.Null(_s.ProfileShipSheet("big dare", unused));
-        Assert.Null(_s.ProfileShipSheet("nobody", slotted));
-
-        Assert.True(_s.SaveProfile(_dare.Id, "", avatar, true, true, showShips: false).Ok);
         Assert.Null(_s.ProfileShipSheet("big dare", slotted));
-        Assert.NotNull(_s.ProfileShipSheet("big dare", avatar)); // avatar always shows
+        Assert.Null(_s.ProfileShipSheet("nobody", avatar));
+        var flat = System.Text.Json.JsonSerializer.Serialize(_s.PublicPilot("Big Dare", false));
+        Assert.DoesNotContain("Slotted", flat);
     }
 
     [Fact]
     public void removed_avatar_ship_drops_from_view()
     {
         var hawk = Ship(_dare.Id);
-        Assert.True(_s.SaveProfile(_dare.Id, "", hawk, true, true, true).Ok);
+        Assert.True(_s.SaveProfile(_dare.Id, "", hawk, true, true).Ok);
         Assert.True(_s.RemoveShipyardShip(_dare.Id, hawk).Ok);
         Assert.Null(_s.PublicPilot("Big Dare", false)!.Avatar);
     }
@@ -155,7 +140,7 @@ public sealed class PilotProfileTests : IDisposable
     [Fact]
     public void staff_hide_and_clear_bio()
     {
-        Assert.True(_s.SaveProfile(_dare.Id, "rude words", null, true, true, true).Ok);
+        Assert.True(_s.SaveProfile(_dare.Id, "rude words", null, true, true).Ok);
         Assert.True(_s.ModerateProfile("big dare", clearBio: true, hidden: true).Ok);
         Assert.Null(_s.PublicPilot("Big Dare", privileged: false));
         var seen = _s.PublicPilot("Big Dare", privileged: true)!;
@@ -164,7 +149,7 @@ public sealed class PilotProfileTests : IDisposable
         Assert.Null(_s.ProfileShipSheet("Big Dare", 1));
 
         // the owner's own saves don't unhide
-        Assert.True(_s.SaveProfile(_dare.Id, "nicer", null, true, true, true).Ok);
+        Assert.True(_s.SaveProfile(_dare.Id, "nicer", null, true, true).Ok);
         Assert.Null(_s.PublicPilot("Big Dare", privileged: false));
 
         Assert.True(_s.ModerateProfile("Big Dare", clearBio: null, hidden: false).Ok);
@@ -176,9 +161,9 @@ public sealed class PilotProfileTests : IDisposable
     public void deleting_a_name_drops_its_profile()
     {
         Assert.True(_s.AddPilot(_dare.Id, "Gone Soon", out var gone).Ok);
-        Assert.True(_s.SaveProfile(gone!.Id, "old bio", null, false, false, false).Ok);
+        Assert.True(_s.SaveProfile(gone!.Id, "old bio", null, false, false).Ok);
         Assert.True(_s.DeletePilot(_dare.Id, "Gone Soon", out _).Ok);
         Assert.Null(_s.PublicPilot("Gone Soon", true));
-        Assert.Equal(new PilotProfileSettings("", null, true, true, true, false), _s.ProfileSettings(gone.Id));
+        Assert.Equal(new PilotProfileSettings("", null, true, true, false), _s.ProfileSettings(gone.Id));
     }
 }
