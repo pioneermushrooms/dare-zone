@@ -1041,3 +1041,22 @@ a.linkbtn { display:inline-flex; align-items:center; min-height:32px; padding:4p
 .armtile button.icon:hover, .armtile button.icon:focus-visible { border-color:var(--line2, #4a6179); color:var(--text); }
 .armtile button.icon.danger:hover { color:#ff8a8a; }
 @media (max-width:720px) { .armbody { grid-template-columns:1fr; } .armnav { position:static; grid-auto-flow:column; overflow-x:auto; } .armnav button { border-left:0; border-bottom:2px solid transparent; } .armnav button[aria-pressed="true"] { border-bottom-color:var(--accent); } }
+.armgrid .armtile.wide { grid-column:span 2; }
+.armtile .types { display:grid; gap:4px; align-content:start; justify-self:stretch; min-height:96px; }
+.armtile .trow { display:grid; grid-template-columns:62px 1fr; align-items:center; gap:6px; }
+.armtile .trow .lab { font:700 .66rem/1.1 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing:.12em; text-transform:uppercase; color:var(--dim); }
+.armtile .chips { display:flex; flex-wrap:wrap; gap:2px 4px; }
+.armtile .chip { display:grid; justify-items:center; gap:1px; }
+.armtile .chip canvas { width:24px; height:24px; image-rendering:pixelated; }
+.armtile .chip > span { font-size:.58rem; color:var(--dim); }
+dialog.flydlg { width:min(860px, calc(100vw - 32px)); background:var(--panel); color:var(--text); border:1px solid var(--line2, #4a6179); border-radius:10px; padding:18px; }
+dialog.flydlg::backdrop { background:#000a; }
+dialog.flydlg h3 { margin:0 0 10px; }
+.flystage { position:relative; height:200px; border-radius:6px; overflow:hidden; background:#000; }
+.flystage canvas { position:absolute; inset:0; width:100%; height:100%; image-rendering:pixelated; image-rendering:crisp-edges; }
+.flyctl { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-top:10px; }
+.flyctl label { display:grid; gap:2px; font-size:.78rem; color:var(--dim); }
+.flyctl input { width:90px; }
+.flyctl button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+@media (max-width:420px) { .armgrid .armtile.wide { grid-column:auto; } }
+.armtile.stock { border-style:dashed; }

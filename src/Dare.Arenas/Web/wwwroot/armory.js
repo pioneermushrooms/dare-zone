@@ -25,6 +25,19 @@
     wall: [16, 16, 10], gradient: [14, 8, 1],
   };
 
+  // A sheet's rows by what they are in the game (as the client cuts them): [row, tag] per chip, grouped.
+  const lv = (from, n) => Array.from({ length: n }, (_, i) => [from + i, String(i + 1)]);
+  const TYPES = {
+    bullets: [["Levels", lv(0, 4)], ["Bouncing", lv(5, 4)], ["Burst", [[4, "item"], [9, "going off"]]]],
+    bombs: [["Levels", lv(0, 4)], ["EMP", lv(4, 4)], ["Bouncing", lv(8, 4)], ["Thor", [[12, ""]]]],
+    mines: [["Levels", lv(0, 4)], ["EMP", lv(4, 4)]],
+    shrapnel: [["Levels", lv(0, 3)], ["Bouncing", lv(3, 3)]],
+    powerb: [["Ball", [[0, "normal"], [1, "phased"]]]],
+    flag: [["Flag", [[0, "theirs"], [1, "yours"]]]],
+    goal: [["Goal", [[0, "theirs"], [1, "yours"]]]],
+  };
+  const FLIES = new Set(["bullets", "bombs"]);
+
   const $ = (id) => document.getElementById(id);
   const el = (tag, props, ...kids) => {
     const e = document.createElement(tag);
@@ -83,7 +96,7 @@
     let s = Math.min(c.width / a.fw, c.height / a.fh) * (a.fw <= 8 ? 0.6 : 0.9);
     if (s >= 1) s = Math.floor(s);
     const w = Math.round(a.fw * s), h = Math.round(a.fh * s);
-    g.drawImage(a.img, (f % a.cols) * a.fw, Math.floor(f / a.cols) * a.fh, a.fw, a.fh, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
+    g.drawImage(a.img, (f % a.cols) * a.fw, (a.sy ?? 0) + Math.floor(f / a.cols) * a.fh, a.fw, a.fh, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
   }
   async function animate(c, url, name) {
     try {
@@ -94,6 +107,27 @@
       anims.set(c, a); draw(c, a);
     } catch { /* left blank */ }
   }
+  /** A many-row sheet as chips: each row the game draws, animated, grouped by what the rows are. */
+  async function animateRows(box, url, name) {
+    try {
+      const r = await fetch(url, { credentials: "same-origin" });
+      if (!r.ok) return;
+      const img = keyBlack(await createImageBitmap(await r.blob()));
+      const [w, h] = CELLS[name];
+      const cols = Math.max(1, Math.floor(img.width / w));
+      for (const [label, chips] of TYPES[name]) {
+        const line = el("div", { class: "chips" });
+        for (const [row, tag] of chips) {
+          const c = el("canvas", { width: "48", height: "48", role: "img", "aria-label": `${label}${tag ? " " + tag : ""}` });
+          const a = { img, fw: w, fh: h, cols, n: cols, sy: row * h };
+          anims.set(c, a); draw(c, a);
+          line.append(el("span", { class: "chip" }, c, tag ? el("span", { text: tag }) : null));
+        }
+        box.append(el("div", { class: "trow" }, el("span", { class: "lab", text: label }), line));
+      }
+    } catch { /* left blank */ }
+  }
+
   if (!still) setInterval(() => { tick++; for (const [c, a] of anims) if (c.isConnected) draw(c, a); else anims.delete(c); }, 80);
 
   // ---- loading ---------------------------------------------------------------------------------
@@ -180,8 +214,10 @@
       const names = new Set(kindsIn(section).map((k) => k.name));
       tiles = (armory?.items ?? []).filter((i) => names.has(i.kind)).map((it) => {
         const k = kindOf(it.kind);
-        const c = el("canvas", { width: "96", height: "96", "aria-hidden": "true" });
-        void animate(c, `${ACCT}/armory/sheet?id=${it.id}`, it.kind);
+        const url = `${ACCT}/armory/sheet?id=${it.id}`;
+        let c;
+        if (TYPES[it.kind]) { c = el("div", { class: "types" }); void animateRows(c, url, it.kind); }
+        else { c = el("canvas", { width: "96", height: "96", "aria-hidden": "true" }); void animate(c, url, it.kind); }
         const row = armory.slots?.[it.kind] ?? [];
         const badges = [];
         if (row[0] === it.id) badges.push(it.kind === "banner" ? "your banner" : "worn");
@@ -190,9 +226,36 @@
         const wearing = row[0] === it.id;
         const wear = el("button", { type: "button", class: "small" + (wearing ? " ghost" : ""), text: wearing ? "Take off" : "Wear" });
         wear.addEventListener("click", () => void wearItem(it, wearing ? 0 : it.id));
-        return tile(c, it.name, [k?.label ?? it.kind, ...badges], [wear, dl(`${ACCT}/armory/sheet?id=${it.id}`, it.name), iconBtn(`Remove ${it.name}`, "✕", () => void removeItem(it), "danger")]);
+        const buttons = [wear];
+        if (FLIES.has(it.kind)) {
+          const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `${it.name} at the game's own size and speed` });
+          fly.addEventListener("click", () => void openFlight(it));
+          buttons.push(fly);
+        }
+        buttons.push(dl(url, it.name), iconBtn(`Remove ${it.name}`, "✕", () => void removeItem(it), "danger"));
+        const t = tile(c, it.name, [k?.label ?? it.kind, ...badges], buttons);
+        if (TYPES[it.kind]) t.classList.add("wide");
+        return t;
       });
+      // The game's own sheets of this section's many-row kinds, to compare with and watch fly.
+      for (const k of kindsIn(section).filter((x) => TYPES[x.name])) {
+        const url = `${ACCT}/graphics/image?slot=${k.name}&stock=1`;
+        const c = el("div", { class: "types" });
+        void animateRows(c, url, k.name);
+        const buttons = [];
+        if (FLIES.has(k.name)) {
+          const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `The game's own ${k.label.toLowerCase()} at their own size and speed` });
+          fly.addEventListener("click", () => void openFlight({ name: `The game's own ${k.label.toLowerCase()}`, kind: k.name, url }));
+          buttons.push(fly);
+        }
+        buttons.push(dl(url, k.name));
+        const t = tile(c, `The game's own ${k.label.toLowerCase()}`, ["Stock"], buttons);
+        t.classList.add("wide", "stock");
+        tiles.push(t);
+      }
     }
+    const own = tiles.filter((t) => !t.classList.contains("stock")).length;
+    if (!own && section !== "ships" && section !== "tilesets") tiles.unshift(el("li", { class: "empty", text: "Pictures you make or keep land here." }));
     const empty = section === "ships" ? "Ships you make or keep land here."
       : section === "tilesets" ? "Tilesets you draw, upload or keep from the Foundry land here." : "Pictures you make or keep land here.";
     grid.replaceChildren(...(tiles.length ? tiles : [el("li", { class: "empty", text: empty })]));
@@ -275,6 +338,91 @@
       return `${name || "It"} is in your Armory.`;
     });
   }
+
+  // ---- Watch it fly: one shot at the game's own size and speed ----------------------------------
+  // The client's timings (oss-client view.rs, sandbox.rs): bullets 4 frames every 0.15 s, bombs 10 a
+  // second; a bullet goes off as explode0 (16 px, 0.4 s), a bomb or thor as explode2 (80 px, 1.25 s),
+  // an EMP bomb as empburst (80 px, 0.5 s). Speeds are pixels per 10 seconds, as arena settings give them.
+  // The explosions shown are the ones you wear, else the game's own.
+  const BOOM = { explode0: [16, 16, 0.4], explode2: [80, 80, 1.25], empburst: [80, 80, 0.5] };
+  let flight = null;
+  function flightShots(name) {
+    if (name === "bullets") return [
+      ...[0, 1, 2, 3].map((l) => ({ label: `Level ${l + 1}`, first: l * 4, n: 4, dur: 0.15, w: 5, boom: "explode0" })),
+      ...[0, 1, 2, 3].map((l) => ({ label: `Bouncing level ${l + 1}`, first: 20 + l * 4, n: 4, dur: 0.15, w: 5, boom: "explode0" }))];
+    return [
+      ...[0, 1, 2, 3].map((l) => ({ label: `Level ${l + 1}`, first: l * 10, n: 10, dur: 1, w: 16, boom: "explode2" })),
+      ...[0, 1, 2, 3].map((l) => ({ label: `EMP level ${l + 1}`, first: 40 + l * 10, n: 10, dur: 1, w: 16, boom: "empburst" })),
+      ...[0, 1, 2, 3].map((l) => ({ label: `Bouncing level ${l + 1}`, first: 80 + l * 10, n: 10, dur: 1, w: 16, boom: "explode2" })),
+      { label: "Thor", first: 120, n: 10, dur: 1, w: 16, boom: "explode2" }];
+  }
+  async function sheet(url) {
+    const r = await fetch(url, { credentials: "same-origin" });
+    if (!r.ok) throw new Error("Couldn't load a picture for the demo.");
+    return keyBlack(await createImageBitmap(await r.blob()));
+  }
+  const boomUrl = (name) => { const id = armory?.slots?.[name]?.[0]; return id ? `${ACCT}/armory/sheet?id=${id}` : `${ACCT}/graphics/image?slot=${name}&stock=1`; };
+  async function openFlight(it) {
+    $("flytitle").textContent = `${it.name}: watch it fly`;
+    $("flyshot").replaceChildren(...flightShots(it.kind).map((s, i) => el("option", { value: String(i), text: s.label })));
+    $("flyspeed").value = "2000";
+    flight = { kind: it.kind, sheet: null, booms: {}, shot: null, zoom: flight?.zoom ?? 1, raf: 0 };
+    $("flymsg").textContent = "Loading…";
+    $("flydlg").showModal();
+    try {
+      const run = flight;
+      const [s, ...b] = await Promise.all([sheet(it.url ?? `${ACCT}/armory/sheet?id=${it.id}`), ...Object.keys(BOOM).map((n) => sheet(boomUrl(n)))]);
+      if (flight !== run) return;
+      run.sheet = s; Object.keys(BOOM).forEach((n, i) => { run.booms[n] = b[i]; });
+      fire(); run.raf = requestAnimationFrame(flyFrame);
+    } catch (e) { $("flymsg").textContent = e.message; }
+  }
+  function fire() {
+    if (!flight?.sheet) return;
+    const s = flightShots(flight.kind)[Number($("flyshot").value) || 0];
+    const speed = Math.max(100, Math.min(20000, Number($("flyspeed").value) || 2000));
+    flight.shot = { ...s, pxs: speed / 10, t0: performance.now(), boomAt: 0 };
+    const [bw, , bdur] = BOOM[s.boom];
+    $("flymsg").textContent = `${speed} is ${speed / 10} pixels a second (set it to your arena's ${flight.kind === "bullets" ? "BulletSpeed" : "BombSpeed"}). `
+      + `The shot is ${s.w}×${s.w} pixels, ${s.n} frames every ${s.dur} s; its explosion is ${bw} pixels across and lasts ${bdur} s.`;
+  }
+  function flyFrame(now) {
+    const run = flight;
+    if (!run || !$("flydlg").open) return;
+    const stage = $("flystage"), r = stage.getBoundingClientRect();
+    const W = Math.max(1, Math.round(r.width / run.zoom)), H = Math.max(1, Math.round(r.height / run.zoom));
+    if (stage.width !== W || stage.height !== H) { stage.width = W; stage.height = H; }
+    const g = stage.getContext("2d"); g.imageSmoothingEnabled = false;
+    g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 90; i++) { g.fillStyle = i % 6 ? "#2b3850" : "#8193b3"; g.fillRect((i * 97) % W, (i * 53) % H, 1, 1); }
+    const wall = W - 40;
+    g.fillStyle = "#3a4558";
+    for (let y = 0; y < H; y += 16) g.fillRect(wall, y + 1, 16, 14);
+    const s = run.shot;
+    if (s) {
+      const t = (now - s.t0) / 1000, x = 12 + t * s.pxs, cy = H >> 1;
+      if (x + s.w < wall) {
+        const f = s.first + Math.floor((t / s.dur) * s.n) % s.n, cols = Math.round(run.sheet.width / s.w);
+        g.drawImage(run.sheet, (f % cols) * s.w, Math.floor(f / cols) * s.w, s.w, s.w, Math.round(x), cy - (s.w >> 1), s.w, s.w);
+      } else {
+        s.boomAt ||= now;
+        const [bw, bh, bdur] = BOOM[s.boom], img = run.booms[s.boom];
+        const cols = Math.round(img.width / bw), n = cols * Math.round(img.height / bh), bt = (now - s.boomAt) / 1000;
+        if (bt < bdur) { const f = Math.min(n - 1, Math.floor((bt / bdur) * n)); g.drawImage(img, (f % cols) * bw, Math.floor(f / cols) * bh, bw, bh, wall - (bw >> 1), cy - (bh >> 1), bw, bh); }
+        else if (bt > bdur + 0.9) fire();
+      }
+    }
+    run.raf = requestAnimationFrame(flyFrame);
+  }
+  $("flyshot").addEventListener("change", fire);
+  $("flyspeed").addEventListener("change", fire);
+  $("flyagain").addEventListener("click", fire);
+  for (const [id, z] of [["flyz1", 1], ["flyz2", 2]]) $(id).addEventListener("click", () => {
+    if (flight) flight.zoom = z;
+    $("flyz1").setAttribute("aria-pressed", String(z === 1)); $("flyz2").setAttribute("aria-pressed", String(z === 2));
+  });
+  $("flyclose").addEventListener("click", () => $("flydlg").close());
+  $("flydlg").addEventListener("close", () => { if (flight) cancelAnimationFrame(flight.raf); flight = null; });
 
   // ---- wiring ----------------------------------------------------------------------------------
   $("kind").addEventListener("change", () => { kind = $("kind").value; showReview(null); renderBar(); });
