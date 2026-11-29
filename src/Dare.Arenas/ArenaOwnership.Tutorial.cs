@@ -1300,7 +1300,7 @@ public sealed partial class ArenaOwnership
             return;
         }
         // a capable browser client trains offline in the page; the zone's run is for the others (and for a named part)
-        if (part.Length == 0 && _hintClients.ContainsKey(player))
+        if (part.Length == 0 && _hintClients.TryGetValue(player, out var cap) && cap == TutorialHint.CapOffline)
         {
             _chat.SendMessage(player, TutorialHint.Offline());
             return;
@@ -1351,20 +1351,21 @@ public sealed partial class ArenaOwnership
             EndTutorial(s, s.Run.Done || s.Finishing || s.CountdownEndsAt is not null ? "finished" : "left");
         }, player);
 
-    [CommandHelp(Targets = CommandTarget.None, Description = "Sent by the Dare client on entering an arena: it shows the tutorial's mentor itself.")]
+    [CommandHelp(Targets = CommandTarget.None, Description = "Sent by the Dare client on entering an arena: it shows the tutorial's mentor itself. Add offline if it can train offline in the page.")]
     private void Command_tutorialclient(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target) =>
-        _mainloop.QueueMainWorkItem(p =>
+        _mainloop.QueueMainWorkItem(args =>
         {
+            var (p, offline) = args;
             if (p.Status is not (PlayerState.Playing or PlayerState.LoggedIn)) return;
             var hadHints = _hintClients.ContainsKey(p);
-            _hintClients[p] = 0;
+            _hintClients[p] = offline ? TutorialHint.CapOffline : (byte)0;
             if (_tutorials.TryGetValue(p, out var s))
             {
                 if (!s.Started) StartRun(s);
                 else if (!hadHints) SwitchToHints(s);
             }
             if (_tutorialOffers.ContainsKey(p)) SendOffer(p);
-        }, player);
+        }, (player, TutorialHint.ClientCanTrainOffline(parameters)));
 
     [CommandHelp(Targets = CommandTarget.None, Description = "Staff: how many finished or left the tutorial, and where those who left stopped.")]
     private void Command_tutorialstats(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)

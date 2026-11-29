@@ -166,4 +166,7 @@ public class TutorialDestinationTests
     [Fact] public void MainPublicArena_IsPublicZero() => Assert.Equal("0", TutorialDestination.MainPublicArena);
 
     [Fact] public void Offline() => Assert.Equal("~tut~ offline", TutorialHint.Offline());
+
+    [Theory][InlineData("offline", true)][InlineData(" OFFLINE ", true)][InlineData("", false)][InlineData("offlinex", false)]
+    public void ClientCanTrainOffline(string parameters, bool expected) => Assert.Equal(expected, TutorialHint.ClientCanTrainOffline(parameters));
 }

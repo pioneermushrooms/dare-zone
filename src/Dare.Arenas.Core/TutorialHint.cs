@@ -33,6 +33,13 @@ public static class TutorialHint
     /// <summary>A countdown to leaving: <c>~tut~ countdown &lt;seconds&gt;</c>.</summary>
     public static string Countdown(int seconds) => $"{Prefix}countdown {seconds}";
 
+    /// <summary>A hint client's capability value: it sent <c>?tutorialclient offline</c>, so it can run the offline training.</summary>
+    public const byte CapOffline = 1;
+
+    /// <summary>Whether <c>?tutorialclient</c>'s parameters announce offline training (the token <c>offline</c>).</summary>
+    public static bool ClientCanTrainOffline(ReadOnlySpan<char> parameters) =>
+        parameters.Trim().Equals("offline", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The page should run the offline training instead of a zone run (<c>?tutorial</c> from a capable browser client).</summary>
     public static string Offline() => Prefix + "offline";
 
