@@ -42,7 +42,7 @@ public class BotLineupTests
 public class BotLineupHostLimitTests
 {
     // What oss-bot's lineup.rs and script.rs accept; a block outside these makes the host refuse the whole lineup.
-    private static readonly HashSet<string> HostKeys = ["ship", "behaviour", "point", "range", "greet", "reply"];
+    private static readonly HashSet<string> HostKeys = ["ship", "behaviour", "point", "range", "firedelay", "greet", "reply"];
 
     private static void AssertHostTakes(string block)
     {
@@ -65,6 +65,7 @@ public class BotLineupHostLimitTests
                     Assert.True(++points <= 64);
                     Assert.All(value.Split(' '), v => Assert.InRange(int.Parse(v), 0, 1023)); break;
                 case "range": Assert.InRange(int.Parse(value), 1, 200); break;
+                case "firedelay": Assert.InRange(int.Parse(value), 100, 5000); break;
                 case "greet": Assert.InRange(value.Length, 0, 200); break;
                 case "reply":
                     Assert.True(++replies <= 20);
@@ -108,6 +109,18 @@ public class BotLineupHostLimitTests
         var swarm = new ArenaBot("Swarm One", "ship 1\nbehaviour swarm\nrange 12", true);
         Assert.Null(BotLineup.HostProblem(swarm));
         AssertHostTakes(BotLineup.Render("a", "o", [(swarm, new BotPlacement("Swarm One", BotSeat.In, 0), "P")]).Split("controller o\n")[1]);
+    }
+
+    [Fact]
+    public void HostProblem_TakesFireDelayWithinItsLimits()
+    {
+        var fast = new ArenaBot("Swarm One", "ship 2\nbehaviour swarm\nrange 12\nfiredelay 250", true);
+        Assert.Null(BotLineup.HostProblem(fast));
+        AssertHostTakes(BotLineup.Render("a", "o", [(fast, new BotPlacement("Swarm One", BotSeat.In, 0), "P")]).Split("controller o\n")[1]);
+        foreach (var delay in new[] { "100", "5000" })
+            Assert.Null(BotLineup.HostProblem(new ArenaBot("S", $"behaviour swarm\nfiredelay {delay}", true)));
+        foreach (var delay in new[] { "99", "5001", "soon" })
+            Assert.Equal("the fire delay must be 100-5000 ms", BotLineup.HostProblem(new ArenaBot("S", $"behaviour swarm\nfiredelay {delay}", true)));
     }
 
     [Fact]
