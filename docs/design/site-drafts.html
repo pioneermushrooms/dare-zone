@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Site design drafts — SubSpace Foundation</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600;700&family=Chakra+Petch:wght@500;600;700&family=Oxanium:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=Chakra+Petch:wght@500;600;700&family=Oxanium:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap">
 <!--
   Design drafts for the Foundation site (arena editor shown; the same system applies to the home page,
   account pages and map editor). One shared markup, four themes: each draft is CSS only, scoped to
@@ -373,6 +373,57 @@ code { font-family:'JetBrains Mono', ui-monospace, monospace; font-size:.88em; }
 [data-tone="tuned"] .btn.danger { color:#ffc4c8; }
 [data-tone="tuned"] .top .btn.nav.on { box-shadow:inset 0 1px 0 #ffffff1f, inset 0 -2px 0 var(--accent), 0 2px 0 #04080e; }
 [data-tone="tuned"] input, [data-tone="tuned"] select { color:var(--ink); }
+/* =====================================================================================================
+   A · HANGAR, LINE — no fills anywhere. Same Barlow Condensed / Inter, lighter weights. Surfaces are hairlines on
+   one deep navy; buttons are outlines with soft-white labels, the border colour carries the meaning
+   (cyan = main action, amber = create, red = destroy, slate = everything else); hover lights the border and the label.
+   ===================================================================================================== */
+[data-draft="a"][data-tone="line"] { --page:#0a0f17; --ink:#d9e0ea; --dim:#8b98ab; --accent:#5cc4da; --hot:#d9a04a; --red:#c8646e;
+  --line:#243247; --line-hi:#3a4d68; --wall:#34506e; --wall2:#1f3046; --mapbg:#070b11; --flag:#d9a04a;
+  background:radial-gradient(1px 1px at 12% 18%, #ffffff26, transparent), radial-gradient(1px 1px at 72% 8%, #ffffff1c, transparent),
+    radial-gradient(1px 1px at 40% 62%, #ffffff14, transparent), radial-gradient(1px 1px at 24% 88%, #ffffff18, transparent), var(--page); }
+[data-tone="line"] .top { background:var(--page); border-bottom:1px solid var(--line); box-shadow:none; }
+[data-tone="line"] .brand { font-weight:500; }
+[data-tone="line"] .brand b { font-weight:600; }
+[data-tone="line"] .logo { text-shadow:none; }
+[data-tone="line"] .kicker, [data-tone="line"] .who, [data-tone="line"] .facts dt, [data-tone="line"] .ctx label,
+[data-tone="line"] .sampler h3, [data-tone="line"] .field { font-weight:500; }
+[data-tone="line"] h1 { font-weight:500; letter-spacing:.02em; background:none; color:var(--ink); -webkit-text-fill-color:var(--ink); filter:none; }
+[data-tone="line"] .info h2 { font-weight:500; letter-spacing:.02em; }
+[data-tone="line"] .side, [data-tone="line"] .content { background:none; border:1px solid var(--line); border-radius:8px; box-shadow:none; }
+[data-tone="line"] .side a { font-weight:400; }
+[data-tone="line"] .side a:hover { background:none; color:var(--ink); }
+[data-tone="line"] .side a.on { background:none; color:var(--ink); border-color:transparent; box-shadow:inset 2px 0 0 var(--accent); }
+[data-tone="line"] .side hr { border-top:1px solid var(--line); box-shadow:none; }
+[data-tone="line"] .ctx, [data-tone="line"] .facts { background:none; border:1px solid var(--line); box-shadow:none; }
+[data-tone="line"] .facts dd { color:var(--ink); font-weight:400; }
+[data-tone="line"] .tag { font-weight:500; background:none; border-color:#2c5a47; color:#7fcfa4; }
+[data-tone="line"] .tag::before { box-shadow:none; }
+[data-tone="line"] .sampler { border-top:1px solid var(--line); box-shadow:none; }
+[data-tone="line"] code { background:none; border-color:var(--line); }
+[data-tone="line"] .thumb canvas { border:1px solid var(--line); box-shadow:none; }
+/* buttons: outline only; the border is the contrast, hover lights it */
+[data-tone="line"] .btn, [data-tone="line"] .btn.primary, [data-tone="line"] .btn.hot, [data-tone="line"] .btn.danger, [data-tone="line"] .btn.ghost {
+  font-weight:500; letter-spacing:.14em; color:var(--ink); background:none; text-shadow:none; box-shadow:none;
+  border:1px solid var(--line-hi); transition:border-color .15s, color .15s, background .15s; }
+[data-tone="line"] .btn.primary { border-color:#2f7f91; }
+[data-tone="line"] .btn.hot { border-color:#8c6a36; }
+[data-tone="line"] .btn.danger { border-color:#7d3c44; }
+[data-tone="line"] .btn.ghost { color:var(--dim); border-color:var(--line); }
+[data-tone="line"] .btn:hover:not(:disabled) { border-color:#6f86a6; background:#ffffff06; color:#fff; }
+[data-tone="line"] .btn.primary:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); background:#5cc4da0d; }
+[data-tone="line"] .btn.hot:hover:not(:disabled) { border-color:var(--hot); color:var(--hot); background:#d9a04a0d; }
+[data-tone="line"] .btn.danger:hover:not(:disabled) { border-color:var(--red); color:#e88a93; background:#c8646e0d; }
+[data-tone="line"] .btn:focus-visible { outline:1px solid var(--accent); outline-offset:2px; }
+[data-tone="line"] .btn:active:not(:disabled) { transform:translateY(1px); box-shadow:none; }
+[data-tone="line"] .btn:disabled { color:#4f5c6e; background:none; border-color:#1a2433; }
+[data-tone="line"] .top .btn.nav { border-color:transparent; color:var(--dim); }
+[data-tone="line"] .top .btn.nav:hover:not(:disabled) { border-color:var(--line-hi); color:var(--ink); background:none; }
+[data-tone="line"] .top .btn.nav.on { background:none; color:var(--ink); border-color:transparent; box-shadow:inset 0 -1px 0 var(--accent); }
+[data-tone="line"] input, [data-tone="line"] select { font-weight:400; color:var(--ink); background-color:transparent; border:1px solid var(--line); box-shadow:none; }
+[data-tone="line"] select { font-weight:500; }
+[data-tone="line"] input:hover, [data-tone="line"] select:hover { border-color:var(--line-hi); }
+[data-tone="line"] input:focus, [data-tone="line"] select:focus { border-color:var(--accent); box-shadow:none; }
 </style>
 </head>
 <body>
@@ -385,6 +436,7 @@ code { font-family:'JetBrains Mono', ui-monospace, monospace; font-size:.88em; }
     <button type="button" data-pick="b">B · HUD</button>
     <button type="button" data-pick="c">C · Forge</button>
     <button type="button" data-pick="n">A · Hangar, tuned</button>
+    <button type="button" data-pick="l">A · Hangar, line</button>
   </div>
   <span class="about" id="about"></span>
   <span><kbd>1</kbd>–<kbd>5</kbd> to switch</span>
@@ -477,10 +529,11 @@ const about = {
   current: "The site today: flat fills, 1px outlines, Inter labels at .8–.9rem.",
   a: "Hangar: bevelled metal buttons lit from above, condensed uppercase labels, layered panels with real shadows. Same colours, more weight. Easiest to adopt.",
   b: "HUD: cockpit display. Chamfered plates, bracketed glass panels, glowing edges, Chakra Petch + mono readouts. The most in-universe.",
+  l: "Hangar, line: no fill colour anywhere. Same fonts at lighter weights; hairline panels on one deep navy; every button is an outline whose border colour says what it does (cyan main, amber create, red destroy), and hover lights the border and label.",
   n: "Hangar, tuned: one theme for day and night. Same shapes and type; mid-tone accent fills with white labels instead of pastel ones, solid soft-white headings, deep navy, accents rationed (cyan = main action, amber = create).",
   c: "Forge: chunky slabs with a hard under-edge that press down, heavy Oxanium type, amber main actions. The most game-menu and tactile.",
 };
-const order = ["current", "a", "b", "c", "n"];
+const order = ["current", "a", "b", "c", "n", "l"];
 
 // a small cave-like map, coloured from the draft's --wall / --wall2 / --mapbg / --flag
 const tiles = (() => {
@@ -506,8 +559,9 @@ function drawMap() {
   cx.fillStyle = v("--flag"); cx.fillRect(31 * 4, 31 * 4, 8, 8);
 }
 function pick(d) {
-  site.dataset.draft = d === "n" ? "a" : d;
-  if (d === "n") site.dataset.tone = "tuned"; else delete site.dataset.tone;
+  const tone = { n: "tuned", l: "line" }[d];
+  site.dataset.draft = tone ? "a" : d;
+  if (tone) site.dataset.tone = tone; else delete site.dataset.tone;
   document.querySelectorAll("[data-pick]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pick === d)));
   document.getElementById("about").textContent = about[d];
   history.replaceState(null, "", "#" + d);
@@ -516,7 +570,7 @@ function pick(d) {
 document.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => pick(b.dataset.pick)));
 document.addEventListener("keydown", (e) => {
   if (e.target.matches("input, select, textarea")) return;
-  const i = "12345".indexOf(e.key); if (i >= 0) pick(order[i]);
+  const i = "123456".indexOf(e.key); if (i >= 0) pick(order[i]);
 });
 document.querySelectorAll(".site a[href='#']").forEach((a) => a.addEventListener("click", (e) => e.preventDefault()));
 pick(order.includes(location.hash.slice(1)) ? location.hash.slice(1) : "a");
