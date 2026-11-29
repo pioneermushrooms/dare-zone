@@ -81,9 +81,8 @@ internal sealed partial class WebServer
             since = p.Since,
             bio = p.Bio,
             avatar = p.Avatar,
-            show = new { contribs = p.ShowContribs, arenas = p.ShowArenas, ships = p.ShowShips },
+            show = new { contribs = p.ShowContribs, arenas = p.ShowArenas },
             arenas,
-            ships = p.Ships.Select(s => new { s.Id, s.Name }),
             hidden = p.Hidden,
             mine,
             staff,
@@ -107,7 +106,7 @@ internal sealed partial class WebServer
     {
         var avatar = Num(body, "avatar");
         return ResultReply(_m.Accounts.SaveProfile(me.Id, Str(body, "bio"), avatar > 0 ? avatar : null,
-            Flag(body, "showContribs"), Flag(body, "showArenas"), Flag(body, "showShips")));
+            Flag(body, "showContribs"), Flag(body, "showArenas")));
     }
 
     private async Task<Reply> ProfileModerateAsync(Account me, JsonElement? body)

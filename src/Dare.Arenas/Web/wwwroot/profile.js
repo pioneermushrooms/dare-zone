@@ -104,18 +104,6 @@ function renderArenas() {
   $("arenas").querySelector("h2").textContent = p.show.arenas ? "Arenas" : "Arenas (hidden from others)";
 }
 
-function renderShips() {
-  const p = profile;
-  $("ships").hidden = !p.ships.length;
-  $("shiplist").replaceChildren(...p.ships.map((s) => {
-    const li = el("li", "tile");
-    const c = window.DareSprites.iconCanvas(60, s.name);
-    li.append(c, el("span", "cap", s.name));
-    void window.DareSprites.iconFrom(c, shipUrl(s.id), "ship"); // nose-up; turns while the pointer is over it
-    return li;
-  }));
-}
-
 // Contributions come from the shared gallery (its API); this section stays out of the way if the gallery is not there.
 let contribNext = null;
 async function loadContribs(more) {
@@ -170,7 +158,6 @@ function openEdit() {
   sel.value = String(p.avatar ?? 0);
   $("showContribs").checked = p.show.contribs;
   $("showArenas").checked = p.show.arenas;
-  $("showShips").checked = p.show.ships;
   msg($("editmsg"), "", true);
   $("edit").hidden = false;
   $("editbtn").hidden = true;
@@ -191,7 +178,6 @@ async function saveEdit(e) {
     avatar: Number($("avatarfield").value) || 0,
     showContribs: $("showContribs").checked,
     showArenas: $("showArenas").checked,
-    showShips: $("showShips").checked,
   });
   btn.disabled = false;
   msg($("editmsg"), body.message, body.ok);
@@ -379,7 +365,6 @@ async function load() {
   $("page").hidden = false;
   renderHead();
   renderArenas();
-  renderShips();
   if (first) {
     me = (await getJson(`${API}/me`)).body?.name ?? null;
     renderMessageButton();

@@ -18,7 +18,7 @@
 <main class="panel narrow" id="missing" hidden><h2>No pilot by that name</h2><p class="dim">Check the spelling, or the name may have been released.</p><p class="links"><a href="/">Back to the zone</a></p></main>
 
 <main class="pilotpage" id="page" hidden>
-<!-- left: who this is (picture, name, bio) and what they fly and own; right: what they made and their wall -->
+<!-- left: who this is (picture, name, bio), what they shared to the Foundry, their arenas; right: their wall -->
 <div class="pside">
 <section class="panel pilothead">
   <canvas class="avatar" id="avatar" width="96" height="96" aria-hidden="true"></canvas>
@@ -41,15 +41,17 @@
   <p class="msg" id="modmsg" role="status"></p>
 </section>
 
+<section class="panel" id="contribs" hidden>
+  <div class="sechead"><h2>Foundry contributions <span class="dim" id="contribcount"></span></h2><a id="contriball" hidden>See all in the Foundry →</a></div>
+  <ul class="tiles" id="contriblist"></ul>
+  <p class="dim" id="contribnone" hidden>No contributions yet.</p>
+  <button type="button" class="ghost small" id="contribmore" hidden>Show more</button>
+</section>
+
 <section class="panel" id="arenas" hidden>
   <h2>Arenas</h2>
   <ul class="chips" id="arenalist"></ul>
   <p class="dim" id="arenanone" hidden>No public arenas.</p>
-</section>
-
-<section class="panel" id="ships" hidden>
-  <h2>Ships</h2>
-  <ul class="tiles" id="shiplist"></ul>
 </section>
 </div>
 
@@ -64,7 +66,6 @@
   <fieldset class="choice"><legend>Show on your profile</legend>
     <label class="check"><input type="checkbox" name="showContribs" id="showContribs"> Foundry contributions</label>
     <label class="check"><input type="checkbox" name="showArenas" id="showArenas"> Arenas you own (public ones only)</label>
-    <label class="check"><input type="checkbox" name="showShips" id="showShips"> Ships you fly</label>
   </fieldset>
   <p class="hint">Your name and the month you joined are always shown. Your email, sign-ins and other pilot names never are.</p>
   <div class="actions"><button type="submit">Save</button><button type="button" class="ghost" id="editcancel">Cancel</button></div>
@@ -84,12 +85,6 @@
   <button type="button" class="ghost small" id="wallmore" hidden>Older messages</button>
 </section>
 
-<section class="panel" id="contribs" hidden>
-  <div class="sechead"><h2>Foundry contributions <span class="dim" id="contribcount"></span></h2><a id="contriball" hidden>See all in the Foundry →</a></div>
-  <ul class="tiles" id="contriblist"></ul>
-  <p class="dim" id="contribnone" hidden>No contributions yet.</p>
-  <button type="button" class="ghost small" id="contribmore" hidden>Show more</button>
-</section>
 </div>
 </main>
 </body>
