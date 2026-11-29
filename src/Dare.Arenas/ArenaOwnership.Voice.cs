@@ -7,8 +7,9 @@ namespace Dare.Arenas;
 
 // The voice menu (Tribes-style quick voice lines). The Dare client's V menu sends ?v <code>; the
 // line goes out as the sender's public (global phrases) or team (team phrases) chat carrying the
-// phrase's sound id (128-255), so every client shows "Name> text" and Dare clients play the clip.
-// Spec: docs/superpowers/specs/2026-11-25-voice-menu-design.md
+// phrase's sound id in the sender's voice (128 + slot, or 192 + slot for voice 2), so every client
+// shows "Name> text" and Dare clients play the clip.
+// Specs: docs/superpowers/specs/2026-11-25-voice-menu-design.md, 2026-11-27-voice-packs-design.md
 public sealed partial class ArenaOwnership
 {
     private VoicePhrases? _voicePhrases;
@@ -48,10 +49,11 @@ public sealed partial class ArenaOwnership
 
     [CommandHelp(
         Targets = CommandTarget.None,
-        Args = "<code>",
+        Args = "<code> [voice]",
         Description = """
             Says a voice-menu line (the Dare client's V menu sends these). Global lines go to the
-            arena, team lines to your team. Too many in a row silences your voice lines for a bit.
+            arena, team lines to your team. Voice 2 is the second voice pack (the client sends it);
+            anything else is voice 1. Too many in a row silences your voice lines for a bit.
             """)]
     private void Command_v(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
     {
@@ -64,7 +66,8 @@ public sealed partial class ArenaOwnership
             return;
         }
 
-        if (!_voicePhrases.TryGet(parameters.ToString(), out var phrase))
+        var (code, voice) = VoicePhrases.ParseCommand(parameters.ToString());
+        if (!_voicePhrases.TryGet(code, out var phrase))
         {
             Reply(player, "Unknown voice command.");
             return;
@@ -87,6 +90,9 @@ public sealed partial class ArenaOwnership
         }
         if (verdict.Kind == VoiceVerdictKind.Silenced) return;
 
+        var sound = (ChatSound)phrase.SoundFor(voice);
+        var text = phrase.ChatText(player.Position.X, player.Position.Y);
+
         // Continuum gets the text without the sound: ids 128-255 mean nothing to it, and what it
         // would do with one is unverified. Every other client (the Dare client) hears the clip.
         var withSound = new HashSet<Player>();
@@ -101,10 +107,10 @@ public sealed partial class ArenaOwnership
         }
         finally { _playerData.Unlock(); }
 
-        if (withSound.Count > 0) _chat.SendAnyMessage(withSound, type, (ChatSound)phrase.Sound, player, phrase.Text);
-        if (textOnly.Count > 0) _chat.SendAnyMessage(textOnly, type, ChatSound.None, player, phrase.Text);
+        if (withSound.Count > 0) _chat.SendAnyMessage(withSound, type, sound, player, text);
+        if (textOnly.Count > 0) _chat.SendAnyMessage(textOnly, type, ChatSound.None, player, text);
         // The website's chat panel listens to chat callbacks; this line didn't come through Chat, so
         // other ChatMessageCallback listeners (none today besides the web panel) don't see it either.
-        Callback_Chat(arena, player, type, (ChatSound)phrase.Sound, null, player.Freq, phrase.Text);
+        Callback_Chat(arena, player, type, sound, null, player.Freq, text);
     }
 }

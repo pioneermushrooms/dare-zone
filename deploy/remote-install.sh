@@ -10,18 +10,20 @@
 # What it does, in order:
 #  0. preflight: the zone's server must be SubspaceServer v4.0.0 with the Microsoft.Data.Sqlite /
 #     SQLitePCLRaw files the plugin uses in bin/ (the plugin ships no copy); a --sysop name must be
-#     a plain player name; unless --no-restart, nobody may be online (override: --force)
+#     a plain player name; the oss-bot it will run (bundled or kept) must have --host (arena bots);
+#     unless --no-restart, nobody may be online (override: --force)
 #  1. backs up every file it may change to /root/backup-arena-ownership-<utc timestamp>/
 #     (incl. the current bin/modules/Dare.Arenas, if any) and a consistent copy of the module's
 #     store data/dare-arenas.db (sqlite3 .backup, or Python's sqlite3 backup API without sqlite3)
 #  2. copies static site files to /var/www/foundation
-#  3. adds deploy/Caddyfile.snippet (/arena/* and /account/*) to the subspacefoundation.com block of
+#  3. adds deploy/Caddyfile.snippet (/arena/*, /account/* and /pilot/*) to the subspacefoundation.com block of
 #     /etc/caddy/Caddyfile (each part once), validates and reloads Caddy; a config that does not validate is not installed
 #     (steps 2-3 come first so a failure there leaves the zone untouched)
 #  4. runs deploy/apply-local.sh on the zone: module line, AuthFile commented out and the
 #     FoundationAuth line in its place (before AuthBan; the plugin imports passwd.conf [Users] once
 #     on first load), cmd_passwd removed from groupdef.dir/default, groupdef sections and files,
-#     default caps, arenas/_template (existing files kept), the plugin folder bin/modules/Dare.Arenas;
+#     default caps, arenas/_template (existing files kept), arenas/#training (the tutorial arena,
+#     overwritten), the plugin folder bin/modules/Dare.Arenas;
 #     --sysop <name>: adds "<name> = sysop" to staff.conf [(global)] unless already listed there
 #  5. unless --no-restart: checks players online again, restarts subspace, and requires the module
 #     to load, 8088 to listen on loopback only and the local API to answer 200. Otherwise it rolls
@@ -35,7 +37,7 @@
 # Never deletes arenas, maps, data or staff entries. Keeps the 3 newest staging folders
 # (dare-arenas-deploy-*) beside <stageDir> and moves nothing else.
 #
-# Test seams (production defaults): DEPLOY_LOCK_CHECK, ZONE, SITE, CADDYFILE, BACKUP_ROOT, ZONE_PING_CMD, BOT_COUNT_CMD,
+# Test seams (production defaults): DEPLOY_LOCK_CHECK, ZONE, SITE, CADDYFILE, BACKUP_ROOT, ZONE_PING_CMD,
 # HEALTH_TRIES, HEALTH_SLEEP.
 set -Eeuo pipefail
 
@@ -80,7 +82,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
 
 # ---- helpers ------------------------------------------------------------------------------
-zone_ping() { # the zone's own count (arena bots included), or "unknown" when it does not answer
+zone_ping() { # the zone's own count (arena bots left out), or "unknown" when it does not answer
   if [ -n "${ZONE_PING_CMD:-}" ]; then bash -c "$ZONE_PING_CMD"; return; fi
   python3 - "$ZONE_PING_PORT" <<'EOF' 2>/dev/null || echo "unknown"
 import socket, struct, sys
@@ -90,19 +92,9 @@ print(struct.unpack("<I", s.recv(64)[:4])[0])
 EOF
 }
 
-running_bots() { # arena bots (oss-bot processes; each is one player in the zone's count)
-  if [ -n "${BOT_COUNT_CMD:-}" ]; then bash -c "$BOT_COUNT_CMD"; return; fi
-  pgrep -c -x oss-bot 2>/dev/null || true # prints 0 itself when none run
-}
-
-players_online() { # people online (arena bots left out), or "unknown" when the zone does not answer
-  local total bots
-  total=$(zone_ping)
-  [[ "$total" =~ ^[0-9]+$ ]] || { echo "$total"; return; }
-  bots=$(running_bots)
-  [[ "$bots" =~ ^[0-9]+$ ]] || bots=0
-  echo $(( total > bots ? total - bots : 0 ))
-}
+# People online, or "unknown" when the zone does not answer. Arena bots are already left out of
+# the zone's count: they are in the [arenabot] group, whose excludepopulation leaves them out.
+players_online() { zone_ping; }
 
 zone_log_since() { journalctl -u subspace --since "$1" --no-pager -o cat 2>/dev/null || true; }
 
@@ -246,6 +238,21 @@ if [ "$RESTART" = 1 ]; then
     die "players online: $online - not restarting the zone; re-run later, with --no-restart, or with --force"
   fi
 fi
+# Arena bots: the oss-bot this install will run (bundled with OSS_BOT_LINUX, else the installed or
+# newest backed-up one) must have --host, the one-host-per-arena mode the plugin starts. An older
+# oss-bot exits at once on every start, which leaves every arena's bots off.
+if [ -f "$STAGE/plugin/oss-bot" ]; then
+  BOT_BIN=$STAGE/plugin/oss-bot; BOT_FROM="bundled (OSS_BOT_LINUX)"
+else
+  BOT_BIN=$(ls -t "$ZONE/bin/modules/Dare.Arenas/oss-bot" "$BACKUP_ROOT"/backup-arena-ownership-*/zone-bin-modules/Dare.Arenas/oss-bot 2>/dev/null | head -1 || true)
+  BOT_FROM="kept from $BOT_BIN"
+fi
+if [ -n "$BOT_BIN" ]; then
+  bot_help=$("$BOT_BIN" --help 2>&1 || true)
+  grep -q -- '--host' <<<"$bot_help" \
+    || die "the oss-bot this install would run ($BOT_FROM) has no --host, so every arena's bots would stay off. Build oss-bot for Linux x86-64 from the client repo and deploy with OSS_BOT_LINUX=<path to it> (see deploy/deploy.sh)"
+  echo "oss-bot has --host ($BOT_FROM)"
+fi
 echo "SubspaceServer v4.0.0, server sqlite present, plugin OK"
 
 # ---- 1. backup ----------------------------------------------------------------------------
@@ -258,6 +265,7 @@ if [ -d "$SITE" ]; then cp -a "$SITE" "$BACKUP/site"; fi
 if [ -d "$ZONE/bin/modules/Dare.Arenas" ]; then cp -a "$ZONE/bin/modules/Dare.Arenas" "$BACKUP/zone-bin-modules/"; fi
 if [ -f "$ZONE/bin/libe_sqlite3.so" ]; then cp -a "$ZONE/bin/libe_sqlite3.so" "$BACKUP/zone-bin-libe_sqlite3.so"; fi
 if [ -d "$ZONE/arenas/_template" ]; then cp -a "$ZONE/arenas/_template" "$BACKUP/zone-arenas/"; fi
+if [ -d "$ZONE/arenas/#training" ]; then cp -a "$ZONE/arenas/#training" "$BACKUP/zone-arenas/"; fi
 if [ -f "$ZONE/data/dare-arenas.db" ]; then
   mkdir -p "$BACKUP/data"
   backup_db "$ZONE/data/dare-arenas.db" "$BACKUP/data/dare-arenas.db" || die "backing up data/dare-arenas.db failed"
@@ -276,14 +284,16 @@ done
 
 # ---- 3. caddy -----------------------------------------------------------------------------
 step "caddy ($CADDYFILE)"
-want_arena=1; want_account=1
+want_arena=1; want_account=1; want_pilot=1
 if grep -qF 'handle_path /arena/*' "$CADDYFILE"; then want_arena=0; echo "Caddyfile already proxies /arena/*"; fi
 if grep -qF 'handle /account/*' "$CADDYFILE"; then want_account=0; echo "Caddyfile already proxies /account/*"; fi
-if [ "$want_arena" = 1 ] || [ "$want_account" = 1 ]; then
+if grep -qF 'handle /pilot/*' "$CADDYFILE"; then want_pilot=0; echo "Caddyfile already proxies /pilot/*"; fi
+if [ "$want_arena" = 1 ] || [ "$want_account" = 1 ] || [ "$want_pilot" = 1 ]; then
   tmp=$(mktemp)
   # insert the wanted parts of the snippet (comments dropped) right after the "<SITE_HOST> {" line;
-  # the snippet's arena part is everything before its "redir /account" line, the account part the rest
-  awk -v snip="$STAGE/deploy/Caddyfile.snippet" -v host="$SITE_HOST" -v wa="$want_arena" -v wc="$want_account" '
+  # the snippet's arena part is everything before its "redir /account" line, the account part up to
+  # its "handle /pilot/*" line, the pilot part the rest
+  awk -v snip="$STAGE/deploy/Caddyfile.snippet" -v host="$SITE_HOST" -v wa="$want_arena" -v wc="$want_account" -v wp="$want_pilot" '
     { print }
     !done && NF == 2 && $1 == host && $2 == "{" {
       print "\t# Dare.Arenas web pages (dare-zone deploy/Caddyfile.snippet); header_up Host is required"
@@ -291,7 +301,8 @@ if [ "$want_arena" = 1 ] || [ "$want_account" = 1 ]; then
       while ((getline l < snip) > 0) {
         if (l ~ /^[ \t]*#/ || l ~ /^[ \t]*$/) continue
         if (l ~ /^redir \/account /) part = "account"
-        if ((part == "arena" && wa == 1) || (part == "account" && wc == 1)) print "\t" l
+        if (l ~ /^handle \/pilot\//) part = "pilot"
+        if ((part == "arena" && wa == 1) || (part == "account" && wc == 1) || (part == "pilot" && wp == 1)) print "\t" l
       }
       print ""
       done = 1
@@ -301,7 +312,7 @@ if [ "$want_arena" = 1 ] || [ "$want_account" = 1 ]; then
   caddy validate --config "$tmp" --adapter caddyfile >/dev/null 2>&1 \
     || { caddy validate --config "$tmp" --adapter caddyfile || true; rm -f "$tmp"; die "new Caddyfile does not validate; not installed"; }
   cat "$tmp" > "$CADDYFILE"; rm -f "$tmp"
-  echo "snippet added inside '$SITE_HOST {' (arena: $want_arena, account: $want_account)"
+  echo "snippet added inside '$SITE_HOST {' (arena: $want_arena, account: $want_account, pilot: $want_pilot)"
 fi
 caddy validate --config "$CADDYFILE" --adapter caddyfile 2>&1 | tail -1
 systemctl reload caddy
@@ -313,17 +324,17 @@ step "zone files ($ZONE)"
 # Arena bots need the oss-bot program beside the plugin. It is built from the client repo and only
 # bundled when deploy.sh gets OSS_BOT_LINUX, so otherwise keep the one installed (or, if a deploy
 # already dropped it, the newest backed-up copy): a plugin deploy must never switch the bots off.
+# (Preflight chose it and checked it has --host: BOT_BIN.)
 if [ ! -f "$STAGE/plugin/oss-bot" ]; then
-  keep=$(ls -t "$ZONE/bin/modules/Dare.Arenas/oss-bot" "$BACKUP_ROOT"/backup-arena-ownership-*/zone-bin-modules/Dare.Arenas/oss-bot 2>/dev/null | head -1 || true)
-  if [ -n "$keep" ]; then
-    install -m 0755 "$keep" "$STAGE/plugin/oss-bot"
-    echo "oss-bot kept from $keep"
+  if [ -n "$BOT_BIN" ]; then
+    install -m 0755 "$BOT_BIN" "$STAGE/plugin/oss-bot"
+    echo "oss-bot $BOT_FROM"
   else
     echo "WARNING: no oss-bot to install: arena bots stay off until a deploy with OSS_BOT_LINUX" >&2
   fi
 fi
 bash "$STAGE/deploy/apply-local.sh" "$ZONE" "$STAGE/plugin"
-chown -R "$OWNER" "$ZONE/bin/modules/Dare.Arenas" "$ZONE/arenas/_template"
+chown -R "$OWNER" "$ZONE/bin/modules/Dare.Arenas" "$ZONE/arenas/_template" "$ZONE/arenas/#training"
 # the server's native SQLite (the version the plugin builds against; same C API as before)
 if [ -f "$STAGE/native/libe_sqlite3.so" ] && ! cmp -s "$STAGE/native/libe_sqlite3.so" "$ZONE/bin/libe_sqlite3.so"; then
   install -m 0755 "$STAGE/native/libe_sqlite3.so" "$ZONE/bin/libe_sqlite3.so.new"
@@ -331,7 +342,7 @@ if [ -f "$STAGE/native/libe_sqlite3.so" ] && ! cmp -s "$STAGE/native/libe_sqlite
   mv -f "$ZONE/bin/libe_sqlite3.so.new" "$ZONE/bin/libe_sqlite3.so"
   echo "native SQLite updated in bin/ (previous one in $BACKUP)"
 fi
-for f in arenaowner arenamod arenacaps arenastaff arenaadmin; do chown "$OWNER" "$ZONE/conf/groupdef.dir/$f"; done
+for f in arenaowner arenamod arenacaps arenastaff arenaadmin arenabot; do chown "$OWNER" "$ZONE/conf/groupdef.dir/$f"; done
 
 if [ "$SYSOP_SET" = 1 ]; then
   step "staff.conf: $SYSOP = sysop"

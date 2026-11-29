@@ -4,7 +4,8 @@
 // items, explosions...): uploaded, or made by the same generators as the arena editor's. They are
 // kept on the pilot's account (/account/api/graphics) and laid over the arena's own whenever the
 // pilot flies. "Use my own" off shows the arena's ships and graphics instead, without forgetting
-// the pilot's, so switching back is instant. Ships stay on the Ships tab (graphics.js).
+// the pilot's, so switching back is instant. Ships stay on the Ships tab (graphics.js), weapons on
+// the Armory tab (graphics-armory.js).
 // The game is reached through globalThis.dareGraphics (play/start.mjs).
 const API = "/account/api/graphics";
 const JSON_HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
@@ -131,7 +132,6 @@ async function showCurrent() {
   gens.replaceChildren();
   if (!s) {
     $("gfx-o-label").textContent = "Sign in to make and keep your own graphics.";
-    $("gfx-o-hint").textContent = "";
     $("gfx-o-clear").disabled = true;
     await draw(sheetView, null);
     return;
@@ -139,7 +139,6 @@ async function showCurrent() {
   $("gfx-o-label").textContent = s.own
     ? `${s.label}: yours${list.useOwn ? "" : " (hidden: Use my own is off)"}`
     : `${s.label}: the arena's (the game's own is shown here)`;
-  $("gfx-o-hint").textContent = s.hint;
   $("gfx-o-clear").disabled = !s.own;
   for (const mode of s.generate) {
     const b = document.createElement("button");
@@ -175,14 +174,22 @@ function showReview(next) {
 
 async function generate(request) {
   if (busy || !list) return;
-  setBusy(true, request.mode === "prompt" ? "Painting it… this takes up to a minute." : "Making it…");
+  setBusy(true, request.batch ? "Finding a different one…"
+    : request.mode === "prompt" ? "Painting it… this takes up to a minute." : "Making it…");
   try {
     const data = await call("/generate", request);
     const bytes = Uint8Array.from(atob(data.sheet), (ch) => ch.charCodeAt(0));
-    say("Here it is. Approve it to wear it.");
-    showReview({ bytes, note: GEN_LABELS[request.mode] ?? request.mode, again: () => generate(request) });
+    say("Here it is. Approve it to wear it, or Try again for a different one.");
+    // A prompt's Try again continues its run (data.batch): a take unlike the ones shown.
+    const fresh = request.batch ? request.fresh : request;
+    showReview({
+      bytes,
+      note: GEN_LABELS[request.mode] ?? request.mode,
+      again: () => generate(data.batch ? { slot: fresh.slot, mode: fresh.mode, batch: data.batch, fresh } : fresh),
+    });
   } catch (error) {
     say(error.message, true);
+    if (request.batch && pending) pending.again = () => generate(request.fresh); // expired: draw afresh
   } finally {
     setBusy(false);
   }
@@ -253,17 +260,19 @@ async function setUseOwn(on) {
   await showCurrent();
 }
 
-function showTab(other) {
-  $("gfx-tab-ships").setAttribute("aria-current", other ? "false" : "page");
-  $("gfx-tab-other").setAttribute("aria-current", other ? "page" : "false");
-  $("gfx-ships").hidden = other;
-  $("gfx-other").hidden = !other;
-  if (other) void refresh();
+/** Shows one of the overlay's panels (Ships, Armory, Other graphics) and tells the others. */
+function showTab(id) {
+  for (const tab of document.querySelectorAll("#graphics .gfxtabs .tab")) {
+    const on = tab.dataset.panel === id;
+    tab.setAttribute("aria-current", on ? "page" : "false");
+    $(tab.dataset.panel).hidden = !on;
+  }
+  if (id === "gfx-other") void refresh();
+  dialog.dispatchEvent(new CustomEvent("gfx-tab", { detail: id }));
 }
 
 // ---- wiring ----------------------------------------------------------------------------------
-$("gfx-tab-ships").addEventListener("click", () => showTab(false));
-$("gfx-tab-other").addEventListener("click", () => showTab(true));
+for (const tab of document.querySelectorAll("#graphics .gfxtabs .tab")) tab.addEventListener("click", () => showTab(tab.dataset.panel));
 useOwnBox.addEventListener("change", () => void setUseOwn(useOwnBox.checked));
 $("gfx-o-clear").addEventListener("click", () => void clearOwn());
 $("gfx-o-upload").addEventListener("click", () => { if (list) $("gfx-o-file").click(); else say("Sign in to use your own graphics.", true); });

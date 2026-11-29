@@ -4,7 +4,7 @@
 #   deploy/apply-local.sh <zoneDir> [pluginDir]
 #   deploy/apply-local.sh --restore-authfile <zoneDir>   (undo the game-login switch below)
 #
-# - copies groupdef.dir/{arenaowner,arenamod,arenacaps,arenastaff,arenaadmin} into <zone>/conf/groupdef.dir/
+# - copies groupdef.dir/{arenaowner,arenamod,arenacaps,arenastaff,arenaadmin,arenabot} into <zone>/conf/groupdef.dir/
 #   (overwrites: module-owned files)
 # - adds "#include groupdef.dir/arenastaff" to the [mod], [smod] and [sysop] sections of
 #   conf/groupdef.conf (once each), so only real staff can approve/decline requests
@@ -14,12 +14,16 @@
 # - removes the old staff caps that earlier versions appended to groupdef.dir/mod
 # - appends default-caps.txt to groupdef.dir/default (missing lines only)
 # - copies arenas/_template/ into <zone>/arenas/_template/ (existing files are kept, so local edits survive)
+# - copies arenas/#training/ (the tutorial arena: conf, map, generated LVZ) into <zone>/arenas/#training/
+#   (overwrites: module-owned files)
 # - adds the Dare.Arenas <module> line to conf/Modules.config before </modules> (once)
 # - game logins from Foundation accounts: comments out the SS.Core.Modules.AuthFile line in
 #   conf/Modules.config and puts the Dare.Arenas.FoundationAuth line in its place (it must load
 #   before AuthBan, which wraps whichever IAuth is registered when it loads); removes cmd_passwd
 #   from groupdef.dir/default (players change passwords on the site). --restore-authfile undoes
 #   exactly this (AuthFile line back, FoundationAuth line out, cmd_passwd back).
+# - comments out the core SS.Core.Modules.Quickfix line in conf/Modules.config: Dare.Arenas
+#   answers ?quickfix / ?getsettings and the settings editor's changes itself
 # - if pluginDir is given (e.g. out/modules/Dare.Arenas), replaces <zone>/bin/modules/Dare.Arenas with it
 set -euo pipefail
 
@@ -85,10 +89,10 @@ append_missing() { # <capsFile> <target>
   done < "$1"
 }
 
-for f in arenaowner arenamod arenacaps arenastaff arenaadmin; do
+for f in arenaowner arenamod arenacaps arenastaff arenaadmin arenabot; do
   cp "$HERE/groupdef.dir/$f" "$CONF/groupdef.dir/"
 done
-echo "groupdef.dir/arenaowner, arenamod, arenacaps, arenastaff, arenaadmin copied"
+echo "groupdef.dir/arenaowner, arenamod, arenacaps, arenastaff, arenaadmin, arenabot copied"
 
 GD="$CONF/groupdef.conf"
 tmp=$(mktemp)
@@ -152,6 +156,10 @@ mkdir -p "$ZONE/arenas/_template"
 cp -Rn "$HERE/arenas/_template/." "$ZONE/arenas/_template/" 2>/dev/null || true
 echo "arenas/_template present"
 
+mkdir -p "$ZONE/arenas/#training"
+cp -R "$HERE/arenas/#training/." "$ZONE/arenas/#training/"
+echo "arenas/#training copied"
+
 if grep -qF 'Dare.Arenas.ArenaOwnership' "$CONF/Modules.config"; then
   echo "Modules.config already loads Dare.Arenas"
 else
@@ -192,6 +200,19 @@ else
   echo "Modules.config: AuthFile commented out, FoundationAuth line in its place"
 fi
 rm -f "$tmp"
+
+# the in-game settings editor: Dare.Arenas answers ?quickfix/?getsettings and the editor's setting
+# changes itself (owner allow-list, arena's own file), so the core Quickfix module must not load too
+QF_RE='^[[:space:]]*<module[[:space:]]+type="SS\.Core\.Modules\.Quickfix,[[:space:]]*SS\.Core"[[:space:]]*/>[[:space:]]*$'
+QF_OFF='	<!--<module type="SS.Core.Modules.Quickfix, SS.Core" />--><!-- Dare.Arenas: ?quickfix and settings changes are answered by Dare.Arenas -->'
+if grep -Eq "$QF_RE" "$CONF/Modules.config"; then
+  tmp=$(mktemp)
+  RE="$QF_RE" awk -v off="$QF_OFF" 'BEGIN { re = ENVIRON["RE"] } $0 ~ re { print off; next } { print }' "$CONF/Modules.config" > "$tmp"
+  cat "$tmp" > "$CONF/Modules.config"; rm -f "$tmp"
+  echo "Modules.config: core Quickfix commented out (Dare.Arenas answers ?quickfix)"
+else
+  echo "Modules.config: core Quickfix already off"
+fi
 
 if grep -qxF 'cmd_passwd' "$CONF/groupdef.dir/default"; then
   tmp=$(mktemp)

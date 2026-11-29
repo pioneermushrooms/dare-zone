@@ -65,7 +65,7 @@ public sealed partial class ArenaOwnership
 
     // ---- handlers (mainloop) ------------------------------------------------------------------
 
-    /// <summary>Players per arena base name. Mainloop (player data).</summary>
+    /// <summary>Players (not arena bots) per arena base name. Mainloop (player data).</summary>
     internal Dictionary<string, int> PlayerCounts()
     {
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -73,7 +73,7 @@ public sealed partial class ArenaOwnership
         try
         {
             foreach (var p in _playerData.Players)
-                if (p.Arena is not null)
+                if (p.Arena is not null && !IsBot(p))
                     counts[p.Arena.BaseName] = counts.GetValueOrDefault(p.Arena.BaseName) + 1;
         }
         finally
@@ -125,7 +125,9 @@ public sealed partial class ArenaOwnership
             limits = new { maxLevelFiles = MaxLevelFiles, mapBytes = 2 * 1024 * 1024, lvzBytes = 5 * 1024 * 1024, settingChangesPerMinute = SettingChangesPerMinute },
             settings = cfg is null ? null : SettingsForWeb(cfg),
             configMissing = cfg is null,
-            maxPerPilot = ArenaStore.MaxPerPilot,
+            maxPerPilot = Store.ArenaLimitOf(player),
+            ownedCount = Store.OwnedCountOf(player),
+            limitRequest = LimitRequestData(player),
             staff = StaffFlags(player),
             restart = RestartData(arena, player),
         };
@@ -143,7 +145,9 @@ public sealed partial class ArenaOwnership
             role = (string?)null,
             pendingRequest = pending is null ? null : new { pending.Arena, pending.Pitch, pending.At },
             maxPitch = MaxPitchLength,
-            maxPerPilot = ArenaStore.MaxPerPilot,
+            maxPerPilot = Store.ArenaLimitOf(player),
+            ownedCount = Store.OwnedCountOf(player),
+            limitRequest = LimitRequestData(player),
             staff = StaffFlags(player),
         };
     }
@@ -155,22 +159,7 @@ public sealed partial class ArenaOwnership
         var policy = new SettingsPolicy(documented.Values);
         var editable = documented.Values.Where(v => policy.IsEditable(v.Section, v.Key)).ToList();
 
-        var help = new Dictionary<(string, string), IConfigHelpAttribute?>();
-        _configHelp.Lock();
-        try
-        {
-            foreach (var (section, key) in editable)
-            {
-                var helpSection = ShipSections.Contains(section) ? "All" : section;
-                help[(section, key)] = _configHelp.TryGetSettingHelp(helpSection, key, out var list) && list.Count > 0
-                    ? (list.FirstOrDefault(r => r.Attribute.Scope == ConfigScope.Arena).Attribute ?? list[0].Attribute)
-                    : null;
-            }
-        }
-        finally
-        {
-            _configHelp.Unlock();
-        }
+        var help = editable.ToDictionary(v => v, v => SettingHelp(v.Section, v.Key));
 
         return editable
             .GroupBy(v => v.Section)
@@ -190,9 +179,26 @@ public sealed partial class ArenaOwnership
                         min = h?.Min,
                         max = h?.Max,
                         range = h?.Range,
+                        type = KindOf(h?.Type),
+                        choices = h?.Type is { IsEnum: true } t && !t.IsDefined(typeof(FlagsAttribute), false) ? Enum.GetNames(t) : null,
                     };
                 }),
             });
+    }
+
+    /// <summary>"bool", "int", "enum", "flags" or "text": how the settings page shows the input.</summary>
+    private static string KindOf(Type? t)
+    {
+        if (t is null) return "text";
+        t = Nullable.GetUnderlyingType(t) ?? t;
+        if (t == typeof(bool)) return "bool";
+        if (t.IsEnum) return t.IsDefined(typeof(FlagsAttribute), false) ? "flags" : "enum";
+        return Type.GetTypeCode(t) switch
+        {
+            TypeCode.Byte or TypeCode.SByte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32 or TypeCode.UInt32
+                or TypeCode.Int64 or TypeCode.UInt64 => "int",
+            _ => "text",
+        };
     }
 
     /// <summary>Re-checks the role at the moment of writing (it may have changed since the request began).</summary>
@@ -370,11 +376,32 @@ internal sealed partial class WebServer : IDisposable
                 _m.Log(LogLevel.Error, $"Web {ctx.Request.HttpMethod} {ctx.Request.Url?.AbsolutePath} failed: {ex}");
                 reply = JsonReply(500, new { ok = false, message = "Server error; staff can see the details in the log." });
             }
-            TryWrite(ctx, reply);
+            TryWrite(ctx, RenewSession(ctx.Request, reply));
         }
         finally
         {
             _slots.Release();
+        }
+    }
+
+    /// <summary>
+    /// A signed-in pilot's visit slides the session to a full 30 days again (at most once a day) and
+    /// re-sends the cookie, so a pilot who keeps coming back stays signed in. Leaves replies that set
+    /// a cookie of their own (sign-in, sign-out) alone.
+    /// </summary>
+    private Reply RenewSession(HttpListenerRequest req, Reply reply)
+    {
+        try
+        {
+            if (reply.Headers?.Any(h => string.Equals(h.Name, "Set-Cookie", StringComparison.OrdinalIgnoreCase)) == true) return reply;
+            var cookie = req.Cookies[WebPaths.SessionCookieName]?.Value;
+            if (string.IsNullOrEmpty(cookie) || !_m.WebAuth.Renew(cookie)) return reply;
+            return reply with { Headers = [.. reply.Headers ?? [], ("Set-Cookie", WebPaths.SessionCookie(cookie, secure: true))] };
+        }
+        catch (Exception ex)
+        {
+            _m.Log(LogLevel.Warn, $"Session renewal failed: {ex.Message}");
+            return reply;
         }
     }
 
@@ -388,6 +415,11 @@ internal sealed partial class WebServer : IDisposable
 
         if (IsAccountPath(path))
             return await AccountRouteAsync(req, path).ConfigureAwait(false);
+        if (IsPilotPath(path))
+            return PilotRoute(req, path);
+        // Stock LVZ images (gamemode-art.js lists them): only the embedded files answer, by exact name.
+        if (path.StartsWith("/gamemode-art/", StringComparison.Ordinal))
+            return Get(method, () => Static(path[1..]));
 
         switch (path)
         {
@@ -402,10 +434,22 @@ internal sealed partial class WebServer : IDisposable
                 return method == "POST" ? await StaffActionAsync(req, (p, b) => _m.WebStaffDecline(p, Str(b, "arena") ?? "", Str(b, "reason") ?? "", Str(b, "player"))).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/staff/arena":
                 return method == "POST" ? await StaffActionAsync(req, (p, b) => _m.WebStaffArena(p, Str(b, "arena") ?? "", Str(b, "action") ?? "", Str(b, "reason") ?? "")).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/staff/commands": return method == "GET" ? await StaffCommandsAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/staff/can": return method == "GET" ? await StaffCanAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/staff/limit":
+                return method == "POST" ? await StaffActionAsync(req, (p, b) => _m.WebStaffLimit(p, long.TryParse(Str(b, "id"), out var lid) ? lid : 0,
+                    Str(b, "action") ?? "", int.TryParse(Str(b, "max"), out var lmax) ? lmax : 0, Str(b, "note"))).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/arenas/more":
+                return method == "POST" ? await DraftActionAsync(req, (p, b) => _m.RequestMoreArenasFor(p,
+                    int.TryParse(Str(b, "wanted"), out var w) ? w : 0, Str(b, "reason"))).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/staff/create":
                 return method == "POST" ? await StaffActionAsync(req, (p, b) => _m.WebStaffCreate(p, Str(b, "arena") ?? "", Str(b, "owner"))).ConfigureAwait(false) : MethodNotAllowed();
             case "/app.js": return Get(method, () => Static("app.js"));
             case "/style.css": return Get(method, () => Static("style.css"));
+            case "/header.css": return Get(method, () => Static("header.css"));
+            case "/header.js": return Get(method, () => Static("header.js"));
+            case "/chat.css": return Get(method, () => Static("chat.css"));
+            case "/chat.js": return Get(method, () => Static("chat.js"));
             case "/login": return method == "GET" ? Login(req) : MethodNotAllowed();
             case "/api/zones": return Get(method, ZonesReply);
             case "/api/public":
@@ -428,6 +472,30 @@ internal sealed partial class WebServer : IDisposable
             case "/editor.js": return Get(method, () => Static("editor.js"));
             case "/lvl.js": return Get(method, () => Static("lvl.js"));
             case "/lvlgen.js": return Get(method, () => Static("lvlgen.js"));
+            case "/tiles": return Get(method, () => Static("tiles.html"));
+            case "/tiles.js": return Get(method, () => Static("tiles.js"));
+            case "/tile-studio.js": return Get(method, () => Static("tile-studio.js"));
+            case "/lvz.js": return Get(method, () => Static("lvz.js"));
+            case "/lvz-studio.js": return Get(method, () => Static("lvz-studio.js"));
+            case "/lvz-layer.js": return Get(method, () => Static("lvz-layer.js"));
+            case "/lvz-screen.js": return Get(method, () => Static("lvz-screen.js"));
+            case "/lvz.css": return Get(method, () => Static("lvz.css"));
+            case "/gamemode.js": return Get(method, () => Static("gamemode.js"));
+            case "/gamemode-art.js": return Get(method, () => Static("gamemode-art.js"));
+            case "/gamemode-ships.js": return Get(method, () => Static("gamemode-ships.js"));
+            case "/gamemode-rules.js": return Get(method, () => Static("gamemode-rules.js"));
+            case "/elvl.js": return Get(method, () => Static("elvl.js"));
+            case "/labels-layer.js": return Get(method, () => Static("labels-layer.js"));
+            case "/tiles.css": return Get(method, () => Static("tiles.css"));
+            case "/tile-layout.json": return Get(method, () => Static("tile-layout.json"));
+            case "/autotile.js": return Get(method, () => Static("autotile.js"));
+            case "/dialogs.js": return Get(method, () => Static("dialogs.js"));
+            case "/dropdown.js": return Get(method, () => Static("dropdown.js"));
+            case "/tiles.bm2": return Get(method, () => Static("tiles.bm2"));
+            case "/drawtools.js": return Get(method, () => Static("drawtools.js"));
+            case "/standard-tiles.bmp": return Get(method, () => Static("standard-tiles.bmp"));
+            case "/tileart.js": return Get(method, () => Static("tileart.js"));
+            case "/tileart-styles.js": return Get(method, () => Static("tileart-styles.js"));
             case "/api/map": return method == "GET" ? await MapAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/recycle": return method == "POST" ? await RecycleAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/restart": return method == "POST" ? await OwnerActionAsync(req, (p, a, b) =>
@@ -457,6 +525,10 @@ internal sealed partial class WebServer : IDisposable
                 return method == "POST" ? await DraftActionAsync(req, (p, b) => _m.WithdrawFor(p, Str(b, "arena") ?? "")).ConfigureAwait(false) : MethodNotAllowed();
             default:
                 return await LibraryRouteAsync(req, path, method).ConfigureAwait(false)
+                       ?? await SettingSetsRouteAsync(req, path, method).ConfigureAwait(false)
+                       ?? await GameModesRouteAsync(req, path, method).ConfigureAwait(false)
+                       ?? await TilesetRouteAsync(req, path, method).ConfigureAwait(false)
+                       ?? await LvzRouteAsync(req, path, method).ConfigureAwait(false)
                        ?? await GraphicsRouteAsync(req, path, method).ConfigureAwait(false)
                        ?? Text(404, "Not found.");
         }
@@ -521,8 +593,10 @@ internal sealed partial class WebServer : IDisposable
                              + "<p><a href=\"/arena/\">Arena list</a></p>");
 
         _m.Log(LogLevel.Info, $"Web sign-in for {_m.WebAuth.PlayerFor(session)}.");
+        // back to where the pilot was going (?next= or the dare_next cookie), else the arena page
+        var next = WebPaths.AfterSignIn(req.QueryString["next"], req.Cookies[WebPaths.NextCookieName]?.Value, WebPaths.Prefix + "/me");
         return new Reply(303, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Signed in."),
-            [("Set-Cookie", WebPaths.SessionCookie(session, secure: true)), ("Location", WebPaths.Prefix + "/me")]);
+            [("Set-Cookie", WebPaths.SessionCookie(session, secure: true)), ("Location", next)]);
     }
 
     /// <summary>
@@ -660,7 +734,10 @@ internal sealed partial class WebServer : IDisposable
         {
             var k = kind.Value;
             var result = await OnMain(() => _m.WebUpload(cfg, arena, player, k, name, content)).ConfigureAwait(false);
-            return ResultReply(result);
+            if (!result.Ok || k != UploadKind.Map) return ResultReply(result);
+            // every map put on an arena is also kept in the pilot's maps (the same bytes only once)
+            var kept = _m.WebStore.SaveMap(player, null, req.QueryString["libname"] ?? name, content, out var keptId);
+            return JsonReply(200, new { ok = true, message = result.Message, library = kept.Ok ? keptId : (long?)null, libraryMessage = kept.Message });
         }
         finally
         {
@@ -706,7 +783,7 @@ internal sealed partial class WebServer : IDisposable
         return JsonReply(200, new
         {
             player,
-            max = ArenaStore.MaxPerPilot,
+            max = store.ArenaLimitOf(player),
             maxInvites = ArenaStore.MaxInvites,
             drafts = store.DraftsOwnedBy(player).Select(d => new
             {
@@ -721,6 +798,25 @@ internal sealed partial class WebServer : IDisposable
                 .Where(r => string.Equals(r.Player, player, StringComparison.OrdinalIgnoreCase))
                 .Select(r => new { arena = r.Arena, pitch = r.Pitch, at = r.At }),
         });
+    }
+
+    /// <summary>Admin page: every server command with its help text and whether this staff member may use it.</summary>
+    private async Task<Reply> StaffCommandsAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: false, out var player) is { } denied) return denied;
+        var (staff, commands) = await OnMain(() => (_m.IsWebStaff(player), _m.StaffCommands(player))).ConfigureAwait(false);
+        if (!staff) return JsonReply(403, new { ok = false, message = "This page is for zone staff." });
+        return commands is null
+            ? JsonReply(503, new { ok = false, message = "The server's command list can't be read on this version; type ?allcommands in game." })
+            : JsonReply(200, new { ok = true, commands });
+    }
+
+    /// <summary>Whether the signed-in name is zone staff (for the homepage's Admin link).</summary>
+    private async Task<Reply> StaffCanAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: false, out var player) is { } denied) return denied;
+        var staff = await OnMain(() => _m.IsWebStaff(player)).ConfigureAwait(false);
+        return JsonReply(200, new { ok = true, staff });
     }
 
     private async Task<Reply> StaffDataAsync(HttpListenerRequest req)
@@ -797,7 +893,7 @@ internal sealed partial class WebServer : IDisposable
         if (Gate(req, write: false, out var player) is { } denied) return denied;
         var arena = req.QueryString["arena"];
         if (arena is null || _m.WebStore.Get(arena) is not { Status: ArenaStatus.Active } owned ||
-            !string.Equals(owned.Owner, player, StringComparison.OrdinalIgnoreCase))
+            !_m.WebStore.SameAccount(owned.Owner, player))
             return JsonReply(403, new { ok = false, message = "Only the active arena's owner can manage bots." });
         return JsonReply(200, new { ok = true, bots = _m.WebStore.Bots(owned.Name) });
     }
@@ -1098,11 +1194,17 @@ internal sealed partial class WebServer : IDisposable
         }
     }
 
+    /// <summary>The tile editor (/arena/tiles) and the tile layout it and map tools read (docs/tile-layout.md).</summary>
+    private static readonly string[] TileEditorFiles = ["tiles.html", "tiles.js", "tile-studio.js", "tiles.css", "tile-layout.json", "lvz.js", "lvz-studio.js", "lvz-layer.js", "lvz-screen.js", "lvz.css"];
+
+    /// <summary>The Game mode tab of /arena/me (docs/superpowers/specs/2026-11-27-game-mode-phase1-ships-design.md).</summary>
+    private static readonly string[] GameModeFiles = ["gamemode.js", "gamemode-ships.js", "gamemode-rules.js", "elvl.js", "labels-layer.js", "gamemode-art.js"];
+
     private static Dictionary<string, (byte[], string)> LoadStatic()
     {
         var asm = Assembly.GetExecutingAssembly();
         var map = new Dictionary<string, (byte[], string)>(StringComparer.Ordinal);
-        foreach (var name in new[] { "index.html", "arena.html", "app.js", "style.css", "staff.html", "staff.js", "map.html", "lvl.js", "lvlgen.js", "editor.js" }.Concat(AccountStaticFiles))
+        foreach (var name in new[] { "index.html", "arena.html", "app.js", "style.css", "staff.html", "staff.js", "map.html", "lvl.js", "lvlgen.js", "autotile.js", "editor.js", "dialogs.js", "dropdown.js", "tiles.bm2", "tileart.js", "tileart-styles.js", "drawtools.js", "standard-tiles.bmp", "header.css", "header.js", "chat.css", "chat.js" }.Concat(AccountStaticFiles).Concat(TileEditorFiles).Concat(GameModeFiles))
         {
             using var s = asm.GetManifestResourceStream("wwwroot/" + name)
                           ?? throw new InvalidOperationException($"embedded resource wwwroot/{name} is missing");
@@ -1113,9 +1215,18 @@ internal sealed partial class WebServer : IDisposable
                 ".html" => "text/html; charset=utf-8",
                 ".js" => "text/javascript; charset=utf-8",
                 ".css" => "text/css; charset=utf-8",
+                ".json" => "application/json; charset=utf-8",
                 _ => "application/octet-stream",
             };
             map[name] = (ms.ToArray(), type);
+        }
+        // tools/gamemode-art/make.mjs: the stock LVZ images, served at /arena/gamemode-art/<file>.
+        foreach (var res in asm.GetManifestResourceNames().Where(n => n.StartsWith("gamemode-art/", StringComparison.Ordinal)))
+        {
+            using var s = asm.GetManifestResourceStream(res)!;
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            map[res] = (ms.ToArray(), "image/bmp");
         }
         return map;
     }

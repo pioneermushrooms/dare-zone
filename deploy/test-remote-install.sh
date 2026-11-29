@@ -1,7 +1,7 @@
 #!/bin/bash
 # Test harness for deploy/remote-install.sh (runs on macOS/Linux, no root, no server): fake zone + stubbed systemctl/journalctl/caddy/ss/curl.
 #   deploy/test-remote-install.sh <scenario>
-# scenarios: redeploy-fail first-fail auth-rollback auth-install caddy-account-only public-8088 rollback-fails caddy-fail err-trap players players-bots sysop-bad sysop-ok store-backup store-backup-nocli
+# scenarios: redeploy-fail first-fail auth-rollback auth-install caddy-account-only caddy-pilot-only public-8088 rollback-fails caddy-fail err-trap players players-bots sysop-bad sysop-ok store-backup store-backup-nocli oss-bot-host
 # Needs a Release build in out/modules/Dare.Arenas (deploy.sh or dotnet build -c Release).
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -80,7 +80,7 @@ case $SC in
     echo "### FoundationAuth line before AuthBan: $([ "$(grep -n 'Dare.Arenas.FoundationAuth' $M | head -1 | cut -d: -f1)" -lt "$(grep -n 'SS.Core.Modules.AuthBan' $M | head -1 | cut -d: -f1)" ] && echo yes || echo NO)"
     echo "### cmd_passwd in default: $(grep -cx cmd_passwd $H/zone/conf/groupdef.dir/default)"
     echo "### passwd.conf backed up: $(ls $H/root/backup-arena-ownership-*/conf/passwd.conf 2>/dev/null | wc -l | tr -d ' ')"
-    echo "### Caddyfile: arena $(grep -c 'handle_path /arena/\*' $H/Caddyfile), account $(grep -c 'handle /account/\*' $H/Caddyfile), account redir $(grep -c 'redir /account ' $H/Caddyfile)"
+    echo "### Caddyfile: arena $(grep -c 'handle_path /arena/\*' $H/Caddyfile), account $(grep -c 'handle /account/\*' $H/Caddyfile), account redir $(grep -c 'redir /account ' $H/Caddyfile), pilot $(grep -c 'handle /pilot/\*' $H/Caddyfile)"
     echo "### re-run is idempotent:"; cp $H/Caddyfile $H/Caddyfile.1; cp $M $H/Modules.1
     bash "$RI" "$S" >/dev/null 2>&1; echo "exit $?"
     cmp $H/Caddyfile $H/Caddyfile.1 && cmp $M $H/Modules.1 && echo "unchanged" ;;
@@ -99,6 +99,12 @@ case $SC in
     printf 'subspacefoundation.com {\n\troot * /var/www/foundation\n\thandle_path /arena/* {\n\t\treverse_proxy 127.0.0.1:8088\n\t}\n\tfile_server\n}\n' > "$H/Caddyfile"
     bash "$RI" "$S" --no-restart 2>&1 | grep -E 'Caddyfile|snippet|ERROR'
     echo "### arena blocks: $(grep -c 'handle_path /arena/\*' $H/Caddyfile), account blocks: $(grep -c 'handle /account/\*' $H/Caddyfile)" ;;
+  caddy-pilot-only)
+    # a server from before profiles: arena and account routes already there, only /pilot/* is added
+    printf 'subspacefoundation.com {\n\troot * /var/www/foundation\n\thandle_path /arena/* {\n\t\treverse_proxy 127.0.0.1:8088\n\t}\n\thandle /account/* {\n\t\treverse_proxy 127.0.0.1:8088\n\t}\n\tfile_server\n}\n' > "$H/Caddyfile"
+    bash "$RI" "$S" --no-restart 2>&1 | grep -E 'Caddyfile|snippet|ERROR'
+    echo "### arena: $(grep -c 'handle_path /arena/\*' $H/Caddyfile), account: $(grep -c 'handle /account/\*' $H/Caddyfile), account redir: $(grep -c 'redir /account ' $H/Caddyfile), pilot: $(grep -c 'handle /pilot/\*' $H/Caddyfile)"
+    bash "$RI" "$S" --no-restart >/dev/null 2>&1; echo "### pilot after re-run: $(grep -c 'handle /pilot/\*' $H/Caddyfile)" ;;
   public-8088)
     bash "$RI" "$S" >/dev/null 2>&1; echo "good build" > "$H/zone/bin/modules/Dare.Arenas/MARK-previous"; touch "$H/public"
     bash "$RI" "$S" 2>&1 | grep -vE '^  /' | sed -n '/restart subspace/,$p'; echo "exit ${PIPESTATUS[0]}"
@@ -122,10 +128,12 @@ case $SC in
     echo "### backups made: $(ls -d $H/root/backup-* 2>/dev/null | wc -l | tr -d ' '); restarts: $(cat "$H/calls" 2>/dev/null | grep -c restart); module line: $(grep -c Dare.Arenas.ArenaOwnership $H/zone/conf/Modules.config)"
     echo "### with --force:"; bash "$RI" "$S" --force 2>&1 | grep -E 'players|restart|done'; echo "exit ${PIPESTATUS[0]}" ;;
   players-bots)
-    # arena bots are players to the zone but not people: 1 pilot + 3 bots refuses, 3 bots alone don't
-    echo 4 > "$H/players"; export BOT_COUNT_CMD='echo 3'
+    # the zone's count already leaves arena bots out ([arenabot] excludepopulation): running
+    # oss-bot processes are not subtracted, so 1 pilot refuses even with 3 bot processes about
+    printf '#!/bin/bash\necho 3\n' > "$H/stubs/pgrep"; chmod +x "$H/stubs/pgrep"
+    echo 1 > "$H/players"
     bash "$RI" "$S" 2>&1 | grep -E 'players online|ERROR'; echo "exit ${PIPESTATUS[0]}"
-    echo 3 > "$H/players"
+    echo 0 > "$H/players"
     bash "$RI" "$S" 2>&1 | grep -E 'players online|ERROR|^done'; echo "exit ${PIPESTATUS[0]}" ;;
   sysop-bad)
     for n in 'evil]' 'a = sysop' 'x;y' 'arena:bob' $'two\nlines' ' lead' 'abcdefghijklmnopqrstuvwx' ''; do
@@ -136,6 +144,28 @@ case $SC in
     bash "$RI" "$S" --no-restart --sysop 'Dare Dev' 2>&1 | grep -E 'sysop|ERROR'; echo "exit ${PIPESTATUS[0]}"
     bash "$RI" "$S" --no-restart --sysop 'dare dev' 2>&1 | grep -E 'sysop|ERROR'
     sed -n '/^\[(global)\]/,/^\[/p' $H/zone/conf/staff.conf | grep -v '^;' ;;
+  oss-bot-host)
+    # the oss-bot it will run must have --host (one host per arena); an old one would leave every bot off
+    fake_bot() { printf '#!/bin/bash\necho "Usage: oss-bot [options]"\n%s\n' "$2" > "$1"; chmod +x "$1"; }
+    mkdir -p "$H/zone/bin/modules/Dare.Arenas"; echo "old plugin" > "$H/zone/bin/modules/Dare.Arenas/MARK-previous"
+    echo "### kept oss-bot without --host:"
+    fake_bot "$H/zone/bin/modules/Dare.Arenas/oss-bot" 'echo "  --script <file>"'
+    bash "$RI" "$S" 2>&1 | grep -E '^oss-bot|ERROR|WARNING|^done'; echo "exit ${PIPESTATUS[0]}"
+    echo "### nothing touched: backups $(ls -d $H/root/backup-* 2>/dev/null | wc -l | tr -d ' '), restarts $(cat "$H/calls" 2>/dev/null | grep -c restart), old plugin $(ls $H/zone/bin/modules/Dare.Arenas | grep -c MARK-previous)"
+    echo "### bundled oss-bot without --host (kept one has it):"
+    fake_bot "$H/zone/bin/modules/Dare.Arenas/oss-bot" 'echo "  --host   Run an arena'"'"'s bots"'
+    fake_bot "$S/plugin/oss-bot" 'exit 2'
+    bash "$RI" "$S" 2>&1 | grep -E '^oss-bot|ERROR|WARNING|^done'; echo "exit ${PIPESTATUS[0]}"
+    echo "### kept oss-bot with --host:"
+    rm "$S/plugin/oss-bot"
+    bash "$RI" "$S" 2>&1 | grep -E '^oss-bot|ERROR|WARNING|^done'; echo "exit ${PIPESTATUS[0]}"
+    echo "### installed oss-bot has --host: $("$H/zone/bin/modules/Dare.Arenas/oss-bot" --help | grep -c -- --host)"
+    echo "### bundled oss-bot with --host:"
+    fake_bot "$S/plugin/oss-bot" 'echo "  --host   new"'
+    bash "$RI" "$S" 2>&1 | grep -E '^oss-bot|ERROR|WARNING|^done'; echo "exit ${PIPESTATUS[0]}"
+    echo "### no oss-bot anywhere (first install): warns, installs"
+    rm -f "$S/plugin/oss-bot"; rm -rf "$H/zone/bin/modules/Dare.Arenas" "$H"/root/backup-*
+    bash "$RI" "$S" 2>&1 | grep -E '^oss-bot|ERROR|WARNING|^done'; echo "exit ${PIPESTATUS[0]}" ;;
   store-backup|store-backup-nocli)
     sqlite3 "$H/zone/data/dare-arenas.db" "CREATE TABLE arenas(name TEXT); INSERT INTO arenas VALUES('skyrace');"
     if [ "$SC" = store-backup-nocli ]; then

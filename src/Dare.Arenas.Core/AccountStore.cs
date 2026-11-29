@@ -31,6 +31,7 @@ public sealed partial class AccountStore : IDisposable
     public static readonly TimeSpan CodeFailureWindow = TimeSpan.FromHours(24);
 
     private const string LegacyImportMarker = "legacy_import";
+    private const string BotNameMessage = "That name is taken.";
     private const string BadCode = "That code is wrong or has expired. Request a new one.";
 
     private readonly SqliteConnection _conn;
@@ -39,6 +40,7 @@ public sealed partial class AccountStore : IDisposable
 
     public AccountStore(string dbPath, Func<DateTimeOffset> clock)
     {
+        var backup = dbPath.Length == 0 || dbPath.StartsWith(':') || dbPath.Contains("mode=memory") ? null : dbPath + ".before-persons";
         _clock = clock;
         var cs = new SqliteConnectionStringBuilder
         {
@@ -139,6 +141,23 @@ public sealed partial class AccountStore : IDisposable
               account_id INTEGER NOT NULL PRIMARY KEY,
               use_own INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS armory_items (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              account_id INTEGER NOT NULL,
+              kind TEXT NOT NULL,
+              name TEXT NOT NULL,
+              source TEXT NOT NULL,
+              png BLOB NOT NULL,
+              created TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_armory_items_account ON armory_items(account_id);
+            CREATE TABLE IF NOT EXISTS armory_slots (
+              account_id INTEGER NOT NULL,
+              kind TEXT NOT NULL,
+              ship INTEGER NOT NULL,
+              item_id INTEGER NOT NULL,
+              PRIMARY KEY (account_id, kind, ship)
+            );
             CREATE TABLE IF NOT EXISTS account_meta (
               key TEXT NOT NULL PRIMARY KEY,
               value TEXT NOT NULL
@@ -148,6 +167,16 @@ public sealed partial class AccountStore : IDisposable
         if (Scalar("SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name = 'link_id'") == 0)
             Exec("ALTER TABLE accounts ADD COLUMN link_id INTEGER NULL;");
         Exec("CREATE INDEX IF NOT EXISTS ix_accounts_link ON accounts(link_id);");
+        CreateWebSessionTable();
+        CreateGalleryTables();
+        CreateBannerTables();
+        CreateProfileTable();
+        CreateWallTable();
+        CreateInboxTables();
+        MoveWeaponGraphicsToArmory();
+        EnsurePeople(backup);
+        CreateTutorialTable();
+        AddLibraryPersons();
     }
 
     public void Dispose()
@@ -173,6 +202,8 @@ public sealed partial class AccountStore : IDisposable
         string issued = "";
         var res = Tx(() =>
         {
+            // a bot's name is public (it flies in the arena), so unlike an account's it is refused openly
+            if (BotNameTaken(n)) return Fail(BotNameMessage);
             if (Scalar("SELECT COUNT(*) FROM accounts WHERE name = $n", ("$n", n)) > 0
                 || PilotsOn(e) >= MaxAccountsPerEmail)
                 return sent;
@@ -210,9 +241,11 @@ public sealed partial class AccountStore : IDisposable
                 return Fail($"Sorry, the name '{name}' was just taken. Please sign up with another name.");
             if (PilotsOn(e) >= MaxAccountsPerEmail)
                 return Fail(TooManyPilots);
-            Run("INSERT INTO accounts(name, password_hash, password_salt, hash_iterations, recovery_email, email_verified, created, status) "
-                + "VALUES($n,$h,$s,$i,$e,1,$c,'active')",
-                ("$n", name), ("$h", hash), ("$s", salt), ("$i", iter), ("$e", e), ("$c", Now()));
+            // one email is one account: a new name on an email that already has names joins them
+            var person = PersonForEmail(e);
+            Run("INSERT INTO accounts(name, password_hash, password_salt, hash_iterations, recovery_email, email_verified, created, status, person_id) "
+                + "VALUES($n,$h,$s,$i,$e,1,$c,'active',$p)",
+                ("$n", name), ("$h", hash), ("$s", salt), ("$i", iter), ("$e", e), ("$c", Now()), ("$p", person));
             id = Scalar("SELECT last_insert_rowid()");
             return Ok($"Welcome, {name}! Your account is ready.");
         });
@@ -235,9 +268,11 @@ public sealed partial class AccountStore : IDisposable
         {
             if (Scalar("SELECT COUNT(*) FROM accounts WHERE name = $n", ("$n", n)) > 0)
                 return Fail($"The name '{n}' is taken.");
-            Run("INSERT INTO accounts(name, password_hash, password_salt, hash_iterations, email_verified, created, status) "
-                + "VALUES($n,$h,$s,$i,0,$c,'active')",
-                ("$n", n), ("$h", hash), ("$s", salt), ("$i", iter), ("$c", Now()));
+            if (BotNameTaken(n)) return Fail(BotNameMessage);
+            var person = NewPerson();
+            Run("INSERT INTO accounts(name, password_hash, password_salt, hash_iterations, email_verified, created, status, person_id) "
+                + "VALUES($n,$h,$s,$i,0,$c,'active',$p)",
+                ("$n", n), ("$h", hash), ("$s", salt), ("$i", iter), ("$c", Now()), ("$p", person));
             id = Scalar("SELECT last_insert_rowid()");
             return Ok($"Welcome, {n}! Your name is yours. Without an email, a forgotten password can't be recovered.");
         });
@@ -424,7 +459,9 @@ public sealed partial class AccountStore : IDisposable
         {
             if (Scalar("SELECT COUNT(*) FROM accounts WHERE id = $id", ("$id", accountId)) == 0)
                 return Fail("No such account.");
-            if (PilotsOn(e, accountId) + LinkedMoving(accountId).Count > MaxAccountsPerEmail)
+            var mine = PersonNamesAll(accountId);
+            if (Scalar("SELECT COUNT(*) FROM accounts WHERE recovery_email = $e AND id NOT IN (" + string.Join(",", mine) + ")", ("$e", e))
+                + mine.Count > MaxAccountsPerEmail)
                 return Fail(TooManyPilots);
             issued = IssueCode(CodePurpose.AddEmail, e, accountId);
             return sent;
@@ -437,14 +474,21 @@ public sealed partial class AccountStore : IDisposable
     {
         var bad = UseCode(CodePurpose.AddEmail, null, accountId, code, out var e);
         if (bad is not null) return bad;
-        // an account without an email brings its other names along (they share it from now on)
-        var moving = LinkedMoving(accountId);
+        // the email is the account's: all its names take it. One email is one account, so when
+        // other names (another account) already use it, the code just proved both are this
+        // pilot's: the two accounts become one, with everything either of them owns.
+        var moving = PersonNamesAll(accountId);
         var others = moving.Where(id => id != accountId).ToList();
         if (Scalar("SELECT COUNT(*) FROM accounts WHERE recovery_email = $e AND id NOT IN (" + string.Join(",", moving) + ")", ("$e", e!))
             + moving.Count > MaxAccountsPerEmail)
             return Fail(TooManyPilots);
+        long? join = null;
+        using (var c = Cmd("SELECT id FROM accounts WHERE recovery_email = $e AND email_verified = 1 AND id NOT IN (" + string.Join(",", moving) + ") ORDER BY id LIMIT 1", ("$e", e!)))
+            if (c.ExecuteScalar() is long other) join = PersonOfLocked(other);
         foreach (var id in moving)
-            Run("UPDATE accounts SET recovery_email = $e, email_verified = 1, link_id = NULL WHERE id = $id", ("$e", e!), ("$id", id));
+            Run("UPDATE accounts SET recovery_email = $e, email_verified = 1 WHERE id = $id", ("$e", e!), ("$id", id));
+        if (join is { } into && PersonOfLocked(accountId) is { } from && from != into)
+            JoinPersons(from, into);
         return Ok(others.Count == 0
             ? $"Your recovery email is now {e}."
             : $"Your recovery email is now {e}, for all {moving.Count} of your names.");
@@ -763,6 +807,25 @@ public sealed partial class AccountStore : IDisposable
         foreach (var (k, v) in ps) c.Parameters.AddWithValue(k, v);
         return c;
     }
+
+    /// <summary>
+    /// True when the arena register (same db file) holds a bot with this name; bots and pilots
+    /// never share a name. The register's table may not exist yet.
+    /// </summary>
+    public bool BotNameTaken(string name)
+    {
+        lock (_gate)
+        {
+            if (Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'bots'") == 0) return false;
+            return Scalar("SELECT COUNT(*) FROM bots WHERE label = $n", ("$n", name)) > 0;
+        }
+    }
+
+    /// <summary>
+    /// True when a login under this name is the zone's own bot: it is in the bot register and no
+    /// account holds it. A pilot who already has the name keeps it (the bot is not launched).
+    /// </summary>
+    public bool IsBotLogin(string name) => Find(name) is null && BotNameTaken(name);
 
     private void Run(string sql, params (string, object)[] ps)
     {

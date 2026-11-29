@@ -87,6 +87,7 @@ public sealed partial class ArenaOwnership : IModule
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             _store = new ArenaStore(DbPath, () => DateTimeOffset.UtcNow);
             _accounts = new AccountStore(DbPath, () => DateTimeOffset.UtcNow);
+            WebAuth.Attach(_accounts); // site sign-ins survive zone restarts
         }
         catch (Exception ex)
         {
@@ -110,6 +111,7 @@ public sealed partial class ArenaOwnership : IModule
             CloseConfs();
             _store.Dispose();
             _store = null;
+            WebAuth.Attach(null);
             _accounts?.Dispose();
             _accounts = null;
             return false;
@@ -120,14 +122,18 @@ public sealed partial class ArenaOwnership : IModule
         PromoteDrafts();
 
         PlayerActionCallback.Register(broker, Callback_PlayerAction);
+        LoadTutorial(broker);
         LoadVoice();
         RegisterCommands();
+        LoadQuickfix(broker);
         RegisterStaff(broker);
         LoadZoneList(broker);
         LoadWebChat(broker);
         StartWeb();
+        StartBannerIngest();
         StartBots();
         StartRestarts(broker);
+        StartGameMode(broker);
         EnsurePublicConf();
 
         Log(LogLevel.Info, $"Loaded; store '{Path.GetFullPath(DbPath)}' open.");
@@ -136,17 +142,22 @@ public sealed partial class ArenaOwnership : IModule
 
     bool IModule.Unload(IComponentBroker broker)
     {
+        StopGameMode(broker);
         StopRestarts(broker);
         StopBots();
         StopWeb(); // first: no new web work reaches the mainloop after this
+        StopBannerIngest();
         UnloadWebChat(broker);
         UnloadZoneList(broker);
         UnregisterStaff(broker);
+        UnloadQuickfix(broker);
         UnregisterCommands();
+        UnloadTutorial(broker);
         PlayerActionCallback.Unregister(broker, Callback_PlayerAction);
         CloseConfs();
         _store?.Dispose();
         _store = null;
+        WebAuth.Attach(null);
         _accounts?.Dispose();
         _accounts = null;
         return true;
@@ -164,8 +175,17 @@ public sealed partial class ArenaOwnership : IModule
 
     private void Callback_PlayerAction(Player player, PlayerAction action, Arena? arena)
     {
-        if (action != PlayerAction.EnterArena || arena is null || player.Name is null || IsBot(player.Name) || _store is null)
+        TutorialPlayerAction(player, action, arena);
+        if (action == PlayerAction.Disconnect) BotPasses.ForgetSession(player);
+        if (action != PlayerAction.EnterArena || arena is null || player.Name is null || _store is null)
             return;
+        if (IsBot(player))
+        {
+            // excludepopulation: bots are left out of the zone's player count (ping, zone list, directory)
+            _groupManager.SetTempGroup(player, "arenabot");
+            return;
+        }
+        ApplyStoredBanner(player);
 
         try
         {

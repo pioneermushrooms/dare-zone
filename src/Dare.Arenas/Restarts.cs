@@ -95,7 +95,7 @@ public sealed partial class ArenaOwnership
         {
             foreach (var p in _playerData.Players)
                 if (p.Arena is not null && string.Equals(p.Arena.BaseName, name, StringComparison.OrdinalIgnoreCase)
-                    && p.Name is { } n && !IsBot(n))
+                    && p.Name is { } n && !IsBot(p))
                     names.Add(n);
         }
         finally

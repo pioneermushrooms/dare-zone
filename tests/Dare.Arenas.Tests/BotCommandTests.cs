@@ -60,4 +60,35 @@ public class BotCommandTests
         Assert.Equal(on, BotCommand.Apply(on, null, null, true));
         Assert.DoesNotContain("casual", BotCommand.Apply(on + "\nbotchat on", null, null, false));
     }
+
+    [Fact]
+    public void team_and_priority_read_and_apply()
+    {
+        var args = BotCommand.Parse("Sparring team 2 priority 7");
+        Assert.Equal(("Sparring", 2, 7), (args.Label, args.Team, args.Priority));
+        var script = BotCommand.Apply(null, null, null, null, 2, 7);
+        Assert.Contains("team 2", script);
+        Assert.Contains("priority 7", script);
+        Assert.Equal("fighter, Warbird, team 2", BotCommand.Describe(script));
+        Assert.Equal(script, BotCommand.Apply(script, null, null));
+        Assert.Contains("team 4", BotCommand.Apply(script, null, null, null, 4, null));
+        Assert.Contains("priority 7", BotCommand.Apply(script, null, null, null, 4, null));
+    }
+
+    [Fact]
+    public void match_command_reads()
+    {
+        Assert.Equal((1, 4), BotCommand.ParseMatch("1 4"));
+        Assert.Equal((1, (int?)null), BotCommand.ParseMatch("1 off"));
+        Assert.Null(BotCommand.ParseMatch("x 4"));
+    }
+
+    [Fact]
+    public void list_line_shows_team_once_and_keeps_the_reason_as_is()
+    {
+        var script = BotCommand.Apply(null, "fighter", 3, null, 2, 8);
+        Assert.Equal("Sparring  fighter, Spider  team 2, priority 8  [in]", BotCommand.ListLine("Sparring", script, "in"));
+        Assert.Equal("not launched: a pilot uses this name", BotCommand.NotLaunched("Not launched: a pilot uses this name."));
+        Assert.Equal("not launched: Bob uses it", BotCommand.NotLaunched("Not launched: Bob uses it."));
+    }
 }

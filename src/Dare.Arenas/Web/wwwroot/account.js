@@ -25,14 +25,15 @@ async function post(path, body) {
 }
 
 // Wires a form: disables the button while waiting, shows the answer, then calls done(body, values).
-function wire(form, out, path, done, hint) {
+// extra() adds fields to the request body (not to values).
+function wire(form, out, path, done, hint, extra) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = form.querySelector("button[type=submit]");
     const v = values(form);
     btn.disabled = true;
     msg(out, "…", true);
-    const { body } = await post(path, v);
+    const { body } = await post(path, extra ? { ...v, ...extra() } : v);
     btn.disabled = false;
     msg(out, body.ok && hint ? body.message + " " + hint : body.message, body.ok);
     if (body.ok && done) done(body, v);
@@ -41,8 +42,36 @@ function wire(form, out, path, done, hint) {
 
 const NOTHING = "If nothing arrives in a few minutes, try again.";
 
+// Where the pilot was going before signing in: ?next= on these pages (kept across sign-up and
+// verify in sessionStorage). The server checks it and answers with the place to go (body.next);
+// only a same-site path starting with a single "/" is ever followed.
+const DEFAULT_NEXT = "/account/";
+function wanted() {
+  const q = new URLSearchParams(location.search).get("next");
+  if (q) store.set("acct_next", q);
+  return q || store.get("acct_next");
+}
+function safePath(p) { return typeof p === "string" && /^\/(?![\/\\])/.test(p) && !/[\\\s]/.test(p) ? p : ""; }
+function goNext(body, fallback) {
+  try { document.cookie = "dare_next=; Path=/; Max-Age=0; SameSite=Lax"; } catch { /* no cookies */ }
+  store.set("acct_next", "");
+  const next = safePath(body && body.next);
+  location.href = next && next !== DEFAULT_NEXT ? next : fallback;
+}
+// carries ?next= on to the other sign-in pages' links
+function keepNext() {
+  const next = wanted();
+  if (!next) return;
+  for (const a of document.querySelectorAll('a[href^="/account/signup"], a[href^="/account/login"]')) {
+    const u = new URL(a.getAttribute("href"), location.origin);
+    u.searchParams.set("next", next);
+    a.setAttribute("href", u.pathname + u.search + u.hash);
+  }
+}
+
 const pages = {
   signup() {
+    keepNext();
     const form = $("form");
     const noEmail = () => form.mode.value === "none";
     const show = () => {
@@ -61,13 +90,14 @@ const pages = {
       const v = values(form);
       btn.disabled = true;
       msg($("msg"), "…", true);
+      const next = wanted();
       const { body } = await post("/signup", noEmail()
-        ? { name: v.name, password: v.password, noEmail: true }
+        ? { name: v.name, password: v.password, noEmail: true, next }
         : { name: v.name, password: v.password, email: v.email });
       btn.disabled = false;
       msg($("msg"), body.message, body.ok);
       if (!body.ok) return;
-      if (noEmail()) { setTimeout(() => { location.href = "/"; }, 1500); return; }
+      if (noEmail()) { setTimeout(() => goNext(body, "/"), 1500); return; }
       store.set("acct_email", v.email); store.set("acct_sent", body.message);
       location.href = "/account/verify";
     });
@@ -75,10 +105,11 @@ const pages = {
   verify() {
     $("form").email.value = store.get("acct_email");
     if (store.get("acct_sent")) $("sent").textContent = store.get("acct_sent") + " It is valid for 10 minutes. " + NOTHING;
-    wire($("form"), $("msg"), "/verify", () => { location.href = "/account/"; });
+    wire($("form"), $("msg"), "/verify", (b) => goNext(b, DEFAULT_NEXT), undefined, () => ({ next: wanted() }));
   },
   login() {
-    wire($("form"), $("msg"), "/login", () => { location.href = "/account/"; });
+    keepNext();
+    wire($("form"), $("msg"), "/login", (b) => goNext(b, DEFAULT_NEXT), undefined, () => ({ next: wanted() }));
   },
   forgot() {
     wire($("form"), $("msg"), "/forgot", (b, v) => {
@@ -120,9 +151,19 @@ const pages = {
       location.href = "/account/login";
     });
     await pilots(me);
-    if (location.hash === "#pilots") { $("pilots").open = true; $("pilots").scrollIntoView(); }
+    // the pilot menu links straight to a section: /account/#pilots, #keys, #email, #password
+    const openSection = () => {
+      const fold = $(SECTIONS[location.hash.slice(1)]);
+      if (!fold || fold.hidden) return;
+      fold.open = true;
+      fold.scrollIntoView({ block: "start" });
+    };
+    openSection();
+    addEventListener("hashchange", openSection);
   },
 };
+
+const SECTIONS = { pilots: "pilots", keys: "keysbox", email: "emailbox", password: "pwbox" };
 
 // ---- pilot names on this email ------------------------------------------------------------------
 function el(tag, props, ...kids) {
@@ -147,12 +188,15 @@ async function pilots(me) {
   }
   $("pilotssum").textContent = `${data.pilots.length} name${data.pilots.length === 1 ? "" : "s"}${data.emailVerified ? " on your email" : ""} · signed in as ${data.current}`;
   if (!data.emailVerified)
-    $("pilotsnote").textContent = "Fly as any of them; each keeps its own keys and macros. They share one account (no email: their passwords can't be recovered).";
+    $("pilotsnote").textContent = "Fly as any of them. They're one account (no email: their passwords can't be recovered).";
   const names = data.pilots.map((p) => p.name);
+  currentName = data.current;
   $("pilotlist").replaceChildren(...data.pilots.map((p) => {
     const current = p.name === data.current;
     const owned = p.arenas.length + p.drafts.length;
     const actions = el("span", { className: "row" });
+    // each name has its own public profile (the others on this email are never shown there)
+    actions.append(el("a", { className: "small profilelink", href: "/pilot/" + encodeURIComponent(p.name), textContent: "Profile" }));
     if (current) actions.append(el("span", { className: "tag Active", textContent: "signed in" }));
     else {
       const fly = el("button", { type: "button", className: "small", textContent: "Switch to" });
@@ -175,24 +219,43 @@ async function pilots(me) {
     keysWired = true;
     wire($("addform"), $("pilotsmsg"), "/pilots/add", () => { $("addform").reset(); location.reload(); });
     await keysPanel(names, data.current);
+    loadoutPanel(names, data.current);
   }
 }
 let keysWired = false;
+let currentName = "";
+
+/** "Copy a setup between names": one name's equipped ships, armory, graphics and keys onto another. */
+function loadoutPanel(names, current) {
+  if (names.length < 2) return;
+  $("loadoutbox").hidden = false;
+  const from = $("loadfrom"), to = $("loadto");
+  from.replaceChildren(...names.map((n) => el("option", { value: n, textContent: n })));
+  to.replaceChildren(...names.map((n) => el("option", { value: n, textContent: n })));
+  to.value = current;
+  from.value = names.find((n) => n !== current) ?? names[0];
+  $("loadgo").addEventListener("click", async () => {
+    const parts = [...$("loadparts").querySelectorAll("input:checked")].map((c) => c.value);
+    if (from.value === to.value) { msg($("loadmsg"), "Pick two different names.", false); return; }
+    if (!parts.length) { msg($("loadmsg"), "Choose what to copy.", false); return; }
+    const { body } = await post("/pilots/loadout", { from: from.value, to: to.value, parts });
+    msg($("loadmsg"), body.message, body.ok);
+    if (body.ok && parts.includes("keys") && $("keysname").value === to.value) await loadKeys(to.value);
+  });
+}
 
 let deleting = null;
 function askDelete(p, others) {
   deleting = p;
   $("deletebox").hidden = false;
   $("deletetitle").textContent = `Delete ${p.name}?`;
-  $("deletenote").textContent = "The name is freed at once: anyone can claim it. This can't be undone."
-    + (p.arenas.length + p.drafts.length ? " Choose what happens to what it owns:" : "");
-  const rows = [...p.arenas.map((a) => [a, a]), ...p.drafts.map((d) => [d, "#" + d + " (draft)"])].map(([name, label]) => {
-    const pick = el("select", { name });
-    pick.append(el("option", { value: "", textContent: "Archive it (files kept)" }));
-    for (const o of others) pick.append(el("option", { value: o, textContent: `Keep it, owned by ${o}` }));
-    return el("label", { className: "arenachoice" }, el("b", { className: "name", textContent: label }), pick);
-  });
-  $("deletearenas").replaceChildren(...rows);
+  // its arenas stay the account's; they show the signed-in name (or, deleting that one, the next name)
+  const heir = p.name === currentName ? others[0] : currentName;
+  const owned = p.arenas.length + p.drafts.length;
+  $("deletenote").textContent = "The name is freed at once: anyone can claim it. This can't be undone. "
+    + "Your ships, armory, graphics, maps and other saved things stay with your account."
+    + (owned ? ` Its arenas stay yours too; they'll show ${heir} as owner.` : "");
+  $("deletearenas").replaceChildren();
   $("deleteconfirm").value = "";
   $("deleteconfirm").focus();
 }
@@ -207,10 +270,8 @@ document.addEventListener("DOMContentLoaded", () => {
       msg($("pilotsmsg"), `Type ${deleting.name} to confirm.`, false);
       return;
     }
-    const keep = {};
-    for (const s of $("deletearenas").querySelectorAll("select")) if (s.value) keep[s.name] = s.value;
     $("deletego").disabled = true;
-    const { body } = await post("/pilots/delete", { name: deleting.name, keep });
+    const { body } = await post("/pilots/delete", { name: deleting.name });
     $("deletego").disabled = false;
     msg($("pilotsmsg"), body.message, body.ok);
     if (body.ok) setTimeout(() => location.reload(), 1200);
