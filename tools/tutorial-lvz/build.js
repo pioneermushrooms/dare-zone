@@ -3,6 +3,9 @@
 //   deploy/arenas/#training/tutorial.lvz  the mentor box, portrait, popups, beacon, guidance and one
 //                                         image per script line (Continuum keys filled in)
 //   deploy/arenas/#training/training.lvl  the map (tools/tutorial-lvz/map.js)
+//   deploy/arenas/#training/settings.json the arena's settings for the browser's offline training:
+//                                         {"Section:Key": number} from arena.conf and the svs files it
+//                                         #includes, laid by the client over the stock zone's settings
 // Run after editing src/Dare.Arenas/tutorial/script.json or site/tutorial-vex.svg:
 //   node tools/tutorial-lvz/build.js
 //
@@ -360,16 +363,45 @@ async function buildLvz(script) {
   return lvz;
 }
 
+// The arena's settings as {"Section:Key": number}: arena.conf with its #include lines read in place (the zone's
+// conf/svs, from the vendored server's Zone folder, which the deployed zone runs), later values winning, as the
+// zone reads them. This is what the browser's offline training lays over the stock settings. Comments (;) and
+// values that aren't whole numbers are left out. `include(name)` gives an included file's text.
+function settingsJson(conf, include = () => { throw new Error("no #include reader"); }, out = {}, depth = 0) {
+  if (depth > 8) throw new Error("#include nested too deep");
+  let section = null;
+  for (const raw of conf.split(/\r?\n/)) {
+    const line = raw.replace(/;.*$/, "").trim();
+    if (!line) continue;
+    const inc = /^#include\s+(\S+)/.exec(line);
+    if (inc) { settingsJson(include(inc[1]), include, out, depth + 1); continue; }
+    if (line.startsWith("#")) continue;
+    const head = /^\[([^\]]+)\]$/.exec(line);
+    if (head) { section = head[1].trim(); continue; }
+    const kv = /^([^=]+?)\s*=\s*(.*)$/.exec(line);
+    if (!kv || section === null) continue;
+    const key = `${section}:${kv[1]}`;
+    if (/^-?\d+$/.test(kv[2])) { delete out[key]; out[key] = Number(kv[2]); }
+  }
+  return out;
+}
+
+// The deployed zone's own folder of configuration (conf/svs/...), for arena.conf's #include lines.
+const ZONE_CONF_ROOT = path.join(ROOT, "vendor/SubspaceServer/src/SubspaceServer/Zone");
+const readZoneConf = (name) => fs.readFileSync(path.join(ZONE_CONF_ROOT, name), "utf8");
+
 async function main() {
   const script = JSON.parse(fs.readFileSync(SCRIPT, "utf8"));
   fs.mkdirSync(ARENA, { recursive: true });
   const lvz = await buildLvz(script);
   fs.writeFileSync(path.join(ARENA, "tutorial.lvz"), await Lvz.write(lvz));
   fs.writeFileSync(path.join(ARENA, "training.lvl"), TrainingMap.lvl());
-  console.log(`tutorial.lvz: ${lvz.objects.length} objects, ${lvz.images.length} images; training.lvl`);
+  const settings = settingsJson(fs.readFileSync(path.join(ARENA, "arena.conf"), "utf8"), readZoneConf);
+  fs.writeFileSync(path.join(ARENA, "settings.json"), JSON.stringify(settings, null, 1) + "\n");
+  console.log(`tutorial.lvz: ${lvz.objects.length} objects, ${lvz.images.length} images; training.lvl; settings.json: ${Object.keys(settings).length} settings`);
 }
 
 if (require.main === module) main().catch((e) => { console.error(e.message); process.exit(1); });
 
 module.exports = { ARROW, POINTER, ARROW_RADIUS, DIRS, chevron, pointerArrow, mentorBox, TEXT_W, TEXT_H, TEXT_CHARS, LINE_H, CALL_SIGN, ID, COL, SHADOW, BOX_W, OBJ_W, OBJ_H, OBJECTIVE_LABEL, POINTERS, forContinuum, layoutLine,
-  keySpans, allLines, objectives, markers, objectiveText, objectiveImage, buildLvz, bmp };
+  keySpans, allLines, objectives, markers, objectiveText, objectiveImage, buildLvz, bmp, settingsJson, readZoneConf };

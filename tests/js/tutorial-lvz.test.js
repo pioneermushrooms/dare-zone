@@ -650,3 +650,20 @@ test("the guidance draws over the mentor box and the popups", async () => {
   const guidance = [6000, 4400, 4410, ...Object.values(POINTER_OF), ...[0, 1, 2, 3, 4, 5, 6, 7].map((d) => 4300 + d)];
   for (const id of guidance) for (const under of [4100, 4110, 4111]) assert.ok(at(under) < at(id), `${under} before ${id}`);
 });
+
+test("settings.json is the arena's settings (arena.conf over its #included svs), as Section:Key numbers, up to date", () => {
+  const conf = fs.readFileSync(path.join(ARENA, "arena.conf"), "utf8");
+  const settings = Build.settingsJson(conf, Build.readZoneConf);
+  assert.equal(settings["Warbird:InitialEnergy"], 1200, "arena.conf wins over svs");
+  assert.equal(settings["Bullet:BulletDamageLevel"], 20);
+  assert.equal(settings["Spawn:Team0-X"], 450);
+  assert.equal(settings["Flag:SpawnY"], 440);
+  assert.equal(settings["PrizeWeight:Gun"], 100);
+  assert.equal(settings["Bomb:BombDamageLevel"], 750, "from svs/misc");
+  assert.equal(settings["Warbird:InitialBounty"], 70, "from svs/ship-warbird");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(ARENA, "settings.json"), "utf8")), settings,
+    "run node tools/tutorial-lvz/build.js");
+  const files = { "a.conf": "[A]\nB = 1\nE = 5\n" };
+  assert.deepEqual(Build.settingsJson("#include a.conf\n; c\n[A]\nB = 3 ; note\nC = text\nD=-2\n", (n) => files[n]),
+    { "A:E": 5, "A:B": 3, "A:D": -2 });
+});
