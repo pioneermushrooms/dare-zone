@@ -147,3 +147,20 @@ dialog::backdrop { background: #02050bcc; }
   .filters .btn.primary { width: 100%; }
   .tools { position: static; }
 }
+
+/* NIGHT (the default; header.js sets <html data-theme="night"> unless the pilot picked Day): same shapes, deep colours. */
+:root[data-theme="night"] { --bg: #090b12; --panel: #10131c; --line: #1f2332; --ink: #d3d6df; --muted: #8b91a3; --cyan: #8cc3bc;
+  --warn: #d9b47c; --bad: #d99a9f; --well: #0a0c12; --well-line: #191c28; }
+[data-theme="night"] body { background: radial-gradient(900px 520px at 88% -8%, #1d1726 0%, transparent 65%), radial-gradient(800px 600px at -10% 40%, #0e1a20 0%, transparent 60%), var(--bg); }
+[data-theme="night"] .btn, [data-theme="night"] .tab, [data-theme="night"] .ghost { border-color: #2c3142; border-bottom-color: #07080c;
+  background: linear-gradient(180deg, #1f2331, #171a25); box-shadow: inset 0 1px 0 #ffffff12, 0 2px 0 #05060a, 0 8px 16px -8px #000; }
+[data-theme="night"] .btn:hover:not(:disabled), [data-theme="night"] .tab:hover, [data-theme="night"] .ghost:hover { color: #e2e4ea; border-color: #3a4055;
+  background: linear-gradient(180deg, #252a3a, #1c202d); }
+[data-theme="night"] .btn.primary { color: #cfe7e2; text-shadow: 0 1px 0 #000a; border-color: #2f5a5c; border-bottom-color: #0b1819; background: linear-gradient(180deg, #234547, #1a3537); }
+[data-theme="night"] .btn.primary:hover:not(:disabled) { color: #dcefeb; border-color: #3c6e6f; background: linear-gradient(180deg, #2a5153, #1f3e40); }
+[data-theme="night"] input, [data-theme="night"] select { background-color: #08090e; border-color: #1f2332; }
+[data-theme="night"] .card.linked { box-shadow: 0 0 0 2px #8cc3bc44; }
+[data-theme="night"] .pick .tab[aria-pressed="true"], [data-theme="night"] .savedlist button:hover, [data-theme="night"] .savedlist button[aria-pressed="true"] { background: #141a20; }
+[data-theme="night"] .status.good { color: #94c4a5; }
+[data-theme="night"] .empty, [data-theme="night"] .drop { border-color: #2c3142; }
+[data-theme="night"] ::selection { background: #2e5658; color: #e6f2ef; }
