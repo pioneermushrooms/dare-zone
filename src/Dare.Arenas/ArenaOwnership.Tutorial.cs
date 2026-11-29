@@ -920,6 +920,7 @@ public sealed partial class ArenaOwnership
             return;
         }
         SendBotLine(arena, bot, line.Text);
+        Log(LogLevel.Info, $"Tutorial: {s.Arena} [{s.Name}] the {line.Role} says \"{line.Text}\".");
     }
 
     /// <summary>The objective and waypoint again, for a client that shows hints (after a death, or on switching to hints).</summary>

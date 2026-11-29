@@ -486,6 +486,31 @@ public class TutorialRunTests
         Assert.Equal(new ShowObjective("Third", 1), run.Handle(new Skip()).OfType<ShowObjective>().Single());
     }
 
+    [Fact] public void Completing_AStepWithABotReply_TheBotAnswersFirst_ThenTheNextStep()
+    {
+        var s = new TutorialScript("Vex", new Dictionary<string, string>(), [
+            Step("chat", 3, new(CheckKind.PublicChat), cast: [Mate]) with { BotReply = Hi },
+            Step("next", 3, new(CheckKind.Rotate)),
+        ], []);
+        var run = Run(s).Run;
+        Assert.Empty(run.Start().OfType<BotSays>()); // nothing said before the player speaks
+        var fx = run.Handle(new SaidPublic());
+        Assert.Equal(1, run.StepIndex);
+        Assert.IsType<BotSays>(fx[0]);
+        Assert.Equal(Hi, ((BotSays)fx[0]).Line);
+        Assert.Single(fx.OfType<BotSays>());
+    }
+
+    [Fact] public void Skipping_AStepWithABotReply_SaysNothing()
+    {
+        var s = new TutorialScript("Vex", new Dictionary<string, string>(), [
+            Step("chat", 3, new(CheckKind.PublicChat), cast: [Mate]) with { BotReply = Hi },
+            Step("next", 3, new(CheckKind.Rotate)),
+        ], []);
+        var (run, _) = Started(s);
+        Assert.Empty(run.Handle(new Skip()).OfType<BotSays>());
+    }
+
     [Fact] public void Skip_OfAStepWithWarpOnSkip_WarpsThereFirst()
     {
         var s = Script(Step("m", 2, new(CheckKind.Rotate)) with { WarpOnSkip = new TileSpot(450, 455) }, Step("n", 2, new(CheckKind.Rotate)));

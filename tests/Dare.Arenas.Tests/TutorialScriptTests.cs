@@ -159,7 +159,9 @@ public class TutorialScriptTests
         Assert.Equal(CheckKind.SafeZone, St("safezone").Check.Kind);
         Assert.Equal(CheckKind.Green, St("green").Check.Kind);
         Assert.Equal(CheckKind.PublicChat, St("chat").Check.Kind);
-        Assert.Equal(new BotLine("teammate", "Hey rookie, welcome aboard!"), St("chat").BotSay);
+        // the player says hi first; the teammate answers (Chris, 2026-11-29)
+        Assert.Null(St("chat").BotSay);
+        Assert.Equal(new BotLine("teammate", "Hey rookie, welcome aboard!"), St("chat").BotReply);
         Assert.Contains(St("chat").Cast, c => c.Role == "teammate" && c.Seat == "in");
         Assert.Equal(CheckKind.ShipChange, St("ship").Check.Kind);
         Assert.Equal(CheckKind.BallGoal, St("ball").Check.Kind);
@@ -187,7 +189,7 @@ public class TutorialScriptTests
         ("statbox", ["That list? Everyone out here. Bounty is what you're worth. Mine's higher."], null),
         ("safezone", ["Banged up? The safe zone's on your radar. Nobody shoots in there. Rest up."], "Fly into the safe zone"),
         ("green", ["Those little boxes are greens. Enemies drop them when they die.", "Fly through one to loot their destroyed ship. You could find something nice."], "Pick up a green"),
-        ("chat", ["Our friend's saying hi. Press Enter, type something. Press Enter again to send.", "Be nice."], "Say hi in chat"),
+        ("chat", ["Say hi to our friend. Press Enter, type something, then Enter again to send.", "Be nice."], "Say hi in chat"),
         ("ship", ["Press Esc, then a number between 1 and 8 to swap your ship. Try one.", "Then crawl back to the Warbird, ship 1."], "Change ship, then back to ship 1"),
         ("ball", ["The ball: fly over it, {gun} shoots it. Put it in the goal. Like I would."], "Score a goal"),
         ("end", ["That's the basics. You're almost not terrible. Almost.", "F1 has the full manual. Need a refresher? ?tutorial.", "Shipping you out to the real arena in 10 seconds. Go lose to someone."], "Heading out in 10..."),
@@ -227,7 +229,8 @@ public class TutorialScriptTests
         { "id": "mission", "act": 2, "lines": ["Go."], "objective": "Fly into the enemy base", "waypoint": "flag", "warpOnSkip": "450 455",
           "check": { "kind": "reach", "spot": "base", "radius": 6 } },
         { "id": "ambush", "act": 2, "lines": ["Trap."], "point": "radar", "check": { "kind": "energybelow", "count": 30, "orAfterSeconds": 25 } },
-        { "id": "chat", "act": 3, "lines": ["Hi."], "botSay": { "role": "teammate", "text": "Hey rookie, welcome aboard!" }, "check": { "kind": "publicchat" } },
+        { "id": "chat", "act": 3, "lines": ["Hi."], "botSay": { "role": "teammate", "text": "Hey rookie, welcome aboard!" },
+          "botReply": { "role": "teammate", "text": "Good to meet you." }, "check": { "kind": "publicchat" } },
         { "id": "end", "act": 3, "lines": ["Bye."], "countdownSeconds": 10, "check": { "kind": "none" } }
       ],
       "prompts": [{ "id": "death", "text": "Got yourself killed? Shake it off and get back out there." }]
@@ -248,6 +251,7 @@ public class TutorialScriptTests
         Assert.Equal(HudPart.Radar, ambush.Point);
         Assert.Equal(new TutorialCheck(CheckKind.EnergyBelow, Count: 30, OrAfterSeconds: 25), ambush.Check);
         Assert.Equal(new BotLine("teammate", "Hey rookie, welcome aboard!"), chat.BotSay);
+        Assert.Equal(new BotLine("teammate", "Good to meet you."), chat.BotReply);
         Assert.Equal(10, end.CountdownSeconds);
         Assert.Equal("Got yourself killed? Shake it off and get back out there.", s.Prompts.Single().Text);
     }
@@ -262,6 +266,7 @@ public class TutorialScriptTests
         Assert.Null(st.Point);
         Assert.Null(st.WarpOnSkip);
         Assert.Null(st.BotSay);
+        Assert.Null(st.BotReply);
         Assert.Equal(0, st.CountdownSeconds);
         Assert.Null(st.Check.Spot);
     }
@@ -276,6 +281,8 @@ public class TutorialScriptTests
     [InlineData("\"count\": 30", "\"count\": 100", "'ambush' energybelow check needs count 1-99")]
     [InlineData("\"role\": \"teammate\"", "\"role\": \"boss\"", "'chat' unknown botSay role 'boss'")]
     [InlineData("\"text\": \"Hey rookie, welcome aboard!\"", "\"text\": \"\"", "'chat' botSay needs role and text")]
+    [InlineData("\"text\": \"Good to meet you.\"", "\"text\": \"\"", "'chat' botReply needs role and text")]
+    [InlineData("\"botReply\": { \"role\": \"teammate\"", "\"botReply\": { \"role\": \"boss\"", "'chat' unknown botReply role 'boss'")]
     [InlineData("\"countdownSeconds\": 10", "\"countdownSeconds\": -1", "'end' countdownSeconds must be 0 or more")]
     [InlineData("\"objective\": \"Fly into the enemy base\"", "\"objective\": \"\"", "'mission' objective must be non-empty plain ASCII text")]
     [InlineData("\"base\": \"450 452\"", "\"base\": \"450 1024\"", "'spots' base must be")]

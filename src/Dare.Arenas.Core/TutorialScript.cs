@@ -31,7 +31,8 @@ public sealed record CastLine(string Role, string Seat, string Script)
     public TileSpot? At { get; init; }
 }
 
-/// <summary>A line a cast bot says in public chat as a step starts (JSON <c>"botSay": {"role": "teammate", "text": "..."}</c>).</summary>
+/// <summary>A line a cast bot says in public chat: as a step starts (JSON <c>"botSay"</c>) or as the player completes it
+/// (<c>"botReply"</c>), both <c>{"role": "teammate", "text": "..."}</c>.</summary>
 public sealed record BotLine(string Role, string Text);
 
 /// <summary>
@@ -61,6 +62,12 @@ public sealed record TutorialStep(
 
     /// <summary>What one of the step's cast bots says as the step starts (JSON <c>"botSay"</c>).</summary>
     public BotLine? BotSay { get; init; }
+
+    /// <summary>
+    /// What one of the step's cast bots says when the player completes the step's check (JSON <c>"botReply"</c>, the
+    /// same shape as <c>"botSay"</c>): the teammate answering the player's hi. Not said when the step is skipped.
+    /// </summary>
+    public BotLine? BotReply { get; init; }
 
     /// <summary>A countdown shown as the step starts, in seconds (JSON <c>"countdownSeconds"</c>); 0 for none.</summary>
     public int CountdownSeconds { get; init; }
@@ -147,7 +154,8 @@ public sealed partial record TutorialScript(
                 Waypoint = waypoint,
                 Point = point,
                 WarpOnSkip = Spot(s, "warpOnSkip", id),
-                BotSay = BotSay(s, id),
+                BotSay = BotSay(s, id, "botSay"),
+                BotReply = BotSay(s, id, "botReply"),
                 CountdownSeconds = countdown,
             });
         }
@@ -168,14 +176,14 @@ public sealed partial record TutorialScript(
         return spots.ContainsKey(name) ? name : throw Bad(id, $"{what} '{name}' is not a spot");
     }
 
-    private static BotLine? BotSay(JsonElement s, string id)
+    private static BotLine? BotSay(JsonElement s, string id, string key)
     {
-        if (!s.TryGetProperty("botSay", out var b)) return null;
+        if (!s.TryGetProperty(key, out var b)) return null;
         string? Field(string n) => b.ValueKind == JsonValueKind.Object && b.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         var (role, text) = (Field("role"), Field("text"));
-        if (string.IsNullOrWhiteSpace(role) || string.IsNullOrWhiteSpace(text)) throw Bad(id, "botSay needs role and text");
-        if (!Roles.Contains(role)) throw Bad(id, $"unknown botSay role '{role}'");
-        return new BotLine(role, LineText(b.GetProperty("text"), id, "botSay text"));
+        if (string.IsNullOrWhiteSpace(role) || string.IsNullOrWhiteSpace(text)) throw Bad(id, $"{key} needs role and text");
+        if (!Roles.Contains(role)) throw Bad(id, $"unknown {key} role '{role}'");
+        return new BotLine(role, LineText(b.GetProperty("text"), id, $"{key} text"));
     }
 
     private static TutorialCheck Check(JsonElement s, string id, IReadOnlyDictionary<string, TileSpot> spots)
