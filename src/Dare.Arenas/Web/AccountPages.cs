@@ -546,6 +546,7 @@ internal sealed partial class WebServer
             isojName = a.IsojName,
             created = a.Created,
             lastLogin = a.LastLogin,
+            tutorialDone = TutorialEntry.IsDone(_m.Accounts.TutorialOf(a.Name)),
         });
     }
 

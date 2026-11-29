@@ -33,6 +33,9 @@ public static class TutorialHint
     /// <summary>A countdown to leaving: <c>~tut~ countdown &lt;seconds&gt;</c>.</summary>
     public static string Countdown(int seconds) => $"{Prefix}countdown {seconds}";
 
+    /// <summary>The page should run the offline training instead of a zone run (<c>?tutorial</c> from a capable browser client).</summary>
+    public static string Offline() => Prefix + "offline";
+
     /// <summary>The tutorial is over; <c>list</c> when nobody is on, so the client opens the arena list.</summary>
     public static string End(bool showArenaList) => Prefix + (showArenaList ? "end list" : "end none");
 }

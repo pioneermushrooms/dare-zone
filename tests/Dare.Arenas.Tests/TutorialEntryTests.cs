@@ -69,6 +69,17 @@ public class TutorialEntryTests
     [InlineData(EntryKind.Bot)]
     [InlineData(EntryKind.Fake)]
     public void Training_BotsAndFakes_Stay(EntryKind kind) => Assert.True(TutorialEntry.MayStayInTraining(kind, ownRun: false, staff: false));
+
+    [Fact] public void Offline_Account_NotOffered() => Assert.Equal((TutorialStart.No, 0), D(EntryKind.Account, Rec("offline")));
+
+    [Fact] public void IsDone_NoRecord_False() => Assert.False(TutorialEntry.IsDone(null));
+
+    [Fact] public void IsDone_BareRow_False() => Assert.False(TutorialEntry.IsDone(new TutorialRecord(null, null, null, null, 0)));
+
+    [Theory][InlineData("existing")][InlineData("finished")][InlineData("left")][InlineData("offline")]
+    public void IsDone_AnyOutcome_True(string outcome) => Assert.True(TutorialEntry.IsDone(new TutorialRecord(null, outcome, null, null, 0)));
+
+    [Fact] public void IsDone_EverLoggedInThroughTheGame_True() => Assert.True(TutorialEntry.IsDone(Rec()));
 }
 
 public class TutorialActNameTests

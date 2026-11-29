@@ -38,6 +38,12 @@ public static class TutorialEntry
     }
 
     /// <summary>
+    /// Whether the person is no newcomer to the tutorial: they have an outcome (existing, finished, left, offline) or
+    /// have ever logged in through the game. False only for a genuinely new person (no record, or a bare row).
+    /// </summary>
+    public static bool IsDone(TutorialRecord? record) => record is { } r && (r.Outcome is not null || r.FirstGameLogin is not null);
+
+    /// <summary>
     /// Whether an arena entry is a game login the tutorial notes (the account is then never new again): an account's
     /// first entry of a login, from a game client. A chat-protocol client is not one, nor are the web pages (they never
     /// enter an arena).

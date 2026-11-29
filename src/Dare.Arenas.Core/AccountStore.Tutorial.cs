@@ -1,6 +1,6 @@
 namespace Dare.Arenas.Core;
 
-/// <summary>One person's tutorial record. <c>Outcome</c> is existing, finished or left; null while it is under way.</summary>
+/// <summary>One person's tutorial record. <c>Outcome</c> is existing, finished, left or offline; null while it is under way.</summary>
 public sealed record TutorialRecord(DateTimeOffset? FirstGameLogin, string? Outcome, int? Step, int? Act, int Dropouts);
 
 /// <summary>
@@ -82,6 +82,26 @@ public sealed partial class AccountStore
             if (PersonOfName(name) is not { } person) return;
             Run("UPDATE tutorial_pilots SET outcome = $o WHERE person_id = $p", ("$o", outcome), ("$p", person));
         }
+    }
+
+    /// <summary>
+    /// The person did the tutorial offline in the browser (or says so): outcome <c>offline</c>, unless they already have
+    /// an outcome (existing, finished, left stay as they are). Makes the person's row when they have none.
+    /// </summary>
+    public void MarkTutorialOffline(string name)
+    {
+        lock (_gate)
+        {
+            if (PersonOfName(name) is not { } person) return;
+            Run("INSERT OR IGNORE INTO tutorial_pilots(person_id) VALUES($p)", ("$p", person));
+            Run("UPDATE tutorial_pilots SET outcome = 'offline' WHERE person_id = $p AND outcome IS NULL", ("$p", person));
+        }
+    }
+
+    /// <summary>How many people did the tutorial offline in the browser.</summary>
+    public int TutorialOfflineCount()
+    {
+        lock (_gate) return (int)Scalar("SELECT COUNT(*) FROM tutorial_pilots WHERE outcome = 'offline'");
     }
 
     /// <summary>Counts one more drop-out; returns the new count (0 when the person has no row).</summary>

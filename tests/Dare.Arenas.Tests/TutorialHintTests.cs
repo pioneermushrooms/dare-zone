@@ -164,4 +164,6 @@ public class TutorialDestinationTests
         Assert.Equal((TutorialDestination.MainPublicArena, true), TutorialDestination.Pick([("0", 0), ("duel", 0)], null, false));
 
     [Fact] public void MainPublicArena_IsPublicZero() => Assert.Equal("0", TutorialDestination.MainPublicArena);
+
+    [Fact] public void Offline() => Assert.Equal("~tut~ offline", TutorialHint.Offline());
 }

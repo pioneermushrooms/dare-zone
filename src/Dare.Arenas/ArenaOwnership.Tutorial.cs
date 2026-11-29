@@ -1267,7 +1267,22 @@ public sealed partial class ArenaOwnership
     private void Command_tutorial(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
     {
         var part = parameters.Trim().ToString();
-        _mainloop.QueueMainWorkItem(StartTutorialCommand, (player, part));
+        if (part.Equals("done", StringComparison.OrdinalIgnoreCase)) _mainloop.QueueMainWorkItem(TutorialDoneCommand, player);
+        else _mainloop.QueueMainWorkItem(StartTutorialCommand, (player, part));
+    }
+
+    /// <summary>
+    /// <c>?tutorial done</c>: the player did the tutorial offline in the browser. An account's person is recorded as
+    /// done (guests keep that in the browser); a zone run the player is in (or on the way to) ends as ?leave ends it,
+    /// without the mentor's lines.
+    /// </summary>
+    private void TutorialDoneCommand(Player player)
+    {
+        if (player.Name is not { } name || TutorialKindOf(player, out _) is not { } kind || kind is not (EntryKind.Account or EntryKind.Guest)) return;
+        if (kind == EntryKind.Account) _accounts?.MarkTutorialOffline(name);
+        _tutorialTrips.Remove(player);
+        _tutorialOffers.Remove(player);
+        if (_tutorials.TryGetValue(player, out var s)) EndTutorial(s, "offline");
     }
 
     private void StartTutorialCommand((Player Player, string Part) args)
@@ -1282,6 +1297,12 @@ public sealed partial class ArenaOwnership
         if (_tutorials.ContainsKey(player) || _tutorialTrips.ContainsKey(player))
         {
             Reply(player, "You're in the tutorial already. ?skip skips a step, ?leave ends it.");
+            return;
+        }
+        // a capable browser client trains offline in the page; the zone's run is for the others (and for a named part)
+        if (part.Length == 0 && _hintClients.ContainsKey(player))
+        {
+            _chat.SendMessage(player, TutorialHint.Offline());
             return;
         }
         var step = 0;
@@ -1355,7 +1376,7 @@ public sealed partial class ArenaOwnership
         }
         if (_accounts is null) return;
         var (finished, left, at) = _accounts.TutorialCounts();
-        Reply(player, $"Tutorial: {finished} finished, {left} left, {_tutorials.Count} running now.");
+        Reply(player, $"Tutorial: {finished} finished, {left} left, {_accounts.TutorialOfflineCount()} did it offline, {_tutorials.Count} running now.");
         if (at.Count > 0)
             Reply(player, "Tutorial: left at step " + string.Join(", ", at.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}: {kv.Value}")) + ".");
     }

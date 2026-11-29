@@ -456,6 +456,7 @@ internal sealed partial class WebServer : IDisposable
                 return method == "GET" ? await PublicAsync().ConfigureAwait(false) : MethodNotAllowed();
             case "/api/me": return method == "GET" ? await MeAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/settings": return method == "POST" ? await SettingsAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/tutorial/done": return method == "POST" ? TutorialDone(req) : MethodNotAllowed();
             case "/api/upload": return method == "POST" ? await UploadAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/rmlvz": return method == "POST" ? await RemoveLvzAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/request": return method == "POST" ? await RequestAsync(req).ConfigureAwait(false) : MethodNotAllowed();
