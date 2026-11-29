@@ -58,6 +58,19 @@ public sealed class ArenaAccountTests : IDisposable
     }
 
     [Fact]
+    public void every_name_of_the_account_manages_the_arenas_bots()
+    {
+        Make("sky", "dare");
+        Assert.True(_a.SaveBot("sky", "nerd", "Sparring", "ship 1\nbehaviour fighter").Ok);
+        Assert.True(_a.SetBotDeployment("sky", "nerd", "Sparring", true).Ok);
+        Assert.True(_a.SetMatchSize("sky", "NERD", 0, 4).Ok);
+        Assert.True(_a.SaveBot("sky", "nerd", "Sparring", null).Ok);
+        // another account still can't
+        Assert.False(_a.SaveBot("sky", "pal", "Other", "ship 1\nbehaviour fighter").Ok);
+        Assert.False(_a.SetMatchSize("sky", "pal", 0, 2).Ok);
+    }
+
+    [Fact]
     public void the_limit_is_ten_per_account_and_staff_can_raise_it()
     {
         for (var i = 0; i < ArenaStore.MaxArenasPerAccount; i++)

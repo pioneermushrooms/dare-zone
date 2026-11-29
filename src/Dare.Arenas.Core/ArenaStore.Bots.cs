@@ -39,7 +39,7 @@ public sealed partial class ArenaStore
         return Tx(() =>
         {
             if (Load(arena) is not { Status: ArenaStatus.Active } owned ||
-                !string.Equals(owned.Owner, owner, StringComparison.OrdinalIgnoreCase))
+                !SameAccount(owned.Owner, owner))
                 return new(false, "Only the active arena's owner can manage bots.");
 
             if (script is null)
@@ -130,7 +130,7 @@ public sealed partial class ArenaStore
         return Tx(() =>
         {
             if (Load(arena) is not { Status: ArenaStatus.Active } owned ||
-                !string.Equals(owned.Owner, owner, StringComparison.OrdinalIgnoreCase))
+                !SameAccount(owned.Owner, owner))
                 return new(false, "Only the active arena's owner can manage bots.");
             if (size is { } n)
                 Run("INSERT INTO bot_matches(arena,freq,size) VALUES($a,$f,$s) ON CONFLICT(arena,freq) DO UPDATE SET size=excluded.size",
@@ -145,7 +145,7 @@ public sealed partial class ArenaStore
     public Result SetBotDeployment(string arena, string owner, string label, bool deploy) => Tx(() =>
     {
         if (Load(arena) is not { Status: ArenaStatus.Active } owned ||
-            !string.Equals(owned.Owner, owner, StringComparison.OrdinalIgnoreCase))
+            !SameAccount(owned.Owner, owner))
             return new(false, "Only the active arena's owner can manage bots.");
         var bot = Bots(arena).FirstOrDefault(b => string.Equals(b.Label, label.Trim(), StringComparison.OrdinalIgnoreCase));
         if (bot is null) return new(false, "No bot with that label in this arena.");
