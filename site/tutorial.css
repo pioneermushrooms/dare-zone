@@ -11,9 +11,11 @@
   background-image: repeating-linear-gradient(0deg, rgba(255, 176, 0, .06) 0, rgba(255, 176, 0, .06) 1px, transparent 1px, transparent 3px);
   border: 3px solid var(--amber); border-radius: 0; box-shadow: 4px 4px 0 var(--amber-deep);
   user-select: none; -webkit-user-select: none; }
-.tut { --tut-bottom: calc(18vh + 40px);
+/* Vex's box: bottom left, its bottom edge this high (the training's objective popup sits on the same line) */
+.tut, .tut-hud { --tut-bottom: calc(18vh + 40px); --tut-width: min(500px, calc(100vw - 32px)); }
+.tut {
   position: fixed; left: 16px; bottom: var(--tut-bottom); z-index: 20;
-  width: min(500px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
+  width: var(--tut-width); max-width: calc(100vw - 32px); }
 .tut[hidden], body:not(.playing) .tut { display: none; }
 .tut, .tut *, .tut-card, .tut-card *, .tut-hud, .tut-hud * { box-sizing: border-box; }
 
@@ -94,17 +96,25 @@
 
 .tut-hud { position: fixed; z-index: 20; color: #ffd36b; user-select: none; -webkit-user-select: none; }
 .tut-hud[hidden], body:not(.playing) .tut-hud { display: none; }
-/* top centre: the step dots, the act's title under them */
-.tut-steps { top: 16px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); display: grid; justify-items: center; gap: 8px;
+/* top centre, under the game's energy bar (its frame is 28 px tall at the usual HUD size): the step dots, the act's
+   title under them */
+.tut-steps { top: 36px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); display: grid; justify-items: center; gap: 8px;
   pointer-events: none; }
 .tut-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .tut-dot { width: 10px; height: 10px; border: 2px solid var(--amber-dim); background: transparent; }
 .tut-dot.done { background: var(--amber-dim); }
 .tut-dot.now { border-color: var(--amber); background: var(--amber); box-shadow: 0 0 8px #ffb000aa; }
 .tut-act { font: 12px 'Press Start 2P', ui-monospace, monospace; color: var(--amber); text-shadow: 0 2px 0 #000, 0 0 10px #ffb00066; }
-/* bottom centre: the step's keys, big, and the objective dim under them (clear of Vex's box and the radar) */
-.tut-keys { bottom: 6vh; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100vw - 32px));
-  display: grid; justify-items: center; gap: 10px; pointer-events: none; }
+/* the step's keys, big, and the objective dim under them: beside Vex's box, the objective level with the box's bottom
+   edge, centred between it and the radar's column (bottom right, a sixth of the view wide); bottom centre where that room
+   is too narrow (below) */
+.tut-keys { bottom: var(--tut-bottom); left: calc(32px + var(--tut-width)); right: calc(100vw / 6 + 24px); display: grid; justify-items: center;
+  align-content: end; gap: 10px; pointer-events: none; }
+.tut-keys > * { max-width: 100%; }
+@media (max-width: 999px) {
+  .tut-keys { bottom: 6vh; left: 50%; right: auto; transform: translateX(-50%); width: max-content;
+    max-width: min(560px, calc(100vw - 32px)); }
+}
 .tut-caps { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .tut-caps:empty { display: none; }
 .tut-cap { display: grid; justify-items: center; gap: 4px; }
@@ -131,7 +141,7 @@
   .tut-digits { font-size: 36px; }
   .tut-title { font-size: 14px; }
   .tut-card .tut-face { width: 96px; height: 96px; }
-  .tut-steps { top: 56px; } /* under Skip tutorial */
+  .tut-steps { top: 56px; } /* under Skip tutorial, and the energy bar */
   .tut-bigkey { min-width: 44px; padding: 8px 10px 6px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
