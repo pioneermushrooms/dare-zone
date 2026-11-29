@@ -28,7 +28,13 @@ scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
 git init -q "$scratch"
 git -C "$scratch" fetch -q --depth=1 "$SOURCE_URL" "$revision"
-git -C "$scratch" archive -o "$scratch/site.tar.gz" --format=tar.gz FETCH_HEAD site deploy/install-public-site.sh
+# the site, with the offline training's files staged into it (site/tutorial/)
+mkdir "$scratch/x"
+git -C "$scratch" archive --format=tar FETCH_HEAD site deploy/install-public-site.sh deploy/stage-tutorial.sh \
+  src/Dare.Arenas/tutorial/script.json "deploy/arenas/#training/training.lvl" "deploy/arenas/#training/settings.json" |
+  tar -x -C "$scratch/x"
+bash "$scratch/x/deploy/stage-tutorial.sh" "$scratch/x" "$scratch/x/site"
+COPYFILE_DISABLE=1 tar -czf "$scratch/site.tar.gz" -C "$scratch/x" site deploy/install-public-site.sh
 
 guard_use_commit "$REPO" origin "$revision"
 guard_lock "site only (publish-site-from-mac.sh)"
@@ -42,7 +48,6 @@ guard_remote bash -c 'cat > "$1/site.tar.gz"' _ "$remote" < "$scratch/site.tar.g
 # shellcheck disable=SC2016
 guard_remote bash -c 'cd "$1" && tar -xzf site.tar.gz && bash deploy/install-public-site.sh site' _ "$remote"
 guard_remote rm -rf -- "$remote"
-mkdir "$scratch/x" && tar -xzf "$scratch/site.tar.gz" -C "$scratch/x"
 GUARD_SHIPPED_DIR=$scratch/x/site
 guard_write_record "$RECORD" site
 guard_unlock

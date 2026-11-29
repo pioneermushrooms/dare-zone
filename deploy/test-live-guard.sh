@@ -164,6 +164,7 @@ git -C "$H/site.git" config uploadpack.allowAnySHA1InWant true
 git init -q -b main "$H/site"; S=$H/site
 git -C "$S" remote add origin "$H/site.git"
 cp -R "$REPO/site" "$REPO/deploy" "$S/"
+mkdir -p "$S/src/Dare.Arenas/tutorial" && cp "$REPO/src/Dare.Arenas/tutorial/script.json" "$S/src/Dare.Arenas/tutorial/"
 scommit() { echo "/* $1 */" >> "$S/site/style.css"; git -C "$S" add -A; git -C "$S" commit -qm "$1"; git -C "$S" rev-parse HEAD; }
 git -C "$S" add -A; git -C "$S" commit -qm base
 S1=$(scommit S1); git -C "$S" push -q origin main
@@ -173,6 +174,10 @@ expect ok "all files match"      "seed site"                  -- "$S/deploy/live
 S2=$(scommit S2); git -C "$S" push -q origin main
 expect ok "adds 1 commit"        "publish site S2"            -- "${PUB[@]}" --by "site one" "$S2"
 check "site record = S2, parts site" '[ "$(field "$SRV/www/DEPLOYED.json" commit)" = "$S2" ] && grep -q S2 "$SRV/www/style.css"'
+check "site S2 serves and records the training's files" 'cmp -s "$SRV/www/tutorial/script.json" "$REPO/src/Dare.Arenas/tutorial/script.json" &&
+  cmp -s "$SRV/www/tutorial/training.lvl" "$REPO/deploy/arenas/#training/training.lvl" &&
+  cmp -s "$SRV/www/tutorial/settings.json" "$REPO/deploy/arenas/#training/settings.json" &&
+  grep -q "tutorial/settings.json" "$SRV/www/DEPLOYED.json"'
 echo "/* by hand */" >> "$SRV/www/style.css"
 expect refused "changed since the last recorded deploy" "site hand change refused" -- "${PUB[@]}" --by "site one" "$S2"
 expect ok "overwriting them"     "--force-rollback overwrites a hand change" -- "${PUB[@]}" --by "site one" --force-rollback "$S2"

@@ -105,6 +105,7 @@ NATIVE="${NUGET_PACKAGES:-$HOME/.nuget/packages}/sqlitepclraw.lib.e_sqlite3/$SQL
 [ -f "$NATIVE" ] || { echo "no $NATIVE (restore the solution first)" >&2; exit 1; }
 mkdir -p "$STAGE/native" && cp "$NATIVE" "$STAGE/native/libe_sqlite3.so"
 cp "$REPO/site/"* "$STAGE/site/"
+bash "$REPO/deploy/stage-tutorial.sh" "$REPO" "$STAGE/site"   # site/tutorial/: the offline training's files
 
 echo "== lock and re-check"
 guard_lock "site+plugin deploy.sh"

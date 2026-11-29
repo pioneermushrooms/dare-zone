@@ -14,6 +14,8 @@ files=(
   arena-owner-reference.html arena-owners.html pilot.html
   arenas.html index.html build.html foundry.html foundry.css foundry.js foundry-banners.js
   tutorial.js tutorial.css tutorial-vex.svg
+  # the offline training's (deploy/stage-tutorial.sh puts them in the staged site)
+  tutorial/script.json tutorial/training.lvl tutorial/settings.json
 )
 for name in "${files[@]}"; do
   [[ -f "$stage/$name" && ! -L "$stage/$name" ]] || { echo "Missing site file: $name" >&2; exit 1; }
@@ -40,6 +42,7 @@ cleanup() {
   exit "$result"
 }
 trap cleanup EXIT
+mkdir -p "$backup/tutorial" "$work/tutorial" "$site/tutorial"
 for name in "${files[@]}"; do
   [[ ! -e "$site/$name" ]] || cp -p -- "$site/$name" "$backup/$name"
   install -m 0644 "$stage/$name" "$work/$name"
@@ -48,7 +51,7 @@ for name in "${files[@]}"; do
   mv -fT -- "$work/$name" "$site/$name"
   installed+=("$name")
 done
-for route in / /header.css /header.js /chat.css /chat.js /arena-list.js /tutorial.js /tutorial-vex.svg /foundry.html /build.html /arenas.html /jump.webp /arena-owners.html /pilot.html /play/ /arena/ /account/signup /arena/api/public; do
+for route in / /header.css /header.js /chat.css /chat.js /arena-list.js /tutorial.js /tutorial-vex.svg /tutorial/script.json /tutorial/training.lvl /tutorial/settings.json /foundry.html /build.html /arenas.html /jump.webp /arena-owners.html /pilot.html /play/ /arena/ /account/signup /arena/api/public; do
   curl -fsS --max-time 10 --resolve "$host:443:127.0.0.1" "https://$host$route" -o /dev/null
 done
 echo "Published https://$host/ and https://$host/arenas.html"

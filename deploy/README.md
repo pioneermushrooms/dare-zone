@@ -46,6 +46,13 @@ arrives before the zone sends `?tutorialclient` to a zone that doesn't know it, 
 mentor box waits for hints that never come. `site/index.html` bumps the `start.mjs?v=` cache
 buster with each client change, so browsers fetch the new client once it is deployed.
 
+The browser's offline training also needs the site's `/tutorial/script.json`, `training.lvl` and
+`settings.json`. Both site deploys stage them into `site/tutorial/` from the zone's script and
+`deploy/arenas/#training` (`deploy/stage-tutorial.sh`); rerun `tools/tutorial-lvz/build.js` after
+changing the map or `arena.conf`. Ship **the site with or before the client** that sends
+`?tutorialclient offline`: the zone answers that client's `?tutorial` with `~tut~ offline`, which
+only the new `tutorial.js` acts on.
+
 ## Zone settings: the tutorial and bots
 
 `[Tutorial]` in the zone's global config (`?tutorialstats` shows how many finished, left and are running):
