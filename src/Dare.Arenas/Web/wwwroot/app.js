@@ -679,7 +679,22 @@ function iconCanvas(size, label) {
 }
 
 /** Shows `img` (the part `src` of it, if given) on `canvas` as graphic `name`'s animated icon. */
+/** Pure black is see-through in SubSpace art: key it out so the picture sits on whatever is behind it. */
+function keyBlack(img) {
+  const c = document.createElement("canvas");
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  try {
+    const data = g.getImageData(0, 0, c.width, c.height), px = data.data;
+    for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
+    g.putImageData(data, 0, 0);
+  } catch { /* unreadable: as it is */ }
+  return c;
+}
+
 function showIcon(canvas, img, name, src = null) {
+  img = keyBlack(img);
   const [cols, rows, mode] = layoutOf(name);
   const r = src ?? { sx: 0, sy: 0, sw: img.width, sh: img.height };
   const still = mode === "sheet";
@@ -851,7 +866,7 @@ function gfxCard(arena, slot, owner) {
   const card = el("div", { class: "gfxcard" },
     el("div", { class: "head" }, el("b", { text: slot.label }), el("span", { class: "src " + slot.source, text: srcText })),
     el("div", { class: "thumb" }, canvas),
-    el("span", { class: "hint", text: slot.hint }), acts);
+    acts);
   drawGraphic(canvas, arena, slot, false);
   const download = el("button", { type: "button", class: "small ghost", text: "Download", title: `Save ${slot.label} as a file` });
   download.addEventListener("click", () => void downloadGraphic(arena, slot));
@@ -928,8 +943,8 @@ function paintSheet(canvas, img, sx = 0, sy = 0, sw = img.width, sh = img.height
   canvas.width = sw * k; canvas.height = sh * k;
   const ctx = canvas.getContext("2d");
   ctx.imageSmoothingEnabled = false;
-  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw * k, sh * k);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(keyBlack(img), sx, sy, sw, sh, 0, 0, sw * k, sh * k);
 }
 
 /** Saves a picture to the arena; a new one (`keep`: { name, source }) is also kept on the pilot's account. */

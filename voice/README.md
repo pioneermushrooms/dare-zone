@@ -31,3 +31,15 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 .venv/bin/python generate.py --only gw,tr       # 
 both repos.
 
 Tests: `.venv/bin/python -m pytest -q`.
+
+## Voice 2 (ElevenLabs)
+
+Players pick voice 1 or 2 in the client; the zone sends sound id 128 + slot or 192 + slot, so each
+phrase has a `slot` in `phrases.json` and two clips. Voice 2 is "Vet Pilot 1", designed with
+ElevenLabs Voice Design and spoken by `eleven_v3` at 1.15x, then given the `RADIO` filter.
+
+- `voice2/<code>.mp3` holds the picked take per phrase (committed), so `export.py` needs no credits.
+- New or changed lines: `eleven.py "Vet Pilot 1" --only <codes>` (key in `~/.config/elevenlabs/key`,
+  never committed), pick with `audition2.py`, then `audition2.py --promote` and `export.py`.
+- A line's clip says `spoken(text)`: "Need an escort at %coords" is spoken "Need an escort!".
+- Free-plan ElevenLabs audio is non-commercial and must be credited ("Voice 2 by ElevenLabs").

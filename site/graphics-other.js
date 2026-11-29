@@ -132,7 +132,6 @@ async function showCurrent() {
   gens.replaceChildren();
   if (!s) {
     $("gfx-o-label").textContent = "Sign in to make and keep your own graphics.";
-    $("gfx-o-hint").textContent = "";
     $("gfx-o-clear").disabled = true;
     await draw(sheetView, null);
     return;
@@ -140,7 +139,6 @@ async function showCurrent() {
   $("gfx-o-label").textContent = s.own
     ? `${s.label}: yours${list.useOwn ? "" : " (hidden: Use my own is off)"}`
     : `${s.label}: the arena's (the game's own is shown here)`;
-  $("gfx-o-hint").textContent = s.hint;
   $("gfx-o-clear").disabled = !s.own;
   for (const mode of s.generate) {
     const b = document.createElement("button");

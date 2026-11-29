@@ -193,7 +193,7 @@ dialog.gfx { width: min(980px, calc(100% - 32px)); max-height: calc(100vh - 32px
   background: radial-gradient(circle, #13203a 0%, #04070d 70%); }
 .sheetbox { display: grid; gap: 6px; min-width: 0; flex: 1 1 260px; }
 .sheetbox .label { margin: 0; color: var(--muted); font-size: .88rem; }
-.gfx canvas.sheet { max-width: 100%; width: 360px !important; background: #04070d; border: 1px solid var(--line); border-radius: 3px; }
+.gfx canvas.sheet { max-width: 100%; width: 360px !important; background: transparent; border: 1px solid var(--line); border-radius: 3px; }
 .gfxactions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .gfxactions[hidden], .genchoice[hidden], .gfxprompt[hidden], .gfxreview[hidden], .gfx [hidden] { display: none !important; }
 .genchoice { display: flex; gap: 6px; padding: 4px; border: 1px solid #344762; border-radius: 4px; background: #09111d; }
@@ -245,7 +245,7 @@ dialog.gfx { width: min(980px, calc(100% - 32px)); max-height: calc(100vh - 32px
 .otherview { display: grid; gap: 8px; }
 #gfx-o-gens { display: contents; }
 .otherview .label, .gfxother .gfxreview .label { margin: 0; font-weight: 600; }
-.gfx canvas.sheet.wide { width: auto !important; max-width: 100%; background: #04070d; }
+.gfx canvas.sheet.wide { width: auto !important; max-width: 100%; background: transparent; }
 .gfx .slotlist { display: grid; gap: 4px; }
 .gfx .slotlist h4 { margin: 8px 0 2px; font-size: .7rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .gfx .slotlist button { font: 600 .82rem Inter, system-ui, sans-serif; min-height: 30px; padding: 4px 8px; text-align: left; color: var(--ink);
