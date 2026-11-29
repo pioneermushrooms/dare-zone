@@ -14,11 +14,6 @@
   const path = location.pathname;
   const home = path === "/" || path === "/index.html";
   const bar = document.querySelector("header.bar");
-
-  // ---- Day / Night: Night is the default; the pilot's pick is remembered (pages without the bar still get it) ----
-  const THEME = "foundation.theme"; // "day" or "night"
-  const readTheme = () => { try { return localStorage.getItem(THEME) === "day" ? "day" : "night"; } catch { return "night"; } };
-  document.documentElement.dataset.theme = readTheme();
   if (!bar) return;
 
   const store = {
@@ -46,37 +41,11 @@
   inbox.append(badge);
   if (path.startsWith("/account/inbox")) inbox.setAttribute("aria-current", "page");
 
-  const SVGNS = "http://www.w3.org/2000/svg";
-  const themebtn = el("button", { type: "button", class: "themebtn" });
-  function drawTheme() {
-    const night = document.documentElement.dataset.theme === "night";
-    const svg = document.createElementNS(SVGNS, "svg");
-    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("fill", "none"); svg.setAttribute("stroke", "currentColor"); svg.setAttribute("stroke-width", "2");
-    svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
-    const paths = night ? ["M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"] // moon
-      : ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"]; // sun
-    for (const d of paths) { const p = document.createElementNS(SVGNS, "path"); p.setAttribute("d", d); svg.append(p); }
-    themebtn.replaceChildren(svg);
-    const label = night ? "Night colours (dim, for a dark room). Switch to Day" : "Day colours. Switch to Night (dim, for a dark room)";
-    themebtn.title = label; themebtn.setAttribute("aria-label", label);
-  }
-  drawTheme();
-  themebtn.addEventListener("click", () => {
-    const next = document.documentElement.dataset.theme === "night" ? "day" : "night";
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem(THEME, next); } catch {}
-    drawTheme();
-  });
-  // another tab switched: follow it
-  addEventListener("storage", (e) => { if (e.key === THEME) { document.documentElement.dataset.theme = readTheme(); drawTheme(); } });
-
   if (home) {
     // the home page's own bar: add the inbox before its pilot button; Admin is its #adminlink
     right = bar.querySelector(".topright");
     admin = document.getElementById("adminlink");
     right?.insertBefore(inbox, right.querySelector(".pilotbox"));
-    right?.insertBefore(themebtn, inbox);
   } else {
     const here = path === "/foundry.html" ? "foundry"
       : path.startsWith("/arena/staff") ? "admin"
@@ -109,7 +78,7 @@
     box.append(button, menu);
 
     right = el("div", { class: "topright" });
-    right.append(nav, themebtn, inbox, box);
+    right.append(nav, inbox, box);
     const old = bar.querySelector(".topright, nav.toplinks");
     if (old) old.replaceWith(right); else bar.append(right);
 
