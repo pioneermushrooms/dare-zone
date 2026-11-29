@@ -24,26 +24,30 @@
   <div class="armbody" id="body" hidden>
     <nav class="armnav" aria-label="Armory sections"><div id="sections"></div><p class="dim small" id="capacity"></p></nav>
     <section class="armmain" aria-live="polite">
-      <form class="armprompt" id="promptform" hidden>
-        <label for="prompt" id="promptlabel">Describe it</label>
-        <div class="row"><input id="prompt" maxlength="500" placeholder="e.g. glowing green plasma" autocomplete="off">
-          <button type="submit" class="small">Draw it</button><button type="button" class="small ghost" id="promptcancel">Cancel</button></div>
-      </form>
-      <div class="armreview" id="review" hidden>
-        <p class="revtitle" id="reviewtitle"></p>
-        <canvas id="reviewcanvas" aria-label="The new picture"></canvas>
-        <div class="row">
-          <label>Name <input id="reviewname" maxlength="40" autocomplete="off"></label>
-          <button type="button" class="small hot" id="keep">Add to Armory</button>
-          <button type="button" class="small ghost" id="again">Try again</button>
-          <button type="button" class="small ghost" id="discard">Discard</button>
-        </div>
-      </div>
       <p class="msg" id="msg" role="status"></p>
       <div id="groups"></div>
     </section>
   </div>
   <input type="file" id="file" accept=".png,.bmp,.bm2,image/png,image/bmp" hidden>
 </main>
+<!-- A new picture: describe it (Prompt), then see it before it's kept; Random and Upload start at the picture. -->
+<dialog id="gendlg" class="armgen" aria-labelledby="reviewtitle">
+  <h3 id="reviewtitle"></h3>
+  <form class="armprompt" id="promptform" hidden>
+    <label for="prompt" id="promptlabel">Describe it</label>
+    <div class="row"><input id="prompt" maxlength="500" placeholder="e.g. glowing green plasma" autocomplete="off">
+      <button type="submit" class="small hot">Draw it</button></div>
+  </form>
+  <div class="armreview" id="review" hidden>
+    <canvas id="reviewcanvas" aria-label="The new picture"></canvas>
+    <label class="armname">Name <input id="reviewname" maxlength="40" autocomplete="off"></label>
+  </div>
+  <p class="msg" id="genmsg" role="status"></p>
+  <div class="row armgenacts">
+    <button type="button" class="small hot" id="keep" hidden>Add to Armory</button>
+    <button type="button" class="small ghost" id="again" hidden>Try again</button>
+    <button type="button" class="small ghost" id="discard">Cancel</button>
+  </div>
+</dialog>
 </body>
 </html>

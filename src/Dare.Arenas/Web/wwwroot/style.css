@@ -1172,3 +1172,12 @@ dialog.akbusy b { font-size:1rem; }
 .akspin { width:36px; height:36px; border-radius:50%; border:3px solid var(--line2, #4a6179); border-top-color:var(--accent, #5cc4da); animation:akspin .9s linear infinite; }
 @keyframes akspin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .akspin { animation-duration:3s; } }
+/* the Armory page's new-picture window: describe it, then see it before it's kept */
+dialog.armgen { width:min(720px, calc(100vw - 32px)); background:var(--panel, var(--bg)); color:var(--text); border:1px solid var(--line2); border-radius:10px; padding:18px; }
+dialog.armgen::backdrop { background:#000a; }
+dialog.armgen h3 { margin:0 0 12px; }
+dialog.armgen .armprompt, dialog.armgen .armreview { border:0; padding:0; }
+dialog.armgen .armreview { display:grid; gap:10px; }
+dialog.armgen .armreview canvas { max-width:100%; image-rendering:pixelated; background:#000; border-radius:6px; justify-self:center; }
+dialog.armgen .armname { display:grid; gap:2px; font-size:.78rem; color:var(--dim); }
+.armgenacts { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:10px; }
