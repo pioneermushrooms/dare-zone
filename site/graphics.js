@@ -53,7 +53,7 @@ function sheetFromRgba({ width, height, rgba }) {
   return c;
 }
 
-/** Decodes an image file; a sheet with no transparency has its black keyed out, as the game does. */
+/** Decodes an image file with pure black keyed out (see-through in SubSpace art), as the game does. */
 async function sheetFromBlob(blob) {
   const bitmap = await createImageBitmap(blob);
   if (!isSheet(bitmap.width, bitmap.height)) {
@@ -67,12 +67,8 @@ async function sheetFromBlob(blob) {
   bitmap.close();
   const data = g.getImageData(0, 0, c.width, c.height);
   const px = data.data;
-  let opaque = true;
-  for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) { opaque = false; break; }
-  if (opaque) {
-    for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
-    g.putImageData(data, 0, 0);
-  }
+  for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
+  g.putImageData(data, 0, 0);
   return c;
 }
 

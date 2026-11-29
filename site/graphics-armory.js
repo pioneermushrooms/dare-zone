@@ -117,7 +117,7 @@ function canvasOf(w, h) {
   return c;
 }
 
-/** Decodes an image; one with no transparency has its black keyed out, as the game does. */
+/** Decodes an image with pure black keyed out (see-through in SubSpace art), as the game does. */
 async function sheetFromBlob(blob, need) {
   const bitmap = await createImageBitmap(blob);
   if (need && (bitmap.width !== need.width || bitmap.height !== need.height)) {
@@ -131,12 +131,8 @@ async function sheetFromBlob(blob, need) {
   bitmap.close();
   const data = g.getImageData(0, 0, c.width, c.height);
   const px = data.data;
-  let opaque = true;
-  for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) { opaque = false; break; }
-  if (opaque) {
-    for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
-    g.putImageData(data, 0, 0);
-  }
+  for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
+  g.putImageData(data, 0, 0);
   return c;
 }
 
@@ -297,7 +293,6 @@ async function showCurrent() {
   const { own, item } = worn();
   const where = k?.perShip ? ` on ${shipLabel(ship)}` : "";
   const label = $("gfx-a-label");
-  $("gfx-a-hint").textContent = k?.hint ?? "";
   $("gfx-a-restore").disabled = busy || !own;
   $("gfx-a-prompted").hidden = !k?.generate?.includes("prompt");
   $("gfx-a-generate").hidden = !k?.generate?.length;

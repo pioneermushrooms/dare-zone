@@ -22,6 +22,7 @@ public sealed partial class ArenaOwnership
         ArenaActionCallback.Register(broker, Callback_ArenaActionGameMode);
         StartFlagHold(broker);
         StartKingReward(broker);
+        StartHud(broker);
     }
 
     private void StopGameMode(IComponentBroker broker)
@@ -30,6 +31,7 @@ public sealed partial class ArenaOwnership
         ArenaActionCallback.Unregister(broker, Callback_ArenaActionGameMode);
         StopFlagHold(broker);
         StopKingReward(broker);
+        StopHud(broker);
         broker.ReleaseInterface(ref _moduleManager);
         _gameModeAttached.Clear();
         _gameModeWarned.Clear();
@@ -44,11 +46,13 @@ public sealed partial class ArenaOwnership
             StopFlagRule(arena);
             _rounds.Remove(arena);
             _kingRewards.Remove(arena);
+            ForgetHud(arena);
             return;
         }
         if (action is not (ArenaAction.Create or ArenaAction.ConfChanged) || arena.Cfg is not { } cfg) return;
         if (_flagRules.TryGetValue(arena, out var rule)) ReadFlagRule(arena, rule);
         ApplyGameModeAttach(arena);
+        LoadHudTimers(arena); // before the round starts, so a timer started by round.started sees it
         ApplyRound(arena, cfg, created: action == ArenaAction.Create);
         ReadKingReward(arena, cfg);
     }

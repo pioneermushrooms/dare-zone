@@ -14,3 +14,6 @@ voice/takes-gen.log
 __pycache__/
 ships/*.egg-info/
 ships/build/
+voice/takes2/
+voice/picks2.json
+voice/takes
