@@ -14,6 +14,7 @@ read from this process's environment (PIXEL_LAB_API_KEY), so it never leaves the
     POST /front     {"sheet": <base64 ship-rotations.png>, "frame": 0-39}   that frame becomes the front
       -> 200 {"ok": true, "sheet": <base64>}
     POST /graphic   {"kind", "mode": "recolor"|"new", "template": <base64 current sheet>}
+    POST /picture   {"prompt", "width", "height", "layer"}: one part of a HUD icon drawn to size
                     {"kind", "mode": "prompt", "prompt": "...", "template": ...}   drawn from a description
                     {"kind", "mode": "prompt", "batch": "<token>", "template": ...}  Try again: unlike those shown
       -> 200 {"ok": true, "sheet": <base64, the template's size and layout>, "batch"?, "ready"?}
@@ -266,6 +267,30 @@ def graphic(body: dict) -> dict:
         raise Refused(502, str(exc)) from exc
 
 
+def picture(body: dict) -> dict:
+    """POST /picture {"prompt", "width", "height", "layer": contents|background|frame}: one part of a
+    HUD icon drawn to size from a description (the cell editor's Prompt). One paid call."""
+    prompt = body.get("prompt")
+    prompt = prompt.strip() if isinstance(prompt, str) else ""
+    if not prompt:
+        raise Refused(400, "Describe what you want.")
+    if len(prompt) > MAX_PROMPT or any(ord(ch) < 32 and ch not in "\t\n" for ch in prompt):
+        raise Refused(400, f"Use plain text, under {MAX_PROMPT + 1} characters.")
+    width, height, layer = body.get("width"), body.get("height"), body.get("layer")
+    if not isinstance(width, int) or not isinstance(height, int) or not isinstance(layer, str):
+        raise Refused(400, "Send the part's width, height and layer.")
+    if not os.environ.get("PIXEL_LAB_API_KEY", "").strip():
+        raise Refused(503, "Drawing from a description is not set up on this server yet.")
+    seed = body.get("seed")
+    seed = seed if isinstance(seed, int) and 0 <= seed < 2**31 else None
+    try:
+        return {"ok": True, "sheet": _b64(graphics.draw_part(layer, prompt, width, height, seed=seed))}
+    except graphics.GraphicError as exc:
+        raise Refused(400, str(exc)) from exc
+    except RuntimeError as exc:
+        raise Refused(502, str(exc)) from exc
+
+
 def front(body: dict) -> dict:
     """The sheet with another frame as its front (frame 0), clockwise order kept."""
     sheet, frame = body.get("sheet"), body.get("frame")
@@ -302,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(404, {"ok": False, "message": "Not found."})
 
     def do_POST(self) -> None:  # noqa: N802
-        routes = {"/generate": generate, "/front": front, "/graphic": graphic}
+        routes = {"/generate": generate, "/front": front, "/graphic": graphic, "/picture": picture}
         handler = routes.get(self.path)
         if handler is None:
             self._reply(404, {"ok": False, "message": "Not found."})

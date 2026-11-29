@@ -32,6 +32,7 @@ internal sealed partial class WebServer
         return api switch
         {
             "/armory/generate" => await GenerateWeaponAsync(req, id, body).ConfigureAwait(false),
+            "/armory/picture" => await DrawPartAsync(req, "armory:prompt:" + id, body).ConfigureAwait(false),
             "/armory/add" => AddWeapon(id, body),
             "/armory/remove" => ResultReply(_m.Accounts.RemoveArmoryItem(id, Num(body, "id"))),
             "/armory/slot" => await ArmorySlotAsync(cur.Account, body).ConfigureAwait(false),

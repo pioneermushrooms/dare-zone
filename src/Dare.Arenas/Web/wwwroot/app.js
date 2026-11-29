@@ -904,7 +904,7 @@ function gfxCard(arena, slot, owner) {
     const cells = el("button", { type: "button", class: "small ghost", text: "Cells…", title: "Change one cell at a time" });
     cells.addEventListener("click", () => void Kit.editCells({
       kind: slot.name, title: `${slot.label}: cells`, sheetUrl: imageUrl(arena, slot.name), name: `${arena} ${slot.label.toLowerCase()}`.slice(0, 40),
-      doorUrl: imageUrl(arena, "icondoor"),
+      doorUrl: imageUrl(arena, "icondoor"), pictureUrl: API + "/graphics/picture",
       actions: [
         { label: "Use on this arena", primary: true, run: async (bytes, name) => {
           if (!await setGraphic(arena, slot, new Blob([bytes], { type: "image/png" }), { name, source: "uploaded" })) throw new Error($("gfxmsg").textContent || "Couldn't save it.");

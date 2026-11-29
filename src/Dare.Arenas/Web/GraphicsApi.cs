@@ -46,6 +46,7 @@ internal sealed partial class WebServer
             case "/api/graphics/clear":
                 return method == "POST" ? await OwnerConfigActionAsync(req, (cfg, p, a, b) => _m.ClearGraphic(cfg, a, p, Str(b, "name") ?? "")).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/graphics/generate": return method == "POST" ? await GraphicGenerateAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/graphics/picture": return method == "POST" ? await GraphicPictureAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             default: return null;
         }
     }
@@ -123,6 +124,47 @@ internal sealed partial class WebServer
     /// ship generator ("ship" = random, "ship-prompt"); other graphics send the arena's current picture as
     /// the template the generator keeps the size and frame layout of ("recolor", "new", "prompt").
     /// </summary>
+    /// <summary>POST {"prompt", "width", "height", "layer"}: one part of a HUD icon drawn from a description (the cell editor).</summary>
+    private async Task<Reply> GraphicPictureAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: true, out var player) is { } denied) return denied;
+        var (body, error) = await ReadJsonAsync(req).ConfigureAwait(false);
+        if (body is null) return error!;
+        return await DrawPartAsync(req, "gfx:prompt:" + player, body).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// One part of a HUD icon (the picture, the panel behind it, or its frame) drawn to size by the
+    /// ship service's /picture: a paid call, so it counts against the same limits as other prompts.
+    /// </summary>
+    private async Task<Reply> DrawPartAsync(HttpListenerRequest req, string limitKey, JsonElement? body)
+    {
+        var prompt = (Str(body, "prompt") ?? "").Trim();
+        var layer = Str(body, "layer");
+        var width = (int)Num(body, "width");
+        var height = (int)Num(body, "height");
+        if (prompt.Length == 0) return Bad("Describe what you want.");
+        if (prompt.Length > 500) return Bad("Keep the description under 501 characters.");
+        if (layer is not ("contents" or "background" or "frame")) return Bad("Choose the picture, the background or the frame.");
+        if (width is < 1 or > 128 || height is < 1 or > 128) return Bad("A part is at most 128 pixels a side.");
+        if (!_m.ShipPromptPerAccount.TryTake(limitKey)) return Bad("You've drawn a lot this hour. Come back later.", 429);
+        if (!_m.ShipPromptPerIp.TryTake("ship:prompt:ip:" + ClientIp(req))) return Bad(TooMany, 429);
+        try
+        {
+            using var content = JsonContent(new { prompt, width, height, layer });
+            using var res = await ShipService.PostAsync(ShipServiceUrl + "/picture", content).ConfigureAwait(false);
+            var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            var status = (int)res.StatusCode;
+            _m.Log(status == 200 ? LogLevel.Info : LogLevel.Warn, $"Picture {layer} {width}x{height} ({limitKey}): {status}.");
+            return JsonBytes(status == 200 ? 200 : status is 400 or 429 or 503 ? status : 502, bytes);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _m.Log(LogLevel.Warn, $"Ship service unreachable at {ShipServiceUrl}: {ex.GetType().Name}.");
+            return Bad("The generator is offline right now. Try again later.", 503);
+        }
+    }
+
     private async Task<Reply> GraphicGenerateAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: true, out var player) is { } denied) return denied;

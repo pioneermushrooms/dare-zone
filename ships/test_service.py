@@ -2,7 +2,9 @@
 
 import base64
 import io
+import os
 import unittest
+from unittest import mock
 
 from PIL import Image
 
@@ -178,3 +180,37 @@ class StyleRequest(unittest.TestCase):
             self.assertIn("a bronze gunship", body["description"])
             self.assertIn("Do not copy", body["style_description"])
             self.assertEqual({(r["width"], r["height"]) for r in body["style_images"]}, {(36, 36)})
+
+
+class PictureParts(unittest.TestCase):
+    """/picture: one part of a HUD icon drawn to size (the cell editor's Prompt)."""
+
+    def _drawn(self, *_a, **_k):
+        from PIL import Image
+        img = Image.new("RGBA", (40, 20), (0, 0, 0, 0))
+        img.paste((200, 40, 40, 255), (0, 0, 40, 20))
+        return img
+
+    def test_contents_keep_their_shape_and_parts_fill_the_size(self):
+        import base64, io
+        from PIL import Image
+        with mock.patch.dict(os.environ, {"PIXEL_LAB_API_KEY": "k"}), \
+                mock.patch.object(service.graphics, "pixel_lab_sprite", side_effect=self._drawn):
+            out = service.picture({"prompt": "a key", "width": 21, "height": 20, "layer": "contents"})
+            img = Image.open(io.BytesIO(base64.b64decode(out["sheet"])))
+            self.assertEqual(img.size, (21, 20))
+            self.assertIsNotNone(img.getchannel("A").getbbox())
+            self.assertLess(img.getchannel("A").getbbox()[3] - img.getchannel("A").getbbox()[1], 20)  # wide picture, fitted
+            out = service.picture({"prompt": "dark steel", "width": 21, "height": 20, "layer": "background"})
+            bg = Image.open(io.BytesIO(base64.b64decode(out["sheet"])))
+            self.assertEqual(bg.getchannel("A").getbbox(), (0, 0, 21, 20))
+
+    def test_bad_requests_are_refused_before_anything_is_paid_for(self):
+        with mock.patch.dict(os.environ, {"PIXEL_LAB_API_KEY": "k"}), \
+                mock.patch.object(service.graphics, "pixel_lab_sprite", side_effect=AssertionError("paid")):
+            for body in ({"prompt": "", "width": 8, "height": 8, "layer": "contents"},
+                         {"prompt": "x", "width": 500, "height": 8, "layer": "contents"},
+                         {"prompt": "x", "width": 8, "height": 8, "layer": "sky"},
+                         {"prompt": "x", "width": "8", "height": 8, "layer": "frame"}):
+                with self.assertRaises(service.Refused):
+                    service.picture(body)

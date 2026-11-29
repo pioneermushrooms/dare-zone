@@ -346,6 +346,187 @@ window.ArmoryKit = (() => {
     return data;
   }
 
+  // ---- colour words: "gold and purple", "dark ice blue" -> colours (no drawing, no paid call) ----
+  const COLOUR_WORDS = {
+    red: [0, 0.8], crimson: [348, 0.8], scarlet: [5, 0.9], orange: [28, 0.9], amber: [40, 0.95], gold: [46, 0.85], golden: [46, 0.85],
+    yellow: [56, 0.9], lime: [90, 0.8], toxic: [95, 0.95], green: [125, 0.7], emerald: [145, 0.75], teal: [175, 0.65], cyan: [188, 0.8],
+    ice: [195, 0.55], sky: [205, 0.7], blue: [222, 0.75], navy: [228, 0.65], indigo: [250, 0.6], violet: [270, 0.65], purple: [280, 0.65],
+    magenta: [305, 0.75], pink: [330, 0.65], rose: [345, 0.55], brown: [25, 0.5], bronze: [32, 0.55], copper: [20, 0.6], rust: [15, 0.65],
+    white: [0, 0, 1.25], silver: [210, 0.08, 1.1], grey: [0, 0], gray: [0, 0], black: [0, 0, 0.55], steel: [210, 0.15],
+  };
+  /** The colours named in `text` ([hue, sat, lightness factor]) and modifiers, or null when it names none. */
+  function colourWords(text) {
+    const words = String(text).toLowerCase().match(/[a-z]+/g) ?? [];
+    const cols = [], mod = { light: 1, sat: 1 };
+    for (const w of words) {
+      if (COLOUR_WORDS[w]) cols.push(COLOUR_WORDS[w]);
+      else if (w === "dark" || w === "darker" || w === "deep") mod.light *= 0.75;
+      else if (w === "bright" || w === "light" || w === "glowing" || w === "neon") { mod.light *= 1.2; mod.sat *= 1.15; }
+      else if (w === "pale" || w === "muted" || w === "dull" || w === "faded") mod.sat *= 0.55;
+    }
+    return cols.length ? { cols, mod } : null;
+  }
+  const hsl2rgb = (h, s, l) => {
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    const f = (t) => { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
+    return [f(h + 1 / 3), f(h), f(h - 1 / 3)].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255));
+  };
+  /** Recolours the coloured pixels of `data` to the named colours: one colour throughout, or several by
+   *  how light each pixel is (darkest to lightest), keeping every pixel's own lightness and shape. */
+  function tint(data, spec) {
+    const p = data.data, idx = [];
+    for (let i = 0; i < p.length; i += 4) if (p[i + 3] && (p[i] || p[i + 1] || p[i + 2])) idx.push(i);
+    const L = (i) => (Math.max(p[i], p[i + 1], p[i + 2]) + Math.min(p[i], p[i + 1], p[i + 2])) / 510;
+    const order = idx.map((i) => [i, L(i)]).sort((a, b) => a[1] - b[1]);
+    order.forEach(([i, l], n) => {
+      const [h, s, lf = 1] = spec.cols[Math.min(spec.cols.length - 1, Math.floor((n / order.length) * spec.cols.length))];
+      const rgb = hsl2rgb(h / 360, Math.min(1, s * spec.mod.sat), Math.min(0.97, l * lf * spec.mod.light));
+      p[i] = rgb[0]; p[i + 1] = rgb[1]; p[i + 2] = rgb[2];
+      if (!p[i] && !p[i + 1] && !p[i + 2]) p[i + 2] = 1; // never pure black: that would turn see-through
+    });
+    return data;
+  }
+
+  // ---- the item icons in layers: a frame and a background shared by every icon of a column, and each
+  // icon's own picture on top. The sheet's two empty boxes (cells 48 and 50) are frame + background
+  // with nothing in front; the green in them is the background, the rest the frame. ----
+  const ICON_FAMILIES = [
+    { name: "right column", template: 48, cells: [...Array(30).keys(), 32, 33, 34, 35, 36, 37, 38, 39, 48] },
+    { name: "left column", template: 50, cells: [30, 31, 40, 41, 42, 43, 44, 45, 46, 50] },
+  ];
+  const greenish = (r, g, b) => g > r && g >= b && g > 20;
+
+  function canvasOf(w, h) { return el("canvas", { width: String(w), height: String(h) }); }
+  function cloneCanvas(c) { const d = canvasOf(c.width, c.height); d.getContext("2d").drawImage(c, 0, 0); return d; }
+
+  function buildLayers() {
+    const m = ced.map, og = ced.original.getContext("2d");
+    const cellData = (i) => og.getImageData((i % m.cols) * m.w, Math.floor(i / m.cols) * m.h, m.w, m.h);
+    const L = { fams: [], famOf: new Map(), content: [], originalContent: [] };
+    ICON_FAMILIES.forEach((f, fi) => {
+      const t = cellData(f.template), frame = new ImageData(m.w, m.h), bg = new ImageData(m.w, m.h);
+      const frameMask = new Uint8Array(m.w * m.h), bgMask = new Uint8Array(m.w * m.h);
+      let x0 = m.w, y0 = m.h, x1 = -1, y1 = -1;
+      for (let k = 0; k < m.w * m.h; k++) {
+        const r = t.data[k * 4], g = t.data[k * 4 + 1], b = t.data[k * 4 + 2];
+        const target = greenish(r, g, b) ? bg : (r || g || b) ? frame : null;
+        if (!target) continue;
+        target.data.set([r, g, b, 255], k * 4);
+        if (target === bg) { bgMask[k] = 1; const x = k % m.w, y = Math.floor(k / m.w); x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+        else frameMask[k] = 1;
+      }
+      const fc = canvasOf(m.w, m.h); fc.getContext("2d").putImageData(frame, 0, 0);
+      const bc = canvasOf(m.w, m.h); bc.getContext("2d").putImageData(bg, 0, 0);
+      L.fams.push({ ...f, frame: fc, bg: bc, frameMask, bgMask, box: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, originalFrame: cloneCanvas(fc), originalBg: cloneCanvas(bc) });
+      for (const i of f.cells) {
+        L.famOf.set(i, fi);
+        const d = cellData(i), out = new ImageData(m.w, m.h);
+        for (let k = 0; k < m.w * m.h; k++) {
+          const a = k * 4;
+          if (d.data[a] !== t.data[a] || d.data[a + 1] !== t.data[a + 1] || d.data[a + 2] !== t.data[a + 2]) out.data.set([d.data[a], d.data[a + 1], d.data[a + 2], 255], a);
+        }
+        const c = canvasOf(m.w, m.h); c.getContext("2d").putImageData(out, 0, 0);
+        L.content[i] = c; L.originalContent[i] = cloneCanvas(c);
+      }
+    });
+    ced.layers = L;
+  }
+
+  /** Redraws an icon from its layers: background, frame, then its own picture. */
+  function compose(i) {
+    const m = ced.map, L = ced.layers, f = L.fams[L.famOf.get(i)], g = ced.sheet.getContext("2d");
+    const x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h;
+    g.clearRect(x, y, m.w, m.h); g.fillStyle = "#000"; g.fillRect(x, y, m.w, m.h);
+    g.drawImage(f.bg, x, y); g.drawImage(f.frame, x, y); g.drawImage(L.content[i], x, y);
+  }
+  function composeFamily(fi) { for (const i of ced.layers.fams[fi].cells) { compose(i); ced.changed.add(i); } }
+
+  /** Keeps only the pixels of `c` inside `mask` (a part must stay in its place). */
+  function maskTo(c, mask) {
+    const g = c.getContext("2d"), d = g.getImageData(0, 0, c.width, c.height);
+    for (let k = 0; k < mask.length; k++) if (!mask[k]) d.data[k * 4 + 3] = 0;
+    g.putImageData(d, 0, 0); return c;
+  }
+  /** `img` drawn into a w x h canvas: fitted (kept whole, centred) or stretched to fill. */
+  function placed(img, w, h, fill) {
+    const c = canvasOf(w, h), g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+    if (fill) g.drawImage(img, 0, 0, w, h);
+    else {
+      const s = Math.min(w / img.width, h / img.height), dw = Math.max(1, Math.round(img.width * s)), dh = Math.max(1, Math.round(img.height * s));
+      g.drawImage(img, (w - dw) >> 1, (h - dh) >> 1, dw, dh);
+    }
+    // black is see-through in this art
+    const d = g.getImageData(0, 0, w, h);
+    for (let k = 0; k < d.data.length; k += 4) if (!d.data[k] && !d.data[k + 1] && !d.data[k + 2]) d.data[k + 3] = 0;
+    g.putImageData(d, 0, 0);
+    return c;
+  }
+
+  // What the selected layer is, for the cell picked: "contents" (this icon), "background", "frame".
+  const layered = () => !!(ced?.layers && ced.layers.famOf.has(ced.pick));
+  function layerTarget() {
+    const m = ced.map, L = ced.layers;
+    if (!layered()) return { kind: "cell" };
+    const fi = L.famOf.get(ced.pick), f = L.fams[fi];
+    if (ced.layer === "background") return { kind: "background", fi, f, w: f.box.w, h: f.box.h };
+    if (ced.layer === "frame") return { kind: "frame", fi, f, w: m.w, h: m.h };
+    return { kind: "contents", fi, f, w: f.box.w, h: f.box.h };
+  }
+
+  /** Puts a picture (an upload or a drawing) into the selected layer or cell. */
+  function putPicture(img, label) {
+    const m = ced.map, t = layerTarget();
+    if (t.kind === "cell") { putInCell(ced.pick, img); return; }
+    if (t.kind === "contents") {
+      const c = canvasOf(m.w, m.h); c.getContext("2d").drawImage(placed(img, t.w, t.h, false), t.f.box.x, t.f.box.y);
+      ced.layers.content[ced.pick] = c; compose(ced.pick); ced.changed.add(ced.pick);
+    } else if (t.kind === "background") {
+      const c = canvasOf(m.w, m.h); c.getContext("2d").drawImage(placed(img, t.w, t.h, true), t.f.box.x, t.f.box.y);
+      t.f.bg = maskTo(c, t.f.bgMask); composeFamily(t.fi);
+    } else {
+      t.f.frame = maskTo(placed(img, m.w, m.h, true), t.f.frameMask); composeFamily(t.fi);
+    }
+    refreshKeyed(); renderCells(); cellNote(label);
+  }
+
+  /** Applies a pixel operation (recolour, tint) to the selected layer or cell. */
+  function recolourTarget(op, label) {
+    const m = ced.map, t = layerTarget();
+    const apply = (c) => { const g = c.getContext("2d"); g.putImageData(op(g.getImageData(0, 0, c.width, c.height)), 0, 0); };
+    if (t.kind === "cell") {
+      const x = (ced.pick % m.cols) * m.w, y = Math.floor(ced.pick / m.cols) * m.h, g = ced.sheet.getContext("2d");
+      g.putImageData(op(g.getImageData(x, y, m.w, m.h)), x, y); ced.changed.add(ced.pick);
+    } else if (t.kind === "contents") { apply(ced.layers.content[ced.pick]); compose(ced.pick); ced.changed.add(ced.pick); }
+    else if (t.kind === "background") { apply(t.f.bg); composeFamily(t.fi); }
+    else { apply(t.f.frame); composeFamily(t.fi); }
+    refreshKeyed(); renderCells(); cellNote(label);
+  }
+
+  function resetTarget() {
+    const t = layerTarget();
+    if (t.kind === "cell") { resetCell(ced.pick); return; }
+    if (t.kind === "contents") { ced.layers.content[ced.pick] = cloneCanvas(ced.layers.originalContent[ced.pick]); compose(ced.pick); }
+    else if (t.kind === "background") { t.f.bg = cloneCanvas(t.f.originalBg); composeFamily(t.fi); }
+    else { t.f.frame = cloneCanvas(t.f.originalFrame); composeFamily(t.fi); }
+    refreshKeyed(); renderCells(); cellNote("Put back as it was.");
+  }
+
+  async function drawPicture(prompt) {
+    const t = layerTarget(), m = ced.map;
+    if (!ced.pictureUrl) { cellNote("Drawing isn't available here.", false); return; }
+    const req = t.kind === "cell" ? { layer: "contents", width: m.w, height: m.h } : { layer: t.kind, width: t.w, height: t.h };
+    cellNote(`Drawing… usually 10–40 s.`);
+    $c("akcellright").classList.add("busy");
+    try {
+      const r = await fetch(ced.pictureUrl, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Requested-With": "dare-arena" }, body: JSON.stringify({ ...req, prompt }) });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok || !body.ok || !body.sheet) throw new Error(body.message || "Couldn't draw that.");
+      const img = await createImageBitmap(new Blob([Uint8Array.from(atob(body.sheet), (ch) => ch.charCodeAt(0))]));
+      if (ced) putPicture(img, `Drawn: ${prompt}`);
+    } catch (e) { cellNote(e.message, false); }
+    finally { $c("akcellright")?.classList.remove("busy"); }
+  }
+
   let cdlg = null, ced = null; // the cell editor and its state
   function cellDialog() {
     if (cdlg) return cdlg;
@@ -370,10 +551,10 @@ window.ArmoryKit = (() => {
     q("akcellfile").addEventListener("change", async () => {
       const f = q("akcellfile").files[0]; q("akcellfile").value = "";
       if (!f || !ced) return;
-      try { const img = await createImageBitmap(f); putInCell(ced.pick, img); cellNote(`${f.name} put in ${ced.map.cells[ced.pick].name}.`); }
+      try { putPicture(await createImageBitmap(f), `${f.name} put in.`); }
       catch { cellNote("That file isn't a picture the browser can read.", false); }
     });
-    cdlg.addEventListener("close", () => { ced = null; });
+    cdlg.addEventListener("close", () => { if (!cdlg.open) ced = null; });
     window.Dropdown?.enhance(q("akcellgroup"));
     return cdlg;
   }
@@ -388,30 +569,28 @@ window.ArmoryKit = (() => {
     return c;
   }
   function refreshKeyed() { ced.keyed = keyBlack(ced.sheet); }
-  const changedCount = () => ced.changed.size;
 
   function putInCell(i, img) {
     const m = ced.map, x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h, g = ced.sheet.getContext("2d");
-    g.imageSmoothingEnabled = false;
     g.fillStyle = "#000"; g.fillRect(x, y, m.w, m.h);
-    const s = Math.min(m.w / img.width, m.h / img.height), w = Math.max(1, Math.round(img.width * s)), h = Math.max(1, Math.round(img.height * s));
-    g.drawImage(img, x + ((m.w - w) >> 1), y + ((m.h - h) >> 1), w, h);
+    g.drawImage(placed(img, m.w, m.h, false), x, y);
     ced.changed.add(i); refreshKeyed(); renderCells();
   }
   function copyCell(from, to) {
-    const m = ced.map, g = ced.sheet.getContext("2d");
-    g.drawImage(ced.sheet, (from % m.cols) * m.w, Math.floor(from / m.cols) * m.h, m.w, m.h, (to % m.cols) * m.w, Math.floor(to / m.cols) * m.h, m.w, m.h);
+    const m = ced.map;
+    if (layered() && ced.layers.famOf.has(from)) {
+      const c = canvasOf(m.w, m.h); c.getContext("2d").drawImage(ced.layers.content[from], 0, 0);
+      ced.layers.content[to] = c; compose(to);
+    } else {
+      const g = ced.sheet.getContext("2d");
+      g.drawImage(ced.sheet, (from % m.cols) * m.w, Math.floor(from / m.cols) * m.h, m.w, m.h, (to % m.cols) * m.w, Math.floor(to / m.cols) * m.h, m.w, m.h);
+    }
     ced.changed.add(to); refreshKeyed(); renderCells();
   }
   function resetCell(i) {
     const m = ced.map, x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h, g = ced.sheet.getContext("2d");
     g.clearRect(x, y, m.w, m.h); g.drawImage(ced.original, x, y, m.w, m.h, x, y, m.w, m.h);
-    ced.changed.delete(i); refreshKeyed(); renderCells();
-  }
-  function recolourCell(i, deg) {
-    const m = ced.map, x = (i % m.cols) * m.w, y = Math.floor(i / m.cols) * m.h, g = ced.sheet.getContext("2d");
-    g.putImageData(hueShift(g.getImageData(x, y, m.w, m.h), deg), x, y);
-    ced.changed.add(i); refreshKeyed(); renderCells();
+    ced.changed.delete(i); refreshKeyed(); renderCells(); cellNote("Put back as it was.");
   }
 
   function renderCellGrid() {
@@ -426,26 +605,67 @@ window.ArmoryKit = (() => {
     }));
   }
 
+  function layerPreview(t) {
+    const m = ced.map, k = 5;
+    const src = t.kind === "background" ? t.f.bg : t.kind === "frame" ? t.f.frame : ced.layers.content[ced.pick];
+    const c = canvasOf(m.w * k, m.h * k), g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+    g.drawImage(src, 0, 0, c.width, c.height); c.className = "akcellbig";
+    return c;
+  }
+
   function renderCellDetail() {
-    const m = ced.map, cell = m.cells[ced.pick], box = $c("akcellright");
-    const big = cellCanvas(ced.pick, Math.max(1, Math.floor(156 / Math.max(m.w, m.h)))); big.className = "akcellbig";
+    const m = ced.map, cell = m.cells[ced.pick], box = $c("akcellright"), t = layerTarget();
+    const parts = [];
+    if (t.kind !== "cell") {
+      const n = t.f.cells.length;
+      const tabs = el("div", { class: "aklayers", role: "tablist", "aria-label": "Part of the icon" }, ...[
+        ["contents", "Picture", "This icon only"], ["background", "Background", `All ${n} icons of the ${t.f.name}`], ["frame", "Frame", `All ${n} icons of the ${t.f.name}`]].map(([key, label, title]) => {
+        const b = el("button", { type: "button", role: "tab", "aria-selected": String(ced.layer === key), title, text: label });
+        b.addEventListener("click", () => { ced.layer = key; renderCellDetail(); });
+        return b;
+      }));
+      parts.push(tabs, layerPreview(t),
+        el("p", { class: "dim small", text: t.kind === "contents" ? `${cell.name}: ${cell.use}` : `Shared by all ${n} icons of the ${t.f.name}: a change shows on every one.` }));
+    } else {
+      const big = cellCanvas(ced.pick, Math.max(1, Math.floor(156 / Math.max(m.w, m.h)))); big.className = "akcellbig";
+      parts.push(big, el("h4", { text: cell.name }), el("p", { class: "dim small", text: cell.use }));
+    }
     const tags = el("div", { class: "akcelltags" }, el("span", { class: "akbadge" + (cell.unused ? "" : " on"), text: cell.unused ? "Never drawn" : cell.group }),
       ced.changed.has(ced.pick) ? el("span", { class: "akbadge arena", text: "Changed" }) : null);
+    // Prompt: drawn to size by the generator
+    const prompt = el("input", { type: "text", maxlength: "300", placeholder: t.kind === "background" ? "e.g. dark steel plates" : t.kind === "frame" ? "e.g. gold riveted border" : "e.g. a golden key", "aria-label": "Describe what to draw" });
+    const draw = el("button", { type: "button", class: "small", text: "Draw" });
+    draw.addEventListener("click", () => { const v = prompt.value.trim(); if (v) void drawPicture(v); else cellNote("Describe what to draw.", false); });
+    prompt.addEventListener("keydown", (e) => { if (e.key === "Enter") draw.click(); });
+    // Colour: by words, or round the wheel
+    const words = el("input", { type: "text", maxlength: "80", placeholder: "e.g. gold and purple", "aria-label": "Colours to use" });
+    const colour = el("button", { type: "button", class: "small", text: "Colour" });
+    colour.addEventListener("click", () => {
+      const spec = colourWords(words.value);
+      if (!spec) { cellNote("Name a colour or two, like gold, ice blue or toxic green.", false); return; }
+      recolourTarget((d) => tint(d, spec), `Coloured ${words.value.trim()}.`);
+    });
+    words.addEventListener("keydown", (e) => { if (e.key === "Enter") colour.click(); });
+    const hue = el("input", { type: "range", min: "0", max: "359", step: "1", value: "120", "aria-label": "Shift round the colour wheel" });
+    const shift = el("button", { type: "button", class: "small ghost", text: "Shift" });
+    shift.addEventListener("click", () => recolourTarget((d) => hueShift(d, Number(hue.value)), "Colours shifted."));
     const up = el("button", { type: "button", class: "small", text: "Upload…" });
     up.addEventListener("click", () => $c("akcellfile").click());
-    const hue = el("input", { type: "range", min: "0", max: "359", step: "1", value: "120", "aria-label": "How far round the colour wheel" });
-    const rec = el("button", { type: "button", class: "small", text: "Recolour" });
-    rec.addEventListener("click", () => { recolourCell(ced.pick, Number(hue.value)); cellNote(`${cell.name} recoloured.`); });
-    const from = el("select", { "data-dd": "", "aria-label": "Copy another cell here" }, el("option", { value: "", text: "Copy from…" }),
-      ...m.cells.map((c, i) => (i === ced.pick ? null : el("option", { value: String(i), text: c.name + (c.unused ? " (never drawn)" : "") }))).filter(Boolean));
-    from.addEventListener("change", () => { const i = Number(from.value); if (from.value !== "") { copyCell(i, ced.pick); cellNote(`${m.cells[i].name} copied to ${cell.name}.`); } });
     const reset = el("button", { type: "button", class: "small ghost", text: "Reset" });
-    reset.disabled = !ced.changed.has(ced.pick);
-    reset.addEventListener("click", () => { resetCell(ced.pick); cellNote(`${cell.name} is back to how it was.`); });
-    box.replaceChildren(big, el("h4", { text: cell.name }), tags, el("p", { class: "dim small", text: cell.use }),
-      el("div", { class: "akcellops" }, up, from, reset),
-      el("div", { class: "akcellhue" }, el("span", { class: "dim small", text: "Colour" }), hue, rec));
-    window.Dropdown?.enhance(from);
+    reset.addEventListener("click", resetTarget);
+    const ops = el("div", { class: "akcellops" }, up, reset);
+    if (t.kind === "cell" || t.kind === "contents") {
+      const from = el("select", { "data-dd": "", "aria-label": "Copy another cell's picture here" }, el("option", { value: "", text: "Copy from…" }),
+        ...m.cells.map((c, i) => (i === ced.pick ? null : el("option", { value: String(i), text: c.name + (c.unused ? " (never drawn)" : "") }))).filter(Boolean));
+      from.addEventListener("change", () => { if (from.value !== "") { const i = Number(from.value); copyCell(i, ced.pick); cellNote(`${m.cells[i].name} copied here.`); } });
+      ops.insertBefore(from, reset);
+      queueMicrotask(() => window.Dropdown?.enhance(from));
+    }
+    box.replaceChildren(...parts, tags,
+      el("div", { class: "akcellrow" }, el("span", { class: "dim small", text: "Prompt" }), prompt, draw),
+      el("div", { class: "akcellrow" }, el("span", { class: "dim small", text: "Colour" }), words, colour),
+      el("div", { class: "akcellrow" }, el("span", { class: "dim small", text: "Shift" }), hue, shift),
+      ops);
   }
 
   // The item icons as the game lays them out: counted items down the left (with counts),
@@ -472,13 +692,14 @@ window.ArmoryKit = (() => {
 
   function renderCells() {
     renderCellGrid(); renderCellDetail(); renderHud();
-    $c("akcellcount").textContent = changedCount() ? `${changedCount()} changed` : "";
-    for (const b of $c("akcellacts").querySelectorAll("button")) b.disabled = !changedCount();
+    $c("akcellcount").textContent = ced.changed.size ? `${ced.changed.size} changed` : "";
+    for (const b of $c("akcellacts").querySelectorAll("button")) b.disabled = !ced.changed.size;
   }
 
   /**
-   * Opens the cell editor. opts: { kind, title, sheetUrl, name, doorUrl?, actions: [{ label, primary?,
-   * run(bytes, name) -> Promise<string> }] }. Each action gets the edited sheet as PNG bytes.
+   * Opens the cell editor. opts: { kind, title, sheetUrl, name, doorUrl?, pictureUrl?, actions: [{ label,
+   * primary?, run(bytes, name) -> Promise<string> }], done?(note) }. Each action gets the edited sheet
+   * as PNG bytes. pictureUrl draws a part from a description ({prompt, width, height, layer}).
    */
   async function editCells(opts) {
     cellDialog();
@@ -507,10 +728,11 @@ window.ArmoryKit = (() => {
       const r = await fetch(opts.sheetUrl, { credentials: "same-origin" });
       if (!r.ok) throw new Error("Couldn't load the picture.");
       const bmp = await createImageBitmap(await r.blob());
-      const sheet = el("canvas", { width: String(bmp.width), height: String(bmp.height) }); sheet.getContext("2d").drawImage(bmp, 0, 0);
-      const original = el("canvas", { width: String(bmp.width), height: String(bmp.height) }); original.getContext("2d").drawImage(bmp, 0, 0);
+      const sheet = canvasOf(bmp.width, bmp.height); sheet.getContext("2d").drawImage(bmp, 0, 0);
+      const original = canvasOf(bmp.width, bmp.height); original.getContext("2d").drawImage(bmp, 0, 0);
       const door = opts.doorUrl ? await load(opts.doorUrl).catch(() => null) : null;
-      ced = { map: m, sheet, original, keyed: keyBlack(sheet), door, pick: m.cells.findIndex((c) => !c.unused), changed: new Set() };
+      ced = { map: m, sheet, original, keyed: keyBlack(sheet), door, pick: m.cells.findIndex((c) => !c.unused), changed: new Set(), layer: "contents", pictureUrl: opts.pictureUrl };
+      if (opts.kind === "icons" && bmp.width === 234 && bmp.height === 144) buildLayers();
       cellNote("");
       renderCells();
     } catch (e) { cellNote(e.message, false); }

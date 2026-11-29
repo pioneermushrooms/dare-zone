@@ -1157,3 +1157,10 @@ dialog.akcells::backdrop { background:#000a; }
 .akcellfoot { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-top:14px; padding-top:12px; border-top:1px solid var(--line); }
 .akcellfoot label { display:grid; gap:2px; font-size:.78rem; color:var(--dim); flex:1 1 200px; }
 .akcellacts { display:flex; flex-wrap:wrap; gap:6px; }
+.aklayers { display:flex; gap:2px; border-bottom:1px solid var(--line); }
+.aklayers button { min-height:30px; padding:4px 10px; background:none; border:0; border-bottom:2px solid transparent; border-radius:0; color:var(--dim); font:700 .76rem/1 var(--label); letter-spacing:.14em; text-transform:uppercase; box-shadow:none; cursor:pointer; }
+.aklayers button[aria-selected="true"] { color:var(--accent); border-bottom-color:var(--accent); }
+.akcellrow { display:grid; grid-template-columns:52px 1fr auto; align-items:center; gap:6px; }
+.akcellrow input[type="text"] { min-width:0; font-size:.85rem; }
+.akcellrow input[type="range"] { accent-color:var(--accent); min-width:0; }
+.akcellright.busy { opacity:.6; pointer-events:none; }

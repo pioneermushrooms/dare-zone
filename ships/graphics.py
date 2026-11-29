@@ -835,6 +835,52 @@ def from_picture(kind: str, template_bytes: bytes, picture: Image.Image, seed: i
     raise GraphicError("That graphic can't be drawn from a description.")
 
 
+# One part of a HUD icon, drawn to size (the cell editor's Prompt): the picture inside the
+# icon, the panel behind it, or the frame around it.
+PICTURE_PROMPTS = {
+    "contents": (
+        "Draw exactly one small game HUD icon picture, centred on a transparent background: "
+        "{description}. Bold readable shapes and strong colour, so it still reads at {px} pixels. "
+        "No text, no frame, no border, no background."
+    ),
+    "background": (
+        "Draw a flat square game HUD panel background that fills the whole picture edge to edge: "
+        "{description}. Subtle and even, so a small icon reads on top of it. No text, no frame, no objects."
+    ),
+    "frame": (
+        "Draw a square game HUD icon frame: a border ring around an empty transparent middle, "
+        "{description}. The ring hugs the picture's edges. No text, nothing in the middle."
+    ),
+}
+
+
+def draw_part(layer: str, description: str, width: int, height: int, seed: int | None = None) -> bytes:
+    """One PixelLab picture for an icon part, `width`x`height` PNG (one paid call).
+
+    Contents keep their shape (fitted, transparent around them); a background or frame fills the size.
+    """
+    if layer not in PICTURE_PROMPTS:
+        raise GraphicError("Choose the picture, the background or the frame.")
+    if not (1 <= width <= 128 and 1 <= height <= 128):
+        raise GraphicError("A part is at most 128 pixels a side.")
+    side = max(width, height)
+    img = pixel_lab_sprite(description, px=side, prompt=PICTURE_PROMPTS[layer], size=64 if side <= 48 else 128,
+                           fill=layer != "contents", seed=seed)
+    if layer == "contents":
+        s = min(width / img.width, height / img.height)
+        part = img.resize((max(1, round(img.width * s)), max(1, round(img.height * s))), Image.LANCZOS)
+        out = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        out.alpha_composite(part, ((width - part.width) // 2, (height - part.height) // 2))
+    else:
+        out = img.resize((width, height), Image.LANCZOS)
+    # Hard edges, as the game's own art: a pixel is there or it isn't.
+    alpha = out.getchannel("A").point(lambda a: 255 if a >= 128 else 0)
+    out.putalpha(alpha)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def pixel_lab_sprite(
     description: str, px: int = 16, *, prompt: str = SPRITE_PROMPT, size: int = 64,
     fill: bool = False, seed: int | None = None,

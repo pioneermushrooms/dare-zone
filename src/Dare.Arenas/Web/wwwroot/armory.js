@@ -147,7 +147,7 @@
   function cellsBtn(kind, label, sheetUrl) {
     const b = el("button", { type: "button", class: "small ghost", text: "Cells…", title: "Change one cell at a time" });
     b.addEventListener("click", () => void Kit.editCells({
-      kind, title: `${label}: cells`, sheetUrl, name: `My ${label.toLowerCase()}`, doorUrl: boomUrl("icondoor"),
+      kind, title: `${label}: cells`, sheetUrl, name: `My ${label.toLowerCase()}`, doorUrl: boomUrl("icondoor"), pictureUrl: ACCT + "/armory/picture",
       actions: [{ label: "Add to Armory", primary: true, run: async (bytes, name) => {
         await post(ACCT + "/armory/add", { kind, name, source: "uploaded", sheet: b64(bytes) });
         return `${name} is in your Armory. Wear it whenever you like.`;
