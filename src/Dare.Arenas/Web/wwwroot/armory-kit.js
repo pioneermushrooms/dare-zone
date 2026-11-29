@@ -65,18 +65,29 @@ window.ArmoryKit = (() => {
   function drawChip(c, a) {
     const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height);
     const s = Math.max(1, Math.floor(Math.min(c.width / a.w, c.height / a.h) * (a.w <= 8 ? 0.6 : 0.9)));
-    const w = a.w * s, h = a.h * s, f = tick % a.n;
+    const w = a.w * s, h = a.h * s, f = (a.t ?? 0) % a.n;
     g.drawImage(a.img, (f % a.cols) * a.w, a.sy + Math.floor(f / a.cols) * a.h, a.w, a.h, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
   }
   // Single pictures: drawn at their game scale (scaleFor), on a canvas of twice the CSS size.
   function drawSprite(c, a) {
     const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height);
-    const k = c.width / BOX, s = scaleFor(a.w, a.h) * k, w = a.w * s, h = a.h * s, f = tick % a.n;
+    const k = c.width / BOX, s = scaleFor(a.w, a.h) * k, w = a.w * s, h = a.h * s, f = (a.t ?? 0) % a.n;
     g.drawImage(a.img, (f % a.cols) * a.w, Math.floor(f / a.cols) * a.h, a.w, a.h, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
   }
-  if (!still) setInterval(() => {
+  // The site's rule for saved and shared pictures (as /arena/sprites.js): a still first frame (a ship
+  // nose-up), playing only while the pointer is over its card or the card has keyboard focus.
+  const hoverTarget = (c) => c.closest(".akcard, .gfxcard, .card, li, button") ?? c;
+  const playing = (c) => { const t = hoverTarget(c); return t.matches(":hover") || t.contains(document.activeElement); };
+  setInterval(() => {
     tick++;
-    for (const [c, a] of chips) if (c.isConnected) (a.sprite ? drawSprite : drawChip)(c, a); else chips.delete(c);
+    for (const [c, a] of chips) {
+      if (!c.isConnected) { chips.delete(c); continue; }
+      const on = !still && playing(c);
+      if (on) a.t = (a.t ?? 0) + 1;
+      else if (a.t) a.t = 0; // back to the first frame
+      else continue; // already still
+      (a.sprite ? drawSprite : drawChip)(c, a);
+    }
   }, 80);
 
   /** A single picture (`url`), animated as the game plays it, at its game scale. kind "ship": 40 headings. */

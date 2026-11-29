@@ -467,7 +467,7 @@ promptForm.addEventListener("submit", (event) => {
   const prompt = $("gfx-prompt-text").value.trim();
   if (!prompt) { say("Describe the ship you want.", true); return; }
   const creative = $("gfx-creative").checked;
-  void generate({ mode: "prompt", prompt, creative }, prompt.slice(0, 40));
+  void generate({ mode: "prompt", prompt, creative }, "New ship"); // named, never the prompt
 });
 $("gfx-prompt-cancel").addEventListener("click", () => { promptForm.hidden = true; });
 // Choosing the front: click the frame that points up (or nudge a frame at a time).

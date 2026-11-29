@@ -276,7 +276,7 @@
       const body = await post(ACCT + (ships ? "/shipyard/generate" : "/armory/generate"), req, pop.signal);
       const forKind = kind;
       await showReview({ bytes: fromB64(body.sheet), kind: forKind, title: `New ${what}`, source: mode === "prompt" ? "generated" : "random", prompt,
-        name: prompt ? prompt.slice(0, 40) : `Random ${what}`, again: () => { kind = forKind; return generate(mode, prompt, body.batch || null); } });
+        name: `New ${what}`, again: () => { kind = forKind; return generate(mode, prompt, body.batch || null); } });
       say("");
     } catch (e) { say(Kit.aborted(e) ? "Cancelled." : e.message, Kit.aborted(e)); }
     finally { pop.done(); busy = false; }

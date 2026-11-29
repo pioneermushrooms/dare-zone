@@ -601,7 +601,7 @@ promptForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const prompt = $("gfx-a-prompt-text").value.trim();
   if (!prompt) { say("Describe what you want.", true); return; }
-  void generate({ kind, mode: "prompt", prompt }, prompt.slice(0, 40));
+  void generate({ kind, mode: "prompt", prompt }, `New ${kindOf(kind)?.label.toLowerCase() ?? kind}`); // named, never the prompt
 });
 $("gfx-a-prompt-cancel").addEventListener("click", () => { promptForm.hidden = true; });
 $("gfx-a-approve").addEventListener("click", () => void approve());

@@ -1030,7 +1030,7 @@ function wireGraphics() {
   });
   $("gfxagain").addEventListener("click", runGenerator);
   const keepInfo = () => gen.mode === "upload" ? { name: gen.name, source: "uploaded", prompt: "" }
-    : { name: gen.prompt ? gen.prompt.slice(0, 40) : `${GEN_LABELS[gen.mode]} ${isShipSlot(gen.slot.name) ? "ship" : gen.slot.label.toLowerCase()}`, source: PROMPTED.has(gen.mode) ? "generated" : "random", prompt: PROMPTED.has(gen.mode) ? gen.prompt : "" };
+    : { name: `New ${isShipSlot(gen.slot.name) ? "ship" : gen.slot.label.toLowerCase()}`, source: PROMPTED.has(gen.mode) ? "generated" : "random", prompt: PROMPTED.has(gen.mode) ? gen.prompt : "" };
   $("gfxuse").addEventListener("click", async () => {
     if (!gen?.png) return;
     $("gfxuse").disabled = true;
