@@ -123,6 +123,22 @@
   }
   const boomUrl = (name) => { const id = armory?.slots?.[name]?.[0]; return id ? `${ACCT}/armory/sheet?id=${id}` : `${ACCT}/graphics/image?slot=${name}&stock=1`; };
 
+  /** Publish to Foundry: shares one of yours (a copy) for every pilot to see, keep and download. */
+  function publishBtn(from, it, kind) {
+    const b = el("button", { type: "button", class: "small ghost", text: "Publish", title: "Share it on the Foundry, for every pilot to keep" });
+    b.addEventListener("click", async () => {
+      if (busy || !confirm(`Publish ${it.name} to the Foundry? Every pilot will be able to see, keep and download it. You can take it down there.`)) return;
+      busy = true; say(`Publishing ${it.name}…`);
+      try {
+        const r = await post(ACCT + "/gallery/add", { from, id: it.id, kind, name: it.name, keywords: it.prompt || "" });
+        say(`${r.message || `${it.name} is on the Foundry.`} `);
+        $("msg").append(el("a", { href: `/foundry.html#d${r.id}`, text: "See it on the Foundry" }));
+      } catch (e) { say(e.message, false); }
+      finally { busy = false; }
+    });
+    return b;
+  }
+
   function shipCard(s) {
     const c = Kit.sprite(`${ACCT}/shipyard/sheet?id=${s.id}`, "ship", s.name);
     const on = (yard.slots ?? []).map((id, i) => (id === s.id ? SHIPS[i] : "")).filter(Boolean);
@@ -130,7 +146,7 @@
       el("option", { value: "", text: "Fly as…" }), ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })));
     fly.addEventListener("change", () => { const n = Number(fly.value); if (n) void wearShip(s, n); });
     const card = Kit.card({ name: s.name, badge: on.length ? `As ${on.join(", ")}` : "", badgeKind: "on", art: c,
-      buttons: [fly, dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))] });
+      buttons: [fly, publishBtn("shipyard", s, "ship"), dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))] });
     queueMicrotask(() => window.Dropdown?.enhance(fly));
     return card;
   }
@@ -164,6 +180,7 @@
     if (!wearing) { const w = el("button", { type: "button", class: "small", text: "Wear" }); w.addEventListener("click", () => void wearItem(it, it.id)); buttons.push(w); }
     if (Kit.flies(it.kind)) buttons.push(flyBtn({ title: it.name, kind: it.kind, sheetUrl: url }));
     if (Kit.hasCells(it.kind)) buttons.push(cellsBtn(it.kind, kindOf(it.kind)?.label ?? it.kind, url));
+    if (it.kind !== "gradient") buttons.push(publishBtn("armory", it, it.kind)); // the gradient is a colour table: not shared
     buttons.push(dl(url, it.name), removeBtn(it.name, () => void removeItem(it)));
     return Kit.card({ name: it.name, badge: wornBadge(it.kind, it.id), badgeKind: "on", art: artFor(url, it.kind, it.name), buttons });
   }
