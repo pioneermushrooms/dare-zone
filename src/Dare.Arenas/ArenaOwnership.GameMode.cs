@@ -52,9 +52,9 @@ public sealed partial class ArenaOwnership
         if (action is not (ArenaAction.Create or ArenaAction.ConfChanged) || arena.Cfg is not { } cfg) return;
         if (_flagRules.TryGetValue(arena, out var rule)) ReadFlagRule(arena, rule);
         ApplyGameModeAttach(arena);
+        LoadHudTimers(arena); // before the round starts, so a timer started by round.started sees it
         ApplyRound(arena, cfg, created: action == ArenaAction.Create);
         ReadKingReward(arena, cfg);
-        LoadHudTimers(arena);
     }
 
     // The server reads a spawn point per ball (Balls.cs: SpawnX, SpawnX1..SpawnX7) but documents only the first,
