@@ -560,7 +560,18 @@ function wireBots() {
 }
 
 // ---- game graphics: a card per replaceable picture (current thumbnail, upload, generate, reset) ----
-const GEN_LABELS = { recolor: "Recolour", new: "New look", prompt: "From a description…", ship: "Random ship", "ship-prompt": "Ship from a description…" };
+const GEN_LABELS = { recolor: "Recolour", new: "Random", prompt: "Prompt", ship: "Random", "ship-prompt": "Prompt" };
+/** What Generate offers for a picture: Random and Prompt, plus Recolour where Random draws something new. */
+function genItems(slot) {
+  const g = slot.generate;
+  if (isShipSlot(slot.name)) return [{ value: "ship", text: "Random" }, { value: "ship-prompt", text: "Prompt", title: "Describe it and it's painted for you" }];
+  const random = g.includes("new") ? "new" : g.includes("recolor") ? "recolor" : null;
+  const items = [];
+  if (random) items.push({ value: random, text: "Random", title: random === "new" ? "A new look, drawn for you" : "The picture in new colours" });
+  if (g.includes("prompt")) items.push({ value: "prompt", text: "Prompt", title: "Describe it and it's painted for you" });
+  if (g.includes("recolor") && random !== "recolor") items.push({ value: "recolor", text: "Recolour", title: "This picture in new colours" });
+  return items;
+}
 const PROMPTED = new Set(["prompt", "ship-prompt"]);
 let gfxArena = "";
 
@@ -793,6 +804,7 @@ async function loadGraphics() {
   if (!body?.ok) { host.replaceChildren(el("p", { class: "msg bad", text: body?.message || "Couldn't load the graphics." })); return; }
   const owner = current.role === "owner";
   const groups = new Map();
+  gfxSlots = body.graphics.slots;
   for (const slot of body.graphics.slots) {
     if (!groups.has(slot.group)) groups.set(slot.group, []);
     groups.get(slot.group).push(slot);
@@ -813,28 +825,30 @@ function gfxSection(arena, group, slots, owner) {
     pick = slot;
     gfxPick.set(group, slot.name);
     for (const [name, card] of cards) card.classList.toggle("picked", owner && name === slot.name);
-    if (owner) { which.value = slot.name; fillGen(); }
+    if (owner && which) which.value = slot.name;
+    if (owner) gen.disabled = !genItems(pick).length;
     if (shelf && isShipSlot(slot.name)) shelf.replaceWith(shelf = savedShelf(arena, slots, pick));
   };
+  const ships = isShipSlot(slots[0].name);
   let which = null, gen = null;
-  const fillGen = () => {
-    gen.replaceChildren(el("option", { value: "", text: "Generate…" }), ...pick.generate.map((m) => el("option", { value: m, text: GEN_LABELS[m] || m })));
-    gen.disabled = !pick.generate.length;
-  };
   if (owner) {
-    which = el("select", { "aria-label": `Which ${group.toLowerCase()} picture` },
-      ...slots.map((s) => el("option", { value: s.name, text: s.label })));
-    which.addEventListener("change", () => choose(slots.find((s) => s.name === which.value)));
+    // Ships need no choice first: a new ship is put on whichever ship you like afterwards.
+    if (!ships && slots.length > 1) {
+      which = el("select", { "aria-label": `Which ${group.toLowerCase()} picture`, "data-dd": "" },
+        ...slots.map((s) => el("option", { value: s.name, text: s.label })));
+      which.addEventListener("change", () => choose(slots.find((s) => s.name === which.value)));
+    }
     const file = el("input", { type: "file", accept: ".png,.bmp,.bm2,image/png,image/bmp", hidden: "" });
     const up = el("button", { type: "button", class: "small", text: "Upload…" });
     up.addEventListener("click", () => file.click());
     file.addEventListener("change", async () => {
       const f = file.files[0]; file.value = "";
-      if (f) await setGraphic(arena, pick, f, { name: f.name.replace(/\.[^.]+$/, ""), source: "uploaded" });
+      if (f) openUpload(arena, pick, f);
     });
-    gen = el("select", { "aria-label": "Generate a new picture" });
-    gen.addEventListener("change", () => { const m = gen.value; gen.value = ""; if (m) openGenerator(arena, pick, m); });
-    head.append(el("div", { class: "gfxbar" }, el("label", { class: "for" }, "For ", which), up, gen, file));
+    gen = el("button", { type: "button", class: "small", text: "Generate" });
+    window.Dropdown?.menu(gen, () => genItems(pick), (mode) => openGenerator(arena, pick, mode));
+    head.append(el("div", { class: "gfxbar" }, which, up, gen, file));
+    if (which) window.Dropdown?.enhance(which);
     for (const [name, card] of cards) {
       card.addEventListener("click", (e) => { if (!e.target.closest("button, select, input, a")) choose(slots.find((s) => s.name === name)); });
     }
@@ -1131,13 +1145,26 @@ async function setGraphic(arena, slot, blob, keep = null) {
 }
 
 // Generate: a preview first; "Use this" saves it to the arena.
+let gfxSlots = []; // the arena's graphic slots, as last loaded
+const findSlot = (name) => gfxSlots.find((s) => s.name === name);
 let gen = null; // { arena, slot, mode, prompt, png }
+/** Fills the dialog's "Use on" ship choice (ships only), starting at `slot`. */
+function targetFor(slot) {
+  const ship = isShipSlot(slot.name);
+  $("gfxtargetbox").hidden = !ship;
+  if (ship) {
+    $("gfxtarget").replaceChildren(...SHIPS.map((n, i) => el("option", { value: `ship${i + 1}`, text: n })));
+    $("gfxtarget").value = slot.name;
+  }
+}
 function openGenerator(arena, slot, mode) {
   gen = { arena, slot, mode, prompt: "", png: null };
-  $("gfxdlgtitle").textContent = `${GEN_LABELS[mode].replace("…", "")}: ${slot.label}`;
+  $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `New ship: ${GEN_LABELS[mode]}` : `New ${slot.label.toLowerCase()}: ${GEN_LABELS[mode]}`;
   $("gfxpromptform").hidden = !PROMPTED.has(mode);
+  $("gfxagain").hidden = false;
+  targetFor(slot);
   const c = $("gfxcanvas"); c.width = 1; c.height = 1;
-  $("gfxuse").disabled = true; $("gfxagain").disabled = true;
+  $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true;
   msg($("gfxdlgmsg"), PROMPTED.has(mode) ? "Describe it, then Draw. It takes up to a minute." : "", true);
   $("gfxdlg").showModal();
   if (PROMPTED.has(mode)) $("gfxprompt").focus(); else runGenerator();
@@ -1148,7 +1175,7 @@ async function runGenerator() {
   const run = gen;
   const dlg = $("gfxdlg");
   dlg.classList.add("busy");
-  $("gfxuse").disabled = true; $("gfxagain").disabled = true; $("gfxdraw").disabled = true;
+  $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true; $("gfxdraw").disabled = true;
   msg($("gfxdlgmsg"), "", true);
   const stopWait = waitingFor(run);
   try {
@@ -1161,8 +1188,8 @@ async function runGenerator() {
     run.batch = body.batch || null;
     run.png = Uint8Array.from(atob(body.sheet), (ch) => ch.charCodeAt(0));
     paintSheet($("gfxcanvas"), await createImageBitmap(new Blob([run.png], { type: "image/png" })));
-    msg($("gfxdlgmsg"), "Use this, or try Again.", true);
-    $("gfxuse").disabled = false;
+    msg($("gfxdlgmsg"), "Use it on this arena, just add it to your Armory, or try Again.", true);
+    $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
   } catch {
     msg($("gfxdlgmsg"), "Couldn't reach the generator.", false);
   } finally {
@@ -1170,6 +1197,25 @@ async function runGenerator() {
     dlg.classList.remove("busy");
     $("gfxagain").disabled = PROMPTED.has(run.mode) && !run.prompt;
     $("gfxdraw").disabled = false;
+  }
+}
+
+/** Upload: shown first, like a generated one, then used on this arena or just kept. */
+async function openUpload(arena, slot, file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  gen = { arena, slot, mode: "upload", prompt: "", png: bytes, type: file.type || "image/png", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) };
+  $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `Upload a ship: ${file.name}` : `Upload ${slot.label.toLowerCase()}: ${file.name}`;
+  $("gfxpromptform").hidden = true;
+  $("gfxagain").hidden = true;
+  targetFor(slot);
+  $("gfxdlg").showModal();
+  try {
+    paintSheet($("gfxcanvas"), await createImageBitmap(new Blob([bytes])));
+    msg($("gfxdlgmsg"), "Use it on this arena, or just add it to your Armory. It must keep the game's size and frame layout.", true);
+    $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
+  } catch {
+    msg($("gfxdlgmsg"), "That file isn't a picture the browser can read.", false);
+    $("gfxuse").disabled = true; $("gfxkeep").disabled = true;
   }
 }
 
@@ -1201,12 +1247,22 @@ function wireGraphics() {
     runGenerator();
   });
   $("gfxagain").addEventListener("click", runGenerator);
+  const keepInfo = () => gen.mode === "upload" ? { name: gen.name, source: "uploaded", prompt: "" }
+    : { name: gen.prompt ? gen.prompt.slice(0, 40) : `${GEN_LABELS[gen.mode]} ${isShipSlot(gen.slot.name) ? "ship" : gen.slot.label.toLowerCase()}`, source: PROMPTED.has(gen.mode) ? "generated" : "random", prompt: PROMPTED.has(gen.mode) ? gen.prompt : "" };
   $("gfxuse").addEventListener("click", async () => {
     if (!gen?.png) return;
     $("gfxuse").disabled = true;
-    const keep = { name: gen.prompt ? gen.prompt.slice(0, 40) : `${GEN_LABELS[gen.mode].replace("…", "")} ${gen.slot.label.toLowerCase()}`, source: PROMPTED.has(gen.mode) ? "generated" : "random", prompt: PROMPTED.has(gen.mode) ? gen.prompt : "" };
-    if (await setGraphic(gen.arena, gen.slot, new Blob([gen.png], { type: "image/png" }), keep)) $("gfxdlg").close();
+    const slot = isShipSlot(gen.slot.name) ? (findSlot($("gfxtarget").value) ?? gen.slot) : gen.slot;
+    if (await setGraphic(gen.arena, slot, new Blob([gen.png], { type: gen.type || "image/png" }), keepInfo())) $("gfxdlg").close();
     else { msg($("gfxdlgmsg"), $("gfxmsg").textContent, false); $("gfxuse").disabled = false; }
+  });
+  $("gfxkeep").addEventListener("click", async () => {
+    if (!gen?.png) return;
+    $("gfxkeep").disabled = true;
+    const k = keepInfo();
+    const note = (await keepOnAccount(gen.slot, gen.png, k.name, k.source, k.prompt)).trim();
+    if (note.startsWith("Added")) { msg($("gfxmsg"), `${k.name || "It"} is in your Armory; this arena is unchanged.`, true); $("gfxdlg").close(); loadGraphics(); }
+    else { msg($("gfxdlgmsg"), note, false); $("gfxkeep").disabled = false; }
   });
   $("gfxdlg").addEventListener("close", () => { gen = null; });
 }

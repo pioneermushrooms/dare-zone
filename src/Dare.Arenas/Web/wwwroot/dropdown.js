@@ -4,6 +4,9 @@
 // and fires input + change on it. Options, optgroups, disabled state and values set from code
 // (sel.value = ..., sel.selectedIndex = ...) are followed; selects added later are upgraded too.
 // Keys: Enter/Space/Down open; Up/Down/Home/End move; Enter picks; Escape closes; a letter jumps.
+// A page whose <body data-dropdowns="opt-in"> upgrades only selects marked data-dd.
+// Dropdown.menu(button, items, onPick) gives a plain button the same list as a menu of actions
+// (items: [{ value, text }] or a function returning them); picking one calls onPick(value).
 "use strict";
 
 window.Dropdown = (() => {
@@ -23,6 +26,7 @@ window.Dropdown = (() => {
 
   function enhance(sel) {
     if (done.has(sel) || sel.multiple || sel.size > 1 || sel.dataset.native !== undefined) return;
+    if (document.body?.dataset.dropdowns === "opt-in" && sel.dataset.dd === undefined) return;
     done.add(sel);
     const btn = document.createElement("button");
     btn.type = "button";
@@ -214,5 +218,66 @@ window.Dropdown = (() => {
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 
-  return { enhance, enhanceAll, close };
+  /** A menu of actions under `btn`, styled like the dropdowns' lists. */
+  function menu(btn, items, onPick) {
+    btn.setAttribute("aria-haspopup", "menu");
+    btn.setAttribute("aria-expanded", "false");
+    btn.classList.add("dd-menubtn");
+    let open = null;
+    const shut = () => {
+      if (!open) return;
+      open.remove(); open = null;
+      btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", keys, true);
+    };
+    const outside = (e) => { if (open && !open.contains(e.target) && !btn.contains(e.target)) shut(); };
+    const keys = (e) => {
+      if (!open) return;
+      const lis = [...open.querySelectorAll("li")];
+      const i = lis.indexOf(document.activeElement);
+      if (e.key === "Escape") { e.preventDefault(); shut(); btn.focus(); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); lis[(i + 1) % lis.length]?.focus(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); lis[(i - 1 + lis.length) % lis.length]?.focus(); }
+      else if (e.key === "Enter" || e.key === " ") { if (i >= 0) { e.preventDefault(); lis[i].click(); } }
+      else if (e.key === "Tab") shut();
+    };
+    btn.addEventListener("click", () => {
+      if (open) { shut(); return; }
+      const list = typeof items === "function" ? items() : items;
+      if (!list.length) return;
+      open = document.createElement("div");
+      open.className = "dd-menu";
+      const ul = document.createElement("ul");
+      ul.className = "dd-list";
+      ul.setAttribute("role", "menu");
+      for (const it of list) {
+        const li = document.createElement("li");
+        li.setAttribute("role", "menuitem");
+        li.tabIndex = -1;
+        li.textContent = it.text;
+        if (it.title) li.title = it.title;
+        li.addEventListener("click", () => { shut(); onPick(it.value); });
+        li.addEventListener("pointerenter", () => li.focus());
+        ul.append(li);
+      }
+      open.append(ul);
+      document.body.append(open);
+      const r = btn.getBoundingClientRect();
+      open.style.minWidth = Math.max(r.width, 160) + "px";
+      const w = open.offsetWidth;
+      open.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+      const below = innerHeight - r.bottom - 8;
+      if (below >= open.offsetHeight || below > r.top) open.style.top = r.bottom + 4 + "px";
+      else open.style.top = Math.max(8, r.top - open.offsetHeight - 4) + "px";
+      btn.setAttribute("aria-expanded", "true");
+      document.addEventListener("pointerdown", outside, true);
+      document.addEventListener("keydown", keys, true);
+      ul.querySelector("li")?.focus();
+    });
+    window.addEventListener("resize", shut);
+    return { close: shut };
+  }
+
+  return { enhance, enhanceAll, close, menu };
 })();

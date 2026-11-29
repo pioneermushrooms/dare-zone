@@ -6,53 +6,43 @@
 <title>Armory — SubSpace Foundation</title>
 <link rel="stylesheet" href="/account/style.css">
 <link rel="stylesheet" href="/account/header.css">
+<script src="/account/dropdown.js" defer></script>
 <script src="/account/armory.js" defer></script>
 </head>
-<body data-page="armory">
+<body data-page="armory" data-dropdowns="opt-in">
 <header class="bar"><a class="brand" href="/" aria-label="SubSpace Foundation home"><span class="logo" aria-hidden="true">◈</span><span class="word">SubSpace <em>Foundation</em></span></a>
   <nav class="toplinks" aria-label="Site"><a href="/" title="The home page: pick an arena, chat, and fly">Home</a><a href="/foundry.html" title="The Foundry: ships and graphics pilots designed, for everyone">Foundry</a><a href="/account/armory" aria-current="page" title="Your Armory: the ships, weapons, items and effects you made or kept">Armory</a><a href="/arena/me#overview" title="Make an arena; draw its map, set its rules, graphics and crew">Arena Editor</a></nav></header>
 <script src="/account/header.js"></script>
 
 <main class="armory">
   <header class="armhead">
-    <p class="kicker">Your Armory</p>
     <h1>Armory</h1>
-    <p class="dim">Everything you made or kept to fly with: ships, weapons, items, effects, map art, banners and tilesets. What you wear shows over the arena's while <b>Use my own</b> is on in the game (Esc, then G). Anything you generate or upload here, in the game or in the Arena Editor lands here.</p>
+    <p class="dim">Everything you made or kept to fly with. What you wear shows over the arena's own while <b>Use my own</b> is on in the game (Esc, then G).</p>
   </header>
   <p class="panel signin" id="signin" hidden>Sign in to see your Armory. <a href="/account/login?next=/account/armory">Sign in</a></p>
   <div class="armbody" id="body" hidden>
-    <nav class="armnav" id="sections" aria-label="Armory sections"></nav>
+    <nav class="armnav" aria-label="Armory sections"><div id="sections"></div><p class="dim small" id="capacity"></p></nav>
     <section class="armmain" aria-live="polite">
-      <div class="armbar">
-        <h2 id="title"></h2>
-        <div class="armacts">
-          <label class="armkind" id="kindbox">Kind <select id="kind"></select></label>
-          <button type="button" class="small" id="upload">Upload…</button>
-          <button type="button" class="small" id="random">Random</button>
-          <button type="button" class="small" id="promptbtn">From a description…</button>
-          <a class="small linkbtn" id="tilelink" hidden href="/arena/me#tiles">Draw one</a>
-          <input type="file" id="file" accept=".png,.bmp,.bm2,image/png,image/bmp" hidden>
-        </div>
-      </div>
-      <p class="dim small" id="hint"></p>
       <form class="armprompt" id="promptform" hidden>
-        <input id="prompt" maxlength="500" placeholder="e.g. glowing green plasma" aria-label="Describe what to draw" autocomplete="off">
-        <button type="submit" class="small">Draw</button>
-        <button type="button" class="small ghost" id="promptcancel">Cancel</button>
+        <label for="prompt" id="promptlabel">Describe it</label>
+        <div class="row"><input id="prompt" maxlength="500" placeholder="e.g. glowing green plasma" autocomplete="off">
+          <button type="submit" class="small">Draw it</button><button type="button" class="small ghost" id="promptcancel">Cancel</button></div>
       </form>
       <div class="armreview" id="review" hidden>
+        <p class="revtitle" id="reviewtitle"></p>
         <canvas id="reviewcanvas" aria-label="The new picture"></canvas>
         <div class="row">
           <label>Name <input id="reviewname" maxlength="40" autocomplete="off"></label>
-          <button type="button" class="small hot" id="keep">Keep it</button>
+          <button type="button" class="small hot" id="keep">Add to Armory</button>
           <button type="button" class="small ghost" id="again">Try again</button>
           <button type="button" class="small ghost" id="discard">Discard</button>
         </div>
       </div>
       <p class="msg" id="msg" role="status"></p>
-      <ul class="armgrid" id="grid"></ul>
+      <div id="groups"></div>
     </section>
   </div>
+  <input type="file" id="file" accept=".png,.bmp,.bm2,image/png,image/bmp" hidden>
 </main>
 <dialog id="flydlg" class="flydlg" aria-labelledby="flytitle">
   <h3 id="flytitle">Watch it fly</h3>

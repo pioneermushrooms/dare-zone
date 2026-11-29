@@ -518,7 +518,7 @@ async function generate(request, name) {
   try {
     const data = await call("/generate", request);
     const sheet = await sheetFromBytes(Uint8Array.from(atob(data.sheet), (ch) => ch.charCodeAt(0)), kindOf(request.kind));
-    say("Approve it to add it to your armory, or Try again for a different one.");
+    say("Add and wear it, just add it to your Armory, or Try again for a different one.");
     // A prompt's Try again continues its run (data.batch): a take unlike the ones shown.
     const fresh = request.batch ? request.fresh : request;
     showReview({
@@ -540,26 +540,29 @@ async function upload(file) {
   if (!file || busy || !needArmory()) return;
   try {
     const sheet = await sheetFromBlob(file, kindOf(kind));
-    say("Check it, then approve it to add it to your armory.");
+    say("Check it, then add it to your Armory (and wear it, if you like).");
     showReview({ sheet, name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) || `Uploaded ${kind}`, source: "uploaded", again: null });
   } catch (error) {
     say(error.message || "That file isn't an image the browser can read.", true);
   }
 }
 
-async function approve() {
+/** Keeps the reviewed sheet in the Armory; `wear` also puts it on (Apply to). */
+async function approve(wear = true) {
   if (!pending || busy) return;
   const s = Number(applyTo.value) || 0;
-  setBusy(true, "Adding it to your armory…");
+  setBusy(true, "Adding it to your Armory…");
   try {
     const bytes = isBanner(kind) ? bannerBmp(pending.sheet) : await pngBytes(pending.sheet);
     const added = await call("/add", { kind, name: pending.name, source: pending.source, prompt: pending.prompt || undefined, sheet: base64(bytes) });
-    await call("/slot", { kind, ship: s, id: added.id });
-    if (!isBanner(kind)) globalThis.dareGraphics?.set(gameName(kind, s), bytes);
-    ship = s;
+    if (wear) {
+      await call("/slot", { kind, ship: s, id: added.id });
+      if (!isBanner(kind)) globalThis.dareGraphics?.set(gameName(kind, s), bytes);
+      ship = s;
+    }
     showReview(null);
     await nextFrame();
-    say(isBanner(kind) ? "Added to your armory; it's your banner now." : `Added to your armory and put on ${shipLabel(s)}.`);
+    say(!wear ? "Added to your Armory. Wear it whenever you like." : isBanner(kind) ? "Added to your Armory; it's your banner now." : `Added to your Armory and put on ${shipLabel(s)}.`);
   } catch (error) {
     say(error.message, true);
   } finally {
@@ -593,6 +596,7 @@ promptForm.addEventListener("submit", (event) => {
 });
 $("gfx-a-prompt-cancel").addEventListener("click", () => { promptForm.hidden = true; });
 $("gfx-a-approve").addEventListener("click", () => void approve());
+$("gfx-a-keep").addEventListener("click", () => void approve(false));
 $("gfx-a-again").addEventListener("click", () => { const again = pending?.again; showReview(null); void again?.(); });
 $("gfx-a-decline").addEventListener("click", () => { showReview(null); say("Declined. Nothing was saved."); });
 $("gfx-a-signin").addEventListener("click", async () => { await globalThis.foundationSignIn?.(); await refresh(); });

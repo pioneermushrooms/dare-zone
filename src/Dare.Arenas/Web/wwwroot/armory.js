@@ -152,38 +152,9 @@
     return (armory?.items ?? []).filter((i) => names.has(i.kind)).length;
   }
 
-  // ---- the page --------------------------------------------------------------------------------
-  function renderNav() {
-    $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "tilesets" || kindsIn(s.key).length).map((s) => {
-      const b = el("button", { type: "button", "aria-pressed": String(s.key === section) }, el("span", { text: s.label }), el("i", { text: String(countOf(s.key)) }));
-      b.addEventListener("click", () => { if (busy) return; section = s.key; location.hash = s.key.toLowerCase(); say(""); showReview(null); render(); });
-      return b;
-    }));
-  }
-
-  function renderBar() {
-    const s = SECTIONS.find((x) => x.key === section);
-    $("title").textContent = s.label;
-    const ships = section === "ships", tiles = section === "tilesets";
-    const kinds = ships || tiles ? [] : kindsIn(section);
-    if (kinds.length && !kinds.some((k) => k.name === kind)) kind = kinds[0].name;
-    $("kindbox").hidden = kinds.length < 2;
-    $("kind").replaceChildren(...kinds.map((k) => el("option", { value: k.name, text: k.label })));
-    if (kinds.length) $("kind").value = kind;
-    const k = kindOf(kind);
-    const gen = ships ? ["random", "prompt"] : tiles ? [] : k?.generate ?? [];
-    $("random").hidden = !gen.includes("random");
-    $("promptbtn").hidden = !gen.includes("prompt");
-    $("tilelink").hidden = !tiles;
-    $("file").accept = tiles ? ".bmp,.bm2,image/bmp" : ".png,.bmp,.bm2,image/png,image/bmp";
-    $("hint").textContent = ships ? "40 headings in 10 columns and 4 rows; frame 0 points up. Pick which ship each one flies as."
-      : tiles ? `${sets?.tilesets.length ?? 0} of ${sets?.max ?? 0}. Put one in a map from the map editor's Tile art menu, or open it in the Tile Editor.`
-      : (k ? `${k.label}: ${k.hint}` : "") + (armory ? `  ${armory.items.length} of ${armory.max} kept.` : "");
-  }
-
   function tile(art, name, badges, buttons) {
-    return el("li", { class: "armtile" }, art, el("span", { class: "name", text: name, title: name }),
-      badges.length ? el("span", { class: "worn", text: badges.join(" · ") }) : null, el("div", { class: "tacts" }, ...buttons));
+    return el("li", { class: "armtile" }, el("div", { class: "art" }, art), el("span", { class: "name", text: name, title: name }),
+      el("span", { class: "worn", text: badges.join(" · ") }), el("div", { class: "tacts" }, ...buttons));
   }
   function iconBtn(label, glyph, onClick, extra = "") {
     const b = el("button", { type: "button", class: ("icon " + extra).trim(), title: label, "aria-label": label, text: glyph });
@@ -192,76 +163,125 @@
   }
   const dl = (url, stem) => iconBtn(`Download ${stem}`, "⤓", () => void download(url, stem));
 
-  function renderGrid() {
-    const grid = $("grid");
-    let tiles = [];
-    if (section === "ships") {
-      tiles = (yard?.ships ?? []).map((s) => {
-        const c = el("canvas", { width: "96", height: "96", "aria-hidden": "true" });
-        void animate(c, `${ACCT}/shipyard/sheet?id=${s.id}`, "ship");
-        const on = (yard.slots ?? []).map((id, i) => (id === s.id ? SHIPS[i] : "")).filter(Boolean);
-        const fly = el("select", { "aria-label": `Fly ${s.name} as` },
-          el("option", { value: "", text: "Fly as…" }), ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })));
-        fly.addEventListener("change", () => { const n = Number(fly.value); fly.value = ""; if (n) void wearShip(s, n); });
-        return tile(c, s.name, on.map((n) => `as ${n}`), [fly, dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), iconBtn(`Remove ${s.name}`, "✕", () => void removeShip(s), "danger")]);
+  // ---- the page: a group per kind (its heading, Upload and Generate), the game's own first ----
+  const sectionLabel = (key) => SECTIONS.find((x) => x.key === key)?.label ?? key;
+  function renderNav() {
+    $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "tilesets" || kindsIn(s.key).length).map((s) => {
+      const b = el("button", { type: "button", "aria-pressed": String(s.key === section) }, el("span", { text: s.label }), el("i", { text: String(countOf(s.key)) }));
+      b.addEventListener("click", () => { if (busy) return; section = s.key; location.hash = s.key.toLowerCase(); say(""); showReview(null); $("promptform").hidden = true; render(); });
+      return b;
+    }));
+    $("capacity").textContent = armory ? `${armory.items.length + (yard?.ships.length ?? 0)} kept · up to ${armory.max} pictures and ${yard?.max ?? 24} ships` : "";
+  }
+
+  /** What Generate offers for a kind: Random and Prompt where the generator can. */
+  function genItems(k) {
+    const g = k === "ship" ? ["random", "prompt"] : kindOf(k)?.generate ?? [];
+    return [
+      ...(g.includes("random") ? [{ value: "random", text: "Random", title: "Made for you" }] : []),
+      ...(g.includes("prompt") ? [{ value: "prompt", text: "Prompt", title: "Describe it and it's painted for you" }] : []),
+    ];
+  }
+
+  /** A kind's heading row: its name, a short line on its layout, Upload and Generate. */
+  function groupHead(k, label, note) {
+    const up = el("button", { type: "button", class: "small", text: "Upload…" });
+    up.addEventListener("click", () => { kind = k; $("file").accept = k === "tileset" ? ".bmp,.bm2,image/bmp" : ".png,.bmp,.bm2,image/png,image/bmp"; $("file").click(); });
+    const acts = el("div", { class: "armacts" }, up);
+    const items = k === "tileset" ? [] : genItems(k);
+    if (items.length) {
+      const gen = el("button", { type: "button", class: "small", text: "Generate" });
+      window.Dropdown?.menu(gen, items, (mode) => {
+        kind = k;
+        if (mode === "random") void generate("random");
+        else { $("promptlabel").textContent = `Describe your ${k === "ship" ? "ship" : label.toLowerCase()}`; $("promptform").hidden = false; $("prompt").focus(); }
       });
+      acts.append(gen);
+    }
+    if (k === "tileset") acts.append(el("a", { class: "small linkbtn", href: "/arena/me#tiles", text: "Draw one" }));
+    return el("div", { class: "grouphead" }, el("div", { class: "gtitle" }, el("h3", { text: label }), note ? el("span", { class: "dim small", text: note }) : null), acts);
+  }
+
+  /** A short line on a kind's layout: the first sentence of its hint, without the label. */
+  const shortHint = (k) => (k?.hint ?? "").split(/(?<=\.)\s/)[0];
+
+  function shipTile(s) {
+    const c = el("canvas", { width: "96", height: "96", "aria-hidden": "true" });
+    void animate(c, `${ACCT}/shipyard/sheet?id=${s.id}`, "ship");
+    const on = (yard.slots ?? []).map((id, i) => (id === s.id ? SHIPS[i] : "")).filter(Boolean);
+    const fly = el("select", { "aria-label": `Fly ${s.name} as`, "data-dd": "" },
+      el("option", { value: "", text: "Fly as…" }), ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })));
+    fly.addEventListener("change", () => { const n = Number(fly.value); if (n) void wearShip(s, n); });
+    const t = tile(c, s.name, on.length ? [`flies as ${on.join(", ")}`] : [], [fly, dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), iconBtn(`Remove ${s.name}`, "✕", () => void removeShip(s), "danger")]);
+    queueMicrotask(() => window.Dropdown?.enhance(fly));
+    return t;
+  }
+
+  function itemTile(it) {
+    const url = `${ACCT}/armory/sheet?id=${it.id}`;
+    const art = artFor(url, it.kind);
+    const row = armory.slots?.[it.kind] ?? [];
+    const badges = [];
+    if (row[0] === it.id) badges.push(it.kind === "banner" ? "your banner" : "worn");
+    const ships = row.map((id, s) => (s && id === it.id ? SHIPS[s - 1] : "")).filter(Boolean);
+    if (ships.length) badges.push(`on ${ships.join(", ")}`);
+    const wearing = row[0] === it.id;
+    const wear = el("button", { type: "button", class: "small" + (wearing ? " ghost" : ""), text: wearing ? "Take off" : "Wear" });
+    wear.addEventListener("click", () => void wearItem(it, wearing ? 0 : it.id));
+    const buttons = [wear];
+    if (FLIES.has(it.kind)) buttons.push(flyBtn(() => openFlight(it)));
+    buttons.push(dl(url, it.name), iconBtn(`Remove ${it.name}`, "✕", () => void removeItem(it), "danger"));
+    return tile(art, it.name, badges, buttons);
+  }
+
+  function stockTile(k) {
+    const url = `${ACCT}/graphics/image?slot=${k.name}&stock=1`;
+    const buttons = [];
+    if (FLIES.has(k.name)) buttons.push(flyBtn(() => openFlight({ name: `The game's own ${k.label.toLowerCase()}`, kind: k.name, url })));
+    buttons.push(dl(url, k.name));
+    const t = tile(artFor(url, k.name), "The game's own", [], buttons);
+    t.classList.add("stock");
+    return t;
+  }
+
+  function artFor(url, name) {
+    if (TYPES[name]) { const box = el("div", { class: "types" }); void animateRows(box, url, name); return box; }
+    const c = el("canvas", { width: "96", height: "96", "aria-hidden": "true" }); void animate(c, url, name); return c;
+  }
+  function flyBtn(onClick) {
+    const b = el("button", { type: "button", class: "small ghost", text: "Watch it fly" });
+    b.addEventListener("click", () => void onClick());
+    return b;
+  }
+
+  function group(k, label, note, tiles, wide = false) {
+    const list = el("ul", { class: "armgrid" + (wide ? " wide" : "") }, ...tiles);
+    return el("section", { class: "armgroup", "aria-label": label }, groupHead(k, label, note), list);
+  }
+
+  function render() {
+    renderNav();
+    const out = [];
+    if (section === "ships") {
+      const tiles = (yard?.ships ?? []).map(shipTile);
+      out.push(group("ship", "Ships", "40 headings, 10 across and 4 down; frame 0 points up. Choose which ship each one flies as.",
+        tiles.length ? tiles : [el("li", { class: "empty", text: "Ships you make or keep land here." })]));
     } else if (section === "tilesets") {
-      tiles = (sets?.tilesets ?? []).map((t) => {
+      const tiles = (sets?.tilesets ?? []).map((t) => {
         const img = el("img", { src: `${ARENA}/tilesets/file?id=${t.id}`, alt: "", loading: "lazy", class: "tileimg" });
         return tile(img, t.name, [], [dl(`${ARENA}/tilesets/file?id=${t.id}`, t.name), iconBtn(`Remove ${t.name}`, "✕", () => void removeTileset(t), "danger")]);
       });
+      out.push(group("tileset", "Tilesets", `${sets?.tilesets.length ?? 0} of ${sets?.max ?? 0}. Put one in a map from the map editor's Tile art menu.`,
+        tiles.length ? tiles : [el("li", { class: "empty", text: "Tilesets you draw, upload or keep from the Foundry land here." })], true));
     } else {
-      const names = new Set(kindsIn(section).map((k) => k.name));
-      tiles = (armory?.items ?? []).filter((i) => names.has(i.kind)).map((it) => {
-        const k = kindOf(it.kind);
-        const url = `${ACCT}/armory/sheet?id=${it.id}`;
-        let c;
-        if (TYPES[it.kind]) { c = el("div", { class: "types" }); void animateRows(c, url, it.kind); }
-        else { c = el("canvas", { width: "96", height: "96", "aria-hidden": "true" }); void animate(c, url, it.kind); }
-        const row = armory.slots?.[it.kind] ?? [];
-        const badges = [];
-        if (row[0] === it.id) badges.push(it.kind === "banner" ? "your banner" : "worn");
-        const ships = row.map((id, s) => (s && id === it.id ? SHIPS[s - 1] : "")).filter(Boolean);
-        if (ships.length) badges.push(`on ${ships.join(", ")}`);
-        const wearing = row[0] === it.id;
-        const wear = el("button", { type: "button", class: "small" + (wearing ? " ghost" : ""), text: wearing ? "Take off" : "Wear" });
-        wear.addEventListener("click", () => void wearItem(it, wearing ? 0 : it.id));
-        const buttons = [wear];
-        if (FLIES.has(it.kind)) {
-          const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `${it.name} at the game's own size and speed` });
-          fly.addEventListener("click", () => void openFlight(it));
-          buttons.push(fly);
-        }
-        buttons.push(dl(url, it.name), iconBtn(`Remove ${it.name}`, "✕", () => void removeItem(it), "danger"));
-        const t = tile(c, it.name, [k?.label ?? it.kind, ...badges], buttons);
-        if (TYPES[it.kind]) t.classList.add("wide");
-        return t;
-      });
-      // The game's own sheets of this section's many-row kinds, to compare with and watch fly.
-      for (const k of kindsIn(section).filter((x) => TYPES[x.name])) {
-        const url = `${ACCT}/graphics/image?slot=${k.name}&stock=1`;
-        const c = el("div", { class: "types" });
-        void animateRows(c, url, k.name);
-        const buttons = [];
-        if (FLIES.has(k.name)) {
-          const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `The game's own ${k.label.toLowerCase()} at their own size and speed` });
-          fly.addEventListener("click", () => void openFlight({ name: `The game's own ${k.label.toLowerCase()}`, kind: k.name, url }));
-          buttons.push(fly);
-        }
-        buttons.push(dl(url, k.name));
-        const t = tile(c, `The game's own ${k.label.toLowerCase()}`, ["Stock"], buttons);
-        t.classList.add("wide", "stock");
-        tiles.push(t);
+      for (const k of kindsIn(section)) {
+        const mine = (armory?.items ?? []).filter((i) => i.kind === k.name).map(itemTile);
+        const tiles = k.name === "banner" ? mine : [stockTile(k), ...mine];
+        out.push(group(k.name, k.label, shortHint(k), tiles.length ? tiles : [el("li", { class: "empty", text: `${k.label}s you make or keep land here.` })], !!TYPES[k.name]));
       }
     }
-    const own = tiles.filter((t) => !t.classList.contains("stock")).length;
-    if (!own && section !== "ships" && section !== "tilesets") tiles.unshift(el("li", { class: "empty", text: "Pictures you make or keep land here." }));
-    const empty = section === "ships" ? "Ships you make or keep land here."
-      : section === "tilesets" ? "Tilesets you draw, upload or keep from the Foundry land here." : "Pictures you make or keep land here.";
-    grid.replaceChildren(...(tiles.length ? tiles : [el("li", { class: "empty", text: empty })]));
+    $("groups").replaceChildren(...out);
   }
-
-  function render() { renderNav(); renderBar(); renderGrid(); }
 
   // ---- actions ---------------------------------------------------------------------------------
   async function act(text, fn) {
@@ -301,21 +321,22 @@
     c.width = img.width * k; c.height = img.height * k;
     const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.drawImage(keyBlack(img), 0, 0, c.width, c.height);
     $("reviewname").value = next.name;
+    $("reviewtitle").textContent = next.title;
     $("again").hidden = !next.again;
     $("keep").focus();
   }
 
   async function generate(mode, prompt = "", batch = null) {
     if (busy) return;
-    const ships = section === "ships", k = kindOf(kind), what = ships ? "ship" : k?.label.toLowerCase() ?? kind;
+    const ships = kind === "ship", k = kindOf(kind), what = ships ? "ship" : k?.label.toLowerCase() ?? kind;
     busy = true; say(mode === "prompt" ? `Painting your ${what}… usually 20–60 s.` : `Making a ${what}…`);
     try {
       const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined } : { kind, mode, prompt: prompt || undefined, batch: batch || undefined };
       const body = await post(ACCT + (ships ? "/shipyard/generate" : "/armory/generate"), req);
       const forKind = kind;
-      await showReview({ bytes: fromB64(body.sheet), source: mode === "prompt" ? "generated" : "random", prompt, name: prompt ? prompt.slice(0, 40) : `${mode === "random" ? "Random" : "New"} ${what}`,
+      await showReview({ bytes: fromB64(body.sheet), kind: forKind, title: `New ${what}`, source: mode === "prompt" ? "generated" : "random", prompt, name: prompt ? prompt.slice(0, 40) : `Random ${what}`,
         again: () => { kind = forKind; return generate(mode, prompt, body.batch || null); } });
-      say("Keep it, try again, or discard it.");
+      say("");
     } catch (e) { say(e.message, false); }
     finally { busy = false; }
   }
@@ -324,7 +345,7 @@
     if (!pending || busy) return;
     const p = pending, name = $("reviewname").value.trim();
     await act("Keeping it…", async () => {
-      if (section === "tilesets") {
+      if (p.kind === "tileset") {
         const r = await fetch(`${ARENA}/tilesets/save?name=${encodeURIComponent(name || "tileset")}`, { method: "POST", credentials: "same-origin", headers: HDR, body: JSON.stringify({ bmp: b64(p.bytes), roles: null }) });
         const body = await r.json().catch(() => ({}));
         if (!r.ok || body.ok === false) throw new Error(body.message || "Couldn't keep that tileset.");
@@ -332,8 +353,8 @@
       }
       const sheet = b64(p.bytes), data = { name, source: p.source, sheet };
       if (p.prompt) data.prompt = p.prompt;
-      if (section === "ships") await post(ACCT + "/shipyard/add", data);
-      else await post(ACCT + "/armory/add", { ...data, kind });
+      if (p.kind === "ship") await post(ACCT + "/shipyard/add", data);
+      else await post(ACCT + "/armory/add", { ...data, kind: p.kind });
       showReview(null);
       return `${name || "It"} is in your Armory.`;
     });
@@ -425,17 +446,14 @@
   $("flydlg").addEventListener("close", () => { if (flight) cancelAnimationFrame(flight.raf); flight = null; });
 
   // ---- wiring ----------------------------------------------------------------------------------
-  $("kind").addEventListener("change", () => { kind = $("kind").value; showReview(null); renderBar(); });
-  $("upload").addEventListener("click", () => $("file").click());
-  $("file").addEventListener("change", async () => {
+    $("file").addEventListener("change", async () => {
     const f = $("file").files[0]; $("file").value = "";
     if (!f) return;
     const bytes = new Uint8Array(await f.arrayBuffer());
-    try { await showReview({ bytes, source: "uploaded", prompt: "", name: f.name.replace(/\.[^.]+$/, "").slice(0, 40), again: null }); say("Check it, then keep it. It must keep the game's size and frame layout."); }
+    const what = kind === "ship" ? "ship" : kind === "tileset" ? "tileset" : kindOf(kind)?.label.toLowerCase() ?? kind;
+    try { await showReview({ bytes, kind, title: `Upload: ${what}`, source: "uploaded", prompt: "", name: f.name.replace(/\.[^.]+$/, "").slice(0, 40), again: null }); say(kind === "tileset" ? "" : "It must keep the game's size and frame layout."); }
     catch { say("That file isn't a picture the browser can read.", false); }
   });
-  $("random").addEventListener("click", () => void generate("random"));
-  $("promptbtn").addEventListener("click", () => { $("promptform").hidden = false; $("prompt").focus(); });
   $("promptcancel").addEventListener("click", () => { $("promptform").hidden = true; });
   $("promptform").addEventListener("submit", (e) => {
     e.preventDefault();

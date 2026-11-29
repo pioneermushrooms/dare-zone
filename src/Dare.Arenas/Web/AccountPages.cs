@@ -113,6 +113,7 @@ internal sealed partial class WebServer
         ["/account/inbox.js"] = "inbox.js",
         ["/account/armory"] = "armory.html",
         ["/account/armory.js"] = "armory.js",
+        ["/account/dropdown.js"] = "dropdown.js",
         ["/account/style.css"] = "style.css",
         ["/account/header.css"] = "header.css",
         ["/account/header.js"] = "header.js",
