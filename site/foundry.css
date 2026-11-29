@@ -13,7 +13,7 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 /* top bar */
 /* the top bar: header.css, shared by every page */
 .btn, .tab, .ghost { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px;
-  font: 500 1rem/1 var(--label); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); text-decoration: none; cursor: pointer;
+  font: 700 1rem/1 var(--label); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); text-decoration: none; cursor: pointer;
   text-shadow: none; border: 1px solid #3a4d68; border-radius: 5px; background: none; box-shadow: none;
   transition: background-color .15s, border-color .15s, color .15s; }
 .btn:hover:not(:disabled), .tab:hover, .ghost:hover { color: #fff; border-color: #6f86a6; background: #ffffff06; }
@@ -26,7 +26,7 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 
 main { width: min(1180px, 100%); margin: 0 auto; padding: 0 clamp(16px, 3vw, 36px) 40px; min-width: 0; }
 .hero { padding: clamp(20px, 5vw, 48px) 0 12px; }
-h1 { margin: 6px 0 8px; font: 500 clamp(2.4rem, 7vw, 4rem)/1 var(--label); letter-spacing: .04em; text-transform: uppercase; }
+h1 { margin: 6px 0 8px; font: 700 clamp(2.4rem, 7vw, 4rem)/1 var(--label); letter-spacing: .04em; text-transform: uppercase; }
 .intro { margin: 0; max-width: 62ch; color: var(--muted); }
 
 /* filters */
@@ -34,13 +34,13 @@ h1 { margin: 6px 0 8px; font: 500 clamp(2.4rem, 7vw, 4rem)/1 var(--label); lette
 .filters { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
 .field { display: grid; gap: 4px; min-width: 0; }
 .field.grow { flex: 1 1 240px; }
-.field > span { font: 500 .8rem/1 var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.field > span { font: 700 .8rem/1 var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .field small { text-transform: none; letter-spacing: 0; font: 400 .75rem Inter, system-ui, sans-serif; }
 input, select { font: 400 .95rem Inter, system-ui, sans-serif; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 4px;
   padding: 10px; min-height: 44px; width: 100%; min-width: 0; }
 select { width: auto; max-width: 100%; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 0; }
-.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 10px; font: 500 .8rem Inter, system-ui, sans-serif; color: var(--ink);
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 2px 10px; font: 600 .8rem Inter, system-ui, sans-serif; color: var(--ink);
   border: 1px solid #3a4d68; border-radius: 999px; background: none; cursor: pointer; }
 .chip:hover { border-color: var(--cyan); color: var(--cyan); }
 .status { margin: 8px 0 0; min-height: 1.4em; color: var(--muted); font-size: .9rem; }
@@ -73,7 +73,7 @@ dialog.zoombox { width: min(680px, calc(100vw - 24px)); }
 /* the Banner Emporium's banners: slices of one atlas per 200 */
 .emporium { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); }
 .emphead { display: flex; gap: 12px 20px; align-items: end; justify-content: space-between; flex-wrap: wrap; }
-.emphead h2 { margin: 0; font: 500 clamp(1.4rem, 4vw, 1.9rem)/1.05 var(--label); letter-spacing: .05em; text-transform: uppercase; }
+.emphead h2 { margin: 0; font: 700 clamp(1.4rem, 4vw, 1.9rem)/1.05 var(--label); letter-spacing: .05em; text-transform: uppercase; }
 .credit { margin: 6px 0 0; max-width: 70ch; color: var(--muted); font-size: .9rem; }
 .bgrid { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, 54px); justify-content: center; }
 .bgrid .empty { grid-column: 1 / -1; }
@@ -86,10 +86,10 @@ dialog.bannerbox { width: min(460px, calc(100vw - 24px)); }
 .bmeta { margin: 0; font-size: .88rem; color: var(--muted); display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: baseline; }
 .bannerbox .dlgfoot .btn { flex: 1 1 auto; }
 .card .body { padding: 10px 12px 4px; min-width: 0; }
-.card h3 { margin: 0; font: 500 1.25rem/1.1 var(--label); letter-spacing: .03em; overflow-wrap: anywhere; }
+.card h3 { margin: 0; font: 700 1.25rem/1.1 var(--label); letter-spacing: .03em; overflow-wrap: anywhere; }
 .card .meta { margin: 4px 0 0; font-size: .82rem; color: var(--muted); }
-.card .meta .kind { color: var(--cyan); font-weight: 500; }
-.card .by a { color: var(--ink); font-weight: 500; }
+.card .meta .kind { color: var(--cyan); font-weight: 600; }
+.card .by a { color: var(--ink); font-weight: 600; }
 .card .seeallrow { margin: 2px 0 0; }
 .seeall { padding: 0; min-height: 0; font: 600 .8rem Inter, system-ui, sans-serif; color: var(--cyan); background: none; border: 0; cursor: pointer;
   text-decoration: underline; text-decoration-color: #5cc4da55; text-underline-offset: 3px; }
@@ -111,7 +111,7 @@ dialog { width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 24px); 
 dialog::backdrop { background: #02050bcc; }
 .dlg { display: grid; gap: 12px; padding: 16px; margin: 0; }
 .dlghead { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.dlghead h2 { margin: 0; font: 500 1.6rem/1 var(--label); letter-spacing: .06em; text-transform: uppercase; }
+.dlghead h2 { margin: 0; font: 700 1.6rem/1 var(--label); letter-spacing: .06em; text-transform: uppercase; }
 .ghost { min-height: 36px; padding: 4px 12px; color: var(--muted); background: transparent; box-shadow: none; }
 .pick { display: flex; gap: 6px; flex-wrap: wrap; }
 .pick .tab { flex: 1 1 200px; font-size: .95rem; }
@@ -122,14 +122,14 @@ dialog::backdrop { background: #02050bcc; }
 .savedlist { max-height: min(340px, 50vh); overflow: auto; padding-right: 2px; }
 .savedgroup + .savedgroup { margin-top: 10px; }
 .savedgroup h3 { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 4px 0 6px; background: var(--panel);
-  font: 500 .85rem/1 var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  font: 700 .85rem/1 var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .savedgroup h3 small { font: 600 .72rem Inter, system-ui, sans-serif; letter-spacing: 0; color: var(--cyan); }
 .savedgrid { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
 .savedlist button { width: 100%; display: grid; justify-items: center; gap: 2px; padding: 6px 4px 4px; color: var(--ink); background: transparent;
-  border: 1px solid var(--line); border-radius: 5px; cursor: pointer; font: 500 .72rem/1.2 Inter, system-ui, sans-serif; }
+  border: 1px solid var(--line); border-radius: 5px; cursor: pointer; font: 600 .72rem/1.2 Inter, system-ui, sans-serif; }
 .savedlist button:hover, .savedlist button[aria-pressed="true"] { border-color: var(--cyan); background: none; }
 .savedlist .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.savedlist .kind { color: var(--muted); font-weight: 500; }
+.savedlist .kind { color: var(--muted); font-weight: 600; }
 .savedlist .empty { padding: 14px; }
 .chosen { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
 .chosen .big { flex: none; border: 1px solid var(--line); border-radius: 4px; }

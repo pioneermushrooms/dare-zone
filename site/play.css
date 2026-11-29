@@ -83,7 +83,7 @@ dialog { width: min(400px, calc(100% - 32px)); padding: 26px; color: var(--ink);
 dialog::backdrop { background: #02050bcc; }
 dialog h2 { font-family: 'Barlow Condensed', 'Arial Narrow', Impact, sans-serif; text-transform: uppercase; font-size: 2rem; line-height: 1; margin: 0 0 16px; }
 dialog form { display: grid; gap: 12px; }
-dialog label { display: grid; gap: 6px; color: var(--muted); font-size: .85rem; font-weight: 500; }
+dialog label { display: grid; gap: 6px; color: var(--muted); font-size: .85rem; font-weight: 600; }
 dialog input { font: inherit; font-size: 1rem; color: var(--ink); background: #09111d; border: 1px solid #344762; border-radius: 3px; padding: 10px 12px; }
 dialog input:focus { outline: 2px solid var(--cyan); outline-offset: 1px; }
 dialog .row { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -144,7 +144,7 @@ dialog .guest[hidden] { display: none; }
 .arenalist { list-style: none; margin: 0; padding: 6px 0; flex: 1 1 auto; min-height: 0; overflow-y: auto; outline: none; }
 .arenalist:focus-visible { box-shadow: inset 0 0 0 2px var(--cyan); }
 .arenalist li[role=option] { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 12px 7px 14px;
-  cursor: pointer; font-size: .92rem; font-weight: 500; user-select: none; border-left: 3px solid transparent; }
+  cursor: pointer; font-size: .92rem; font-weight: 600; user-select: none; border-left: 3px solid transparent; }
 .arenalist li[role=option]:hover { background: #111d30; }
 .arenalist li.current { background: #12223a; border-left-color: var(--cyan); }
 .arenalist li.current .aname { color: var(--cyan); font-weight: 700; }
@@ -215,7 +215,7 @@ dialog.gfx { width: min(980px, calc(100% - 32px)); max-height: calc(100vh - 32px
 @keyframes gfxspin { to { transform: rotate(1turn); } }
 .gfxyard { display: grid; gap: 8px; align-content: start; padding: 18px 16px 20px; border-left: 1px solid var(--line); background: #0a121f; }
 .gfxyard h3 { margin: 0; font-size: .75rem; letter-spacing: .14em; text-transform: uppercase; color: var(--cyan); }
-.gfxyard .dim { color: var(--muted); font-weight: 500; letter-spacing: 0; }
+.gfxyard .dim { color: var(--muted); font-weight: 600; letter-spacing: 0; }
 .gfxyard .small { margin: 0; font-size: .8rem; }
 .yardlist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-height: 56vh; overflow-y: auto; }
 .yardlist li { position: relative; }
@@ -224,7 +224,7 @@ dialog.gfx { width: min(980px, calc(100% - 32px)); max-height: calc(100vh - 32px
 .gfx .yardlist .thumb:hover:not(:disabled) { background: #12223a; border-color: var(--cyan); }
 /* frame 0 (nose-up) of the sheet: 10 by 4 frames, so the sheet is 10 thumbs wide and 4 tall */
 .yardlist .art { width: 54px; height: 54px; background: 0 0 / 1000% 400% no-repeat; image-rendering: pixelated; }
-.yardlist .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .7rem; font-weight: 500; color: var(--muted); }
+.yardlist .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .7rem; font-weight: 600; color: var(--muted); }
 .yardlist .on { position: absolute; left: 4px; top: 4px; font-size: .62rem; font-weight: 700; color: #07131e; background: var(--cyan); border-radius: 2px; padding: 0 3px; }
 .gfx .yardlist .remove { position: absolute; right: 2px; top: 2px; min-height: 0; padding: 0 5px; font-size: .7rem; line-height: 1.4; color: var(--muted); background: #070d18cc; border: 0; }
 .gfx .yardlist .remove:hover:not(:disabled) { color: var(--warn); background: #070d18; }
@@ -273,7 +273,7 @@ dialog.gfx { width: min(980px, calc(100% - 32px)); max-height: calc(100vh - 32px
 .ld-progress { position: relative; width: min(320px, 70%); height: 2px; margin: 26px auto 14px; background: #ffffff1f; border-radius: 2px; overflow: hidden; }
 .ld-progress span { position: absolute; inset: 0 auto 0 0; width: var(--p, 0%); border-radius: 2px;
   background: linear-gradient(90deg, #2a7bff, #71e4fa 70%, #fff); box-shadow: 0 0 12px #71e4fa; }
-.ld-status { margin: 0; min-height: 1.4em; font: 500 .82rem Inter, system-ui, sans-serif; letter-spacing: .24em; text-transform: uppercase; color: #b9cbe0; transition: opacity .18s; }
+.ld-status { margin: 0; min-height: 1.4em; font: 600 .82rem Inter, system-ui, sans-serif; letter-spacing: .24em; text-transform: uppercase; color: #b9cbe0; transition: opacity .18s; }
 .ld-status.fade { opacity: 0; }
 .ld-tip { position: absolute; left: 50%; bottom: max(28px, 6vh); transform: translateX(-50%); width: min(560px, calc(100% - 32px)); margin: 0;
   text-align: center; font: .9rem/1.5 Inter, system-ui, sans-serif; color: #b3bfcf; transition: opacity .4s; }
@@ -316,28 +316,28 @@ a:focus-visible, button:focus-visible, select:focus-visible { outline:1px solid 
 .ghostbtn:hover, dialog button.ghost:hover:not(:disabled),
 .gfx .shiplist button:hover:not(:disabled), .gfxtabs .tab:hover, .gfx .slotlist button:hover, .gfx .yardlist .thumb:hover:not(:disabled) {
   color:#fff; border-color:#6f86a6; background:#ffffff06; }
-.ghostbtn, .gfxtabs .tab { font:500 1rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; }
+.ghostbtn, .gfxtabs .tab { font:700 1rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; }
 .ghostbtn { padding:6px 12px; font-size:.88rem; letter-spacing:.1em; }
 /* chosen: a cyan outline */
 .gfxtabs .tab[aria-current="page"], .gfx .shiplist button[aria-pressed="true"], .gfx .slotlist button[aria-pressed="true"] {
   color:var(--cyan); background:none; border-color:var(--cyan); box-shadow:none; }
 
 /* the title */
-h1 { font-weight:500; color:var(--ink); }
+h1 { font-weight:700; color:var(--ink); }
 h1 em { color:var(--cyan); -webkit-text-fill-color:var(--cyan); }
 
 /* the arena picker: outlined, with a cyan chevron */
 .arena { background:none; border:1px solid var(--line); border-radius:6px; box-shadow:none; }
 .arena:hover { border-color:var(--line2); }
-.arena span { font:500 .85rem/1 var(--label); letter-spacing:.2em; }
+.arena span { font:700 .85rem/1 var(--label); letter-spacing:.2em; }
 .arena select, .gfx select { appearance:none; -webkit-appearance:none; padding-right:30px;
   background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%235cc4da' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 8px center / 12px 8px no-repeat; }
-.arena select { font:500 1.15rem var(--label); letter-spacing:.08em; text-transform:uppercase; }
+.arena select { font:700 1.15rem var(--label); letter-spacing:.08em; text-transform:uppercase; }
 .arena select option, .gfx select option { background:var(--bg); color:var(--ink); }
 .gfx select { font-weight:400; border:1px solid var(--line); padding-right:32px; }
 
 /* Enter: the main action, a cyan outline that lights on hover */
-#start { font:500 1.45rem/1 var(--label); letter-spacing:.16em; text-transform:uppercase; border-radius:6px;
+#start { font:700 1.45rem/1 var(--label); letter-spacing:.16em; text-transform:uppercase; border-radius:6px;
   color:var(--ink); text-shadow:none; border:1px solid #2f7f91; background:none; box-shadow:none;
   transition:border-color .15s, color .15s, background-color .15s; }
 #start:hover:not(:disabled) { color:var(--cyan); border-color:var(--cyan); background:#5cc4da0d; }
@@ -360,32 +360,32 @@ dialog input:focus, .gfxprompt textarea:focus { outline:0; border-color:var(--cy
 
 /* cyan outline: the dialogs' main actions (Send and Chat: chat.css) */
 dialog button:where(:not(.ghost, .ghostbtn, .tab, .thumb, .remove, .download)) {
-  font:500 1.02rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; border-radius:5px;
+  font:700 1.02rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; border-radius:5px;
   color:var(--ink); text-shadow:none; border:1px solid #2f7f91; background:none; box-shadow:none;
   transition:border-color .15s, color .15s, background-color .15s; }
 dialog button:where(:not(.ghost, .ghostbtn, .tab, .thumb, .remove, .download)):hover:not(:disabled) {
   color:var(--cyan); border-color:var(--cyan); background:#5cc4da0d; }
-dialog button.ghost { font:500 1.02rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; color:var(--muted); border-color:var(--line); }
+dialog button.ghost { font:700 1.02rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; color:var(--muted); border-color:var(--line); }
 /* the graphics overlay's list buttons keep normal case: they are ship and picture names */
 .gfx .shiplist button, .gfx .slotlist button { font:400 .85rem Inter, system-ui, sans-serif; text-transform:none; letter-spacing:0; }
 .gfx .yardlist .remove, .gfx .yardlist .download { box-shadow:none; text-shadow:none; background:#0a0f17cc; }
-.gfx .yardlist .on { color:var(--cyan); background:var(--bg); border:1px solid var(--cyan); font-weight:500; }
+.gfx .yardlist .on { color:var(--cyan); background:var(--bg); border:1px solid var(--cyan); font-weight:600; }
 /* pressed */
 .ghostbtn:active, dialog button:active:not(:disabled) { transform:translateY(1px); box-shadow:none; }
 dialog button:disabled { opacity:1; color:#6a798e; text-shadow:none; background:none; border-color:#1a2433; box-shadow:none; }
 
 /* dialogs: the page colour and a hairline */
 dialog { background:var(--bg); border:1px solid var(--line2); border-radius:10px; box-shadow:0 30px 70px -20px #000; }
-dialog h2 { font-weight:500; text-shadow:none; }
-dialog label { font:500 .85rem/1.2 var(--label); letter-spacing:.18em; text-transform:uppercase; }
+dialog h2 { font-weight:600; text-shadow:none; }
+dialog label { font:700 .85rem/1.2 var(--label); letter-spacing:.18em; text-transform:uppercase; }
 dialog label input, dialog label textarea { font:400 1rem Inter, system-ui, sans-serif; letter-spacing:0; text-transform:none; }
 .gfx label.check, .gfx .useown, .gfx .applyto { font:400 .85rem Inter, system-ui, sans-serif; letter-spacing:0; text-transform:none; }
 .gfxhead { border-bottom-color:var(--line); box-shadow:none; }
 .gfxyard { background:none; border-left-color:var(--line); box-shadow:none; }
-.gfxyard h3, .gfx .slotlist h4 { font-family:var(--label); font-weight:500; font-size:.85rem; letter-spacing:.2em; }
+.gfxyard h3, .gfx .slotlist h4 { font-family:var(--label); font-weight:600; font-size:.85rem; letter-spacing:.2em; }
 .gfxreview, .genchoice { background:none; border-color:var(--line); box-shadow:none; }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; box-shadow:none; }
-.card b { font-weight:500; }
+.card b { font-weight:600; }
 .card:hover { border-color:var(--line2); }
 @media (prefers-reduced-motion:reduce) { #start, .ghostbtn, dialog button { transition:none; } }
 /* Armory: which ship a weapon sheet is for; a ship with its own shows a dot */
@@ -394,22 +394,22 @@ dialog label input, dialog label textarea { font:400 1rem Inter, system-ui, sans
 
 /* the title in the top bar, the Next stop card, and the arena list attached to the chat */
 .dest { background:var(--panel); border:1px solid var(--line); border-left:2px solid var(--cyan); border-radius:8px; box-shadow:none; }
-.dest .kicker { font:500 .9rem/1 var(--label); letter-spacing:.24em; }
-.destname { font-weight:500; color:var(--ink); background:none; -webkit-text-fill-color:var(--ink); filter:none; padding-bottom:2px; }
+.dest .kicker { font:700 .9rem/1 var(--label); letter-spacing:.24em; }
+.destname { font-weight:600; color:var(--ink); background:none; -webkit-text-fill-color:var(--ink); filter:none; padding-bottom:2px; }
 .destmeta.live::before { background:var(--ok); box-shadow:none; }
 .arenas { background:none; border-right-color:var(--line); border-radius:8px 0 0 8px; box-shadow:none; }
 .arenashead { border-bottom-color:var(--line); box-shadow:none; }
-.arenashead h3 { font:500 1rem/1 var(--label); letter-spacing:.2em; }
+.arenashead h3 { font:700 1rem/1 var(--label); letter-spacing:.2em; }
 .sortby { border:1px solid var(--line); border-radius:5px; background:none; box-shadow:none; }
-.sortby button { font:500 .8rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; padding:5px 9px; }
+.sortby button { font:700 .8rem/1 var(--label); letter-spacing:.12em; text-transform:uppercase; padding:5px 9px; }
 .sortby button + button { border-left:1px solid var(--line); }
 .sortby button[aria-pressed="true"] { color:var(--cyan); background:none; box-shadow:inset 0 -1px 0 var(--cyan); }
-.arenalist li[role=option] { font-weight:400; }
+.arenalist li[role=option] { font-weight:500; }
 .arenalist li[role=option]:hover { background:#ffffff08; }
 /* picked: a thin cyan edge */
 .arenalist li.current { background:none; box-shadow:none; border-left-width:2px; }
-.arenalist li.current .aname { font-weight:500; }
-.acount { font-weight:500; }
-.arenalist li.group { font:500 .8rem/1.2 var(--label); letter-spacing:.2em; }
+.arenalist li.current .aname { font-weight:600; }
+.acount { font-weight:600; }
+.arenalist li.group { font:700 .8rem/1.2 var(--label); letter-spacing:.2em; }
 .acount.live { color:var(--ok); background:none; box-shadow:inset 0 0 0 1px #2c5a47; }
 @media (max-width:860px) { .arenas { border-radius:8px 8px 0 0; } }
