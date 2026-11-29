@@ -28,6 +28,29 @@ public class TutorialHintTests
         Assert.Equal("~tut~ end none", TutorialHint.End(showArenaList: false));
     }
 
+    [Fact] public void Objective_KeepsPlaceholders_EmptyClears()
+    {
+        Assert.Equal("~tut~ objective Shoot down the target: {gun}", TutorialHint.Objective("Shoot down the target: {gun}"));
+        Assert.Equal("~tut~ objective", TutorialHint.Objective(null));
+        Assert.Equal("~tut~ objective", TutorialHint.Objective(""));
+    }
+
+    [Fact] public void Waypoint_TileOrNone()
+    {
+        Assert.Equal("~tut~ waypoint 450 440", TutorialHint.Waypoint(new TileSpot(450, 440)));
+        Assert.Equal("~tut~ waypoint none", TutorialHint.Waypoint(null));
+    }
+
+    [Theory]
+    [InlineData(HudPart.Radar, "~tut~ point radar")]
+    [InlineData(HudPart.Energy, "~tut~ point energy")]
+    [InlineData(HudPart.StatBox, "~tut~ point statbox")]
+    [InlineData(HudPart.Items, "~tut~ point items")]
+    [InlineData(HudPart.Chat, "~tut~ point chat")]
+    public void Point_LowercasePartName(HudPart part, string line) => Assert.Equal(line, TutorialHint.Point(part));
+
+    [Fact] public void Countdown() => Assert.Equal("~tut~ countdown 10", TutorialHint.Countdown(10));
+
     [Fact] public void Prefix_StartsEveryLine() =>
         Assert.All(new[] { TutorialHint.Say(1, 1, "x"), TutorialHint.Reveal(HudPart.Chat), TutorialHint.PromptTry(), TutorialHint.End(false) },
             l => Assert.StartsWith(TutorialHint.Prefix, l));
@@ -55,6 +78,60 @@ public class TutorialLvzTests
         Assert.Equal(4200, TutorialLvz.Beacon);
         Assert.Equal(5007, TutorialLvz.Line(new TutorialLine(7, "x")));
     }
+
+    [Fact] public void Arrows_4300To4307_NToNw()
+    {
+        Assert.Equal(Enumerable.Range(4300, 8).Select(i => (short)i), TutorialLvz.AllArrows);
+        Assert.Equal(4300, TutorialLvz.Arrow(0));
+        Assert.Equal(4307, TutorialLvz.Arrow(7));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TutorialLvz.Arrow(8));
+    }
+
+    [Fact] public void Markers_4210To4219_InScriptSpotOrder()
+    {
+        Assert.Equal(4210, TutorialLvz.Marker(0));
+        Assert.Equal(4219, TutorialLvz.Marker(9));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TutorialLvz.Marker(10));
+        var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
+        Assert.Equal(["beacon", "target", "base", "flag", "safe", "ball"], s.Spots.Keys);
+        Assert.Equal((short)4210, TutorialLvz.MarkerOf(s, "beacon"));
+        Assert.Equal((short)4213, TutorialLvz.MarkerOf(s, "flag"));
+        Assert.Equal((short)4215, TutorialLvz.MarkerOf(s, "ball"));
+        Assert.Null(TutorialLvz.MarkerOf(s, "nowhere"));
+    }
+
+    [Theory]
+    [InlineData(HudPart.Radar, 4320)] [InlineData(HudPart.Energy, 4321)] [InlineData(HudPart.StatBox, 4322)]
+    [InlineData(HudPart.Items, 4323)] [InlineData(HudPart.Chat, 4324)]
+    public void Pointers_4320To4324(HudPart part, short id) => Assert.Equal(id, TutorialLvz.Pointer(part));
+
+    [Fact] public void Objectives_6000PlusTheIndexAmongStepsWithOne()
+    {
+        var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
+        var ids = s.Steps.Select(st => st.Id).ToList();
+        Assert.Null(TutorialLvz.ObjectiveIndex(s, ids.IndexOf("hello")));
+        Assert.Equal(0, TutorialLvz.ObjectiveIndex(s, ids.IndexOf("turn")));
+        Assert.Equal(1, TutorialLvz.ObjectiveIndex(s, ids.IndexOf("fly")));
+        Assert.Null(TutorialLvz.ObjectiveIndex(s, ids.IndexOf("energy")));
+        Assert.Equal(2, TutorialLvz.ObjectiveIndex(s, ids.IndexOf("shoot")));
+        var withObjective = s.Steps.Count(st => st.Objective is not null);
+        Assert.Equal(withObjective - 1, TutorialLvz.ObjectiveIndex(s, ids.IndexOf("end")));
+        Assert.Null(TutorialLvz.ObjectiveIndex(s, 99));
+        Assert.Equal(6000, TutorialLvz.Objective(0));
+        Assert.Equal(6007, TutorialLvz.Objective(7));
+    }
+
+    [Fact] public void CountdownDigits_4400To4410()
+    {
+        Assert.Equal(Enumerable.Range(4400, 11).Select(i => (short)i), TutorialLvz.AllCountdownDigits);
+        Assert.Equal(4400, TutorialLvz.CountdownDigit(0));
+        Assert.Equal(4410, TutorialLvz.CountdownDigit(10));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TutorialLvz.CountdownDigit(11));
+    }
+
+    [Fact] public void NoNewIdIn2000To2999() =>
+        Assert.All(TutorialLvz.AllArrows.Concat(TutorialLvz.AllPointers).Concat(TutorialLvz.AllCountdownDigits)
+            .Concat(Enumerable.Range(0, 10).Select(TutorialLvz.Marker)).Append(TutorialLvz.Objective(0)), id => Assert.False(id is >= 2000 and <= 2999));
 }
 
 public class TutorialDestinationTests

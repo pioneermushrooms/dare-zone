@@ -4,6 +4,34 @@ namespace Dare.Arenas.Tests;
 
 public class TutorialCastTests
 {
+    [Fact] public void WithOut_PutsThoseBotsInSpec_KeepsTheRest()
+    {
+        IReadOnlyList<CastLine> now = [new("swarm", "in", "a"), new("swarm", "in", "b"), new("swarm", "spec", "c")];
+        var cast = TutorialCast.WithOut(now, new HashSet<int> { 1, 2 });
+        Assert.Equal(["in", "spec", "spec"], cast.Select(c => c.Seat));
+        Assert.Equal("b", cast[1].Script);
+        Assert.Same(now, TutorialCast.WithOut(now, new HashSet<int>()));
+    }
+
+    [Fact] public void Speaker_FirstSeatedBotOfTheRole()
+    {
+        IReadOnlyList<CastLine> now = [new("teammate", "spec", "x"), new("swarm", "in", "y"), new("teammate", "in", "z")];
+        Assert.Equal(2, TutorialCast.Speaker(now, "teammate"));
+        Assert.Equal(-1, TutorialCast.Speaker(now, "target"));
+    }
+
+    [Fact] public void ShippedScript_EveryBotSayRoleIsSeatedInItsStepsCasts()
+    {
+        var s = TutorialScript.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "tutorial.script.json")));
+        var said = s.Steps.Where(st => st.BotSay is not null).ToList();
+        Assert.NotEmpty(said);
+        foreach (var st in said)
+        {
+            Assert.True(TutorialCast.Speaker(st.Cast, st.BotSay!.Role) >= 0, st.Id);
+            Assert.True(TutorialCast.Speaker(st.LeanCast, st.BotSay.Role) >= 0, st.Id);
+        }
+    }
+
     [Fact] public void Allocate_GivesLowestFree() =>
         Assert.Equal("#training2", TutorialCast.Allocate(new HashSet<string> { "#training1", "#training3" }));
 

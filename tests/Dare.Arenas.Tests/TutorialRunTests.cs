@@ -213,7 +213,8 @@ public class TutorialRunTests
     [Fact] public void Advance_EmitsRevealGrantEngineCastThenLines()
     {
         var fx = Run().Run.Start();
-        Assert.Equal(new[] { typeof(RevealPart), typeof(Grant), typeof(EngineOff), typeof(SetCast), typeof(Say), typeof(Say) }, fx.Select(f => f.GetType()));
+        Assert.Equal(new[] { typeof(RevealPart), typeof(Grant), typeof(EngineOff), typeof(SetCast), typeof(ShowObjective), typeof(SetWaypoint), typeof(Say), typeof(Say) },
+            fx.Select(f => f.GetType()));
         Assert.Equal(HudPart.Radar, ((RevealPart)fx[0]).Part);
         Assert.Equal("Gun", ((Grant)fx[1]).Prize);
     }
@@ -350,4 +351,177 @@ public class TutorialRunTests
         Assert.Equal(s.Spots["beacon"], TutorialRun.ActWarp(s, s.Steps.ToList().FindIndex(x => x.Id == "shoot")));
         Assert.Null(TutorialRun.ActWarp(s, s.Steps.ToList().FindIndex(x => x.Id == "repel")));
     }
+
+    // ---- Draft 3: objective, waypoint, point, bot line, countdown, warp on skip, energy ----
+
+    private static readonly BotLine Hi = new("teammate", "Hey rookie");
+
+    private static TutorialScript Guided() => new("Vex", new Dictionary<string, string>(), [
+        Step("a", 1, new(CheckKind.None), lines: 2, reveal: [HudPart.Energy], grant: ["Gun"], engineOff: true, cast: [Mate]) with
+        {
+            WarpPlayer = new TileSpot(1, 2), Objective = "Do {gun}", Waypoint = "base", Point = HudPart.Energy, BotSay = Hi, CountdownSeconds = 10,
+        },
+        Step("b", 1, new(CheckKind.Rotate)),
+        Step("c", 1, new(CheckKind.Rotate)) with { Objective = "Third" },
+    ], []) { Spots = new Dictionary<string, TileSpot> { ["flag"] = new(5, 5), ["base"] = new(9, 8) } };
+
+    [Fact] public void Enter_EffectOrder_WithEveryNewEffect()
+    {
+        var fx = Run(Guided()).Run.Start();
+        Assert.Equal(new[]
+        {
+            typeof(RevealPart), typeof(Grant), typeof(EngineOff), typeof(SetCast), typeof(Warp), typeof(ShowObjective), typeof(SetWaypoint),
+            typeof(PointAt), typeof(Say), typeof(Say), typeof(BotSays), typeof(Countdown),
+        }, fx.Select(f => f.GetType()));
+        Assert.Equal(new ShowObjective("Do {gun}", 0), fx.OfType<ShowObjective>().Single());
+        Assert.Equal(new SetWaypoint("base", new TileSpot(9, 8)), fx.OfType<SetWaypoint>().Single());
+        Assert.Equal(HudPart.Energy, fx.OfType<PointAt>().Single().Part);
+        Assert.Equal(Hi, fx.OfType<BotSays>().Single().Line);
+        Assert.Equal(10, fx.OfType<Countdown>().Single().Seconds);
+    }
+
+    [Fact] public void Enter_AStepWithoutObjectiveOrWaypoint_ClearsThem_AndHasNoPointBotLineOrCountdown()
+    {
+        var (run, _) = Started(Guided());
+        var fx = run.Handle(new Skip());
+        Assert.Equal(new ShowObjective(null, null), fx.OfType<ShowObjective>().Single());
+        Assert.Equal(new SetWaypoint(null, null), fx.OfType<SetWaypoint>().Single());
+        Assert.Empty(fx.OfType<PointAt>());
+        Assert.Empty(fx.OfType<BotSays>());
+        Assert.Empty(fx.OfType<Countdown>());
+        // the objective index counts only the steps that have one
+        Assert.Equal(new ShowObjective("Third", 1), run.Handle(new Skip()).OfType<ShowObjective>().Single());
+    }
+
+    [Fact] public void Skip_OfAStepWithWarpOnSkip_WarpsThereFirst()
+    {
+        var s = Script(Step("m", 2, new(CheckKind.Rotate)) with { WarpOnSkip = new TileSpot(450, 455) }, Step("n", 2, new(CheckKind.Rotate)));
+        var (run, _) = Started(s);
+        var fx = run.Handle(new Skip());
+        Assert.Equal(new Warp(new TileSpot(450, 455)), fx[0]);
+        Assert.Single(fx.OfType<Warp>());
+        Assert.Equal(1, run.StepIndex);
+        Assert.Empty(run.Handle(new Skip()).OfType<Warp>()); // n has none
+    }
+
+    [Fact] public void WarpOnSkip_NotUsedWhenTheStepIsDone()
+    {
+        var s = Script(Step("m", 2, new(CheckKind.Weapon, Weapon: "bomb")) with { WarpOnSkip = new TileSpot(450, 455) }, Step("n", 2, new(CheckKind.Rotate)));
+        var (run, _) = Started(s);
+        Assert.Empty(run.Handle(new Fired("bomb")).OfType<Warp>());
+        Assert.Equal(1, run.StepIndex);
+    }
+
+    private static TutorialScript EnergyStep(int orAfter) =>
+        Script(Step("e", 2, new(CheckKind.EnergyBelow, Count: 30, OrAfterSeconds: orAfter)), Step("n", 2, new(CheckKind.Rotate)));
+
+    [Fact] public void EnergyBelow_DoneUnderThePercent()
+    {
+        var (run, _) = Started(EnergyStep(25));
+        run.Handle(new EnergyRead(1200, 1200));
+        run.Handle(new EnergyRead(360, 1200)); // exactly 30%: not under
+        Assert.Equal(0, run.StepIndex);
+        run.Handle(new EnergyRead(359, 1200));
+        Assert.Equal(1, run.StepIndex);
+    }
+
+    [Fact] public void EnergyBelow_UnknownMax_NeverCounts()
+    {
+        var (run, _) = Started(EnergyStep(25));
+        run.Handle(new EnergyRead(0, 0));
+        Assert.Equal(0, run.StepIndex);
+    }
+
+    [Fact] public void EnergyBelow_DoneOnTheTimer()
+    {
+        var (run, clock) = Started(EnergyStep(25));
+        run.Handle(new EnergyRead(1000, 1200));
+        clock.Add(24); run.Handle(new Tick());
+        Assert.Equal(0, run.StepIndex);
+        clock.Add(1); run.Handle(new Tick());
+        Assert.Equal(1, run.StepIndex);
+    }
+
+    [Fact] public void EnergyBelow_NoTimer_MovesOnWhenNoEnergyArrives()
+    {
+        var (run, clock) = Started(EnergyStep(0));
+        clock.Add(19); run.Handle(new Tick());
+        Assert.Equal(0, run.StepIndex);
+        clock.Add(1); run.Handle(new Tick());
+        Assert.Equal(1, run.StepIndex);
+
+        var (fed, fedClock) = Started(EnergyStep(0));
+        fed.Handle(new EnergyRead(1000, 1200));
+        fedClock.Add(60); fed.Handle(new Tick());
+        Assert.Equal(0, fed.StepIndex); // readings come: it waits for the energy
+    }
+
+    [Fact] public void EnergyBelow_IgnoresOtherEvents()
+    {
+        var (run, _) = Started(EnergyStep(25));
+        run.Handle(new Moved(1, 1)); run.Handle(new Fired("bullet")); run.Handle(new Killed("swarm"));
+        Assert.Equal(0, run.StepIndex);
+    }
+
+    [Fact] public void KillAll_ABotKilledTwice_CountsOnce()
+    {
+        var s = Script(Step("k", 2, new(CheckKind.KillAll), cast: [Swarm, Swarm]), Step("n", 2, new(CheckKind.Rotate)));
+        var (run, _) = Started(s);
+        run.Handle(new Killed("swarm", 0));
+        run.Handle(new Killed("swarm", 0));
+        Assert.Equal(0, run.StepIndex);
+        run.Handle(new Killed("swarm", 1));
+        Assert.Equal(1, run.StepIndex);
+    }
+
+    // a swarm bot killed earlier in the act is out for good: the act's KillAll still counts it
+    [Fact] public void KillAll_CountsSwarmBotsKilledEarlierInTheAct_NotInAnEarlierAct()
+    {
+        var s = Script(
+            Step("a", 1, new(CheckKind.Rotate), cast: [Swarm, Swarm]),
+            Step("b", 2, new(CheckKind.Rotate), cast: [Swarm, Swarm]),
+            Step("k", 2, new(CheckKind.KillAll), cast: [Swarm, Swarm]),
+            Step("n", 2, new(CheckKind.Rotate)));
+        var (run, _) = Started(s);
+        run.Handle(new Killed("swarm", 1)); // act 1: does not count in act 2
+        run.Handle(new Skip());
+        run.Handle(new Killed("swarm", 0));
+        run.Handle(new Skip());
+        Assert.Equal(2, run.StepIndex);
+        run.Handle(new Killed("swarm", 0)); // the same bot again
+        Assert.Equal(2, run.StepIndex);
+        run.Handle(new Killed("swarm", 1)); // counts here though bot 1 was killed in act 1
+        Assert.Equal(3, run.StepIndex);
+    }
+
+    [Fact] public void KillAll_EveryBotKilledEarlier_MovesOnAtTheNextEvent()
+    {
+        var s = Script(
+            Step("b", 2, new(CheckKind.Rotate), cast: [Swarm]),
+            Step("k", 2, new(CheckKind.KillAll), cast: [Swarm]),
+            Step("n", 2, new(CheckKind.Rotate)));
+        var (run, _) = Started(s);
+        run.Handle(new Killed("swarm", 0));
+        run.Handle(new Skip());
+        run.Handle(new Tick());
+        Assert.Equal(2, run.StepIndex);
+    }
+}
+
+public class TutorialWaypointTests
+{
+    [Theory]
+    [InlineData(0, -50, 0)] [InlineData(40, -40, 1)] [InlineData(50, 0, 2)] [InlineData(40, 40, 3)]
+    [InlineData(0, 50, 4)] [InlineData(-40, 40, 5)] [InlineData(-50, 0, 6)] [InlineData(-40, -40, 7)]
+    [InlineData(10, -50, 0)] [InlineData(-10, -50, 0)] [InlineData(50, -12, 2)]
+    public void ArrowFor_EightDirections(int dx, int dy, int dir) =>
+        Assert.Equal(dir, TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(500 + dx, 500 + dy)));
+
+    [Theory]
+    [InlineData(0, 0)] [InlineData(20, 0)] [InlineData(0, -20)] [InlineData(14, 14)]
+    public void ArrowFor_Near_IsNull(int dx, int dy) =>
+        Assert.Null(TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(500 + dx, 500 + dy)));
+
+    [Fact] public void ArrowFor_JustPastTwentyTiles_Points() =>
+        Assert.Equal(2, TutorialWaypoint.ArrowFor(new TileSpot(500, 500), new TileSpot(521, 500)));
 }
