@@ -54,6 +54,7 @@ public sealed partial class ArenaOwnership
 
     private void Callback_KingEnded(Arena arena)
     {
+        HudEvent(arena, "king.ended");
         if (!_kingRewards.TryGetValue(arena, out var reward) || arena.Cfg is not { } cfg) return;
         var now = DateTime.UtcNow;
         var crowned = new List<(Player, short)>();
@@ -82,6 +83,7 @@ public sealed partial class ArenaOwnership
             _allPlayerStats?.IncrementStat(p, StatCodes.FlagPoints, null, points);
             _allPlayerStats?.IncrementStat(p, StatCodes.KothGamesWon, null, 1);
             _chat.SendArenaMessage(arena, sound, $"King of the Hill: {p.Name} awarded {points} points");
+            HudBanner(arena, $"{p.Name} is King of the Hill!");
             sound = ChatSound.None;
         }
         _scoreStats?.SendUpdates(arena, null);

@@ -6,23 +6,32 @@ namespace Dare.Arenas.Core;
 
 public enum HudPart { Radar, Energy, StatBox, Items, Chat }
 
-public enum CheckKind { None, Rotate, Reach, Weapon, Kills, KillAll, SafeZone, Green, PublicChat, ShipChange, Flag, BallGoal }
+public enum CheckKind { None, Rotate, Reach, Weapon, Kills, KillAll, SafeZone, Green, PublicChat, ShipChange, Flag, BallGoal, EnergyBelow }
 
-/// <summary>What the server watches for before a step moves on. <see cref="Weapon"/> is bullet|bomb|mine|repel; Reach is in tiles.</summary>
-public sealed record TutorialCheck(CheckKind Kind, int X = 0, int Y = 0, int Radius = 0, string? Weapon = null, int Count = 0, int OrAfterSeconds = 0);
+/// <summary>
+/// What the server watches for before a step moves on. <see cref="Weapon"/> is bullet|bomb|mine|repel; Reach is in tiles,
+/// round X/Y, which the parser fills from <see cref="Spot"/> (JSON <c>"spot": "base"</c>, a name in the script's
+/// <c>spots</c>) when the check names one. EnergyBelow: the player's energy under <see cref="Count"/> percent of their
+/// maximum, or <see cref="OrAfterSeconds"/> into the step, whichever comes first.
+/// </summary>
+public sealed record TutorialCheck(CheckKind Kind, int X = 0, int Y = 0, int Radius = 0, string? Weapon = null, int Count = 0, int OrAfterSeconds = 0,
+    string? Spot = null);
 
 /// <summary>A map tile, 0-1023 each way.</summary>
 public readonly record struct TileSpot(int X, int Y);
 
 /// <summary>
 /// A bot the step needs. Role target|swarm|teammate, Seat in|spec, Script is oss-bot script lines. <see cref="At"/>, when
-/// set, is where the zone warps the bot as it takes its seat (JSON <c>"at": "x y"</c>): bots spawn round the ring and
+/// set, is where the zone warps the bot as it takes its seat (JSON <c>"at": "x y"</c>): bots spawn in the enemy base and
 /// can't path round walls.
 /// </summary>
 public sealed record CastLine(string Role, string Seat, string Script)
 {
     public TileSpot? At { get; init; }
 }
+
+/// <summary>A line a cast bot says in public chat as a step starts (JSON <c>"botSay": {"role": "teammate", "text": "..."}</c>).</summary>
+public sealed record BotLine(string Role, string Text);
 
 /// <summary>
 /// One mentor line. <see cref="Index"/> is global in file order (steps, then prompts) and is the LVZ
@@ -36,16 +45,39 @@ public sealed record TutorialStep(
 {
     /// <summary>Where the player is warped as the step starts (JSON <c>"warpPlayer": "x y"</c>), so the step's bots can reach them.</summary>
     public TileSpot? WarpPlayer { get; init; }
+
+    /// <summary>The objective tracker's text while the step runs (JSON <c>"objective"</c>), with <c>{action}</c> placeholders; null for none.</summary>
+    public string? Objective { get; init; }
+
+    /// <summary>The spot the waypoint marks while the step runs (JSON <c>"waypoint"</c>, a name in <see cref="TutorialScript.Spots"/>).</summary>
+    public string? Waypoint { get; init; }
+
+    /// <summary>The HUD part an arrow points at while the step runs (JSON <c>"point"</c>).</summary>
+    public HudPart? Point { get; init; }
+
+    /// <summary>Where the player is warped when they skip the step (JSON <c>"warpOnSkip": "x y"</c>), so the next step finds them where it expects.</summary>
+    public TileSpot? WarpOnSkip { get; init; }
+
+    /// <summary>What one of the step's cast bots says as the step starts (JSON <c>"botSay"</c>).</summary>
+    public BotLine? BotSay { get; init; }
+
+    /// <summary>A countdown shown as the step starts, in seconds (JSON <c>"countdownSeconds"</c>); 0 for none.</summary>
+    public int CountdownSeconds { get; init; }
 }
 
 /// <summary>
 /// The in-game tutorial script (<c>tutorial/script.json</c>): steps, mentor lines, reveals, grants, checks and
-/// bot casts. <see cref="Prompts"/> are the lines shown outside the step flow (skip popup, "try the tutorial", ending pointer).
+/// bot casts. <see cref="Prompts"/> are the lines shown outside the step flow (skip popup, "try the tutorial", ending pointer,
+/// death). <see cref="Spots"/> are the map's named places (JSON <c>"spots": {"base": "x y"}</c>) that waypoints and
+/// Reach checks name.
 /// </summary>
 public sealed partial record TutorialScript(
     string MentorName, IReadOnlyDictionary<string, string> ContinuumKeys, IReadOnlyList<TutorialStep> Steps, IReadOnlyList<TutorialLine> Prompts)
 {
     private static readonly string[] Weapons = ["bullet", "bomb", "mine", "repel"];
+    private static readonly string[] Roles = ["target", "swarm", "teammate"];
+
+    public IReadOnlyDictionary<string, TileSpot> Spots { get; init; } = new Dictionary<string, TileSpot>();
 
     public IEnumerable<TutorialLine> AllLines() => Steps.SelectMany(s => s.Lines).Concat(Prompts);
 
@@ -65,6 +97,11 @@ public sealed partial record TutorialScript(
             foreach (var p in k.EnumerateObject())
                 keys[p.Name] = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString()! : throw Bad("continuumKeys", $"'{p.Name}' must be text");
 
+        var spots = new Dictionary<string, TileSpot>();
+        if (root.TryGetProperty("spots", out var sp) && sp.ValueKind == JsonValueKind.Object)
+            foreach (var p in sp.EnumerateObject())
+                spots[string.IsNullOrWhiteSpace(p.Name) ? throw Bad("spots", "empty spot name") : p.Name] = Spot(sp, p.Name, "spots")!.Value;
+
         var index = 0;
         var steps = new List<TutorialStep>();
         foreach (var s in Arr(root, "steps", "script"))
@@ -75,10 +112,25 @@ public sealed partial record TutorialScript(
             if (lines.Count == 0) throw Bad(id, "has no lines");
             var reveal = Opt(s, "reveal").Select(e => Enum(e, id, "reveal", out HudPart h) ? h : throw Bad(id, $"unknown reveal '{e}'")).ToList();
             var grant = Opt(s, "grant").Select(e => string.IsNullOrWhiteSpace(e) ? throw Bad(id, "empty grant") : e).ToList();
+            var waypoint = s.TryGetProperty("waypoint", out var wp) ? SpotName(wp, spots, id, "waypoint") : null;
+            HudPart? point = s.TryGetProperty("point", out var pt)
+                ? Enum(pt.ValueKind == JsonValueKind.String ? pt.GetString()! : "", id, "point", out HudPart ph) ? ph : throw Bad(id, $"unknown point '{pt}'")
+                : null;
+            var countdown = s.TryGetProperty("countdownSeconds", out _) ? Int(s, "countdownSeconds", id) : 0;
+            if (countdown < 0) throw Bad(id, "countdownSeconds must be 0 or more");
             steps.Add(new TutorialStep(id, Int(s, "act", id), lines, reveal, grant,
                 s.TryGetProperty("engineOff", out var eo) && eo.ValueKind == JsonValueKind.True,
-                Check(s, id), s.TryGetProperty("pauseSeconds", out _) ? Int(s, "pauseSeconds", id) : 0,
-                Cast(s, "cast", id), Cast(s, "leanCast", id)) { WarpPlayer = Spot(s, "warpPlayer", id) });
+                Check(s, id, spots), s.TryGetProperty("pauseSeconds", out _) ? Int(s, "pauseSeconds", id) : 0,
+                Cast(s, "cast", id), Cast(s, "leanCast", id))
+            {
+                WarpPlayer = Spot(s, "warpPlayer", id),
+                Objective = s.TryGetProperty("objective", out var ob) ? LineText(ob, id, "objective") : null,
+                Waypoint = waypoint,
+                Point = point,
+                WarpOnSkip = Spot(s, "warpOnSkip", id),
+                BotSay = BotSay(s, id),
+                CountdownSeconds = countdown,
+            });
         }
 
         var prompts = new List<TutorialLine>();
@@ -88,10 +140,26 @@ public sealed partial record TutorialScript(
             if (prompts.Any(x => x.Id == pid)) throw Bad(pid, "duplicate prompt id");
             prompts.Add(new TutorialLine(index++, LineText(p.TryGetProperty("text", out var t) ? t : default, pid), pid));
         }
-        return new TutorialScript(mentor, keys, steps, prompts);
+        return new TutorialScript(mentor, keys, steps, prompts) { Spots = spots };
     }
 
-    private static TutorialCheck Check(JsonElement s, string id)
+    private static string SpotName(JsonElement e, IReadOnlyDictionary<string, TileSpot> spots, string id, string what)
+    {
+        var name = e.ValueKind == JsonValueKind.String ? e.GetString()! : "";
+        return spots.ContainsKey(name) ? name : throw Bad(id, $"{what} '{name}' is not a spot");
+    }
+
+    private static BotLine? BotSay(JsonElement s, string id)
+    {
+        if (!s.TryGetProperty("botSay", out var b)) return null;
+        string? Field(string n) => b.ValueKind == JsonValueKind.Object && b.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        var (role, text) = (Field("role"), Field("text"));
+        if (string.IsNullOrWhiteSpace(role) || string.IsNullOrWhiteSpace(text)) throw Bad(id, "botSay needs role and text");
+        if (!Roles.Contains(role)) throw Bad(id, $"unknown botSay role '{role}'");
+        return new BotLine(role, LineText(b.GetProperty("text"), id, "botSay text"));
+    }
+
+    private static TutorialCheck Check(JsonElement s, string id, IReadOnlyDictionary<string, TileSpot> spots)
     {
         if (!s.TryGetProperty("check", out var c) || c.ValueKind != JsonValueKind.Object) throw Bad(id, "missing check");
         var kind = Enum(Text(c, "kind", id), id, "check", out CheckKind ck) ? ck : throw Bad(id, $"unknown check '{Text(c, "kind", id)}'");
@@ -100,7 +168,15 @@ public sealed partial record TutorialScript(
         int N(string n) => c.TryGetProperty(n, out _) ? Int(c, n, id) : 0;
         var count = N("count");
         if (kind == CheckKind.Kills && count < 1) throw Bad(id, "kills check needs count");
-        return new TutorialCheck(kind, N("x"), N("y"), N("radius"), weapon, count, N("orAfterSeconds"));
+        if (kind == CheckKind.EnergyBelow && count is < 1 or > 99) throw Bad(id, "energybelow check needs count 1-99 (percent)");
+        var (x, y, spot) = (N("x"), N("y"), (string?)null);
+        if (c.TryGetProperty("spot", out var sp))
+        {
+            spot = SpotName(sp, spots, id, $"{kind.ToString().ToLowerInvariant()} spot");
+            (x, y) = (spots[spot].X, spots[spot].Y);
+        }
+        if (kind == CheckKind.Reach && N("radius") < 1) throw Bad(id, "reach check needs radius");
+        return new TutorialCheck(kind, x, y, N("radius"), weapon, count, N("orAfterSeconds"), spot);
     }
 
     private static List<CastLine> Cast(JsonElement s, string name, string id)
@@ -110,7 +186,7 @@ public sealed partial record TutorialScript(
         foreach (var c in a.EnumerateArray())
         {
             var role = Text(c, "role", id);
-            if (role is not ("target" or "swarm" or "teammate")) throw Bad(id, $"unknown cast role '{role}'");
+            if (!Roles.Contains(role)) throw Bad(id, $"unknown cast role '{role}'");
             var seat = Text(c, "seat", id);
             if (seat is not ("in" or "spec")) throw Bad(id, $"unknown cast seat '{seat}'");
             list.Add(new CastLine(role, seat, Text(c, "script", id)) { At = Spot(c, "at", id) });
@@ -154,10 +230,10 @@ public sealed partial record TutorialScript(
         e.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : throw Bad(where, $"{name} must be a number");
 
     // Chat is single-byte text; a line is one speech bubble.
-    private static string LineText(JsonElement l, string where) =>
+    private static string LineText(JsonElement l, string where, string what = "line") =>
         l.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(l.GetString()) && l.GetString()!.All(c => c is >= ' ' and <= '~')
             ? l.GetString()!
-            : throw Bad(where, "line must be non-empty plain ASCII text");
+            : throw Bad(where, $"{what} must be non-empty plain ASCII text");
 
     private static FormatException Bad(string where, string why) => new($"tutorial script: '{where}' {why}");
 

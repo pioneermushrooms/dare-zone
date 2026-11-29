@@ -1,6 +1,9 @@
 # Live timers and scoreboards: native HUD for our clients, LVZ for Continuum (proposal)
 
-Status: proposal for Chris, not approved, nothing built. Replaces the "timers" part of Phase 5 in
+Status: approved by Chris on 2026-11-28 ("dont worry about og continuum. just worry about our clients. roll
+with it"). So the Continuum LVZ fallback (section 3) is dropped. Timers are arena-wide by default, and a
+timer may be team-only (my call; Chris didn't answer that question). Plan:
+`docs/superpowers/plans/2026-11-28-live-hud-timers.md`. Replaces the "timers" part of Phase 5 in
 `2026-11-27-game-mode-wizard-design.md`.
 
 ## Why

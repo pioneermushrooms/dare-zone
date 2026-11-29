@@ -6,8 +6,11 @@ public abstract record TutorialEvent;
 public sealed record Rotated(int Rotation) : TutorialEvent;
 public sealed record Moved(int TileX, int TileY) : TutorialEvent;
 public sealed record Fired(string Weapon) : TutorialEvent;
-/// <summary>The player killed a bot of this cast role (target|swarm|teammate).</summary>
-public sealed record Killed(string Role) : TutorialEvent;
+/// <summary>
+/// The player killed a bot of this cast role (target|swarm|teammate). <paramref name="Bot"/> is the bot's index in the
+/// run's cast, so a bot killed twice counts once for KillAll; -1 when unknown (each such kill counts).
+/// </summary>
+public sealed record Killed(string Role, int Bot = -1) : TutorialEvent;
 public sealed record EnteredSafe : TutorialEvent;
 public sealed record PickedGreen : TutorialEvent;
 public sealed record SaidPublic : TutorialEvent;
@@ -15,6 +18,8 @@ public sealed record ChangedShip(int Ship) : TutorialEvent;
 public sealed record GotFlag : TutorialEvent;
 public sealed record ScoredGoal : TutorialEvent;
 public sealed record Died : TutorialEvent;
+/// <summary>The player's energy from a position packet, and their maximum energy (0 when unknown).</summary>
+public sealed record EnergyRead(int Energy, int Max) : TutorialEvent;
 public sealed record Skip : TutorialEvent;
 public sealed record Tick : TutorialEvent;
 
@@ -24,17 +29,32 @@ public sealed record Say(TutorialLine Line, int Step, int Of) : TutorialEffect;
 public sealed record RevealPart(HudPart Part) : TutorialEffect;
 public sealed record Grant(string Prize) : TutorialEffect;
 public sealed record EngineOff : TutorialEffect;
-public sealed record EngineOn : TutorialEffect;
+/// <summary>
+/// The engines run. <paramref name="AfterShutdown"/>: the step before had them off (the swarm fight is over), so the zone
+/// resets the ship whatever happened since, and the fight's prizes (Super, Shield, Repel) don't carry on.
+/// </summary>
+public sealed record EngineOn(bool AfterShutdown = false) : TutorialEffect;
 /// <summary>Warp the player to a tile (the step's <see cref="TutorialStep.WarpPlayer"/>).</summary>
 public sealed record Warp(TileSpot To) : TutorialEffect;
 /// <summary>The full set of bots that should exist now; the zone diffs it against what is running.</summary>
 public sealed record SetCast(IReadOnlyList<CastLine> Cast) : TutorialEffect;
+/// <summary>The objective tracker's text (null clears it) and its LVZ objective index (<see cref="TutorialLvz.ObjectiveIndex"/>).</summary>
+public sealed record ShowObjective(string? Text, int? Index) : TutorialEffect;
+/// <summary>The waypoint: a spot of the script's <see cref="TutorialScript.Spots"/> and its tile, or null for none.</summary>
+public sealed record SetWaypoint(string? Spot, TileSpot? At) : TutorialEffect;
+/// <summary>An arrow points at a HUD part for a moment.</summary>
+public sealed record PointAt(HudPart Part) : TutorialEffect;
+/// <summary>A cast bot of <see cref="BotLine.Role"/> says <see cref="BotLine.Text"/> in public chat.</summary>
+public sealed record BotSays(BotLine Line) : TutorialEffect;
+/// <summary>A countdown starts; the zone moves the player on when it reaches 0.</summary>
+public sealed record Countdown(int Seconds) : TutorialEffect;
 public sealed record ShowSkipPrompt : TutorialEffect;
 public sealed record Finished : TutorialEffect;
 
 /// <summary>
 /// One player's walk through a <see cref="TutorialScript"/>. Pure: feed it events, apply the effects it returns.
-/// Dying never rewinds a step. Reach checks use Euclidean tile distance.
+/// Dying never rewinds a step. Reach checks use Euclidean tile distance. KillAll counts the swarm bots killed over the
+/// whole act (a killed swarm bot stays out for the rest of the act), each bot once.
 /// </summary>
 /// <param name="placed">
 /// The run's bots as placed (<see cref="TutorialCast.WholeCast"/>, cut short when bot names ran out); null when every
@@ -45,12 +65,17 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
     IReadOnlyList<CastLine>? placed = null)
 {
     private static readonly TimeSpan SkipPromptEvery = TimeSpan.FromSeconds(60);
+    /// <summary>An EnergyBelow step with no timer of its own moves on after this when no energy reading came.</summary>
+    public static readonly TimeSpan NoEnergyFallback = TimeSpan.FromSeconds(20);
     private const int FullTurn = 40;
 
     private DateTimeOffset _startedAt;
     private DateTimeOffset _nextPrompt;
     private int _kills;
     private int _swarmKills;
+    private readonly HashSet<int> _swarmKilled = new();
+    private int _killsAct = -1;
+    private bool _energySeen;
     private int? _lastRotation;
     private int _turned;
 
@@ -79,25 +104,21 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         return s.Steps.Skip(from).Take(stepIndex - from + 1).SelectMany(st => st.Grant).ToList();
     }
 
-    /// <summary>
-    /// Where a respawned player belongs: the last <see cref="TutorialStep.WarpPlayer"/> of the act so far (up to and
-    /// including <paramref name="stepIndex"/>), or null. A player killed with the engines off would otherwise be stuck at the start.
-    /// </summary>
-    public static TileSpot? ActWarp(TutorialScript s, int stepIndex)
-    {
-        if (stepIndex < 0 || stepIndex >= s.Steps.Count) return null;
-        var act = s.Steps[stepIndex].Act;
-        for (var i = stepIndex; i >= 0 && s.Steps[i].Act == act; i--)
-            if (s.Steps[i].WarpPlayer is { } to) return to;
-        return null;
-    }
-
     public IReadOnlyList<TutorialEffect> Start() => Enter();
 
     public IReadOnlyList<TutorialEffect> Handle(TutorialEvent e)
     {
         if (Done) return [];
-        if (e is Skip) return Advance();
+        if (e is Skip)
+        {
+            // a skipped step can leave the player where the next step doesn't expect them (outside the base)
+            var to = script.Steps[StepIndex].WarpOnSkip;
+            var next = Advance();
+            return to is { } spot ? [new Warp(spot), .. next] : next;
+        }
+
+        // every step counts the act's swarm kills, for the act's KillAll
+        if (e is Killed { Role: "swarm" } k && (k.Bot < 0 || _swarmKilled.Add(k.Bot))) _swarmKills++;
 
         var step = script.Steps[StepIndex];
         if (IsDone(step.Check, e)) return Advance();
@@ -130,7 +151,6 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
                     || (e is Tick && c.OrAfterSeconds > 0 && elapsed >= TimeSpan.FromSeconds(c.OrAfterSeconds))
                     || (e is Tick && NoneToShoot(_ => true));
             case CheckKind.KillAll:
-                if (e is Killed { Role: "swarm" }) _swarmKills++;
                 var need = SwarmNeeded();
                 return need > 0 ? _swarmKills >= need : e is Tick && NoneToShoot(c => c.Role == "swarm");
             case CheckKind.SafeZone: return e is EnteredSafe;
@@ -139,6 +159,15 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
             case CheckKind.ShipChange: return e is ChangedShip;
             case CheckKind.Flag: return e is GotFlag;
             case CheckKind.BallGoal: return e is ScoredGoal;
+            case CheckKind.EnergyBelow:
+                if (e is EnergyRead en)
+                {
+                    _energySeen = true;
+                    return en.Max > 0 && (long)en.Energy * 100 < (long)c.Count * en.Max;
+                }
+                return e is Tick && (c.OrAfterSeconds > 0
+                    ? elapsed >= TimeSpan.FromSeconds(c.OrAfterSeconds)
+                    : !_energySeen && elapsed >= NoEnergyFallback);
             default: return false;
         }
     }
@@ -185,17 +214,30 @@ public sealed class TutorialRun(TutorialScript script, Func<DateTimeOffset> cloc
         }
         _startedAt = clock();
         _nextPrompt = _startedAt + SkipPromptEvery;
-        _kills = _swarmKills = _turned = 0;
+        _kills = _turned = 0;
         _lastRotation = null;
+        _energySeen = false;
 
         var step = script.Steps[StepIndex];
+        // swarm kills count over the act: a killed bot stays out, so later steps of the act can't kill it again
+        if (step.Act != _killsAct)
+        {
+            _killsAct = step.Act;
+            _swarmKills = 0;
+            _swarmKilled.Clear();
+        }
         var fx = new List<TutorialEffect>();
         fx.AddRange(step.Reveal.Select(p => new RevealPart(p)));
         fx.AddRange(step.Grant.Select(g => new Grant(g)));
-        fx.Add(step.EngineOff ? new EngineOff() : new EngineOn());
+        fx.Add(step.EngineOff ? new EngineOff() : new EngineOn(StepIndex > 0 && script.Steps[StepIndex - 1].EngineOff));
         fx.Add(new SetCast(lean ? step.LeanCast : step.Cast));
         if (step.WarpPlayer is { } to) fx.Add(new Warp(to));
+        fx.Add(new ShowObjective(step.Objective, TutorialLvz.ObjectiveIndex(script, StepIndex)));
+        fx.Add(step.Waypoint is { } spot && script.Spots.TryGetValue(spot, out var at) ? new SetWaypoint(spot, at) : new SetWaypoint(null, null));
+        if (step.Point is { } part) fx.Add(new PointAt(part));
         fx.AddRange(step.Lines.Select(l => new Say(l, StepIndex + 1, script.Steps.Count)));
+        if (step.BotSay is { } said) fx.Add(new BotSays(said));
+        if (step.CountdownSeconds > 0) fx.Add(new Countdown(step.CountdownSeconds));
         return fx;
     }
 }

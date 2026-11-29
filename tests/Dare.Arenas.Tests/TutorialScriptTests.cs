@@ -64,17 +64,19 @@ public class TutorialScriptTests
     }
 
     [Fact]
-    public void ShippedScript_WarpsThePlayerIntoTheRing_AndPlacesTheShootingAndSwarmBots()
+    public void ShippedScript_WarpsThePlayerToTheBeaconToShoot_AndSeatsTheSwarmInTheBase()
     {
         var s = TutorialScript.Parse(Embedded());
         TutorialStep St(string id) => s.Steps.Single(x => x.Id == id);
-        Assert.Equal(new TileSpot(460, 462), St("shoot").WarpPlayer);
-        Assert.Equal(new TileSpot(460, 462), St("shutdown").WarpPlayer);
-        Assert.All(St("shoot").Cast.Concat(St("shoot").LeanCast), c => Assert.Equal(new TileSpot(468, 456), c.At));
-        foreach (var id in new[] { "swarm", "shields", "repel", "shootswarm", "super" })
+        Assert.Equal(s.Spots["beacon"], St("shoot").WarpPlayer);
+        Assert.All(St("shoot").Cast.Concat(St("shoot").LeanCast), c => Assert.Equal(s.Spots["target"], c.At));
+        foreach (var id in new[] { "ambush", "shields", "repel", "shootswarm", "super" })
         {
+            Assert.Equal(5, St(id).Cast.Count(c => c.Role == "swarm" && c.Seat == "in"));
             Assert.Equal(5, St(id).Cast.Select(c => c.At).Distinct().Count(a => a is not null));
-            Assert.Equal(new TileSpot(474, 462), St(id).LeanCast.Single().At);
+            Assert.Equal(St(id).Cast[0].At, St(id).LeanCast.Single().At);
+            Assert.True(St(id).EngineOff, id);
+            Assert.Null(St(id).WarpPlayer);
         }
     }
 
@@ -83,6 +85,7 @@ public class TutorialScriptTests
     {
         var s = TutorialScript.Parse(Embedded());
         Assert.All(s.AllLines(), l => Assert.True(l.Text.Length <= 90, l.Text));
+        Assert.All(s.Steps.Where(x => x.Objective is not null), x => Assert.True(x.Objective!.Length <= 90, x.Objective));
         Assert.Equal(20, s.Steps.Count);
     }
 
@@ -97,14 +100,15 @@ public class TutorialScriptTests
         Assert.Contains(s.Prompts, p => p.Id == "skip_popup");
         Assert.Contains(s.Prompts, p => p.Id == "try_tutorial");
         Assert.Contains(s.Prompts, p => p.Id == "arena_pointer");
+        Assert.Equal("Got yourself killed? Shake it off and get back out there.", s.Prompts.Single(p => p.Id == "death").Text);
     }
 
     [Fact]
-    public void ShippedScript_GrantsAreRealPrizes_AndStep12GivesSuperAndGun()
+    public void ShippedScript_GrantsAreRealPrizes_SuperAtSuper_ShieldsAndRepelAtShields()
     {
         var s = TutorialScript.Parse(Embedded());
         Assert.All(s.Steps.SelectMany(x => x.Grant), g => Assert.Contains(g, PrizeNames));
-        Assert.Equal(new[] { "Super", "Gun" }, s.Steps[11].Grant);
+        Assert.Equal(new[] { "Super" }, s.Steps[11].Grant);
         Assert.Equal(new[] { "Shield", "Repel" }, s.Steps[8].Grant);
     }
 
@@ -129,14 +133,155 @@ public class TutorialScriptTests
     public void ShippedScript_StepDetails()
     {
         var s = TutorialScript.Parse(Embedded());
-        Assert.True(s.Steps[6].EngineOff);
-        Assert.Equal(new[] { 3, 6, 8, 12 }, s.Steps.Select((x, i) => (x, i)).Where(t => t.x.PauseSeconds == 4).Select(t => t.i));
-        Assert.Equal(CheckKind.Kills, s.Steps[4].Check.Kind);
-        Assert.Equal(1, s.Steps[4].Check.Count);
-        Assert.Equal(CheckKind.Kills, s.Steps[10].Check.Kind);
-        Assert.Equal(1, s.Steps[10].Check.Count);
-        Assert.Equal(5, s.Steps[10].Check.OrAfterSeconds);
-        Assert.Equal(5, s.Steps[7].Cast.Count(c => c.Role == "swarm"));
-        Assert.Single(s.Steps[7].LeanCast);
+        TutorialStep St(string id) => s.Steps.Single(x => x.Id == id);
+        Assert.Equal(new[] { "energy", "shields", "statbox" }, s.Steps.Where(x => x.PauseSeconds == 4).Select(x => x.Id));
+        Assert.Equal((CheckKind.Reach, "beacon"), (St("fly").Check.Kind, St("fly").Check.Spot));
+        Assert.Equal((CheckKind.Kills, 1), (St("shoot").Check.Kind, St("shoot").Check.Count));
+        Assert.Equal((CheckKind.Weapon, "bomb"), (St("bomb").Check.Kind, St("bomb").Check.Weapon));
+        Assert.Equal((CheckKind.Reach, "base"), (St("mission").Check.Kind, St("mission").Check.Spot));
+        Assert.NotNull(St("mission").WarpOnSkip);
+        Assert.Equal((CheckKind.EnergyBelow, 30, 25), (St("ambush").Check.Kind, St("ambush").Check.Count, St("ambush").Check.OrAfterSeconds));
+        Assert.Equal([HudPart.Radar], St("ambush").Reveal);
+        Assert.Equal(HudPart.Radar, St("ambush").Point);
+        Assert.Equal(CheckKind.None, St("shields").Check.Kind);
+        Assert.Equal([HudPart.Items], St("shields").Reveal);
+        Assert.Equal(HudPart.Items, St("shields").Point);
+        Assert.Equal(new[] { "Shield", "Repel" }, St("shields").Grant);
+        Assert.Equal((CheckKind.Weapon, "repel"), (St("repel").Check.Kind, St("repel").Check.Weapon));
+        Assert.Equal((CheckKind.EnergyBelow, 15, 15), (St("shootswarm").Check.Kind, St("shootswarm").Check.Count, St("shootswarm").Check.OrAfterSeconds));
+        Assert.Equal(CheckKind.KillAll, St("super").Check.Kind);
+        Assert.Equal(CheckKind.Flag, St("flag").Check.Kind);
+        Assert.False(St("flag").EngineOff);
+        Assert.Equal([HudPart.StatBox], St("statbox").Reveal);
+        Assert.Equal(HudPart.StatBox, St("statbox").Point);
+        Assert.Equal([HudPart.Energy], St("energy").Reveal);
+        Assert.Equal(HudPart.Energy, St("energy").Point);
+        Assert.Equal(CheckKind.SafeZone, St("safezone").Check.Kind);
+        Assert.Equal(CheckKind.Green, St("green").Check.Kind);
+        Assert.Equal(CheckKind.PublicChat, St("chat").Check.Kind);
+        Assert.Equal(new BotLine("teammate", "Hey rookie, welcome aboard!"), St("chat").BotSay);
+        Assert.Contains(St("chat").Cast, c => c.Role == "teammate" && c.Seat == "in");
+        Assert.Equal(CheckKind.ShipChange, St("ship").Check.Kind);
+        Assert.Equal(CheckKind.BallGoal, St("ball").Check.Kind);
+        Assert.Equal(10, St("end").CountdownSeconds);
+        Assert.Equal(new[] { "fly", "shoot", "mission", "flag", "safezone", "ball" }, s.Steps.Where(x => x.Waypoint is not null).Select(x => x.Id));
+        Assert.Equal(new[] { "beacon", "target", "flag", "flag", "safe", "ball" }, s.Steps.Where(x => x.Waypoint is not null).Select(x => x.Waypoint));
+    }
+
+    // Draft 3, approved as is by Chris on 2026-11-28: every word verbatim ("..." for the end objective's ellipsis: chat is ASCII).
+    private static readonly (string Id, string[] Lines, string? Objective)[] Draft3 =
+    [
+        ("hello", ["Vex here. Top of the leaderboard, in case you were wondering. You weren't? Rude.", "Command says I babysit you. Fine. Try to keep up, rookie."], null),
+        ("turn", ["{left} and {right} turn the ship. Spin all the way around. I'm timing you."], "Spin a full circle: {left} / {right}"),
+        ("fly", ["{forward} thrusts, {backward} reverses. I've marked the beacon. Go touch it. Gently.", "Walls don't move, by the way. They win every argument."], "Fly to the beacon"),
+        ("energy", ["That bar up top? Energy. It's your health AND your ammo.", "Fire everything and you die tired. Ask me how I know. Actually, don't."], null),
+        ("shoot", ["Target practice. {gun} fires your guns. It's not even dodging. Embarrass it."], "Shoot down the target: {gun}"),
+        ("bomb", ["{bomb} drops a bomb. Slower, meaner. Throw one anywhere. Live a little."], "Drop a bomb: {bomb}"),
+        ("mission", ["See that base? Enemy flag's sitting in it, unguarded. Go grab it.", "Easy money. What could possibly go wrong?"], "Fly into the enemy base"),
+        ("ambush", ["Huh. Your engines just died. That's... not me. Definitely not me.", "It's a trap! Blue dots on your radar, blue names in the list: enemies. Yellow is us."], "Survive"),
+        ("shields", ["You're in the red! Here, take my spare Shields. They eat the hits so you don't have to.", "Your items are on the left. There's a Repel in there. Guess what it does."], null),
+        ("repel", ["{repel}! Shove them off you. Go on, make some space."], "Push them back: {repel}"),
+        ("shootswarm", ["Now shoot them with {gun}. Careful, guns aren't free."], "Shoot them down: {gun}"),
+        ("super", ["Here, this should help. Super, on the house. Infinite ammo, zero excuses. Finish them."], "Destroy every enemy"),
+        ("flag", ["Engines back. Not bad, rookie.", "Now grab that flag. It's why we came."], "Grab the enemy flag"),
+        ("statbox", ["That list? Everyone out here. Bounty is what you're worth. Mine's higher."], null),
+        ("safezone", ["Banged up? The safe zone's on your radar. Nobody shoots in there. Rest up."], "Fly into the safe zone"),
+        ("green", ["Those little boxes are greens. Enemies drop them when they die.", "Fly through one to loot their destroyed ship. You could find something nice."], "Pick up a green"),
+        ("chat", ["Our friend's saying hi. Press Enter, type something. Press Enter again to send.", "Be nice."], "Say hi in chat"),
+        ("ship", ["Press Esc, then a number between 1 and 8 to swap your ship. Try one.", "Then crawl back to the Warbird, ship 1."], "Change ship, then back to ship 1"),
+        ("ball", ["The ball: fly over it, {gun} shoots it. Put it in the goal. Like I would."], "Score a goal"),
+        ("end", ["That's the basics. You're almost not terrible. Almost.", "F1 has the full manual. Need a refresher? ?tutorial.", "Shipping you out to the real arena in 10 seconds. Go lose to someone."], "Heading out in 10..."),
+    ];
+
+    [Fact]
+    public void ShippedScript_IsDraft3_StepIdsInOrder_WordsVerbatim()
+    {
+        var s = TutorialScript.Parse(Embedded());
+        Assert.Equal(Draft3.Select(d => d.Id), s.Steps.Select(x => x.Id));
+        foreach (var (d, st) in Draft3.Zip(s.Steps))
+        {
+            Assert.Equal(d.Lines, st.Lines.Select(l => l.Text));
+            Assert.Equal(d.Objective, st.Objective);
+        }
+    }
+
+    [Fact]
+    public void ShippedScript_EveryWaypointAndReachNamesASpot()
+    {
+        var s = TutorialScript.Parse(Embedded());
+        Assert.All(s.Steps.Where(x => x.Waypoint is not null), x => Assert.Contains(x.Waypoint!, s.Spots.Keys));
+        Assert.All(s.Steps.Where(x => x.Check.Spot is not null), x =>
+        {
+            Assert.Equal(s.Spots[x.Check.Spot!], new TileSpot(x.Check.X, x.Check.Y));
+            Assert.True(x.Check.Radius > 0, x.Id);
+        });
+    }
+
+    // ---- the Draft 3 fields --------------------------------------------------------------------------
+
+    private const string Draft3Fields = """
+    {
+      "mentor": "Vex",
+      "spots": { "base": "450 452", "flag": "450 440" },
+      "steps": [
+        { "id": "mission", "act": 2, "lines": ["Go."], "objective": "Fly into the enemy base", "waypoint": "flag", "warpOnSkip": "450 455",
+          "check": { "kind": "reach", "spot": "base", "radius": 6 } },
+        { "id": "ambush", "act": 2, "lines": ["Trap."], "point": "radar", "check": { "kind": "energybelow", "count": 30, "orAfterSeconds": 25 } },
+        { "id": "chat", "act": 3, "lines": ["Hi."], "botSay": { "role": "teammate", "text": "Hey rookie, welcome aboard!" }, "check": { "kind": "publicchat" } },
+        { "id": "end", "act": 3, "lines": ["Bye."], "countdownSeconds": 10, "check": { "kind": "none" } }
+      ],
+      "prompts": [{ "id": "death", "text": "Got yourself killed? Shake it off and get back out there." }]
+    }
+    """;
+
+    [Fact]
+    public void Parse_ReadsTheDraft3Fields()
+    {
+        var s = TutorialScript.Parse(Draft3Fields);
+        Assert.Equal(new TileSpot(450, 452), s.Spots["base"]);
+        Assert.Equal(new TileSpot(450, 440), s.Spots["flag"]);
+        var (mission, ambush, chat, end) = (s.Steps[0], s.Steps[1], s.Steps[2], s.Steps[3]);
+        Assert.Equal("Fly into the enemy base", mission.Objective);
+        Assert.Equal("flag", mission.Waypoint);
+        Assert.Equal(new TileSpot(450, 455), mission.WarpOnSkip);
+        Assert.Equal(new TutorialCheck(CheckKind.Reach, 450, 452, 6, Spot: "base"), mission.Check);
+        Assert.Equal(HudPart.Radar, ambush.Point);
+        Assert.Equal(new TutorialCheck(CheckKind.EnergyBelow, Count: 30, OrAfterSeconds: 25), ambush.Check);
+        Assert.Equal(new BotLine("teammate", "Hey rookie, welcome aboard!"), chat.BotSay);
+        Assert.Equal(10, end.CountdownSeconds);
+        Assert.Equal("Got yourself killed? Shake it off and get back out there.", s.Prompts.Single().Text);
+    }
+
+    [Fact]
+    public void Parse_TheDraft3FieldsAreOptional()
+    {
+        var st = TutorialScript.Parse(Sample).Steps[0];
+        Assert.Empty(TutorialScript.Parse(Sample).Spots);
+        Assert.Null(st.Objective);
+        Assert.Null(st.Waypoint);
+        Assert.Null(st.Point);
+        Assert.Null(st.WarpOnSkip);
+        Assert.Null(st.BotSay);
+        Assert.Equal(0, st.CountdownSeconds);
+        Assert.Null(st.Check.Spot);
+    }
+
+    [Theory]
+    [InlineData("\"waypoint\": \"flag\"", "\"waypoint\": \"moon\"", "'mission' waypoint 'moon' is not a spot")]
+    [InlineData("\"spot\": \"base\"", "\"spot\": \"moon\"", "'mission' reach spot 'moon' is not a spot")]
+    [InlineData("\"radius\": 6", "\"radius\": 0", "'mission' reach check needs radius")]
+    [InlineData("\"warpOnSkip\": \"450 455\"", "\"warpOnSkip\": \"450\"", "'mission' warpOnSkip must be")]
+    [InlineData("\"point\": \"radar\"", "\"point\": \"moon\"", "'ambush' unknown point 'moon'")]
+    [InlineData("\"count\": 30", "\"count\": 0", "'ambush' energybelow check needs count 1-99")]
+    [InlineData("\"count\": 30", "\"count\": 100", "'ambush' energybelow check needs count 1-99")]
+    [InlineData("\"role\": \"teammate\"", "\"role\": \"boss\"", "'chat' unknown botSay role 'boss'")]
+    [InlineData("\"text\": \"Hey rookie, welcome aboard!\"", "\"text\": \"\"", "'chat' botSay needs role and text")]
+    [InlineData("\"countdownSeconds\": 10", "\"countdownSeconds\": -1", "'end' countdownSeconds must be 0 or more")]
+    [InlineData("\"objective\": \"Fly into the enemy base\"", "\"objective\": \"\"", "'mission' objective must be non-empty plain ASCII text")]
+    [InlineData("\"base\": \"450 452\"", "\"base\": \"450 1024\"", "'spots' base must be")]
+    public void Parse_RejectsBadDraft3Fields(string good, string bad, string message)
+    {
+        Assert.Contains(good, Draft3Fields);
+        Assert.Contains(message, Assert.Throws<FormatException>(() => TutorialScript.Parse(Draft3Fields.Replace(good, bad))).Message);
     }
 }

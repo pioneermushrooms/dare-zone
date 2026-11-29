@@ -40,7 +40,7 @@ const iconsTop = (h) => Math.floor(h * 0.57 + 1 - 100) - 20; // hud.rs icons_top
 const ICON_PITCH = 25, SPECIALS = 7, WEAPONS = 6, ICON = [26, 24]; // hud.rs draw_items (icons 26x24, 25 apart)
 const COUNT_TAB_RIGHT = 23 + 11; // draw_items: the icondoor count, 11 wide at x 23
 const BAR_HALF = 240, GAUGE_H = 28; // hud.rs BAR_HALF; the hlthbar frame, 116x28 at y 0
-const DIGIT = [16, 24], ENERGY_DIGITS = 4; // draw_energy's engyfont; this arena's Warbird has 3000
+const DIGIT = [16, 24], ENERGY_DIGITS = 4; // draw_energy's engyfont; this arena's Warbird has 1200, 2000 at most
 const RADAR_TEXT_UP = 16, GLYPH = [8, 12]; // draw_radar: the clock line's top 16px above the radar, 8x12 font
 const LONGEST_RADAR_LINE = "12:59pm  T20"; // radar_text: clock_text, two spaces, map_coordinate
 // chat.rs visible_rows (no chat-lines setting); sandbox.rs: chat_top = view_h - 16 - rows * 12
@@ -345,46 +345,103 @@ test("the map has the training features and matches the checked-in .lvl", () => 
   assert.ok(tiles > 0);
   const S = TrainingMap.SPOTS;
   const open = (p, r) => { for (let y = p.y - r; y <= p.y + r; y++) for (let x = p.x - r; x <= p.x + r; x++) if (at(x, y) && at(x, y) !== 171) return false; return true; };
-  for (const k of ["start", "beacon", "flag", "ball", "green"]) assert.ok(open(S[k], 3), `${k} is in open space`);
+  for (const k of ["start", "beacon", "target", "flag", "ball", "green", "door"]) assert.ok(open(S[k], 3), `${k} is in open space`);
   assert.equal(at(S.safe.x, S.safe.y), 171);
   assert.ok(grid.some((t) => t === 172), "a goal");
   assert.ok(!grid.some((t) => t === 170), "the flag is a carried flag (Flag:SpawnX/Y), not a turf tile");
-  // the ring: walls all round the beacon at its radius, with gaps to fly in
-  const ringWalls = [...Array(360).keys()].filter((a) => {
-    const r = (a * Math.PI) / 180;
-    return at(Math.round(S.beacon.x + S.ringRadius * Math.cos(r)), Math.round(S.beacon.y + S.ringRadius * Math.sin(r)));
-  }).length;
-  assert.ok(ringWalls > 200 && ringWalls < 350, `ring walls ${ringWalls}`);
+  // the enemy base: a walled room about 50x36 round the flag, its one door facing the start
+  const B = S.base.room;
+  assert.ok(B.x1 - B.x0 + 1 >= 46 && B.x1 - B.x0 + 1 <= 54 && B.y1 - B.y0 + 1 >= 32 && B.y1 - B.y0 + 1 <= 40, `base ${JSON.stringify(B)}`);
+  assert.ok(S.flag.x > B.x0 && S.flag.x < B.x1 && S.flag.y > B.y0 && S.flag.y < B.y1, "the flag is in the base");
+  const ring = [];
+  for (let x = B.x0; x <= B.x1; x++) ring.push([x, B.y0], [x, B.y1]);
+  for (let y = B.y0 + 1; y < B.y1; y++) ring.push([B.x0, y], [B.x1, y]);
+  const gaps = ring.filter(([x, y]) => !at(x, y));
+  assert.ok(gaps.length >= 5 && gaps.length <= 9, `door ${gaps.length} tiles`);
+  assert.ok(gaps.every(([, y]) => y === B.y1), "the door is in the wall facing the start (south)");
+  assert.ok(S.start.y > B.y1 && Math.abs(S.start.x - (B.x0 + B.x1) / 2) < 25, "the start is south of the base");
+  // the beacon is in open space between the start and the base door
+  assert.ok(S.beacon.y < S.start.y && S.beacon.y > B.y1 + 20, "beacon between start and base");
+  assert.ok(S.beacon.x < B.x1 && S.beacon.x > B.x0, "beacon on the way to the door");
+});
+
+test("the map's walls use the standard tile layout, on the standard tileset in the .lvl", () => {
+  global.window ??= globalThis;
+  require(path.join(ROOT, "src/Dare.Arenas/Web/wwwroot/lvl.js"));
+  require(path.join(ROOT, "src/Dare.Arenas/Web/wwwroot/autotile.js"));
+  const www = path.join(ROOT, "src/Dare.Arenas/Web/wwwroot");
+  const disk = window.Lvl.parse(new Uint8Array(fs.readFileSync(path.join(ARENA, "training.lvl"))));
+  // the layout's tile numbers are slots in the standard tileset: without it Continuum's default tiles don't join
+  assert.deepEqual(Buffer.from(disk.prefix), fs.readFileSync(path.join(www, "standard-tiles.bmp")), "training.lvl carries standard-tiles.bmp");
+  const layout = window.Autotile.fromSpec(JSON.parse(fs.readFileSync(path.join(www, "tile-layout.json"), "utf8"))).layouts[0];
+  const grid = disk.grid;
+  let walls = 0;
+  for (let i = 0; i < grid.length; i++) {
+    if (!window.Autotile.isPlainWall(grid[i])) continue;
+    walls++;
+    const x = i % 1024, y = (i - x) / 1024;
+    assert.equal(grid[i], window.Autotile.resolve(layout, window.Autotile.roleAt(grid, x, y), x, y), `wall ${x},${y} is its role's piece`);
+  }
+  assert.ok(walls > 1000, `${walls} walls`);
 });
 
 test("script coordinates and arena.conf point at the map's spots", () => {
   const S = TrainingMap.SPOTS;
-  const fly = script.steps.find((s) => s.id === "fly").check;
-  assert.deepEqual([fly.x, fly.y], [S.beacon.x, S.beacon.y]);
-  for (const s of script.steps) for (const c of [...(s.cast || []), ...(s.leanCast || [])]) {
-    for (const m of c.script.matchAll(/^point (\d+) (\d+)$/gm)) {
-      const [x, y] = [+m[1], +m[2]];
-      assert.ok(Math.hypot(x - S.beacon.x, y - S.beacon.y) < S.ringRadius - 2, `${s.id}: point ${x} ${y} is inside the ring`);
-    }
-  }
-  // warps (the player's at a step, each bot's as it takes its seat) land on open tiles inside the ring, where the
-  // swarm brain (no pathfinding) can reach the player
   const grid = TrainingMap.build();
+  const isOpen = (x, y) => grid[y * 1024 + x] === 0 || grid[y * 1024 + x] === 171;
+  const tile = (what, v) => {
+    const m = /^(\d+) (\d+)$/.exec(v);
+    assert.ok(m, `${what} "${v}" is "x y"`);
+    return [+m[1], +m[2]];
+  };
+  // every named spot in the script is the map's spot of that name, on an open tile
+  assert.ok(Object.keys(script.spots).length >= 6 && Object.keys(script.spots).length <= 10, "at most 10 spots (map markers 4210-4219)");
+  for (const [name, v] of Object.entries(script.spots)) {
+    const [x, y] = tile(`spot ${name}`, v);
+    assert.ok(S[name], `spot ${name} is in map.js SPOTS`);
+    assert.deepEqual([x, y], [S[name].x, S[name].y], `spot ${name}`);
+    assert.ok(isOpen(x, y), `spot ${name} ${x} ${y} is open`);
+  }
+  for (const s of script.steps) {
+    if (s.waypoint !== undefined) assert.ok(script.spots[s.waypoint], `${s.id}: waypoint ${s.waypoint} is a spot`);
+    if (s.check.spot !== undefined) assert.ok(script.spots[s.check.spot], `${s.id}: check spot ${s.check.spot} is a spot`);
+  }
+  assert.equal(script.steps.find((s) => s.id === "fly").check.spot, "beacon");
+  // the mission's reach: anyone through the door is in it
+  const mission = script.steps.find((s) => s.id === "mission");
+  assert.equal(mission.check.spot, "base");
+  const B = S.base.room;
+  assert.ok(B.y1 - S.base.y <= mission.check.radius, "the door row is within the base check");
+  // a skipped mission puts the player at the base door, inside the base check
+  const [dx, dy] = tile("mission warpOnSkip", mission.warpOnSkip);
+  assert.deepEqual([dx, dy], [S.door.x, S.door.y]);
+  assert.ok(Math.hypot(dx - S.base.x, dy - S.base.y) <= mission.check.radius, "the door is in the base check");
+  // the shooting bots: points and warps near the beacon in open space, where the brains (no pathfinding) reach the player
+  for (const s of script.steps) for (const c of [...(s.cast || []), ...(s.leanCast || [])]) {
+    for (const m of c.script.matchAll(/^point (\d+) (\d+)$/gm))
+      assert.ok(Math.hypot(+m[1] - S.beacon.x, +m[2] - S.beacon.y) < 15, `${s.id}: point ${m[1]} ${m[2]} near the beacon`);
+  }
   const spots = [];
   for (const s of script.steps) {
-    if (s.warpPlayer !== undefined) spots.push([`${s.id}: warpPlayer`, s.warpPlayer]);
-    for (const c of [...(s.cast || []), ...(s.leanCast || [])]) if (c.at !== undefined) spots.push([`${s.id}: ${c.role} at`, c.at]);
+    if (s.warpPlayer !== undefined) spots.push([s.id, "warpPlayer", s.warpPlayer]);
+    if (s.warpOnSkip !== undefined) spots.push([s.id, "warpOnSkip", s.warpOnSkip]);
+    for (const c of [...(s.cast || []), ...(s.leanCast || [])]) if (c.at !== undefined) spots.push([s.id, c.role, c.at]);
   }
   assert.ok(spots.length >= 14, `${spots.length} warp spots`);
-  for (const [what, at] of spots) {
-    const m = /^(\d+) (\d+)$/.exec(at);
-    assert.ok(m, `${what} "${at}" is "x y"`);
-    const [x, y] = [+m[1], +m[2]];
-    assert.ok(Math.hypot(x - S.beacon.x, y - S.beacon.y) < S.ringRadius - 2, `${what} ${x} ${y} is inside the ring`);
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++)
-      assert.equal(grid[(y + dy) * 1024 + x + dx], 0, `${what} ${x} ${y} is open`);
+  for (const [id, what, v] of spots) {
+    const [x, y] = tile(`${id}: ${what}`, v);
+    for (let ddy = -1; ddy <= 1; ddy++) for (let ddx = -1; ddx <= 1; ddx++)
+      assert.equal(grid[(y + ddy) * 1024 + x + ddx], 0, `${id}: ${what} ${x} ${y} is open`);
+    if (what === "swarm") {
+      // round the flag, inside the base, clear of the door the player comes in by
+      assert.ok(x > B.x0 + 1 && x < B.x1 - 1 && y > B.y0 + 1 && y < B.y1 - 1, `${id}: swarm ${x} ${y} is inside the base`);
+      assert.ok(Math.hypot(x - S.flag.x, y - S.flag.y) <= 14, `${id}: swarm ${x} ${y} is round the flag`);
+      assert.ok(Math.hypot(x - S.door.x, y - S.door.y) >= 8, `${id}: swarm ${x} ${y} isn't on top of the door`);
+    } else if (what === "target" || what === "warpPlayer") {
+      assert.ok(Math.hypot(x - S.beacon.x, y - S.beacon.y) < 15, `${id}: ${what} ${x} ${y} near the beacon`);
+    }
   }
-  // the bots the pilot shoots fly Javelins, the ship arena.conf makes weak (Warbirds have 3000 energy here)
+  // the bots the pilot shoots fly Javelins, the ship arena.conf makes weak
   for (const s of script.steps) for (const c of [...(s.cast || []), ...(s.leanCast || [])])
     if (c.role !== "teammate") assert.match(c.script, /^ship 2$/m, `${s.id}: ${c.role} flies a Javelin`);
   const conf = fs.readFileSync(path.join(ARENA, "arena.conf"), "utf8");
@@ -406,12 +463,232 @@ test("script coordinates and arena.conf point at the map's spots", () => {
   assert.deepEqual([+get("Soccer", "SpawnX"), +get("Soccer", "SpawnY")], [S.ball.x, S.ball.y]);
   assert.equal(+get("Flag", "FlagCount"), 1);
   assert.equal(+get("Soccer", "BallCount"), 1);
-  assert.ok(+get("Warbird", "InitialEnergy") >= 3000 && +get("Warbird", "MaximumEnergy") >= 3000);
-  assert.ok(+get("Bullet", "BulletDamageLevel") > 0);
-  assert.ok(+get("Javelin", "MaximumEnergy") < 500);
+  // Team1 (the bots) spawn in the base
+  const t1 = [+get("Spawn", "Team1-X"), +get("Spawn", "Team1-Y")], r1 = +get("Spawn", "Team1-Radius");
+  assert.ok(t1[0] - r1 > B.x0 && t1[0] + r1 < B.x1 && t1[1] - r1 > B.y0 && t1[1] + r1 < B.y1, "Team1 spawns inside the base");
+  assert.ok(S.flag.x > B.x0 && S.flag.x < B.x1 && S.flag.y > B.y0 && S.flag.y < B.y1 && +get("Flag", "SpawnRadius") <= 2, "the flag spawns in the base");
+  // the fight (energy per 10 s for recharge, fire delays in 1/100 s, damage = level + upgrade x (gun level - 1)):
+  // the Warbird starts weak, with level 1 guns and bombs and no items
+  const W = (k) => +get("Warbird", k), J = (k) => +get("Javelin", k);
+  assert.equal(W("InitialGuns"), 1);
+  assert.equal(W("InitialBombs"), 1);
+  for (const item of ["Repel", "Burst", "Brick", "Rocket", "Thor", "Decoy", "Portal"]) assert.ok(get("Warbird", `Initial${item}`) === undefined || W(`Initial${item}`) === 0, item);
+  assert.ok(W("InitialEnergy") >= 1100 && W("InitialEnergy") <= 1300, "about 1200 energy");
+  assert.ok(W("InitialRecharge") >= 110 && W("InitialRecharge") <= 160, "recharge about a third of the standard 400");
+  // firing nonstop empties a full bar in about 8 s
+  const drain = (100 / W("BulletFireDelay")) * W("BulletFireEnergy") - W("InitialRecharge") / 10;
+  const empty = W("InitialEnergy") / drain;
+  assert.ok(empty >= 7 && empty <= 9, `nonstop fire empties the bar in ${empty.toFixed(1)} s`);
+  // five Javelins firing nonstop, half their shots hitting, take a full Warbird to red (30%) in 8-12 s
+  const HIT = 0.5, swarmDps = 5 * (100 / J("BulletFireDelay")) * HIT * +get("Bullet", "BulletDamageLevel") - W("InitialRecharge") / 10;
+  const red = (W("InitialEnergy") * 0.7) / swarmDps;
+  assert.ok(red >= 8 && red <= 12, `the swarm takes the Warbird to red in ${red.toFixed(1)} s`);
+  assert.ok(J("InitialGuns") === 1 && J("MaxGuns") === 1, "the swarm's guns stay level 1");
+  assert.ok(J("MaximumEnergy") <= 5 * +get("Bullet", "BulletDamageLevel"), "a Javelin goes down in a few level 1 hits");
+  // a Javelin can keep firing on its own recharge
+  assert.ok(J("InitialRecharge") / 10 >= (100 / J("BulletFireDelay")) * J("BulletFireEnergy"), "the swarm never runs dry");
+  // greens: gun, bomb, thrust, speed, energy and recharge, each a big step
+  const PW = (k) => +(get("PrizeWeight", k) ?? 0);
+  const favoured = ["Gun", "Bomb", "Thruster", "TopSpeed", "Energy", "QuickCharge"];
+  const others = ["Rotation", "Stealth", "Cloak", "XRadar", "Warp", "BouncingBullets", "Recharge", "Glue", "MultiFire", "Proximity",
+    "AllWeapons", "Shields", "Shrapnel", "AntiWarp", "Repel", "Burst", "Decoy", "Thor", "MultiPrize", "Brick", "Rocket", "Portal"];
+  for (const k of others) assert.ok(get("PrizeWeight", k) !== undefined, `PrizeWeight:${k} set here, not left to svs`);
+  const minFav = Math.min(...favoured.map(PW)), maxOther = Math.max(...others.map(PW));
+  assert.ok(minFav >= 2 * maxOther && minFav > 0, `favoured ${minFav} vs others ${maxOther}`);
+  for (const k of ["Warp", "Portal", "Glue", "MultiPrize"]) assert.equal(PW(k), 0, k);
+  assert.ok(W("UpgradeEnergy") >= 0.15 * W("InitialEnergy") && W("MaximumEnergy") > W("InitialEnergy"), "energy greens");
+  assert.ok(W("UpgradeRecharge") >= 0.5 * W("InitialRecharge") && W("MaximumRecharge") > W("InitialRecharge"), "recharge greens");
+  assert.ok(W("UpgradeThrust") >= 0.2 * W("InitialThrust") && W("MaximumThrust") > W("InitialThrust"), "thrust greens");
+  assert.ok(W("UpgradeSpeed") >= 0.2 * W("InitialSpeed") && W("MaximumSpeed") > W("InitialSpeed"), "speed greens");
+  assert.ok(W("MaxGuns") >= 2 && W("MaxBombs") >= 2 && +get("Bullet", "BulletDamageUpgrade") >= +get("Bullet", "BulletDamageLevel"), "gun and bomb greens");
   assert.equal(+get("Prize", "EngineShutdownTime"), 32767);
   // greens appear around the map centre (Prize:MinimumVirtual tiles): that is the green field
   assert.ok(Math.hypot(S.green.x - 512, S.green.y - 512) <= 2 && +get("Prize", "MinimumVirtual") <= S.greenRadius);
   assert.ok(+get("Team", "MaxFrequency") < +get("Team", "PrivFreqStart"), "no private freqs");
   assert.equal(+get("Kill", "FixedKillReward"), 0);
+});
+
+// ---- Draft 3 guidance: objectives, waypoint arrows and markers, HUD pointers, the countdown ------------------
+// The ids the zone toggles (src/Dare.Arenas.Core/TutorialHint.cs TutorialLvz), pinned here as TutorialLvzTests pins them
+const OBJECTIVE_INDEX = { turn: 0, fly: 1, shoot: 2, bomb: 3, mission: 4, ambush: 5, repel: 6, shootswarm: 7, super: 8, flag: 9,
+  safezone: 10, green: 11, chat: 12, ship: 13, ball: 14, end: 15 };
+const MARKER_OF = { beacon: 4210, target: 4211, base: 4212, flag: 4213, safe: 4214, ball: 4215 };
+const POINTER_OF = { radar: 4320, energy: 4321, statbox: 4322, items: 4323, chat: 4324 }; // 4320 + HudPart
+// TutorialLvz.ObjectiveIndex: the number of earlier steps that have an objective
+const objectiveIndex = (i) => (script.steps[i].objective == null ? null : script.steps.slice(0, i).filter((s) => s.objective != null).length);
+const objectiveSteps = script.steps.map((s, i) => [s, objectiveIndex(i)]).filter(([, k]) => k !== null);
+const inside = (a, b) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3];
+const centreOf = (r) => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
+const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]]; // N NE E SE S SW W NW, y down
+
+test("the id mapping matches the zone's TutorialLvz for the shipped script", () => {
+  for (const [id, k] of Object.entries(OBJECTIVE_INDEX)) assert.equal(objectiveIndex(script.steps.findIndex((s) => s.id === id)), k, id);
+  assert.equal(objectiveSteps.length, Object.keys(OBJECTIVE_INDEX).length);
+  assert.deepEqual(Build.objectives(script).map((o) => [o.id, o.text]), objectiveSteps.map(([s, k]) => [6000 + k, s.objective]));
+  assert.deepEqual(Object.fromEntries(Build.markers(script).map((m) => [m.spot, m.id])), MARKER_OF);
+  assert.deepEqual(Object.keys(MARKER_OF), Object.keys(script.spots), "marker = 4210 + the spot's place in script.json's spots");
+  assert.ok(lines.length < 1000, "lines 5000+index stay below the objectives at 6000");
+});
+
+test("every new id range has its objects, server-controlled, starting off, and nothing past them", async () => {
+  const lvz = await model();
+  const ranges = [
+    ["arrows", 4300, 8], ["markers", 4210, Object.keys(script.spots).length], ["pointers", 4320, 5],
+    ["objectives", 6000, objectiveSteps.length], ["countdown digits", 4400, 11],
+  ];
+  for (const [what, from, n] of ranges) {
+    for (let id = from; id < from + n; id++) {
+      const objs = byId(lvz, id);
+      assert.equal(objs.length, 1, `${what}: object ${id}`);
+      assert.equal(objs[0].mode, SC, `${what}: ${id} mode`);
+      assert.equal(objs[0].time, 0, `${what}: ${id} stays until turned off`);
+      assert.ok(!Lvz.isReserved(id) && (id < 2000 || id > 2999), `${what}: ${id} outside 2000-2999`);
+      const im = await imageOf(lvz, objs[0]);
+      assert.ok(im.rgba.some((v, i) => i % 4 === 3 && v), `${what}: ${id} has something to see`);
+    }
+    assert.equal(byId(lvz, from + n).length, 0, `${what}: nothing at ${from + n}`);
+  }
+  for (const id of [...Object.values(POINTER_OF), 4300, 4400, 6000]) assert.equal(byId(lvz, id)[0].map, false, `${id} is a screen object`);
+});
+
+test("objective boxes: OBJECTIVE plus the text with Continuum keys, top centre under the energy bar", async () => {
+  const lvz = await model();
+  const keys = script.continuumKeys;
+  assert.equal(Build.objectiveText("Shoot down the target: {gun}", keys), "Shoot down the target: Ctrl");
+  assert.equal(Build.objectiveText("Push them back: {repel}", keys), "Push them back: Shift+Ctrl");
+  assert.equal(Build.objectiveText("{nope} stays", keys), "{nope} stays");
+  const first = byId(lvz, 6000)[0];
+  for (const [s, k] of objectiveSteps) {
+    const o = byId(lvz, 6000 + k)[0];
+    assert.equal(o.layer, TOPMOST, `${s.id} layer`);
+    assert.deepEqual([o.xRef, o.yRef, o.y], [first.xRef, first.yRef, first.y], `${s.id}: every objective in one place`);
+    const im = await imageOf(lvz, o);
+    // the picture is the label and the filled-in text, drawn the build's way
+    assert.deepEqual(im.rgba, Lvz.decodeBmp(Build.bmp(Build.objectiveImage(s.objective, keys))).rgba, `${s.id} image`);
+    const text = Build.objectiveText(s.objective, keys);
+    assert.doesNotMatch(text, /[{}]/, `${s.id}: ${text}`);
+    // keys on amber keycaps, as in the lines
+    const colours = new Set();
+    for (let i = 0; i < im.rgba.length; i += 4) colours.add(im.rgba.subarray(i, i + 3).join());
+    assert.equal(colours.has(Build.COL.keycap.join()) && colours.has(Build.COL.keycapText.join()), /\{\w+\}/.test(s.objective), `${s.id} keycaps`);
+    assert.ok(colours.has(Build.COL.edge.join()) && colours.has(Build.COL.panel.join()), `${s.id}: amber on dark`);
+    for (const [name, layoutOf] of LAYOUTS) {
+      const L = layoutOf(), r = await rect(lvz, o, L), panelR = [r[0], r[1], r[2] - Build.SHADOW, r[3] - Build.SHADOW];
+      assert.ok(Math.abs(centreOf(panelR)[0] - L.refs[1][0]) <= 1, `${name}: ${s.id} centred (${panelR})`);
+      assert.ok(r[1] >= L.parts.energy[3] && r[1] <= L.parts.energy[3] + 12, `${name}: ${s.id} just below the energy bar (${r})`);
+      for (const part of Object.keys(L.parts)) assert.ok(!overlaps(r, L.parts[part]), `${name}: ${s.id} over the ${part}`);
+      const [cx, cy] = L.refs[1];
+      assert.ok(!overlaps(r, [cx - 40, cy - 40, cx + 40, cy + 40]), `${name}: ${s.id} near the ship`);
+    }
+  }
+  // the label: "OBJECTIVE" in the panel's top row, above the text
+  assert.equal(Build.OBJECTIVE_LABEL, "OBJECTIVE");
+});
+
+// The arrows' and pointers' amber family (tools/tutorial-lvz/arrows.js): body, light and shade, and the dark outline
+const ARROW_COLOURS = () => { const A = require(path.join(ROOT, "tools/tutorial-lvz/arrows.js")).COL; return [A.body, A.light, A.shade, A.line].map((c) => c.join()); };
+
+test("waypoint arrows: solid amber arrowheads with a dark outline, ringing the ship about 60 px from the centre", async () => {
+  const lvz = await model();
+  const images = [];
+  for (let d = 0; d < 8; d++) {
+    const o = byId(lvz, 4300 + d)[0];
+    assert.deepEqual([o.xRef, o.yRef, o.layer], [1, 1, TOPMOST], `arrow ${d}`);
+    const im = await imageOf(lvz, o);
+    images.push(im.rgba.join());
+    const colours = new Set();
+    for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
+    for (const c of [...ARROW_COLOURS(), Build.COL.red.join()]) assert.ok(colours.has(c), `arrow ${d} has ${c}: ${[...colours]}`);
+    // it points its way: the ink reaches further out ahead than behind, and is narrow ahead and wide behind
+    const [ux, uy] = DIRS[d].map((v) => v / Math.hypot(...DIRS[d]));
+    let ahead = 0, behind = 0, wideAhead = 0, wideBehind = 0;
+    for (let y = 0; y < im.height; y++) for (let x = 0; x < im.width; x++) {
+      if (!im.rgba[(y * im.width + x) * 4 + 3]) continue;
+      const px = x + 0.5 - im.width / 2, py = y + 0.5 - im.height / 2, u = px * ux + py * uy, v = Math.abs(py * ux - px * uy);
+      if (u > 0) { ahead = Math.max(ahead, u); if (u > 6) wideAhead = Math.max(wideAhead, v); } else { behind = Math.max(behind, -u); wideBehind = Math.max(wideBehind, v); }
+    }
+    assert.ok(ahead > behind && wideAhead < wideBehind / 2, `arrow ${d} points its way (${ahead} ${behind} ${wideAhead} ${wideBehind})`);
+    for (const [name, layoutOf] of LAYOUTS) {
+      const L = layoutOf(), r = await rect(lvz, o, L), [cx, cy] = L.refs[1], [mx, my] = centreOf(r);
+      const dist = Math.hypot(mx - cx, my - cy);
+      assert.ok(Math.abs(dist - 60) <= 3, `${name}: arrow ${d} at ${dist.toFixed(1)} px`);
+      assert.ok(!overlaps(r, [cx - 20, cy - 20, cx + 20, cy + 20]), `${name}: arrow ${d} over the ship`);
+      for (const id of [4100, 4110, 4111]) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, id)[0], L)), `${name}: arrow ${d} over ${id}`);
+      assert.ok(((mx - cx) * ux + (my - cy) * uy) / dist > 0.999, `${name}: arrow ${d} is in its direction`);
+    }
+  }
+  assert.equal(new Set(images).size, 8, "eight different arrows");
+});
+
+test("waypoint markers: a reticle on the map at each spot, centred on its tile", async () => {
+  const lvz = await model();
+  for (const [name, id] of Object.entries(MARKER_OF)) {
+    const o = byId(lvz, id)[0];
+    assert.equal(o.map, true, `marker ${name} is a map object`);
+    const im = await imageOf(lvz, o);
+    const [tx, ty] = script.spots[name].split(" ").map(Number);
+    assert.deepEqual([o.x + im.width / 2, o.y + im.height / 2], [tx * 16 + 8, ty * 16 + 8], `marker ${name}`);
+    // a ring: ink round the edge, the space between ring and centre see-through
+    const a = (x, y) => im.rgba[(y * im.width + x) * 4 + 3];
+    const c = im.width / 2;
+    assert.ok(a(c, c) === 255 && a(c + 6, c) === 0, `marker ${name}: a centre dot inside an empty ring`);
+  }
+});
+
+test("HUD pointers sit next to their part and point at it, in the Dare client and Continuum", async () => {
+  const lvz = await model();
+  const box = byId(lvz, 4100)[0];
+  for (const [what, id] of Object.entries(POINTER_OF)) {
+    const o = byId(lvz, id)[0], dir = Build.POINTERS.find((p) => p.id === id).dir;
+    assert.equal(o.layer, TOPMOST, `pointer ${what}`);
+    const [ux, uy] = DIRS[dir].map((v) => v / Math.hypot(...DIRS[dir]));
+    for (const [name, layoutOf] of LAYOUTS) {
+      const L = layoutOf(), r = await rect(lvz, o, L), target = L.parts[what];
+      assert.ok(inside(r, [0, 0, L.w, L.h]), `${name}: pointer ${what} ${r} on screen`);
+      for (const [p, pr] of Object.entries(L.parts)) assert.ok(!overlaps(r, pr), `${name}: pointer ${what} over the ${p}`);
+      assert.ok(!overlaps(r, await rect(lvz, box, L)), `${name}: pointer ${what} over the mentor box`);
+      const [cx, cy] = L.refs[1];
+      assert.ok(!overlaps(r, [cx - 40, cy - 40, cx + 40, cy + 40]), `${name}: pointer ${what} near the ship`);
+      // a step its way from the pointer's middle reaches the part soon
+      const [mx, my] = centreOf(r);
+      let hit = null;
+      for (let t = 0; t <= 72 && hit === null; t++) { const [x, y] = [mx + ux * t, my + uy * t]; if (x >= target[0] && x < target[2] && y >= target[1] && y < target[3]) hit = t; }
+      assert.ok(hit !== null, `${name}: pointer ${what} at ${r} points at ${target}`);
+    }
+  }
+  const colours = new Set(), im = await imageOf(lvz, byId(lvz, 4320)[0]);
+  for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
+  for (const c of ARROW_COLOURS()) assert.ok(colours.has(c), `pointer has ${c}: ${[...colours]}`);
+});
+
+test("countdown digits 0-10: large amber numbers centred under the objective box", async () => {
+  const lvz = await model();
+  const obj = byId(lvz, 6000 + OBJECTIVE_INDEX.end)[0];
+  const seen = new Set();
+  for (let n = 0; n <= 10; n++) {
+    const o = byId(lvz, 4400 + n)[0];
+    assert.equal(o.layer, TOPMOST);
+    const im = await imageOf(lvz, o);
+    seen.add(im.rgba.join());
+    assert.ok(im.height >= 40, `digit ${n} is large`);
+    const colours = new Set();
+    for (let i = 0; i < im.rgba.length; i += 4) if (im.rgba[i + 3]) colours.add(im.rgba.subarray(i, i + 3).join());
+    assert.ok(colours.has(Build.COL.edge.join()), `digit ${n} amber`);
+    for (const [name, layoutOf] of LAYOUTS) {
+      const L = layoutOf(), r = await rect(lvz, o, L), b = await rect(lvz, obj, L);
+      assert.ok(Math.abs(centreOf(r)[0] - L.refs[1][0]) <= 3, `${name}: digit ${n} centred`);
+      assert.ok(r[1] >= b[3] && r[1] <= b[3] + 16, `${name}: digit ${n} under the objective box`);
+      const [cx, cy] = L.refs[1];
+      assert.ok(!overlaps(r, [cx - 40, cy - 40, cx + 40, cy + 40]), `${name}: digit ${n} near the ship`);
+      for (const d of [0, 1, 7]) assert.ok(!overlaps(r, await rect(lvz, byId(lvz, 4300 + d)[0], L)), `${name}: digit ${n} over arrow ${d}`);
+    }
+  }
+  assert.equal(seen.size, 11);
+});
+
+test("the guidance draws over the covers, the mentor box and the popups", async () => {
+  const lvz = await model();
+  const at = (id) => lvz.objects.findIndex((o) => o.id === id);
+  const guidance = [6000, 4400, 4410, ...Object.values(POINTER_OF), ...[0, 1, 2, 3, 4, 5, 6, 7].map((d) => 4300 + d)];
+  for (const id of guidance) for (const under of [4000, 4001, 4002, 4003, 4004, 4005, 4100, 4110, 4111]) assert.ok(at(under) < at(id), `${under} before ${id}`);
 });

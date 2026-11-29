@@ -1,15 +1,20 @@
 // The training arena's map: a walled 200x200 play area in the middle of the 1024x1024 grid with
-// the tutorial's places. SPOTS are tile coordinates; script.json (Reach checks, cast points) and
+// the tutorial's places. SPOTS are tile coordinates; script.json (its "spots", warps, cast points) and
 // deploy/arenas/#training/arena.conf (spawns, flag and ball) use the same numbers, and
 // tests/js/tutorial-lvz.test.js checks they agree.
 //
-//   start  - where the Warbird spawns (Spawn:Team0-X/Y)
-//   beacon - the spot to fly to (LVZ map object 4200), the centre of the ring
-//   ring   - a round wall with four gaps; the target and the swarm skit happen inside
+//   start  - where the Warbird spawns (Spawn:Team0-X/Y), south of the base
+//   beacon - the spot to fly to (LVZ map object 4200), open space between the start and the base door
+//   target - where the shooting-practice Javelin is put, near the beacon
+//   base   - the enemy base: a walled room (base.room, 50x36 tiles, walls two thick) round the flag, its
+//            one door in the south wall, facing the start. The base spot is just inside the door, the
+//            centre of the mission's Reach check (radius 7 in script.json: the door's row is in it).
+//            The bots (Spawn:Team1) spawn in it and the ambush swarm is put round the flag.
+//   door   - just inside the door, where a skipped mission puts the player (script.json warpOnSkip)
+//   flag   - Flag:SpawnX/Y of the one carried flag, inside the base
 //   green  - the green field: open space at the map centre, where Continuum puts greens
 //            (Prize:MinimumVirtual tiles around the centre)
 //   safe   - a block of safe-zone tiles
-//   flag   - Flag:SpawnX/Y of the one carried flag
 //   ball   - Soccer:SpawnX/Y of the one ball; the goal is a mouth in the east wall nearby
 "use strict";
 
@@ -17,15 +22,18 @@ const path = require("node:path");
 const fs = require("node:fs");
 
 const N = 1024;
+const WWW = path.join(__dirname, "../../src/Dare.Arenas/Web/wwwroot");
 const WALL = 1, SAFE = 171, GOAL = 172;
 const BOUNDS = { lo: 412, hi: 611 };
 const SPOTS = {
   start: { x: 450, y: 562 },
-  beacon: { x: 460, y: 462 }, ringRadius: 22,
-  target: { x: 468, y: 456 },
+  beacon: { x: 450, y: 512 },
+  target: { x: 458, y: 506 },
+  base: { x: 450, y: 452, room: { x0: 425, y0: 424, x1: 474, y1: 459 }, doorHalf: 3 },
+  door: { x: 450, y: 455 },
+  flag: { x: 450, y: 440 },
   green: { x: 512, y: 512 }, greenRadius: 20,
   safe: { x: 570, y: 450 },
-  flag: { x: 570, y: 522 },
   ball: { x: 560, y: 585 },
   goal: { x: 608, y: 585 },
 };
@@ -40,14 +48,11 @@ function build() {
   rect(lo, lo, hi, lo + 1, WALL); rect(lo, hi - 1, hi, hi, WALL);
   rect(lo, lo, lo + 1, hi, WALL); rect(hi - 1, lo, hi, hi, WALL);
 
-  // the ring round the beacon, with a gap at each compass point
-  const b = SPOTS.beacon, r = SPOTS.ringRadius;
-  for (let y = b.y - r - 2; y <= b.y + r + 2; y++) for (let x = b.x - r - 2; x <= b.x + r + 2; x++) {
-    const d = Math.hypot(x - b.x, y - b.y);
-    if (d < r - 0.8 || d > r + 0.8) continue;
-    if (Math.abs(x - b.x) <= 3 || Math.abs(y - b.y) <= 3) continue; // gaps
-    set(x, y, WALL);
-  }
+  // the enemy base: walls two thick round the room, a door in the south wall facing the start
+  const { room: B, doorHalf } = SPOTS.base;
+  rect(B.x0, B.y0, B.x1, B.y0 + 1, WALL); rect(B.x0, B.y1 - 1, B.x1, B.y1, WALL);
+  rect(B.x0, B.y0, B.x0 + 1, B.y1, WALL); rect(B.x1 - 1, B.y0, B.x1, B.y1, WALL);
+  rect(SPOTS.door.x - doorHalf, B.y1 - 1, SPOTS.door.x + doorHalf, B.y1, 0);
 
   // safe zone, in a three-sided bay
   const s = SPOTS.safe;
@@ -55,10 +60,6 @@ function build() {
   rect(s.x - 6, s.y - 6, s.x + 6, s.y - 6, WALL);
   rect(s.x + 6, s.y - 6, s.x + 6, s.y + 6, WALL);
   rect(s.x - 6, s.y + 6, s.x + 6, s.y + 6, WALL);
-
-  // the flag on a small pad of corner posts
-  const f = SPOTS.flag;
-  for (const [dx, dy] of [[-5, -5], [4, -5], [-5, 4], [4, 4]]) rect(f.x + dx, f.y + dy, f.x + dx + 1, f.y + dy + 1, WALL);
 
   // the goal: a mouth in the east wall with posts either side
   const gl = SPOTS.goal;
@@ -75,20 +76,23 @@ function build() {
 
   // walls get the standard tile layout's pieces (as the map editor does)
   globalThis.window ??= globalThis;
-  const www = path.join(__dirname, "../../src/Dare.Arenas/Web/wwwroot");
-  require(path.join(www, "autotile.js"));
-  const spec = JSON.parse(fs.readFileSync(path.join(www, "tile-layout.json"), "utf8"));
+  require(path.join(WWW, "autotile.js"));
+  const spec = JSON.parse(fs.readFileSync(path.join(WWW, "tile-layout.json"), "utf8"));
   const layout = window.Autotile.fromSpec(spec).layouts[0];
   if (!layout) throw new Error("tile-layout.json has no layout");
   window.Autotile.tidy(g, layout, [lo, lo, hi, hi]);
   return g;
 }
 
-/** The map as .lvl bytes (no tileset: Continuum's default). */
+/**
+ * The map as .lvl bytes, with the standard tileset (standard-tiles.bmp, the art the layout's tile numbers
+ * are slots of) in front: on Continuum's default tileset the same numbers are other pieces and the walls
+ * don't join. A .bmp's own size field is where the tile data starts, so the file goes in as it is.
+ */
 function lvl(grid = build()) {
   globalThis.window ??= globalThis;
-  require(path.join(__dirname, "../../src/Dare.Arenas/Web/wwwroot/lvl.js"));
-  return window.Lvl.serialize(grid, null);
+  require(path.join(WWW, "lvl.js"));
+  return window.Lvl.serialize(grid, new Uint8Array(fs.readFileSync(path.join(WWW, "standard-tiles.bmp"))));
 }
 
 module.exports = { BOUNDS, SPOTS, build, lvl };

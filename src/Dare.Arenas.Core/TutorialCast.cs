@@ -101,6 +101,21 @@ public static class TutorialCast
         return now;
     }
 
+    /// <summary>
+    /// <paramref name="now"/> with the bots in <paramref name="out"/> (indexes in it) spectating: swarm bots killed this
+    /// act stay out of their seats.
+    /// </summary>
+    public static IReadOnlyList<CastLine> WithOut(IReadOnlyList<CastLine> now, IReadOnlySet<int> @out) =>
+        @out.Count == 0 ? now : now.Select((c, i) => @out.Contains(i) && c.Seat != "spec" ? c with { Seat = "spec" } : c).ToList();
+
+    /// <summary>The bot that says a step's <see cref="BotLine"/>: the first in its seat with that role, or -1 when the step has none.</summary>
+    public static int Speaker(IReadOnlyList<CastLine> now, string role)
+    {
+        for (var i = 0; i < now.Count; i++)
+            if (now[i].Role == role && now[i].Seat == "in") return i;
+        return -1;
+    }
+
     // How many lines of the same role come before cast[i].
     private static int Nth(IReadOnlyList<CastLine> cast, int i) => cast.Take(i).Count(c => c.Role == cast[i].Role);
 

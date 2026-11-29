@@ -56,6 +56,10 @@ public sealed partial class ArenaOwnership
     /// <summary>Time between two mentor lines: one LVZ line shows at a time, so a step's lines take turns.</summary>
     private static readonly TimeSpan LinePace = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan SkipPopupShown = TimeSpan.FromSeconds(10);
+    /// <summary>How long a Continuum HUD pointer arrow stays up.</summary>
+    private static readonly TimeSpan PointerShown = TimeSpan.FromSeconds(4);
+    /// <summary>The spot a player who died (or lost the engines' shutdown) respawns at.</summary>
+    private const string SafeSpot = "safe";
     /// <summary>A trip not arrived by then has failed (the move to the training arena didn't happen): its slot is freed.</summary>
     private static readonly TimeSpan TripTimeout = TimeSpan.FromSeconds(30);
 
@@ -97,6 +101,29 @@ public sealed partial class ArenaOwnership
         public DateTimeOffset EnteredAt;
         public int TimedResends;
         public readonly HashSet<HudPart> Revealed = new();
+        /// <summary>The step's objective (text with placeholders, LVZ index) and waypoint, as last sent (mainloop).</summary>
+        public string? ObjectiveText;
+        public int? ObjectiveIndex;
+        public string? WaypointSpot;
+        public TileSpot? WaypointAt;
+        /// <summary>Continuum's LVZ objects up now: objective line, map marker, edge arrow, HUD pointer, countdown digit.</summary>
+        public short? ObjectiveShown, MarkerShown, ArrowShown, PointerShown, DigitShown;
+        public DateTimeOffset? PointerUntil;
+        /// <summary>When the end countdown runs out and the player is moved on (null: no countdown).</summary>
+        public DateTimeOffset? CountdownEndsAt;
+        /// <summary>The player's tile, as the mainloop last heard it (-1: not yet).</summary>
+        public int TileX = -1, TileY = -1;
+        /// <summary>Swarm bots (cast indexes) killed this act: spectating for the rest of <see cref="OutAct"/>.</summary>
+        public readonly HashSet<int> OutBots = new();
+        public int OutAct = -1;
+        /// <summary>The act in which a respawn lifted the engines' shutdown: the act's later steps don't put it back.</summary>
+        public int? NoShutdownAct;
+        /// <summary>The current step checks the energy: the position callback feeds readings (set on the mainloop).</summary>
+        public volatile bool WatchEnergy;
+        /// <summary>The last energy reading queued (the position callback's thread only).</summary>
+        public int LastEnergy = -1;
+        /// <summary>The highest energy read since the last respawn (mainloop).</summary>
+        public int MaxEnergySeen;
         /// <summary>Which bots were warped to their spots as they took their seats (mainloop).</summary>
         public readonly TutorialSeats Seats = new();
     }
@@ -386,6 +413,7 @@ public sealed partial class ArenaOwnership
         ResendScreen(s);
         RecordProgress(s);
         LogStep(s);
+        FlagAlreadyHeld(s);
     }
 
     /// <summary>The run stops (its bots with it); the player is not moved.</summary>
@@ -407,6 +435,7 @@ public sealed partial class ArenaOwnership
                 TutorialLvz.MentorBox, TutorialLvz.Portrait, TutorialLvz.PortraitTalking, TutorialLvz.TryPopup, TutorialLvz.Beacon,
             };
             off.AddRange(SkipPopupObjects());
+            off.AddRange(GuidanceShown(s));
             if (s.LineShown is { } line) off.Add(line);
             Toggle(player, off, false);
         }
@@ -516,6 +545,17 @@ public sealed partial class ArenaOwnership
                     if (now >= s.StartBy) StartRun(s);
                     continue;
                 }
+                if (s.PointerUntil is { } pointerOff && now >= pointerOff) HidePointer(s);
+                // the end countdown moves the player on when it runs out, whatever is still to show (or being typed)
+                if (s.CountdownEndsAt is { } ends)
+                {
+                    if (now >= ends)
+                    {
+                        EndTutorial(s, "finished");
+                        continue;
+                    }
+                    ShowDigit(s, (int)Math.Ceiling((ends - now).TotalSeconds));
+                }
                 if (s.Finishing)
                 {
                     PumpLines(s, now);
@@ -560,6 +600,7 @@ public sealed partial class ArenaOwnership
             LogStep(s);
             if (s.SkipPopupUntil is not null) HideSkipPopup(s);
             ResendScreen(s);
+            FlagAlreadyHeld(s);
         }
     }
 
@@ -583,20 +624,46 @@ public sealed partial class ArenaOwnership
                     GiveGrant(player, grant.Prize);
                     break;
                 case EngineOff:
+                    // a respawn this act lifted the shutdown, so the player can fly back to the fight: it stays lifted
+                    if (s.NoShutdownAct == CurrentAct(s)) break;
                     if (!s.EngineOff) _game.GivePrize(player, Prize.Shutdown, 1);
                     s.EngineOff = true;
                     break;
-                case EngineOn:
-                    // a ship reset ends the shutdown (and the act's prizes with it); only when the engines were off
-                    if (s.EngineOff) _game.ShipReset(player);
+                case EngineOn on:
+                    // a ship reset ends the shutdown and the act's prizes with it: whenever the engines were off, and
+                    // always as the fight ends (a respawn may have lifted the shutdown, but Super, Shield and Repel stay
+                    // with the act; a flag dropped by it is picked up again, else FlagAlreadyHeld finishes the step)
+                    if (s.EngineOff || on.AfterShutdown) _game.ShipReset(player);
                     s.EngineOff = false;
                     break;
                 case SetCast cast:
-                    s.CastNow = TutorialCast.ForStep(s.WholeCast, cast.Cast, s.Lean);
+                    if (s.OutAct != CurrentAct(s))
+                    {
+                        s.OutBots.Clear();
+                        s.OutAct = CurrentAct(s);
+                    }
+                    s.CastNow = TutorialCast.WithOut(TutorialCast.ForStep(s.WholeCast, cast.Cast, s.Lean), s.OutBots);
                     WarpSeatedBots(s);
                     break;
                 case Warp warp:
                     _game.WarpTo(player, (short)warp.To.X, (short)warp.To.Y);
+                    break;
+                case ShowObjective objective:
+                    SetObjective(s, objective.Text, objective.Index);
+                    break;
+                case SetWaypoint waypoint:
+                    SetWaypointTo(s, waypoint.Spot, waypoint.At);
+                    break;
+                case PointAt point:
+                    ShowPointer(s, point.Part);
+                    break;
+                case BotSays botSays:
+                    SayAsBot(s, botSays.Line);
+                    break;
+                case Countdown countdown:
+                    s.CountdownEndsAt = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(countdown.Seconds);
+                    if (hints) _chat.SendMessage(player, TutorialHint.Countdown(countdown.Seconds));
+                    else ShowDigit(s, countdown.Seconds);
                     break;
                 case ShowSkipPrompt:
                     ShowSkipPopup(s);
@@ -607,6 +674,7 @@ public sealed partial class ArenaOwnership
             }
         }
 
+        s.WatchEnergy = !s.Run.Done && _tutorialScript!.Steps[s.Run.StepIndex].Check.Kind == CheckKind.EnergyBelow;
         var reach = !s.Run.Done && _tutorialScript!.Steps[s.Run.StepIndex].Check.Kind == CheckKind.Reach;
         if (reach != s.BeaconOn)
         {
@@ -643,8 +711,137 @@ public sealed partial class ArenaOwnership
                 toggles.Add(new(line, true));
             }
             if (s.SkipPopupUntil is not null) toggles.AddRange(SkipPopupObjects().Select(id => new LvzObjectToggle(id, true)));
+            toggles.AddRange(GuidanceShown(s).Select(id => new LvzObjectToggle(id, true)));
         }
         Toggle(s.Player, toggles);
+    }
+
+    // ---- objective, waypoint, pointer, countdown, bot lines -----------------------------------
+
+    /// <summary>Continuum's guidance objects up now: objective line, map marker, edge arrow, HUD pointer, countdown digit.</summary>
+    private static List<short> GuidanceShown(TutorialSession s)
+    {
+        var ids = new List<short>();
+        foreach (var id in new[] { s.ObjectiveShown, s.MarkerShown, s.ArrowShown, s.PointerShown, s.DigitShown })
+            if (id is { } shown) ids.Add(shown);
+        return ids;
+    }
+
+    /// <summary>Puts <paramref name="id"/> up in place of <paramref name="shown"/> (either may be null); nothing when they're the same.</summary>
+    private void Swap(Player player, ref short? shown, short? id)
+    {
+        if (shown == id) return;
+        var toggles = new List<LvzObjectToggle>();
+        if (shown is { } old) toggles.Add(new(old, false));
+        if (id is { } now) toggles.Add(new(now, true));
+        shown = id;
+        Toggle(player, toggles);
+    }
+
+    private void SetObjective(TutorialSession s, string? text, int? index)
+    {
+        if (text == s.ObjectiveText && index == s.ObjectiveIndex) return;
+        s.ObjectiveText = text;
+        s.ObjectiveIndex = index;
+        if (_hintClients.ContainsKey(s.Player)) _chat.SendMessage(s.Player, TutorialHint.Objective(text));
+        else Swap(s.Player, ref s.ObjectiveShown, index is { } i ? TutorialLvz.Objective(i) : null);
+    }
+
+    private void SetWaypointTo(TutorialSession s, string? spot, TileSpot? at)
+    {
+        if (spot == s.WaypointSpot && at == s.WaypointAt) return;
+        s.WaypointSpot = spot;
+        s.WaypointAt = at;
+        if (_hintClients.ContainsKey(s.Player))
+        {
+            _chat.SendMessage(s.Player, TutorialHint.Waypoint(at));
+            return;
+        }
+        Swap(s.Player, ref s.MarkerShown, spot is null ? null : TutorialLvz.MarkerOf(_tutorialScript!, spot));
+        UpdateArrow(s);
+    }
+
+    /// <summary>Continuum's edge arrow toward the waypoint, from the player's last tile; toggled only when its direction changes.</summary>
+    private void UpdateArrow(TutorialSession s)
+    {
+        if (_hintClients.ContainsKey(s.Player)) return;
+        short? arrow = null;
+        if (s.WaypointAt is { } at && s.TileX >= 0 && TutorialWaypoint.ArrowFor(new TileSpot(s.TileX, s.TileY), at) is { } dir)
+            arrow = TutorialLvz.Arrow(dir);
+        Swap(s.Player, ref s.ArrowShown, arrow);
+    }
+
+    private void ShowPointer(TutorialSession s, HudPart part)
+    {
+        if (_hintClients.ContainsKey(s.Player))
+        {
+            _chat.SendMessage(s.Player, TutorialHint.Point(part));
+            return;
+        }
+        Swap(s.Player, ref s.PointerShown, TutorialLvz.Pointer(part));
+        s.PointerUntil = DateTimeOffset.UtcNow + PointerShown;
+    }
+
+    private void HidePointer(TutorialSession s)
+    {
+        s.PointerUntil = null;
+        Swap(s.Player, ref s.PointerShown, null);
+    }
+
+    /// <summary>Continuum's countdown digit (capped at the highest digit the LVZ has).</summary>
+    private void ShowDigit(TutorialSession s, int seconds)
+    {
+        if (_hintClients.ContainsKey(s.Player)) return;
+        Swap(s.Player, ref s.DigitShown, TutorialLvz.CountdownDigit(Math.Clamp(seconds, 0, TutorialLvz.MaxCountdown)));
+    }
+
+    /// <summary>The step's bot line, said in public chat by the first seated bot of its role; skipped (logged) when it has none.</summary>
+    private void SayAsBot(TutorialSession s, BotLine line)
+    {
+        var i = TutorialCast.Speaker(s.CastNow, line.Role);
+        if (i < 0 || i >= s.BotNames.Count)
+        {
+            Log(LogLevel.Warn, $"Tutorial: {s.Arena} step {StepLabel(s)} has a {line.Role} line but no {line.Role} bot in its cast; the line is skipped.");
+            return;
+        }
+        if (_playerData.FindPlayer(s.BotNames[i]) is not { } bot || !IsBot(bot) || bot.Arena is not { } arena ||
+            !string.Equals(arena.Name, s.Arena, StringComparison.OrdinalIgnoreCase))
+        {
+            Log(LogLevel.Warn, $"Tutorial: {s.Arena} step {StepLabel(s)}: the {line.Role} bot {s.BotNames[i]} isn't in the arena; its line is skipped.");
+            return;
+        }
+        SendBotLine(arena, bot, line.Text);
+    }
+
+    /// <summary>The objective and waypoint again, for a client that shows hints (after a death, or on switching to hints).</summary>
+    private void ResendGuidanceHints(TutorialSession s)
+    {
+        if (!_hintClients.ContainsKey(s.Player)) return;
+        if (s.ObjectiveText is not null) _chat.SendMessage(s.Player, TutorialHint.Objective(s.ObjectiveText));
+        if (s.WaypointAt is not null) _chat.SendMessage(s.Player, TutorialHint.Waypoint(s.WaypointAt));
+    }
+
+    /// <summary>A flag step that starts with the flag already carried (picked up during the fight) is done at once.</summary>
+    private void FlagAlreadyHeld(TutorialSession s)
+    {
+        if (s.Run.Done || _tutorialScript!.Steps[s.Run.StepIndex].Check.Kind != CheckKind.Flag || s.Player.Arena is not { } arena) return;
+        var flags = arena.GetInterface<ICarryFlagGame>();
+        if (flags is null) return;
+        int held;
+        try { held = flags.GetFlagCount(s.Player); }
+        finally { arena.ReleaseInterface(ref flags); }
+        if (held > 0) Feed(s, new GotFlag());
+    }
+
+    /// <summary>The player's maximum energy: their ship's InitialEnergy (no energy greens before the fight), or more if read.</summary>
+    private int EnergyMax(TutorialSession s, int energy)
+    {
+        s.MaxEnergySeen = Math.Max(s.MaxEnergySeen, energy);
+        var player = s.Player;
+        var initial = player.Arena?.Cfg is { } cfg && player.Ship != ShipType.Spec
+            ? _configManager.GetInt(cfg, player.Ship.ToString(), "InitialEnergy", 0)
+            : 0;
+        return Math.Max(initial, s.MaxEnergySeen);
     }
 
     /// <summary>Shows the next queued mentor line once the one before has had its time.</summary>
@@ -709,9 +906,15 @@ public sealed partial class ArenaOwnership
     {
         var off = new List<short> { TutorialLvz.MentorBox, TutorialLvz.Portrait, TutorialLvz.PortraitTalking };
         off.AddRange(SkipPopupObjects());
+        off.AddRange(GuidanceShown(s));
         if (s.LineShown is { } line) off.Add(line);
         Toggle(s.Player, off, false);
         s.LineShown = null;
+        s.ObjectiveShown = s.MarkerShown = s.ArrowShown = s.PointerShown = s.DigitShown = null;
+        s.PointerUntil = null;
+        ResendGuidanceHints(s);
+        if (s.CountdownEndsAt is { } ends)
+            _chat.SendMessage(s.Player, TutorialHint.Countdown(Math.Max(0, (int)Math.Ceiling((ends - DateTimeOffset.UtcNow).TotalSeconds))));
         if (s.LastSay is { } say) _chat.SendMessage(s.Player, TutorialHint.Say(say.Step, say.Of, say.Line.Text));
         if (s.SkipPopupUntil is not null) _chat.SendMessage(s.Player, TutorialHint.PromptSkip());
         s.SkipPopupUntil = null;
@@ -760,15 +963,25 @@ public sealed partial class ArenaOwnership
         };
         var turned = rotation != s.LastRotation;
         var moved = tileX != s.LastTileX || tileY != s.LastTileY;
-        if (!turned && !moved && fired is null) return;
+        // energy only while a step checks it (a dead ship's reading is not the fight's)
+        int energy = pos.Energy;
+        var energyRead = s.WatchEnergy && !player.Flags.IsDead && energy != s.LastEnergy;
+        if (!turned && !moved && fired is null && !energyRead) return;
         s.LastRotation = rotation;
         s.LastTileX = tileX;
         s.LastTileY = tileY;
+        if (energyRead) s.LastEnergy = energy;
         OnRun(player, run =>
         {
             if (turned) Feed(run, new Rotated(rotation));
-            if (moved) Feed(run, new Moved(tileX, tileY));
+            if (moved)
+            {
+                (run.TileX, run.TileY) = (tileX, tileY);
+                Feed(run, new Moved(tileX, tileY));
+            }
             if (fired is not null) Feed(run, new Fired(fired));
+            if (energyRead) Feed(run, new EnergyRead(energy, EnergyMax(run, energy)));
+            if (moved) UpdateArrow(run);
         });
     }
 
@@ -778,8 +991,25 @@ public sealed partial class ArenaOwnership
         if (name is not null && IsBot(killed))
             OnRun(killer, run =>
             {
-                var i = run.BotNames.ToList().FindIndex(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
-                if (i >= 0 && i < run.CastNow.Count) Feed(run, new Killed(run.CastNow[i].Role));
+                var i = BotIndex(run, name);
+                if (i < 0 || i >= run.CastNow.Count) return;
+                var role = run.CastNow[i].Role;
+                // a swarm bot shot down stays down: spectating for the rest of the act, its seat held out of the cast
+                if (role == "swarm")
+                {
+                    if (run.OutAct != CurrentAct(run))
+                    {
+                        run.OutBots.Clear();
+                        run.OutAct = CurrentAct(run);
+                    }
+                    run.OutBots.Add(i);
+                    run.CastNow = TutorialCast.WithOut(run.CastNow, run.OutBots);
+                    if (killed.Ship != ShipType.Spec) _game.SetShip(killed, ShipType.Spec);
+                    // the host's lineup still seats it: send the new one now, before the host re-seats the bot
+                    try { ReconcileBots(); }
+                    catch (Exception ex) { Log(LogLevel.Error, $"Tutorial: lineup after a swarm kill in {run.Arena}: {ex.Message}"); }
+                }
+                Feed(run, new Killed(role, i));
             });
         OnRun(killed, run => Feed(run, new Died()));
     }
@@ -869,17 +1099,43 @@ public sealed partial class ArenaOwnership
 
     private void Tutorial_Spawn(Player player, SpawnCallback.SpawnReason reason)
     {
-        // a respawn brings the engines back and loses the act's prizes: while the act has the engines off (the swarm),
-        // give back the shutdown and what the act has given so far, or a player killed at "repel" has no Repel
-        if ((reason & (SpawnCallback.SpawnReason.AfterDeath | SpawnCallback.SpawnReason.ShipChange | SpawnCallback.SpawnReason.Initial)) == 0) return;
+        // the zone's own ship reset (the engines coming back on) is not a respawn, unless it brought a dead player back
+        var died = (reason & SpawnCallback.SpawnReason.AfterDeath) != 0;
+        if ((reason & SpawnCallback.SpawnReason.ShipReset) != 0 && !died) return;
+        if (!died && (reason & (SpawnCallback.SpawnReason.ShipChange | SpawnCallback.SpawnReason.Initial)) == 0) return;
         OnRun(player, run =>
         {
-            if (!run.EngineOff || run.Run.Done) return;
-            // and put them back where the act put them (the ring), or they sit at the start where the swarm can't reach
-            if (TutorialRun.ActWarp(_tutorialScript!, run.Run.StepIndex) is { } to) _game.WarpTo(player, (short)to.X, (short)to.Y);
-            _game.GivePrize(player, Prize.Shutdown, 1);
-            foreach (var grant in TutorialRun.ActGrants(_tutorialScript!, run.Run.StepIndex)) GiveGrant(player, grant);
+            if (!run.Started || run.Finishing || run.Run.Done) return;
+            // a ship change with the engines off brings them back too: same as a respawn, without the death line
+            if (died || run.EngineOff) Respawned(run, died);
         });
+    }
+
+    /// <summary>
+    /// The player respawned (died, or changed ship with the engines off): they go to the safe zone with the engines on
+    /// (the shutdown stays off for the rest of the act, so they can fly back to the fight), get the act's prizes again
+    /// (a respawn loses them), the death line, and the step's objective, waypoint and screen again.
+    /// </summary>
+    private void Respawned(TutorialSession s, bool died)
+    {
+        var script = _tutorialScript!;
+        var player = s.Player;
+        s.MaxEnergySeen = 0;
+        if (script.Spots.TryGetValue(SafeSpot, out var safe)) _game.WarpTo(player, (short)safe.X, (short)safe.Y);
+        if (s.EngineOff)
+        {
+            s.EngineOff = false;
+            s.NoShutdownAct = CurrentAct(s);
+        }
+        foreach (var grant in TutorialRun.ActGrants(script, s.Run.StepIndex))
+            if (!string.Equals(grant, nameof(Prize.Shutdown), StringComparison.OrdinalIgnoreCase)) GiveGrant(player, grant);
+        if (died && script.Prompts.FirstOrDefault(p => p.Id == "death") is { } line)
+        {
+            s.Lines.Enqueue(new Say(line, s.Run.StepIndex + 1, script.Steps.Count));
+            PumpLines(s, DateTimeOffset.UtcNow);
+        }
+        ResendScreen(s);
+        ResendGuidanceHints(s);
     }
 
     // ---- ReconcileBots ----------------------------------------------------------------------
@@ -967,7 +1223,8 @@ public sealed partial class ArenaOwnership
                 return;
             }
             Reply(p, "You left the tutorial. Type ?tutorial any time to see it again.");
-            EndTutorial(s, s.Run.Done || s.Finishing ? "finished" : "left");
+            // ?leave during the end countdown is the end coming early
+            EndTutorial(s, s.Run.Done || s.Finishing || s.CountdownEndsAt is not null ? "finished" : "left");
         }, player);
 
     [CommandHelp(Targets = CommandTarget.None, Description = "Sent by the Dare client on entering an arena: it shows the tutorial's mentor itself.")]

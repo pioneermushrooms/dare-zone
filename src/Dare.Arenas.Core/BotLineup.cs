@@ -38,6 +38,7 @@ public static class BotLineup
                     : fields.Length == 2 && fields.All(f => int.TryParse(f, out int n) && n is >= 0 and <= 1023) ? null
                     : "a point must be two tiles, 0-1023",
                 "range" => int.TryParse(value, out int range) && range is >= 1 and <= 200 ? null : "the range must be 1-200 tiles",
+                "firedelay" => int.TryParse(value, out int delay) && delay is >= 100 and <= 5000 ? null : "the fire delay must be 100-5000 ms",
                 "greet" => null,
                 "reply" => ++replies > HostMaxReplies ? $"more than {HostMaxReplies} replies"
                     : fields.Length >= 1 && fields[0].Length <= MaxReplyKeyword ? null

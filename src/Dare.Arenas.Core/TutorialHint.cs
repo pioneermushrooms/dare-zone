@@ -21,6 +21,18 @@ public static class TutorialHint
     /// <summary>Offer the tutorial to a newcomer who entered another arena first.</summary>
     public static string PromptTry() => Prefix + "prompt try";
 
+    /// <summary>The objective tracker: <c>~tut~ objective &lt;text&gt;</c>, placeholders kept; <c>~tut~ objective</c> (no text) clears it.</summary>
+    public static string Objective(string? text) => string.IsNullOrEmpty(text) ? Prefix + "objective" : $"{Prefix}objective {text}";
+
+    /// <summary>The waypoint: <c>~tut~ waypoint &lt;tileX&gt; &lt;tileY&gt;</c>, or <c>~tut~ waypoint none</c>.</summary>
+    public static string Waypoint(TileSpot? at) => at is { } t ? $"{Prefix}waypoint {t.X} {t.Y}" : Prefix + "waypoint none";
+
+    /// <summary>Point at a HUD part: <c>~tut~ point radar|energy|statbox|items|chat</c>.</summary>
+    public static string Point(HudPart part) => $"{Prefix}point {part.ToString().ToLowerInvariant()}";
+
+    /// <summary>A countdown to leaving: <c>~tut~ countdown &lt;seconds&gt;</c>.</summary>
+    public static string Countdown(int seconds) => $"{Prefix}countdown {seconds}";
+
     /// <summary>The tutorial is over; <c>list</c> when nobody is on, so the client opens the arena list.</summary>
     public static string End(bool showArenaList) => Prefix + (showArenaList ? "end list" : "end none");
 }
@@ -35,6 +47,8 @@ public static class TutorialLvz
     public const short TryPopup = 4111;
     public const short Beacon = 4200;
     private const short CoverBase = 4000, UpperChatBand = 4005, LineBase = 5000;
+    private const short MarkerBase = 4210, ArrowBase = 4300, PointerBase = 4320, CountdownBase = 4400, ObjectiveBase = 6000;
+    public const int Markers = 10, Arrows = 8, MaxCountdown = 10;
 
     /// <summary>Every black cover: one per <see cref="HudPart"/>, plus the band above the chat lines.</summary>
     public static readonly IReadOnlyList<short> AllCovers = [4000, 4001, 4002, 4003, 4004, UpperChatBand];
@@ -45,4 +59,65 @@ public static class TutorialLvz
 
     /// <summary>The image of one mentor line or prompt.</summary>
     public static short Line(TutorialLine line) => (short)(LineBase + line.Index);
+
+    /// <summary>The waypoint's screen arrow for a direction 0-7 (N, NE, E, SE, S, SW, W, NW; <see cref="TutorialWaypoint.ArrowFor"/>): 4300-4307.</summary>
+    public static short Arrow(int direction) =>
+        direction is >= 0 and < Arrows ? (short)(ArrowBase + direction) : throw new ArgumentOutOfRangeException(nameof(direction));
+
+    public static readonly IReadOnlyList<short> AllArrows = Enumerable.Range(0, Arrows).Select(Arrow).ToList();
+
+    /// <summary>The map marker of the script's <paramref name="spotIndex"/>-th spot, in the order of <c>spots</c> in script.json: 4210-4219.</summary>
+    public static short Marker(int spotIndex) =>
+        spotIndex is >= 0 and < Markers ? (short)(MarkerBase + spotIndex) : throw new ArgumentOutOfRangeException(nameof(spotIndex));
+
+    /// <summary>The map marker of a named spot; null when the script has no such spot or it is past the tenth.</summary>
+    public static short? MarkerOf(TutorialScript script, string spot)
+    {
+        var i = script.Spots.Keys.ToList().IndexOf(spot);
+        return i is >= 0 and < Markers ? Marker(i) : null;
+    }
+
+    /// <summary>The arrow pointing at a HUD part: 4320 + the part (radar, energy, statbox, items, chat).</summary>
+    public static short Pointer(HudPart part) => (short)(PointerBase + (int)part);
+
+    public static readonly IReadOnlyList<short> AllPointers = System.Enum.GetValues<HudPart>().Select(Pointer).ToList();
+
+    /// <summary>The image of objective <paramref name="index"/> (<see cref="ObjectiveIndex"/>): 6000 + index.</summary>
+    public static short Objective(int index) =>
+        index >= 0 ? (short)(ObjectiveBase + index) : throw new ArgumentOutOfRangeException(nameof(index));
+
+    /// <summary>
+    /// The objective index of a step: its place among the steps that have an objective, in step order (the first such
+    /// step is 0); null when the step has none.
+    /// </summary>
+    public static int? ObjectiveIndex(TutorialScript script, int stepIndex)
+    {
+        if (stepIndex < 0 || stepIndex >= script.Steps.Count || script.Steps[stepIndex].Objective is null) return null;
+        return script.Steps.Take(stepIndex).Count(s => s.Objective is not null);
+    }
+
+    /// <summary>A countdown digit 0-10: 4400 + n.</summary>
+    public static short CountdownDigit(int n) =>
+        n is >= 0 and <= MaxCountdown ? (short)(CountdownBase + n) : throw new ArgumentOutOfRangeException(nameof(n));
+
+    public static readonly IReadOnlyList<short> AllCountdownDigits = Enumerable.Range(0, MaxCountdown + 1).Select(CountdownDigit).ToList();
+}
+
+/// <summary>Where the waypoint's screen arrow points.</summary>
+public static class TutorialWaypoint
+{
+    /// <summary>Within this many tiles the waypoint is about on screen: no arrow, the map marker shows it.</summary>
+    public const int OnScreenTiles = 20;
+
+    /// <summary>
+    /// The direction from the player to the target, 0-7 for N, NE, E, SE, S, SW, W, NW (y grows southward), or null when
+    /// the target is within <see cref="OnScreenTiles"/> (Euclidean).
+    /// </summary>
+    public static int? ArrowFor(TileSpot player, TileSpot target)
+    {
+        double dx = target.X - player.X, dy = target.Y - player.Y;
+        if (dx * dx + dy * dy <= OnScreenTiles * OnScreenTiles) return null;
+        var degrees = Math.Atan2(dx, -dy) * 180 / Math.PI; // 0 north, clockwise
+        return ((int)Math.Round(degrees / 45) % 8 + 8) % 8;
+    }
 }
