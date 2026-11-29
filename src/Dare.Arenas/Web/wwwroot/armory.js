@@ -15,7 +15,7 @@
   const SECTIONS = [
     { key: "ships", label: "Ships" }, { key: "Weapons", label: "Weapons" }, { key: "Items", label: "Items" },
     { key: "Effects", label: "Effects" }, { key: "Map", label: "Map art" }, { key: "Screen", label: "Screen" },
-    { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" },
+    { key: "HUD", label: "HUD" }, { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" },
   ];
   const $ = (id) => document.getElementById(id);
   const el = (tag, props, ...kids) => {

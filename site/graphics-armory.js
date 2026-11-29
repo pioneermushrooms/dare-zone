@@ -31,6 +31,8 @@ const CELLS = {
   shield: { w: 16, h: 16, row: 10 }, super: { w: 16, h: 16, row: 10 },
   over1: { w: 16, h: 16 }, over2: { w: 32, h: 32 }, over3: { w: 16, h: 16 }, over4: { w: 96, h: 96 }, over5: { w: 80, h: 80 },
   wall: { w: 16, h: 16, row: 10 }, gradient: { w: 14, h: 8, row: 1 },
+  hlthbar: { w: 232, h: 28, row: 1 }, engyfont: { w: 16, h: 24 }, icons: { w: 234, h: 144, row: 1 }, icondoor: { w: 132, h: 26, row: 1 },
+  tallfont: { w: 384, h: 192, row: 1 }, colors: { w: 128, h: 40, row: 1 },
 };
 const cellOf = (name, w = 16, h = 16) => CELLS[name] ?? { w, h, row: 1 };
 // Which tab is showing: "Weapons", or "other" for Items & effects (set by the tab bar, graphics-other.js).
@@ -269,7 +271,7 @@ function worn() {
 }
 
 function renderPickers() {
-  const ORDER = ["Weapons", "Items", "Effects", "Map", "Screen", "Banners"];
+  const ORDER = ["Weapons", "Items", "Effects", "Map", "Screen", "HUD", "Banners"];
   const rank = (w) => { const i = ORDER.indexOf(w.group ?? "Weapons"); return i < 0 ? ORDER.length : i; };
   const shownKinds = kinds.filter(inTab).map((w, i) => [w, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([w]) => w);
   if (!shownKinds.some((w) => w.name === kind) && shownKinds.length) { kind = shownKinds[0].name; ship = 0; }

@@ -15,9 +15,15 @@ public class GameGraphicsTests
         Assert.Equal(0, GameGraphics.ShipIndex("ships"));
         Assert.Contains("prompt", GameGraphics.Find("bombs")!.Generate);
         Assert.Contains("new", GameGraphics.Find("rocket")!.Generate);
-        // Every picture takes a description; only the colour gradient (a table) is recolour-only.
-        foreach (var s in GameGraphics.Slots.Where(s => s.Name != "gradient" && GameGraphics.ShipIndex(s.Name) == 0))
+        // Every picture takes a description; the colour tables and the HUD's art (fonts, icons, the
+        // energy bar) are recolour-only, since a drawing must keep their exact glyphs and cells.
+        foreach (var s in GameGraphics.Slots.Where(s => s.Name != "gradient" && s.Group != "HUD" && GameGraphics.ShipIndex(s.Name) == 0))
             Assert.Contains("prompt", s.Generate);
+        foreach (var n in new[] { "hlthbar", "engyfont", "icons", "icondoor", "tallfont", "colors" })
+        {
+            Assert.Equal("HUD", GameGraphics.Find(n)!.Group);
+            Assert.Equal(["recolor"], GameGraphics.Find(n)!.Generate);
+        }
         Assert.Contains("prompt", GameGraphics.Find("explode1")!.Generate);
         Assert.Equal(["recolor", "prompt"], GameGraphics.Find("over4")!.Generate);
         Assert.Equal(["recolor"], GameGraphics.Find("gradient")!.Generate);

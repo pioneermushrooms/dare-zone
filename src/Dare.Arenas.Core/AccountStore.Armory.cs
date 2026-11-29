@@ -34,6 +34,7 @@ public sealed partial class AccountStore
         ("warp", 288, 144), ("warppnt", 160, 16), ("exhaust", 304, 32), ("shield", 160, 16), ("super", 160, 16),
         ("over1", 240, 32), ("over2", 320, 96), ("over3", 240, 32), ("over4", 480, 192), ("over5", 320, 480),
         ("wall", 160, 32), ("gradient", 14, 8),
+        ("hlthbar", 232, 28), ("engyfont", 160, 24), ("icons", 234, 144), ("icondoor", 132, 26), ("tallfont", 384, 192), ("colors", 128, 40),
     ];
 
     private static ArmoryKind OtherKind((string Name, int W, int H) o)

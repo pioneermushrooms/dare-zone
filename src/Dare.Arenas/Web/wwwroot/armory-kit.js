@@ -33,11 +33,14 @@ window.ArmoryKit = (() => {
     warppnt: [16, 16, 10], exhaust: [16, 16, 19], shield: [16, 16, 10], super: [16, 16, 10],
     over1: [16, 16, 0], over2: [32, 32, 0], over3: [16, 16, 0], over4: [96, 96, 0], over5: [80, 80, 0],
     wall: [16, 16, 10], gradient: [14, 8, 1],
+    // The HUD: the energy digits count 0 to 9; the rest show whole (a font, a set of icons, a palette).
+    hlthbar: [232, 28, 1], engyfont: [16, 24, 0], icons: [234, 144, 1], icondoor: [132, 26, 1], tallfont: [384, 192, 1], colors: [128, 40, 1],
   };
   // How big a picture shows: whole game pixels, the same scale for pictures of the same size, so a
   // 16-pixel item is smaller than a 32-pixel asteroid, and nothing outgrows the box (112 px).
   const BOX = 112;
-  const scaleFor = (fw, fh) => Math.max(1, Math.min(3, Math.floor(BOX / Math.max(fw, fh))));
+  // A sheet wider than the box (a font, the item icons) is shrunk to fit it instead.
+  const scaleFor = (fw, fh) => (Math.max(fw, fh) > BOX ? BOX / Math.max(fw, fh) : Math.min(3, Math.floor(BOX / Math.max(fw, fh))));
   const hasTypes = (kind) => !!TYPES[kind];
 
   /** Pure black is see-through in SubSpace art. */
