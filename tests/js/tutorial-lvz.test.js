@@ -666,4 +666,5 @@ test("settings.json is the arena's settings (arena.conf over its #included svs),
   const files = { "a.conf": "[A]\nB = 1\nE = 5\n" };
   assert.deepEqual(Build.settingsJson("#include a.conf\n; c\n[A]\nB = 3 ; note\nC = text\nD=-2\n", (n) => files[n]),
     { "A:E": 5, "A:B": 3, "A:D": -2 });
+  assert.deepEqual(Build.settingsJson("[Warbird]\ninitialenergy=1000\n[warbird]\nInitialEnergy=1200\n"), { "warbird:InitialEnergy": 1200 });
 });

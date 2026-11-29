@@ -366,7 +366,7 @@ async function buildLvz(script) {
 // The arena's settings as {"Section:Key": number}: arena.conf with its #include lines read in place (the zone's
 // conf/svs, from the vendored server's Zone folder, which the deployed zone runs), later values winning, as the
 // zone reads them. This is what the browser's offline training lays over the stock settings. Comments (;) and
-// values that aren't whole numbers are left out. `include(name)` gives an included file's text.
+// values that aren't whole numbers are left out; names match in any case (the later spelling is kept). `include(name)` gives an included file's text.
 function settingsJson(conf, include = () => { throw new Error("no #include reader"); }, out = {}, depth = 0) {
   if (depth > 8) throw new Error("#include nested too deep");
   let section = null;
@@ -381,7 +381,10 @@ function settingsJson(conf, include = () => { throw new Error("no #include reade
     const kv = /^([^=]+?)\s*=\s*(.*)$/.exec(line);
     if (!kv || section === null) continue;
     const key = `${section}:${kv[1]}`;
-    if (/^-?\d+$/.test(kv[2])) { delete out[key]; out[key] = Number(kv[2]); }
+    if (!/^-?\d+$/.test(kv[2])) continue;
+    // names match in any case, as the zone reads them: a later spelling replaces an earlier one
+    for (const old of Object.keys(out)) if (old.toLowerCase() === key.toLowerCase()) delete out[old];
+    out[key] = Number(kv[2]);
   }
   return out;
 }

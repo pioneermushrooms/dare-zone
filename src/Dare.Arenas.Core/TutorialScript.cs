@@ -80,6 +80,14 @@ public sealed partial record TutorialScript(
 
     public IReadOnlyDictionary<string, TileSpot> Spots { get; init; } = new Dictionary<string, TileSpot>();
 
+    /// <summary>
+    /// The acts' titles (JSON <c>"acts": {"1": "CONTROLS"}</c>), shown over the browser tutorial's step dots. Optional;
+    /// each key is an act some step has, each title plain ASCII of at most <see cref="MaxActTitle"/> characters.
+    /// </summary>
+    public IReadOnlyDictionary<int, string> Acts { get; init; } = new Dictionary<int, string>();
+
+    public const int MaxActTitle = 24;
+
     public IEnumerable<TutorialLine> AllLines() => Steps.SelectMany(s => s.Lines).Concat(Prompts);
 
     /// <summary>Replaces <c>{action}</c> with the Continuum key name; unknown placeholders stay as written.</summary>
@@ -141,7 +149,24 @@ public sealed partial record TutorialScript(
             if (prompts.Any(x => x.Id == pid)) throw Bad(pid, "duplicate prompt id");
             prompts.Add(new TutorialLine(index++, LineText(p.TryGetProperty("text", out var t) ? t : default, pid), pid));
         }
-        return new TutorialScript(mentor, keys, steps, prompts) { Spots = spots };
+        return new TutorialScript(mentor, keys, steps, prompts) { Spots = spots, Acts = ActTitles(root, steps) };
+    }
+
+    private static Dictionary<int, string> ActTitles(JsonElement root, List<TutorialStep> steps)
+    {
+        var acts = new Dictionary<int, string>();
+        if (!root.TryGetProperty("acts", out var a)) return acts;
+        if (a.ValueKind != JsonValueKind.Object) throw Bad("acts", "must be an object of act number to title");
+        foreach (var p in a.EnumerateObject())
+        {
+            if (!int.TryParse(p.Name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var act) ||
+                !steps.Any(s => s.Act == act))
+                throw Bad("acts", $"'{p.Name}' is not an act of the steps");
+            var title = LineText(p.Value, "acts", $"act {act}'s title");
+            if (title.Length > MaxActTitle) throw Bad("acts", $"act {act}'s title is longer than {MaxActTitle} characters");
+            acts[act] = title;
+        }
+        return acts;
     }
 
     private static string SpotName(JsonElement e, IReadOnlyDictionary<string, TileSpot> spots, string id, string what)

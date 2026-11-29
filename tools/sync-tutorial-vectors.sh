@@ -1,7 +1,9 @@
 #!/bin/bash
 # Copies the tutorial's shared step vectors (tests/tutorial-vectors/*.json) and the shipped script
 # (src/Dare.Arenas/tutorial/script.json) into a dare-client checkout, as the fixtures its Rust port of
-# TutorialRun is tested with (crates/oss-client/tests/fixtures/tutorial/). Run it after changing either,
+# TutorialRun is tested with (crates/oss-client/tests/fixtures/tutorial/), and the training arena's map and
+# settings (deploy/arenas/#training/training.lvl and settings.json, written by tools/tutorial-lvz/build.js) as the
+# offline training's fixtures (crates/oss-client/tests/fixtures/training/). Run it after changing any of them,
 # then run the client's tests and commit the copied files there too. Format: tests/tutorial-vectors/README.md.
 #
 #   tools/sync-tutorial-vectors.sh [<dare-client checkout>]   (default: $CLIENT_DIR, else ~/oss-src/oss-client)
@@ -18,4 +20,7 @@ mkdir -p "$dest"
 rm -f "$dest"/*.json
 cp "$zone"/tests/tutorial-vectors/*.json "$dest/"
 cp "$zone/src/Dare.Arenas/tutorial/script.json" "$dest/script.json"
-echo "copied $(ls "$zone"/tests/tutorial-vectors/*.json | wc -l | tr -d ' ') vectors and script.json to $dest"
+training="$client/crates/oss-client/tests/fixtures/training"
+mkdir -p "$training"
+cp "$zone/deploy/arenas/#training/training.lvl" "$zone/deploy/arenas/#training/settings.json" "$training/"
+echo "copied $(ls "$zone"/tests/tutorial-vectors/*.json | wc -l | tr -d ' ') vectors and script.json to $dest, training.lvl and settings.json to $training"

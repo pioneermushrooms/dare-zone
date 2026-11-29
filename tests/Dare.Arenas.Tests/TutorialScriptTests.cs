@@ -90,6 +90,16 @@ public class TutorialScriptTests
     }
 
     [Fact]
+    public void ShippedScript_TitlesEveryAct()
+    {
+        var s = TutorialScript.Parse(Embedded());
+        Assert.Equal(s.Steps.Select(x => x.Act).Distinct().Order(), s.Acts.Keys.Order());
+        Assert.Equal("CONTROLS", s.Acts[1]);
+        Assert.Equal("THE AMBUSH", s.Acts[2]);
+        Assert.Equal("OBJECTIVES", s.Acts[3]);
+    }
+
+    [Fact]
     public void ShippedScript_LineIndexesAreContiguous_PromptsLast()
     {
         var s = TutorialScript.Parse(Embedded());
