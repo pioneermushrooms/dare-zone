@@ -148,7 +148,7 @@ public sealed partial class AccountStore
                     "every other graphic keeps the game's own size, e.g. bullets 20×50, bombs 160×208, mines 160×128, shrapnel 80×48, repel 480×192, rocket 312×48.";
         return [];
 
-        static int Rank(string k) => FindArmoryKind(k) is not null ? 0 : k == "ship" ? 1 : 2;
+        static int Rank(string k) => FindArmoryKind(k) is { Group: "Weapons" } ? 0 : k == "ship" ? 1 : 2;
     }
 
     /// <summary>Lower-case words of <paramref name="text"/> (letters and digits), each once, small words dropped: what keyword filters match.</summary>

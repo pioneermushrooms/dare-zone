@@ -565,13 +565,13 @@ const PROMPTED = new Set(["prompt", "ship-prompt"]);
 let gfxArena = "";
 
 // What you make here is also kept on your account, as in the game's Graphics overlay: weapons in
-// your armory, ships in your shipyard (/account/api/...), so you can wear it, download it, or put it
+// your Armory (ships in its Ships section, the shipyard API; everything else in /account/api/armory),
+// so you can wear it, download it, or put it
 // on another arena later. Other graphics are only the arena's.
-const ARMORY_KINDS = new Set(["bullets", "bombs", "mines", "shrapnel", "repel", "rocket"]);
 const ACCT = "/account/api";
 let saved = null; // { armory: items[], ships: ships[] } of the signed-in pilot, or null
 const isShipSlot = (name) => /^ship[1-8]$/.test(name);
-const keepsOnAccount = (slot) => ARMORY_KINDS.has(slot.name) || isShipSlot(slot.name);
+const keepsOnAccount = () => true; // every picture an arena can replace has a home in the Armory
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
 async function loadSaved() {
@@ -579,10 +579,10 @@ async function loadSaved() {
   saved = a.body?.ok || y.body?.ok ? { armory: a.body?.ok ? a.body.items : [], ships: y.body?.ok ? y.body.ships : [] } : null;
 }
 
-/** The pilot's saved items that fit `slot`: armory items of its kind, or any shipyard ship. */
+/** The pilot's saved items that fit `slot`: Armory items of its kind, or any of their ships. */
 function savedFor(slot) {
   if (!saved) return [];
-  if (ARMORY_KINDS.has(slot.name)) return saved.armory.filter((i) => i.kind === slot.name).map((i) => ({ ...i, url: `${ACCT}/armory/sheet?id=${i.id}` }));
+  if (!isShipSlot(slot.name)) return saved.armory.filter((i) => i.kind === slot.name).map((i) => ({ ...i, url: `${ACCT}/armory/sheet?id=${i.id}` }));
   if (isShipSlot(slot.name)) return saved.ships.map((s) => ({ ...s, url: `${ACCT}/shipyard/sheet?id=${s.id}` }));
   return [];
 }
@@ -593,16 +593,15 @@ function toBase64(bytes) {
   return btoa(s);
 }
 
-/** Adds a picture to the pilot's armory (weapons) or shipyard (ships); returns a note for the message. */
+/** Adds a picture to the pilot's Armory (ships through the shipyard API); returns a note for the message. */
 async function keepOnAccount(slot, bytes, name, source, prompt = "") {
-  if (!keepsOnAccount(slot)) return "";
   const ship = isShipSlot(slot.name);
-  const where = ship ? "shipyard" : "armory";
+  const api = ship ? "shipyard" : "armory", where = "Armory";
   const payload = { name: (name || slot.label).slice(0, 40), source, sheet: toBase64(bytes) };
   if (prompt) payload.prompt = prompt; // kept, so shared ones can be found by it
   if (!ship) payload.kind = slot.name;
   try {
-    const { status, body } = await post(`${ACCT}/${where}/add`, JSON.stringify(payload), "application/json");
+    const { status, body } = await post(`${ACCT}/${api}/add`, JSON.stringify(payload), "application/json");
     if (status === 401) return ` Sign in to the site to keep it in your ${where} as well.`;
     if (!body?.ok) return ` It wasn't added to your ${where}: ${body?.message || "try again"}`;
     await loadSaved();
@@ -743,7 +742,7 @@ document.addEventListener("visibilitychange", runIcons);
 
 // ---- the Armory tab: a section per group (Ships, Weapons, Items, Effects, Map, Screen, Tilesets) ----
 // Each section has one bar (which picture, Upload, Generate) and, for ships and weapons, one shelf
-// of the pilot's own Shipyard or Armory; each picture's card keeps only its Download (and Reset).
+// of the pilot's own Armory for that section; each picture's card keeps only its Download (and Reset).
 const gfxPick = new Map(); // group -> the slot name its bar acts on
 let tilesets = null; // { max, tilesets: [] } of the signed-in pilot, or null
 
@@ -846,10 +845,10 @@ function gfxSection(arena, group, slots, owner) {
   return sec;
 }
 
-/** The pilot's own Shipyard (ships) or Armory (weapons), once per section: click one to put it on. */
+/** The pilot's own Armory for this section (its ships, weapons, items...), once: click one to put it on. */
 function savedShelf(arena, slots, pick) {
   const ships = isShipSlot(slots[0].name);
-  const where = ships ? "Shipyard" : "Armory";
+  const where = `Armory: ${slots[0].group === "Map" ? "map art" : slots[0].group.toLowerCase()}`;
   const mine = ships ? savedFor(slots[0]) : slots.flatMap((s) => savedFor(s).map((i) => ({ ...i, slot: s })));
   const head = el("div", { class: "savedhead" }, el("span", { class: "title", text: `Your ${where}` }));
   if (saved) head.append(el("span", { class: "count", text: String(mine.length) }),
@@ -879,9 +878,15 @@ function gfxCard(arena, slot, owner) {
   const acts = el("div", { class: "acts" });
   const card = el("div", { class: "gfxcard" },
     el("div", { class: "head" }, el("b", { text: slot.label }), el("span", { class: "src " + slot.source, text: srcText })),
-    el("div", { class: "thumb" }, canvas),
+    TYPES[slot.name] ? el("div", { class: "types" }) : el("div", { class: "thumb" }, canvas),
     acts);
-  drawGraphic(canvas, arena, slot, false);
+  if (TYPES[slot.name]) void drawTypes(card.querySelector(".types"), arena, slot);
+  else drawGraphic(canvas, arena, slot, false);
+  if (FLIES.has(slot.name)) {
+    const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `${slot.label} at the game's own size and speed` });
+    fly.addEventListener("click", () => void openFlight(arena, slot));
+    acts.append(fly);
+  }
   const download = dlButton(`Download ${slot.label}`);
   download.addEventListener("click", () => void downloadGraphic(arena, slot));
   acts.append(download);
@@ -941,6 +946,160 @@ async function uploadTileset(f) {
 }
 
 // The arena's current picture (or the stock one) as the card's icon; ships' stock pictures share one file.
+// ---- a weapon sheet's rows by what they are in the game (as the client cuts them: view.rs) ----
+// [row, tag] per chip, grouped. Rows the client never draws (the powerball's trail) are left out.
+const lv = (from, n) => Array.from({ length: n }, (_, i) => [from + i, String(i + 1)]);
+const TYPES = {
+  bullets: [["Levels", lv(0, 4)], ["Bouncing", lv(5, 4)], ["Burst", [[4, "item"], [9, "going off"]]]],
+  bombs: [["Levels", lv(0, 4)], ["EMP", lv(4, 4)], ["Bouncing", lv(8, 4)], ["Thor", [[12, ""]]]],
+  mines: [["Levels", lv(0, 4)], ["EMP", lv(4, 4)]],
+  shrapnel: [["Levels", lv(0, 3)], ["Bouncing", lv(3, 3)]],
+  powerb: [["Ball", [[0, "normal"], [1, "phased"]]]],
+  flag: [["Flag", [[0, "theirs"], [1, "yours"]]]],
+  goal: [["Goal", [[0, "theirs"], [1, "yours"]]]],
+};
+
+/** One row of a sheet as an animated icon: `cols` frames of row `row` out of `rows`. */
+function showRowIcon(canvas, img, cols, rows, row) {
+  img = keyBlack(img);
+  const fh = img.height / rows;
+  icons.set(canvas, { img, sx: 0, sy: row * fh, sw: img.width, sh: fh, cols, rows: 1, n: cols });
+  drawIcon(canvas, 0);
+  if (onScreen) { onScreen.observe(canvas); observed.add(canvas); } else shown.add(canvas);
+  runIcons();
+}
+
+async function sheetOf(arena, name) {
+  const r = await fetch(`${API}/graphics/image?arena=${encodeURIComponent(arena)}&name=${name}`, { credentials: "same-origin" });
+  if (!r.ok) throw new Error(`Couldn't load ${name}.`);
+  return createImageBitmap(await r.blob());
+}
+
+/** The card's picture for a many-row sheet: each row as a chip, grouped by what the rows are. */
+async function drawTypes(box, arena, slot) {
+  const [cols, rows] = layoutOf(slot.name);
+  let img;
+  try { img = await sheetOf(arena, slot.name); } catch { return; }
+  for (const [label, chips] of TYPES[slot.name]) {
+    const line = el("div", { class: "chips" });
+    for (const [row, tag] of chips) {
+      const c = iconCanvas(26, `${slot.label}: ${label}${tag ? " " + tag : ""}`);
+      showRowIcon(c, img, cols, rows, row);
+      line.append(el("span", { class: "chip" }, c, tag ? el("span", { text: tag }) : null));
+    }
+    box.append(el("div", { class: "trow" }, el("span", { class: "lab", text: label }), line));
+  }
+}
+
+// ---- Watch it fly: one shot at the game's own size and speed ----
+// Timings are the client's (oss-client view.rs, sandbox.rs): bullets play 4 frames every 0.15 s,
+// bombs 10 frames a second; a bullet goes off as explode0 (16 px, 0.4 s), a bomb or thor as
+// explode2 (80 px, 1.25 s), an EMP bomb as empburst (80 px, 0.5 s). Speeds are the arena's
+// settings, in pixels per 10 seconds.
+const FLIES = new Set(["bullets", "bombs"]);
+const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
+const BOOM = { explode0: [16, 16, 0.4], explode2: [80, 80, 1.25], empburst: [80, 80, 0.5] };
+let flight = null; // { slot, sheet, booms: {}, shot, zoom, raf }
+
+function flightShots(name) {
+  if (name === "bullets") return [
+    ...[0, 1, 2, 3].map((l) => ({ label: `Level ${l + 1}`, first: l * 4, n: 4, dur: 0.15, w: 5, speed: "BulletSpeed", boom: "explode0" })),
+    ...[0, 1, 2, 3].map((l) => ({ label: `Bouncing level ${l + 1}`, first: 20 + l * 4, n: 4, dur: 0.15, w: 5, speed: "BulletSpeed", boom: "explode0" }))];
+  return [
+    ...[0, 1, 2, 3].map((l) => ({ label: `Level ${l + 1}`, first: l * 10, n: 10, dur: 1, w: 16, speed: "BombSpeed", boom: "explode2" })),
+    ...[0, 1, 2, 3].map((l) => ({ label: `EMP level ${l + 1}`, first: 40 + l * 10, n: 10, dur: 1, w: 16, speed: "BombSpeed", boom: "empburst" })),
+    ...[0, 1, 2, 3].map((l) => ({ label: `Bouncing level ${l + 1}`, first: 80 + l * 10, n: 10, dur: 1, w: 16, speed: "BombSpeed", boom: "explode2" })),
+    { label: "Thor", first: 120, n: 10, dur: 1, w: 16, speed: "BombSpeed", boom: "explode2" }];
+}
+
+/** The arena's speed for a weapon on a ship (pixels per 10 s), and whether it is the stock value. */
+function shotSpeed(ship, key) {
+  const v = Number(findSetting(ship, key)?.value);
+  if (v > 0) return [v, false];
+  return [2000, true]; // not set here: a common value, said as such
+}
+
+async function openFlight(arena, slot) {
+  const dlg = $("flydlg");
+  $("flytitle").textContent = `${slot.label}: watch it fly`;
+  $("flymsg").textContent = "Loading…";
+  const pick = $("flyshot");
+  pick.replaceChildren(...flightShots(slot.name).map((s, i) => el("option", { value: String(i), text: s.label })));
+  if (!$("flyship").options.length) $("flyship").append(...SHIPS.map((n) => el("option", { value: n, text: n })));
+  flight = { slot, sheet: null, booms: {}, shot: null, zoom: flight?.zoom ?? 1, raf: 0 };
+  dlg.showModal();
+  try {
+    const run = flight;
+    const [sheet, ...booms] = await Promise.all([sheetOf(arena, slot.name), ...Object.keys(BOOM).map((b) => sheetOf(arena, b))]);
+    if (flight !== run) return;
+    run.sheet = keyBlack(sheet);
+    Object.keys(BOOM).forEach((b, i) => { run.booms[b] = keyBlack(booms[i]); });
+    fire();
+    run.raf = requestAnimationFrame(flyFrame);
+  } catch (e) {
+    $("flymsg").textContent = e.message;
+  }
+}
+
+function fire() {
+  if (!flight?.sheet) return;
+  const s = flightShots(flight.slot.name)[Number($("flyshot").value) || 0];
+  const ship = $("flyship").value || SHIPS[0];
+  const [speed, stock] = shotSpeed(ship, s.speed);
+  flight.shot = { ...s, pxs: speed / 10, t0: performance.now(), boomAt: 0 };
+  const [bw, , bdur] = BOOM[s.boom];
+  $("flymsg").textContent = `${ship}'s ${s.speed} is ${speed}${stock ? " (this arena doesn't set it, so this uses 2000)" : ""}: ${speed / 10} pixels a second. `
+    + `The shot is ${s.w}×${s.w} pixels, ${s.n} frames every ${s.dur} s; its explosion is ${bw} pixels across and lasts ${bdur} s.`;
+}
+
+function flyFrame(now) {
+  const run = flight;
+  if (!run || !$("flydlg").open) return;
+  const stage = $("flystage");
+  const r = stage.getBoundingClientRect();
+  const W = Math.max(1, Math.round(r.width / run.zoom)), H = Math.max(1, Math.round(r.height / run.zoom));
+  if (stage.width !== W || stage.height !== H) { stage.width = W; stage.height = H; }
+  const g = stage.getContext("2d");
+  g.imageSmoothingEnabled = false;
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 90; i++) { g.fillStyle = i % 6 ? "#2b3850" : "#8193b3"; g.fillRect((i * 97) % W, (i * 53) % H, 1, 1); }
+  const wall = W - 40;
+  g.fillStyle = "#3a4558";
+  for (let y = 0; y < H; y += 16) g.fillRect(wall, y + 1, 16, 14);
+  const s = run.shot;
+  if (s) {
+    const t = (now - s.t0) / 1000;
+    const x = 12 + t * s.pxs, cy = H >> 1;
+    if (x + s.w < wall) {
+      const f = s.first + Math.floor((t / s.dur) * s.n) % s.n;
+      const cols = Math.round(run.sheet.width / s.w);
+      g.drawImage(run.sheet, (f % cols) * s.w, Math.floor(f / cols) * s.w, s.w, s.w, Math.round(x), cy - (s.w >> 1), s.w, s.w);
+    } else {
+      s.boomAt ||= now;
+      const [bw, bh, bdur] = BOOM[s.boom], img = run.booms[s.boom];
+      const cols = Math.round(img.width / bw), n = cols * Math.round(img.height / bh);
+      const bt = (now - s.boomAt) / 1000;
+      if (bt < bdur) {
+        const f = Math.min(n - 1, Math.floor((bt / bdur) * n));
+        g.drawImage(img, (f % cols) * bw, Math.floor(f / cols) * bh, bw, bh, wall - (bw >> 1), cy - (bh >> 1), bw, bh);
+      } else if (bt > bdur + 0.9) fire();
+    }
+  }
+  run.raf = requestAnimationFrame(flyFrame);
+}
+
+function wireFlight() {
+  $("flyshot").addEventListener("change", fire);
+  $("flyship").addEventListener("change", fire);
+  $("flyagain").addEventListener("click", fire);
+  for (const [id, z] of [["flyz1", 1], ["flyz2", 2]]) $(id).addEventListener("click", () => {
+    if (flight) flight.zoom = z;
+    $("flyz1").setAttribute("aria-pressed", String(z === 1));
+    $("flyz2").setAttribute("aria-pressed", String(z === 2));
+  });
+  $("flydlg").addEventListener("close", () => { if (flight) cancelAnimationFrame(flight.raf); flight = null; });
+}
+
 async function drawGraphic(canvas, arena, slot) {
   try {
     const r = await fetch(`${API}/graphics/image?arena=${encodeURIComponent(arena)}&name=${slot.name}`, { credentials: "same-origin" });
@@ -1032,6 +1191,7 @@ function waitingFor(run) {
 }
 
 function wireGraphics() {
+  wireFlight();
   $("gfxpromptform").addEventListener("submit", (e) => {
     e.preventDefault();
     if (!gen) return;

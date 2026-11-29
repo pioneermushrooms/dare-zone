@@ -381,12 +381,12 @@ function card(it) {
   return li;
 }
 
-const KEEP = { shipyard: "Keep in my Shipyard", armory: "Keep in my Armory", maps: "Keep in my maps", tilesets: "Keep in my tilesets" };
+const KEEP = { shipyard: "Keep in my Armory", armory: "Keep in my Armory", maps: "Keep in my maps", tilesets: "Keep in my tilesets" };
 const keepLabel = (k) => KEEP[k?.save] ?? `Use as my ${(k?.label ?? "graphic").toLowerCase()}`;
 
 async function keepIt(it, k, button) {
   if (!viewer) { location.href = signInHref(); return; }
-  if (k?.save === "graphics" && !confirm(`Use “${it.name}” as your ${k.label.toLowerCase()}? It replaces the one you have now (you can change it back in the Graphics overlay).`)) return;
+  if (k?.save === "graphics" && !confirm(`Use “${it.name}” as your ${k.label.toLowerCase()}? It replaces the one you have now (you can change it back in your Armory).`)) return;
   button.disabled = true;
   try {
     const r = await call("/gallery/save", { id: it.id });
@@ -399,7 +399,7 @@ async function keepIt(it, k, button) {
         r.kept === "maps" ? " (a draft: your arena keeps its map until you Publish or Apply)." : " (it goes into the map you're editing; nothing changes until you Publish).");
       return;
     }
-    say(`${it.name}: ${r.message}${k?.save === "graphics" ? "" : " Put it on in the game's Graphics overlay (Esc → G)."}`, "good");
+    say(`${it.name}: ${r.message}${k?.save === "graphics" ? "" : " Wear it from your Armory (the Armory page, or Esc → G in the game)."}`, "good");
   } catch (e) {
     say(e.message, "bad");
   } finally {
@@ -478,7 +478,7 @@ async function loadSaved() {
       ...a.items.map((i) => ({ from: "armory", id: i.id, kind: i.kind, name: i.name, prompt: i.prompt ?? "", created: i.created ?? "", url: `${API}/armory/sheet?id=${i.id}`,
         label: labels[i.kind] ?? i.kind })),
     ];
-    if (!items.length) { list.replaceChildren(el("p", { class: "empty", text: "Your Shipyard and Armory are empty. Make some in the game's Graphics overlay (Esc → G)." })); return; }
+    if (!items.length) { list.replaceChildren(el("p", { class: "empty", text: "Your Armory is empty. Make some on the Armory page, or in the game (Esc → G)." })); return; }
     list.replaceChildren(...savedGroups(items).map(([title, group]) =>
       el("section", { class: "savedgroup", "aria-label": title },
         el("h3", null, title, el("small", { text: String(group.length) })),
@@ -492,7 +492,7 @@ async function loadSaved() {
           return el("li", null, b);
         })))));
   } catch (e) {
-    list.replaceChildren(el("p", { class: "empty", text: e.status === 401 ? "Sign in to share from your Shipyard or Armory." : e.message }));
+    list.replaceChildren(el("p", { class: "empty", text: e.status === 401 ? "Sign in to share from your Armory." : e.message }));
   }
 }
 
@@ -512,7 +512,7 @@ async function pickSaved(it) {
   picked = { from: it.from, id: it.id, kind: it.kind, prompt: it.prompt };
   choices = [kindOf(it.kind)].filter(Boolean);
   showChosen(it.url, it.kind, it.name);
-  $("detect").replaceChildren("From your ", it.from === "shipyard" ? "Shipyard" : "Armory", ": ", el("b", { text: kindOf(it.kind)?.label ?? it.kind }), ".");
+  $("detect").replaceChildren("From your Armory: ", el("b", { text: kindOf(it.kind)?.label ?? it.kind }), ".");
   $("prompthint").hidden = !it.prompt;
   $("prompthint").textContent = it.prompt ? `Drawn from “${it.prompt}”: those words come along, so pilots can find it by them.` : "";
 }

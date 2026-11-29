@@ -1,15 +1,18 @@
 namespace Dare.Arenas.Core;
 
-/// <summary>One weapon sheet in a pilot's armory (its image is fetched separately).</summary>
+/// <summary>One sheet in a pilot's armory: a weapon, item, effect, map art or banner (its image is fetched separately).</summary>
 public sealed record ArmoryItem(long Id, string Kind, string Name, string Source, string Created, string Prompt = "");
 
 /// <summary>
 /// A weapon graphic the armory holds: the game's sheet of that name, its exact size (the game
 /// reads frames at fixed cells, so a replacement keeps the stock layout), and whether it can be
 /// set for one ship's shots (projectiles know their ship; repel and rocket effects don't).
-/// <see cref="Generate"/> is false for kinds the ship service doesn't make (banners).
+/// <see cref="Generate"/> is false for kinds the ship service doesn't make (banners). <see cref="Group"/> is
+/// the section it is listed under (Weapons, Items, Effects, Map, Screen, Banners); <see cref="RandomMode"/>
+/// the ship service's mode for Random ("new", or "recolor" for pictures it has no look of its own for).
 /// </summary>
-public sealed record ArmoryKind(string Name, string Label, int Width, int Height, bool PerShip, bool Prompt, string Hint, bool Generate = true);
+public sealed record ArmoryKind(string Name, string Label, int Width, int Height, bool PerShip, bool Prompt, string Hint, bool Generate = true,
+    string Group = "Weapons", string RandomMode = "new");
 
 /// <summary>
 /// Each pilot name's armory: weapon sheets (bullets, bombs, mines, shrapnel, repel, rocket) they
@@ -19,8 +22,27 @@ public sealed record ArmoryKind(string Name, string Label, int Width, int Height
 /// </summary>
 public sealed partial class AccountStore
 {
-    public const int MaxArmoryItems = 48;
-    public const int MaxArmoryImageBytes = 256 * 1024;
+    public const int MaxArmoryItems = 120;
+    public const int MaxArmoryImageBytes = 1024 * 1024; // the biggest stock sheet (the big explosion) is 320×880
+
+    // Everything else a pilot can wear over the arena's (the arena editor's slots, GameGraphics):
+    // the stock sheet's size; label, hint, section and generator modes come from GameGraphics.
+    private static readonly (string Name, int W, int H)[] OtherSheets =
+    [
+        ("prizes", 160, 16), ("powerb", 160, 48), ("flag", 160, 32), ("goal", 144, 32),
+        ("explode0", 112, 16), ("explode1", 288, 288), ("explode2", 320, 880), ("empburst", 400, 160),
+        ("warp", 288, 144), ("warppnt", 160, 16), ("exhaust", 304, 32), ("shield", 160, 16), ("super", 160, 16),
+        ("over1", 240, 32), ("over2", 320, 96), ("over3", 240, 32), ("over4", 480, 192), ("over5", 320, 480),
+        ("wall", 160, 32), ("gradient", 14, 8),
+    ];
+
+    private static ArmoryKind OtherKind((string Name, int W, int H) o)
+    {
+        var slot = GameGraphics.Find(o.Name)!;
+        var random = slot.Generate.Contains("new") ? "new" : "recolor";
+        return new ArmoryKind(o.Name, slot.Label, o.W, o.H, false, slot.Generate.Contains("prompt"), slot.Hint,
+            Generate: slot.Generate.Count > 0, Group: slot.Group, RandomMode: random);
+    }
 
     public static readonly IReadOnlyList<ArmoryKind> ArmoryKinds =
     [
@@ -32,7 +54,8 @@ public sealed partial class AccountStore
         new("rocket", "Rocket", 312, 48, false, true, "24×24 frames: the rocket's trail, a flash, a glow, then smoke. Every ship's rocket looks the same."),
         // Not a weapon: the pilot's banner, shown beside their name. Its slot (every ship) is the banner the zone shows.
         new("banner", "Banner", BannerFile.Width, BannerFile.Height, false, false,
-            "12×8 pixels in the game's 256 colours, shown beside your name in the game. A banner you set in Continuum itself wins over this one.", false),
+            "12×8 pixels in the game's 256 colours, shown beside your name in the game. A banner you set in Continuum itself wins over this one.", false, Group: "Banners"),
+        .. OtherSheets.Select(OtherKind),
     ];
 
     public static ArmoryKind? FindArmoryKind(string? name) =>
@@ -73,7 +96,7 @@ public sealed partial class AccountStore
     public Result AddArmoryItem(long accountId, string? kind, string? name, string source, byte[] image, out long itemId, string? prompt = null)
     {
         itemId = 0;
-        if (FindArmoryKind(kind) is not { } k) return Fail("That isn't one of the weapons.");
+        if (FindArmoryKind(kind) is not { } k) return Fail("That isn't something the armory keeps.");
         if (!ShipSources.Contains(source)) return Fail("Unknown source.");
         if (!IsArmorySheet(k, image, out var why)) return Fail(why);
         if (k.Name == "banner") image = BannerFile.Normalise(image); // the game's own 8-bit file, whatever it came as
@@ -84,11 +107,11 @@ public sealed partial class AccountStore
             if (Scalar("SELECT COUNT(*) FROM accounts WHERE id = $id AND status = 'active'", ("$id", accountId)) == 0)
                 return Fail("Sign in again first.");
             if (Scalar("SELECT COUNT(*) FROM armory_items WHERE person_id = $p", ("$p", PersonKey(accountId))) >= MaxArmoryItems)
-                return Fail($"Your armory is full ({MaxArmoryItems}). Remove one first.");
+                return Fail($"Your Armory is full ({MaxArmoryItems}). Remove one first.");
             Run("INSERT INTO armory_items(account_id, person_id, kind, name, source, png, created, prompt) VALUES($a, $who, $k, $n, $s, $p, $c, $pr)", ("$who", PersonKey(accountId)),
                 ("$a", accountId), ("$k", k.Name), ("$n", clean), ("$s", source), ("$p", image), ("$c", Now()), ("$pr", CleanPrompt(prompt)));
             id = Scalar("SELECT last_insert_rowid()");
-            return Ok("Added to your armory.");
+            return Ok("Added to your Armory.");
         });
         itemId = id;
         return r;
@@ -98,10 +121,10 @@ public sealed partial class AccountStore
     public Result RemoveArmoryItem(long accountId, long itemId) => Tx(() =>
     {
         if (Scalar("SELECT COUNT(*) FROM armory_items WHERE id = $id AND person_id = $p", ("$id", itemId), ("$p", PersonKey(accountId))) == 0)
-            return Fail("That isn't in your armory.");
+            return Fail("That isn't in your Armory.");
         Run("DELETE FROM armory_slots WHERE item_id = $id", ("$id", itemId)); // every name of the account that had it equipped
         Run("DELETE FROM armory_items WHERE id = $id", ("$id", itemId));
-        return Ok("Removed from your armory.");
+        return Ok("Removed from your Armory.");
     });
 
     /// <summary>
@@ -110,7 +133,7 @@ public sealed partial class AccountStore
     /// </summary>
     public Result SetArmorySlot(long accountId, string? kind, int ship, long itemId)
     {
-        if (FindArmoryKind(kind) is not { } k) return Fail("That isn't one of the weapons.");
+        if (FindArmoryKind(kind) is not { } k) return Fail("That isn't something the armory keeps.");
         if (ship is < 0 or > ShipSlots) return Fail("Choose every ship, or a ship from 1 to 8.");
         if (ship > 0 && !k.PerShip) return Fail($"{k.Label} looks the same for every ship.");
         var where = ship == 0 ? "every ship" : $"ship {ship}";
@@ -123,7 +146,7 @@ public sealed partial class AccountStore
             }
             if (Scalar("SELECT COUNT(*) FROM armory_items WHERE id = $id AND person_id = $p AND kind = $k",
                     ("$id", itemId), ("$p", PersonKey(accountId)), ("$k", k.Name)) == 0)
-                return Fail($"That isn't {k.Label.ToLowerInvariant()} in your armory.");
+                return Fail($"That isn't {k.Label.ToLowerInvariant()} in your Armory.");
             Run("INSERT OR REPLACE INTO armory_slots(account_id, kind, ship, item_id) VALUES($a, $k, $s, $id)",
                 ("$a", accountId), ("$k", k.Name), ("$s", ship), ("$id", itemId));
             return Ok($"{k.Label} on {where}.");

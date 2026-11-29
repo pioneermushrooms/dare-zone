@@ -1,4 +1,6 @@
-// The in-game Graphics overlay's Armory tab (in the game: Esc then G, or F8).
+// The in-game Armory overlay's Weapons and Items & effects tabs (in the game: Esc then G, or F8).
+// Both show this panel: Weapons the weapon sheets, Items & effects everything else the Armory keeps
+// (items, effects, map art, the colour gradient, banners), each section under its own heading.
 //
 // Like the shipyard, but for weapons: bullets, bombs, mines, shrapnel, repel and rocket sheets
 // the pilot uploaded or generated (Random: a fresh look; Prompt: drawn from a description), kept
@@ -23,7 +25,17 @@ const CELLS = {
   repel: { w: 96, h: 96 },
   rocket: { w: 24, h: 24 },
   banner: { w: 12, h: 8, row: 1 },
+  prizes: { w: 16, h: 16, row: 10 }, powerb: { w: 16, h: 16, row: 10 }, flag: { w: 16, h: 16, row: 10 }, goal: { w: 16, h: 16, row: 9 },
+  explode0: { w: 16, h: 16 }, explode1: { w: 48, h: 48 }, explode2: { w: 80, h: 80 }, empburst: { w: 80, h: 80 },
+  warp: { w: 48, h: 48 }, warppnt: { w: 16, h: 16, row: 10 }, exhaust: { w: 16, h: 16, row: 19 },
+  shield: { w: 16, h: 16, row: 10 }, super: { w: 16, h: 16, row: 10 },
+  over1: { w: 16, h: 16 }, over2: { w: 32, h: 32 }, over3: { w: 16, h: 16 }, over4: { w: 96, h: 96 }, over5: { w: 80, h: 80 },
+  wall: { w: 16, h: 16, row: 10 }, gradient: { w: 14, h: 8, row: 1 },
 };
+const cellOf = (name, w = 16, h = 16) => CELLS[name] ?? { w, h, row: 1 };
+// Which tab is showing: "Weapons", or "other" for Items & effects (set by the tab bar, graphics-other.js).
+let tabGroup = "Weapons";
+const inTab = (k) => (tabGroup === "Weapons" ? (k.group ?? "Weapons") === "Weapons" : (k.group ?? "Weapons") !== "Weapons");
 const BANNER = "banner";
 const isBanner = (name) => name === BANNER;
 
@@ -69,7 +81,7 @@ async function call(path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
-  if (response.status === 401) { armory = null; throw new Error("Sign in to keep an armory."); }
+  if (response.status === 401) { armory = null; throw new Error("Sign in to keep an Armory."); }
   if (!response.ok || data.ok === false) throw new Error(data.message || "That didn't work. Try again.");
   return data;
 }
@@ -190,7 +202,7 @@ let tick = 0;
 
 /** The frames a preview plays: level 1's row of a sprite sheet, or every frame of a burst. */
 function frames(sheet, name) {
-  const cell = CELLS[name];
+  const cell = cellOf(name, sheet.width, sheet.height);
   const cols = Math.floor(sheet.width / cell.w), rows = Math.floor(sheet.height / cell.h);
   const n = cell.row ? Math.min(cell.row, cols) : cols * rows;
   return { cell, cols, n: Math.max(1, n) };
@@ -257,8 +269,20 @@ function worn() {
 }
 
 function renderPickers() {
+  const ORDER = ["Weapons", "Items", "Effects", "Map", "Screen", "Banners"];
+  const rank = (w) => { const i = ORDER.indexOf(w.group ?? "Weapons"); return i < 0 ? ORDER.length : i; };
+  const shownKinds = kinds.filter(inTab).map((w, i) => [w, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([w]) => w);
+  if (!shownKinds.some((w) => w.name === kind) && shownKinds.length) { kind = shownKinds[0].name; ship = 0; }
   const k = kindOf(kind);
-  kindList.replaceChildren(...kinds.map((w) => {
+  let group = "";
+  kindList.replaceChildren(...shownKinds.flatMap((w) => {
+    const out = [];
+    if (tabGroup !== "Weapons" && w.group !== group) {
+      group = w.group;
+      const h = document.createElement("h4");
+      h.textContent = group;
+      out.push(h);
+    }
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = w.label;
@@ -270,7 +294,8 @@ function renderPickers() {
       showReview(null);
       void render();
     });
-    return b;
+    out.push(b);
+    return out;
   }));
   shipList.hidden = !k?.perShip;
   shipList.replaceChildren(...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((s) => {
@@ -339,7 +364,7 @@ function renderList() {
     pick.title = `${it.name}: ${putOn(kind, k?.perShip ? ship : 0)}`;
     const art = document.createElement("span");
     art.className = "art";
-    const cell = CELLS[kind];
+    const cell = cellOf(kind, k.width, k.height);
     // The first frame: the sheet is (width / cell) frames across and (height / cell) down.
     art.style.backgroundImage = `url("${API}/sheet?id=${it.id}")`;
     art.style.backgroundSize = `${(k.width / cell.w) * 100}% ${(k.height / cell.h) * 100}%`;
@@ -375,7 +400,7 @@ function renderList() {
   if (armory && !items.length) {
     const empty = document.createElement("li");
     empty.className = "empty";
-    empty.textContent = `${k?.label ?? "Weapons"} you approve land here.`;
+    empty.textContent = `${k?.label ?? "Pictures"} you approve land here, in your Armory.`;
     list.append(empty);
   }
 }
@@ -578,5 +603,5 @@ new MutationObserver(() => { if (dialog.open && !panel.hidden) void refresh(); }
   .observe(dialog, { attributes: true, attributeFilter: ["open"] });
 // The tab bar (graphics-other.js) says which panel is showing.
 dialog.addEventListener("gfx-tab", (event) => {
-  if (event.detail === "gfx-armory") { say(""); void refresh(); } else stopPlaying();
+  if (event.detail === "gfx-armory") { tabGroup = dialog.dataset.armoryGroup || "Weapons"; say(""); showReview(null); void refresh(); } else stopPlaying();
 });
