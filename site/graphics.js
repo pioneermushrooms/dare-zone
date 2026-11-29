@@ -239,9 +239,10 @@ function renderYard() {
     pick.type = "button";
     pick.className = "thumb";
     pick.title = `${ship.name}: put it on ship ${selected}`;
-    const art = document.createElement("span");
-    art.className = "art";
-    art.style.backgroundImage = `url("${API}/sheet?id=${ship.id}")`;
+    // nose-up, turning while the pointer is over it (/arena/sprites.js)
+    const art = window.DareSprites.iconCanvas(54, ship.name);
+    art.classList.add("art");
+    void window.DareSprites.iconFrom(art, `${API}/sheet?id=${ship.id}`, "ship");
     const on = yard.slots.map((id, i) => (id === ship.id ? i + 1 : 0)).filter(Boolean);
     const label = document.createElement("span");
     label.className = "name";

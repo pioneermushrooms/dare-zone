@@ -654,102 +654,13 @@ async function downloadGraphic(arena, slot) {
   }
 }
 
-// ---- animated icons: one frame of a sheet at a time, in a fixed box ----
-// How each sheet is cut (the stock layout, as the game and ships/graphics.py read it): columns,
-// rows, and what plays: "all" frames in order, "row" (row 0 only: level 1, the enemy's...) or
-// "sheet" (tiles and tables: the whole picture, still). A cell is the picture's size / cols × rows.
-const SPRITES = {
-  bullets: [4, 10, "row"], bombs: [10, 13, "row"], mines: [10, 8, "row"], shrapnel: [10, 6, "row"],
-  repel: [5, 2, "all"], rocket: [13, 2, "all"],
-  prizes: [10, 1, "all"], powerb: [10, 3, "row"], flag: [10, 2, "row"], goal: [9, 2, "row"],
-  explode0: [7, 1, "all"], explode1: [6, 6, "all"], explode2: [4, 11, "all"], empburst: [5, 2, "all"],
-  warp: [6, 3, "all"], warppnt: [10, 1, "all"], exhaust: [19, 2, "row"], shield: [10, 1, "all"], super: [10, 1, "all"],
-  over1: [15, 2, "all"], over2: [10, 3, "all"], over3: [15, 2, "all"], over4: [5, 2, "all"], over5: [4, 6, "all"],
-  wall: [10, 2, "sheet"], gradient: [1, 1, "sheet"],
-};
-// Ships: 40 headings in 10 columns and 4 rows, frame 0 nose-up, each next one 9° clockwise.
-const layoutOf = (name) => (isShipSlot(name) ? [10, 4, "all"] : SPRITES[name] ?? [1, 1, "sheet"]);
-
-const icons = new WeakMap(); // canvas -> { img, sx, sy, sw, sh, cols, n }
-const shown = new Set(); // icons on screen; only these are redrawn
-const observed = new Set();
-const stillMotion = matchMedia("(prefers-reduced-motion: reduce)");
-let iconTick = 0, iconTimer = 0;
-const onScreen = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
-  for (const e of entries) if (e.isIntersecting) shown.add(e.target); else shown.delete(e.target);
-  runIcons();
-}, { rootMargin: "64px" }) : null;
-
-/** A canvas for an icon `size` CSS pixels square, drawn at the screen's own pixel density. */
-function iconCanvas(size, label) {
-  const k = Math.min(3, Math.max(1, Math.round(globalThis.devicePixelRatio || 1)));
-  const c = el("canvas", { class: "icon", width: String(size * k), height: String(size * k), role: "img", "aria-label": label });
-  c.style.width = c.style.height = size + "px";
-  return c;
-}
-
-/** Shows `img` (the part `src` of it, if given) on `canvas` as graphic `name`'s animated icon. */
-/** Pure black is see-through in SubSpace art: key it out so the picture sits on whatever is behind it. */
-function keyBlack(img) {
-  const c = document.createElement("canvas");
-  c.width = img.width; c.height = img.height;
-  const g = c.getContext("2d", { willReadFrequently: true });
-  g.drawImage(img, 0, 0);
-  try {
-    const data = g.getImageData(0, 0, c.width, c.height), px = data.data;
-    for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
-    g.putImageData(data, 0, 0);
-  } catch { /* unreadable: as it is */ }
-  return c;
-}
-
-function showIcon(canvas, img, name, src = null) {
-  img = keyBlack(img);
-  const [cols, rows, mode] = layoutOf(name);
-  const r = src ?? { sx: 0, sy: 0, sw: img.width, sh: img.height };
-  const still = mode === "sheet";
-  icons.set(canvas, { img, ...r, cols: still ? 1 : cols, rows: still ? 1 : rows, n: still ? 1 : mode === "row" ? cols : cols * rows });
-  drawIcon(canvas, 0);
-  if (onScreen) { onScreen.observe(canvas); observed.add(canvas); } else shown.add(canvas);
-  runIcons();
-}
-
-function drawIcon(canvas, t) {
-  const p = icons.get(canvas);
-  if (!p) return;
-  const fw = p.sw / p.cols, fh = p.sh / p.rows, f = t % p.n;
-  const W = canvas.width, H = canvas.height;
-  // Whole-number scale where the frame fits (tiny sprites at about half the box), else shrink to fit.
-  let s = Math.min(W / fw, H / fh) * (fw <= 8 ? 0.55 : 1);
-  if (s >= 1) s = Math.floor(s);
-  const w = Math.round(fw * s), h = Math.round(fh * s);
-  const g = canvas.getContext("2d");
-  g.imageSmoothingEnabled = false;
-  g.clearRect(0, 0, W, H);
-  g.drawImage(p.img, p.sx + (f % p.cols) * fw, p.sy + Math.floor(f / p.cols) * fh, fw, fh,
-    Math.floor((W - w) / 2), Math.floor((H - h) / 2), w, h);
-}
-
-/** Plays the icons on screen (one timer for all of them), or stops when none can move. */
-function runIcons() {
-  const move = !stillMotion.matches && !document.hidden && [...shown].some((c) => (icons.get(c)?.n ?? 1) > 1);
-  if (move && !iconTimer) {
-    iconTimer = setInterval(() => {
-      iconTick++;
-      for (const c of shown) if (c.isConnected) drawIcon(c, iconTick); else forgetIcon(c);
-    }, 70); // the overlay's own preview speed
-  } else if (!move && iconTimer) {
-    clearInterval(iconTimer);
-    iconTimer = 0;
-  }
-}
-
-function forgetIcon(c) { shown.delete(c); observed.delete(c); onScreen?.unobserve(c); }
-/** Lets go of icons whose cards were replaced. */
-function sweepIcons() { for (const c of [...observed, ...shown]) if (!c.isConnected) forgetIcon(c); }
-
-stillMotion.addEventListener?.("change", () => { for (const c of shown) drawIcon(c, 0); runIcons(); });
-document.addEventListener("visibilitychange", runIcons);
+// ---- icons: /arena/sprites.js, shared across the site: a still first frame that plays on hover ----
+const iconCanvas = (size, label) => window.DareSprites.iconCanvas(size, label);
+const keyBlack = (img) => window.DareSprites.keyBlack(img);
+/** Shows `img` (the part `src` of it, if given) on `canvas` as graphic `name`, black keyed out. */
+const showIcon = (canvas, img, name, src = null) => window.DareSprites.showIcon(canvas, keyBlack(img), name, src);
+/** Nothing to let go of: an icon only plays while the pointer is over it. */
+function sweepIcons() {}
 
 // ---- the Armory tab: a section per group (Ships, Weapons, Items, Effects, Map, Screen, Tilesets) ----
 // Each section has one bar (which picture, Upload, Generate) and, for ships and weapons, one shelf

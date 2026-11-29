@@ -119,19 +119,9 @@ async function loadContribs(more) {
   const list = $("contriblist");
   for (const it of body.items) {
     const li = el("li", "tile");
-    let img;
-    if (it.kind === "ship") { // a ship design is a whole rotation sheet: show it nose-up
-      img = el("canvas");
-      img.width = img.height = 72;
-      img.setAttribute("role", "img");
-      img.setAttribute("aria-label", it.name || "ship");
-      drawShip(img, it.image);
-    } else {
-      img = el("img");
-      img.src = it.image;
-      img.alt = it.name || it.kindLabel || "design";
-      img.loading = "lazy";
-    }
+    // its first frame (a ship nose-up), played as the game plays it while the pointer is over it;
+    // a map shows its preview, a tileset its sheet
+    const img = window.DareSprites.iconCanvas(60, it.name || it.kindLabel || "design");
     const cap = el("span", "cap", it.name || it.kindLabel || "");
     if (GALLERY_PAGE) {
       const a = el("a");
@@ -141,6 +131,7 @@ async function loadContribs(more) {
     } else li.append(img, cap);
     if (it.kindLabel) li.append(el("span", "kind", it.kindLabel));
     list.append(li);
+    void window.DareSprites.iconFrom(img, it.image, it.kind);
   }
   contribNext = body.next ?? null;
   $("contribmore").hidden = contribNext == null;

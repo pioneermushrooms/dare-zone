@@ -20,90 +20,11 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 
-// ---- animated icons (the Arena Editor's, wwwroot/app.js): one frame of a sheet at a time ----------
-// How each sheet is cut: columns, rows, and what plays: "all" frames, "row" (row 0: level 1, the
-// enemy's...) or "sheet" (tiles: the whole picture, still). Ships: 40 headings, 10×4, frame 0 nose-up.
-const SPRITES = {
-  bullets: [4, 10, "row"], bombs: [10, 13, "row"], mines: [10, 8, "row"], shrapnel: [10, 6, "row"],
-  repel: [5, 2, "all"], rocket: [13, 2, "all"],
-  prizes: [10, 1, "all"], powerb: [10, 3, "row"], flag: [10, 2, "row"], goal: [9, 2, "row"],
-  explode0: [7, 1, "all"], explode1: [6, 6, "all"], explode2: [4, 11, "all"], empburst: [5, 2, "all"],
-  warp: [6, 3, "all"], warppnt: [10, 1, "all"], exhaust: [19, 2, "row"], shield: [10, 1, "all"], super: [10, 1, "all"],
-  over1: [15, 2, "all"], over2: [10, 3, "all"], over3: [15, 2, "all"], over4: [5, 2, "all"], over5: [4, 6, "all"],
-  wall: [10, 2, "sheet"], gradient: [1, 1, "sheet"], ship: [10, 4, "all"],
-};
-const layoutOf = (kind) => SPRITES[kind] ?? [1, 1, "sheet"];
-const icons = new WeakMap();
-const shown = new Set();
-const stillMotion = matchMedia("(prefers-reduced-motion: reduce)");
-let iconTick = 0, iconTimer = 0;
-const onScreen = "IntersectionObserver" in window ? new IntersectionObserver((entries) => {
-  for (const e of entries) if (e.isIntersecting) shown.add(e.target); else shown.delete(e.target);
-  runIcons();
-}, { rootMargin: "64px" }) : null;
-
-function iconCanvas(size, label, canvas = null) {
-  const k = Math.min(3, Math.max(1, Math.round(globalThis.devicePixelRatio || 1)));
-  const c = canvas ?? el("canvas", { class: "icon", role: "img" });
-  c.width = c.height = size * k;
-  c.style.width = c.style.height = size + "px";
-  c.setAttribute("aria-label", label);
-  return c;
-}
-
-function showIcon(canvas, img, kind) {
-  const [cols, rows, mode] = layoutOf(kind);
-  const still = mode === "sheet";
-  icons.set(canvas, { img, cols: still ? 1 : cols, rows: still ? 1 : rows, n: still ? 1 : mode === "row" ? cols : cols * rows });
-  drawIcon(canvas, 0);
-  if (onScreen) onScreen.observe(canvas); else shown.add(canvas);
-  runIcons();
-}
-
-function drawIcon(canvas, t) {
-  const p = icons.get(canvas);
-  if (!p) return;
-  const fw = p.img.width / p.cols, fh = p.img.height / p.rows, f = t % p.n;
-  const W = canvas.width, H = canvas.height;
-  let s = Math.min(W / fw, H / fh) * (fw <= 8 ? 0.55 : 1);
-  if (s >= 1) s = Math.floor(s);
-  const w = Math.round(fw * s), h = Math.round(fh * s);
-  const g = canvas.getContext("2d");
-  g.imageSmoothingEnabled = false;
-  g.clearRect(0, 0, W, H);
-  g.drawImage(p.img, (f % p.cols) * fw, Math.floor(f / p.cols) * fh, fw, fh, Math.floor((W - w) / 2), Math.floor((H - h) / 2), w, h);
-}
-
-function runIcons() {
-  const move = !stillMotion.matches && !document.hidden && [...shown].some((c) => (icons.get(c)?.n ?? 1) > 1);
-  if (move && !iconTimer) {
-    iconTimer = setInterval(() => {
-      iconTick++;
-      for (const c of shown) if (c.isConnected) drawIcon(c, iconTick); else { shown.delete(c); onScreen?.unobserve(c); }
-    }, 70);
-  } else if (!move && iconTimer) { clearInterval(iconTimer); iconTimer = 0; }
-}
-stillMotion.addEventListener?.("change", () => { for (const c of shown) drawIcon(c, 0); runIcons(); });
-document.addEventListener("visibilitychange", runIcons);
-
-/** Pure black is see-through in SubSpace art, so it's keyed out: the icon sits on whatever is behind it. */
-function clearBlack(img) {
-  const c = el("canvas", { width: String(img.width), height: String(img.height) });
-  const g = c.getContext("2d", { willReadFrequently: true });
-  g.drawImage(img, 0, 0);
-  try {
-    const data = g.getImageData(0, 0, c.width, c.height), px = data.data;
-    for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
-    g.putImageData(data, 0, 0);
-  } catch { /* unreadable: as it is */ }
-  return c;
-}
-
+// ---- icons: /arena/sprites.js (shared across the site): a still first frame that plays on hover ----
+const { iconCanvas } = window.DareSprites;
 /** Loads `url` (or a Blob) onto an icon canvas as graphic `kind`. */
 function iconFrom(canvas, src, kind) {
-  const img = new Image();
-  img.addEventListener("load", () => showIcon(canvas, clearBlack(img), kind));
-  img.src = typeof src === "string" ? src : URL.createObjectURL(src);
+  void window.DareSprites.iconFrom(canvas, src, kind);
   return canvas;
 }
 
@@ -399,7 +320,6 @@ function card(it) {
   const body = el("div", { class: "body" },
     el("h3", { text: it.name }),
     el("p", { class: "meta" }, el("span", { class: "kind", text: kindText(it) }), " · ", by),
-    it.prompt ? el("p", { class: "prompt", text: `“${it.prompt}”`, title: "What it was drawn from" }) : null,
     tags);
   const acts = el("div", { class: "acts" });
   const keep = el("button", { type: "button", class: "btn small primary", text: keepLabel(k) });
@@ -525,7 +445,7 @@ async function loadSaved() {
       el("section", { class: "savedgroup", "aria-label": title },
         el("h3", null, title, el("small", { text: String(group.length) })),
         el("ul", { class: "savedgrid" }, ...group.map((it) => {
-          const b = el("button", { type: "button", "aria-pressed": "false", title: it.prompt || it.name },
+          const b = el("button", { type: "button", "aria-pressed": "false", title: it.name },
             iconFrom(iconCanvas(48, it.name), it.url, it.kind), el("span", { class: "name", text: it.name }));
           b.addEventListener("click", () => {
             for (const x of list.querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
@@ -656,7 +576,7 @@ const kb = (n) => Math.max(1, Math.round(n / 1024)) + " KB";
 
 /** The preview of the picked file as `kind`: a map's preview, a tileset sheet, or the sheet's animated icon. */
 function previewAs(canvas, src, kind) {
-  icons.delete(canvas);
+  window.DareSprites.forget(canvas);
   const own = picked?.previews?.[kind];
   if (own || KIND_RENDER[kind]) {
     const img = new Image();
