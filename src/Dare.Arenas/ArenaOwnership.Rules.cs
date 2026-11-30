@@ -222,6 +222,7 @@ public sealed partial class ArenaOwnership
     private void RulesWin(Arena arena, short? team, string message, bool endRound)
     {
         if (!_rules.TryGetValue(arena, out var s)) return;
+        MatchWinner(arena, team);
         if (team is { } t)
         {
             PayTeam(arena, t, s.Config.RoundReward);
@@ -251,6 +252,8 @@ public sealed partial class ArenaOwnership
     private void RulesReset(Arena arena)
     {
         if (!_rules.TryGetValue(arena, out var s)) return;
+        if (s.Config.Rule != GameRule.None || s.Config.WinScore > 0) MatchScores(arena, s.Score.Scores);
+        if (!_rounds.ContainsKey(arena)) MatchFinish(arena); // no round clock: a win ends the match here
         lock (s.Lock)
         {
             s.Score.Reset();

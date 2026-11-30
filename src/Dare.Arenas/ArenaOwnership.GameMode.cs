@@ -24,6 +24,7 @@ public sealed partial class ArenaOwnership
         StartKingReward(broker);
         StartHud(broker);
         StartRules(broker);
+        StartMatches(broker);
     }
 
     private void StopGameMode(IComponentBroker broker)
@@ -32,6 +33,7 @@ public sealed partial class ArenaOwnership
         ArenaActionCallback.Unregister(broker, Callback_ArenaActionGameMode);
         StopFlagHold(broker);
         StopKingReward(broker);
+        StopMatches(broker);
         StopRules(broker);
         StopHud(broker);
         broker.ReleaseInterface(ref _moduleManager);

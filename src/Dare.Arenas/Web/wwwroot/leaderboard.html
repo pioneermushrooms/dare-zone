@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaderboard — SubSpace Foundation</title>
+<link rel="stylesheet" href="/account/style.css">
+<link rel="stylesheet" href="/account/header.css">
+<script src="/account/leaderboard.js" defer></script>
+</head>
+<body data-page="leaderboard">
+<header class="bar"><a class="brand" href="/" aria-label="SubSpace Foundation home"><span class="logo" aria-hidden="true">◈</span><span class="word">SubSpace <em>Foundation</em></span></a>
+  <nav class="toplinks" aria-label="Site"><a href="/" title="The home page: pick an arena, chat, and fly">Home</a><a href="/foundry.html" title="The Foundry: ships and graphics pilots designed, for everyone">Foundry</a><a href="/features.html" title="Features: the roadmap, and suggestions you can vote on">Features</a><a href="/account/armory" title="Your Armory: the ships, weapons, items and effects you made or kept">Armory</a><a href="/arena/me#overview" title="Make an arena; draw its map, set its rules, graphics and crew">Arena Editor</a></nav></header>
+<script src="/account/header.js"></script>
+
+<main class="panel narrow" id="loading"><p class="dim">Loading…</p></main>
+
+<main id="page" hidden>
+<div class="page-head"><p class="eyebrow">RANKINGS</p><h1>Leaderboard</h1>
+  <p class="dim" id="intro">Ratings from ranked arenas (Glicko-2). A pilot shows here after <span id="mingames">5</span> rated games.</p></div>
+<section class="panel narrow">
+  <nav class="settabs boardtabs" role="tablist" aria-label="Playlists" id="tabs"></nav>
+  <p class="dim" id="arenas"></p>
+  <table class="ranks" id="board"><thead><tr><th scope="col" class="num">#</th><th scope="col">Pilot</th><th scope="col" class="num">Rating</th><th scope="col" class="num">Games</th><th scope="col" class="num">W-L-D</th></tr></thead><tbody id="rows"></tbody></table>
+  <p class="dim" id="none" hidden></p>
+  <div class="pager"><button type="button" class="ghost small" id="prev">Previous</button><span class="dim" id="pageof"></span><button type="button" class="ghost small" id="next">Next</button></div>
+  <p class="hint">In the game: <code>?top</code>, <code>?rank</code> and <code>?matches</code>.</p>
+</section>
+</main>
+</body>
+</html>

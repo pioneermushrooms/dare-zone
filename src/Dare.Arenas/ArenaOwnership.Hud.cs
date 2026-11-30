@@ -63,6 +63,7 @@ public sealed partial class ArenaOwnership
         {
             if (p.Arena is not { } arena) return; // the client says hello when the zone gives it its id in the arena
             _hudPlayers.Add(p);
+            TablesHello(p, caps);
             SendHudState(p, arena);
         }, player);
     }

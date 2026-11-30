@@ -1253,3 +1253,19 @@ dialog.armgen .armprompt { margin-bottom:12px; }
 dialog.armgen .armprompt p { margin:0; }
 dialog.armgen .armname { display:grid; gap:2px; font-size:.78rem; color:var(--dim); }
 .armgenacts { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:10px; }
+
+/* ratings and matches: the pilot page and the leaderboard */
+table.ranks { width:100%; border-collapse:collapse; font-size:.9rem; }
+table.ranks th { text-align:left; color:var(--dim); font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; padding:6px; border-bottom:1px solid #18243a; }
+table.ranks td { padding:6px; border-bottom:1px solid #131d2d; overflow-wrap:anywhere; }
+table.ranks .num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+table.ranks tr.me td { color:var(--accent); }
+.matchlist { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.matchlist li { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; padding-bottom:8px; border-bottom:1px solid #131d2d; }
+.matchlist .res { font-weight:700; min-width:4.5em; }
+.matchlist .res.won { color:var(--accent); }
+.matchlist .res.lost { color:var(--dim); }
+.matchlist .delta.up { color:var(--accent); }
+.matchlist .delta.down { color:var(--hot); }
+.boardtabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+.pager { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; }

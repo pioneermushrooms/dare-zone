@@ -15,6 +15,8 @@ public static class DareHud
     public const byte Type = 0x3F;
     public const byte Version = 1;
     public const ushort CapTimers = 1, CapBanners = 2;
+    /// <summary>The client draws zone tables (experimental extension 128, <see cref="ZoneTable"/>).</summary>
+    public const ushort CapTables = 4;
     private const byte MsgTimerSet = 1, MsgTimerClear = 2, MsgBanner = 3, MsgClearAll = 4, MsgText = 5;
     private const int MaxText = 64;
 
