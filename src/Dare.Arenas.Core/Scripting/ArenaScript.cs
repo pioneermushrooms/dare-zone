@@ -42,6 +42,11 @@ public sealed partial class ArenaScript : IDisposable
         public Dictionary<string, HudTimer> HudTimers { get; } = new(StringComparer.Ordinal);
         /// <summary>True once this script was replaced, unloaded or failed to load: its actions then do nothing.</summary>
         public bool Dead { get; set; }
+        /// <summary>Saved data this script loaded: the arena's, and one per account (PersonId), each the same table for the life of the script.</summary>
+        public SavedData? ArenaData { get; set; }
+        public Dictionary<long, SavedData> People { get; } = [];
+        /// <summary>Tables for pilots with no account: kept per pilot id, never saved.</summary>
+        public Dictionary<int, DynValue> Unsaved { get; } = [];
     }
 
     /// <summary>A script timer(name): the engine keeps the end time and raises timer.ended:name; the host only draws it.</summary>
@@ -120,6 +125,8 @@ public sealed partial class ArenaScript : IDisposable
         if (Encoding.UTF8.GetByteCount(source) > MaxSourceBytes) return $"game.lua is over the {MaxSourceBytes / 1024} KB limit";
         if (TooDeep(source) is var deepLine and > 0) return $"game.lua line {deepLine}: nested more than {MaxNesting} levels deep";
 
+        // The new script reads its saved data as it is built, so the running one's changes go to the store first.
+        Flush();
         var budget = new ScriptBudget();
         var st = new State(ScriptSandbox.Create(budget), budget);
         InstallGlobals(st);
@@ -142,7 +149,6 @@ public sealed partial class ArenaScript : IDisposable
 
         if (_state != null)
         {
-            Flush();
             // Old lines and timers the new script doesn't own would stay on screen with nobody to end them.
             _state.Dead = true;
             ClearHud(_state, st);
@@ -370,11 +376,6 @@ public sealed partial class ArenaScript : IDisposable
         catch (Exception e) { AddLog($"switch-off listener failed ({e.GetType().Name})"); }
     }
 
-    /// <summary>Saved data is written here (Task 7): at most every 5 s and on unload.</summary>
-    private void Flush()
-    {
-    }
-
     /// <summary>Runs the event's handlers. Returns false when it stopped early (out of time this second, or the script went off).</summary>
     private bool Dispatch(GameEvent e)
     {
@@ -384,7 +385,7 @@ public sealed partial class ArenaScript : IDisposable
         {
             if (_state != st) return false;
             DynValue payload;
-            try { payload = Payload(st.Script, e); }
+            try { payload = Payload(st, e); }
             catch (Exception ex)
             {
                 AddLog($"event {e.Name} skipped: {ex.Message}");
@@ -576,6 +577,7 @@ public sealed partial class ArenaScript : IDisposable
             return DynValue.Nil;
         });
         InstallApi(st);
+        InstallData(st);
         foreach (var (name, cb) in _testNatives)
             g[name] = DynValue.NewCallback((_, _) => { cb(); return DynValue.Nil; });
         g["now"] = DynValue.NewCallback((_, _) =>
@@ -596,18 +598,19 @@ public sealed partial class ArenaScript : IDisposable
 
     // ---- Event payloads: fresh read-only tables ----
 
-    private static DynValue Payload(Script s, GameEvent e)
+    private DynValue Payload(State st, GameEvent e)
     {
+        var s = st.Script;
         var data = new Table(s);
         foreach (var (key, value) in e.Fields)
         {
-            var v = ToLua(s, value);
+            var v = ToLua(st, value);
             if (v.IsNotNil()) data[key] = v;
         }
         return ReadOnly(s, data);
     }
 
-    private static DynValue ToLua(Script s, object? value) => value switch
+    private DynValue ToLua(State st, object? value) => value switch
     {
         null => DynValue.Nil,
         string x => DynValue.NewString(x),
@@ -616,18 +619,20 @@ public sealed partial class ArenaScript : IDisposable
         int x => DynValue.NewNumber(x),
         long x => DynValue.NewNumber(x),
         double x => DynValue.NewNumber(x),
-        ScriptPilot p => Pilot(s, p),
-        IReadOnlyList<ScriptPilot> ps => List(s, ps.Select(p => Pilot(s, p))),
-        IReadOnlyList<short> ts => List(s, ts.Select(t => DynValue.NewNumber(t))),
+        ScriptPilot p => Pilot(st, p),
+        IReadOnlyList<ScriptPilot> ps => List(st.Script, ps.Select(p => Pilot(st, p))),
+        IReadOnlyList<short> ts => List(st.Script, ts.Select(t => DynValue.NewNumber(t))),
         _ => throw new ArgumentException($"event field of type {value.GetType().Name} can't be given to a script"),
     };
 
-    private static DynValue Pilot(Script s, ScriptPilot p)
+    private DynValue Pilot(State st, ScriptPilot p)
     {
+        var s = st.Script;
         var t = new Table(s)
         {
             ["id"] = p.Id, ["name"] = p.Name, ["ship"] = p.Ship, ["team"] = (int)p.Team, ["x"] = p.X, ["y"] = p.Y,
             ["bounty"] = p.Bounty, ["flags"] = p.Flags, ["kills"] = p.Kills, ["deaths"] = p.Deaths,
+            ["data"] = PilotData(st, p),
         };
         return ReadOnly(s, t);
     }

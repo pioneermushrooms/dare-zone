@@ -209,7 +209,7 @@ public sealed partial class ArenaScript
             }
         });
 
-        g["players"] = Fn(_ => ToLua(st.Script, Host<IReadOnlyList<ScriptPilot>?>("Players", () => _host.Players(), null) ?? []));
+        g["players"] = Fn(_ => ToLua(st, Host<IReadOnlyList<ScriptPilot>?>("Players", () => _host.Players(), null) ?? []));
 
         g["pilot_named"] = Fn(a =>
         {
@@ -217,7 +217,7 @@ public sealed partial class ArenaScript
             var name = a[0].String;
             var found = (Host<IReadOnlyList<ScriptPilot>?>("Players", () => _host.Players(), null) ?? (IReadOnlyList<ScriptPilot>)[])
                 .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
-            return found == null ? DynValue.Nil : Pilot(st.Script, found);
+            return found == null ? DynValue.Nil : Pilot(st, found);
         });
 
         g["team_score"] = Fn(a =>

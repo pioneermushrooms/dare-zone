@@ -7,4 +7,6 @@ public interface IScriptDataStore
     void Save(string arena, long? person, string? name, string json);
     IReadOnlyList<(string Name, double Value)> Top(string arena, string key, int n);
     IReadOnlyList<long> Persons(string arena);
+    /// <summary>The name last saved with the pilot's row, or null.</summary>
+    string? PersonName(string arena, long person) => null;
 }

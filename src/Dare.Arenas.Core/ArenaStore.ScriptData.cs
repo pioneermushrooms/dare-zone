@@ -39,6 +39,16 @@ public sealed partial class ArenaStore
         }
     }
 
+    /// <summary>The pilot name last saved with a pilot's row, or null.</summary>
+    public string? ScriptDataName(string arena, long person)
+    {
+        lock (_gate)
+        {
+            using var c = Cmd("SELECT name FROM arena_script_data WHERE arena = $a AND person_id = $p", ("$a", arena), ("$p", person));
+            return c.ExecuteScalar() as string;
+        }
+    }
+
     /// <summary>Insert or replace the row. <paramref name="name"/> is the pilot's last-seen name (null for the arena row).</summary>
     public void SaveScriptData(string arena, long? person, string? name, string json)
     {

@@ -12,6 +12,7 @@ public sealed class ScriptBudgetException(string reason) : Exception(reason);
 /// </summary>
 public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8L << 20) : IDebugger
 {
+    private long _maxSteps = maxSteps, _maxAlloc = maxAllocBytes;
     private long _allocStart;
     private bool _tooDeep;
 
@@ -25,14 +26,37 @@ public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8
         _allocStart = GC.GetAllocatedBytesForCurrentThread();
     }
 
+    /// <summary>
+    /// Inside a Lua call, gives a nested stretch its own limits (for_each_pilot_data runs a callback per saved pilot).
+    /// The stretch's steps and allocations are not charged to the surrounding call; both limits are restored on dispose.
+    /// </summary>
+    public IDisposable Extend(long steps, long allocBytes)
+    {
+        var saved = (Steps, _allocStart, _maxSteps, _maxAlloc);
+        Steps = 0;
+        _allocStart = GC.GetAllocatedBytesForCurrentThread();
+        var inner = _allocStart;
+        (_maxSteps, _maxAlloc) = (steps, allocBytes);
+        return new Restore(() =>
+        {
+            var used = GC.GetAllocatedBytesForCurrentThread() - inner;
+            (Steps, _allocStart, _maxSteps, _maxAlloc) = (saved.Steps, saved.Item2 + used, saved.Item3, saved.Item4);
+        });
+    }
+
+    private sealed class Restore(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
+
     public void CheckAlloc()
     {
-        if (Allocated > maxAllocBytes) throw new ScriptBudgetException("script allocated too much memory");
+        if (Allocated > _maxAlloc) throw new ScriptBudgetException("script allocated too much memory");
     }
 
     public bool IsPauseRequested()
     {
-        if (++Steps > maxSteps) throw new ScriptBudgetException("script ran too many steps");
+        if (++Steps > _maxSteps) throw new ScriptBudgetException("script ran too many steps");
         CheckAlloc();
         // Lua code that re-enters the CLR (sort comparators, pcall, gsub callbacks, metamethods) nests real stack frames;
         // an overflow cannot be caught, so stop while there is still room.

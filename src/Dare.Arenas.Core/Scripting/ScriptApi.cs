@@ -28,6 +28,8 @@ public static class ScriptApi
         ("pilot_named", "pilot_named(name): the pilot view with that name (any capitals), or nil"),
         ("team_score", "team_score(team): a team's score"),
         ("labels", "labels(): a list of the map's label names"),
+        ("top", "top(key, n): the n (1 to 50) pilots with the highest saved number data.key, as a list of {name=, value=}"),
+        ("for_each_pilot_data", "for_each_pilot_data(fn): once an hour, call fn(data, name) for every pilot with saved data, then save them (for a season reset)"),
         ("setting", "setting(section, key): the arena setting's value as text, or nil"),
     ];
 }

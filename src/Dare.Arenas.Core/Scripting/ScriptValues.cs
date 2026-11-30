@@ -21,10 +21,10 @@ public static class ScriptValues
         {
             var buf = new ArrayBufferWriter<byte>();
             using (var w = new Utf8JsonWriter(buf))
-                Write(w, v, new HashSet<Table>(ReferenceEqualityComparer.Instance), 0);
+                Write(w, v, new HashSet<Table>(ReferenceEqualityComparer.Instance), 0, maxBytes);
             if (buf.WrittenCount > maxBytes)
             {
-                error = $"saved data is over the {maxBytes / 1024} KB limit";
+                error = TooBig(maxBytes);
                 return false;
             }
             json = System.Text.Encoding.UTF8.GetString(buf.WrittenSpan);
@@ -37,8 +37,12 @@ public static class ScriptValues
         }
     }
 
-    private static void Write(Utf8JsonWriter w, DynValue v, HashSet<Table> path, int depth)
+    private static string TooBig(int maxBytes) => $"saved data is over the {maxBytes / 1024} KB limit";
+
+    // The limit is checked as the JSON grows, so a table far over the cap is refused early instead of being written out whole.
+    private static void Write(Utf8JsonWriter w, DynValue v, HashSet<Table> path, int depth, int max)
     {
+        if (w.BytesCommitted + w.BytesPending > max) throw new Fail(TooBig(max));
         switch (v.Type)
         {
             case DataType.Boolean: w.WriteBooleanValue(v.Boolean); return;
@@ -49,7 +53,7 @@ public static class ScriptValues
                 if (d == Math.Floor(d) && Math.Abs(d) < 1e15) w.WriteNumberValue((long)d);
                 else w.WriteNumberValue(d);
                 return;
-            case DataType.Table: WriteTable(w, v.Table, path, depth); return;
+            case DataType.Table: WriteTable(w, v.Table, path, depth, max); return;
             case DataType.Function or DataType.ClrFunction or DataType.Thread or DataType.UserData:
                 throw new Fail("saved data can't hold a function");
             default:
@@ -57,7 +61,7 @@ public static class ScriptValues
         }
     }
 
-    private static void WriteTable(Utf8JsonWriter w, Table t, HashSet<Table> path, int depth)
+    private static void WriteTable(Utf8JsonWriter w, Table t, HashSet<Table> path, int depth, int max)
     {
         if (depth >= MaxDepth) throw new Fail("saved data is nested too deeply");
         if (!path.Add(t)) throw new Fail("saved data contains a loop (a table that holds itself)");
@@ -76,7 +80,7 @@ public static class ScriptValues
             for (var i = 0; i < nums.Count; i++)
                 if (nums[i].K != i + 1) throw new Fail("a list in saved data must be numbered 1..n with no gaps (mixed or sparse keys)");
             w.WriteStartArray();
-            foreach (var (_, val) in nums) Write(w, val, path, depth + 1);
+            foreach (var (_, val) in nums) Write(w, val, path, depth + 1, max);
             w.WriteEndArray();
         }
         else
@@ -86,7 +90,7 @@ public static class ScriptValues
             foreach (var (k, val) in strs)
             {
                 w.WritePropertyName(k);
-                Write(w, val, path, depth + 1);
+                Write(w, val, path, depth + 1, max);
             }
             w.WriteEndObject();
         }
