@@ -209,7 +209,7 @@ window.ArmoryKit = (() => {
 
   /**
    * Opens a picture's card big. opts: { key, name, badge?, set?, prompt?, url (or a loaded image), kind,
-   * buttons, rename?() }. A sheet of types shows each to pick, the one picked enlarged and playing;
+   * buttons, rename?(), art? }. `art` (an element) is shown big instead, as is. A sheet of types shows each to pick, the one picked enlarged and playing;
    * any other picture plays enlarged. Opening it again with the same key (after the page redraws)
    * keeps the picked type.
    */
@@ -229,6 +229,7 @@ window.ArmoryKit = (() => {
     if (!ddlg.open) ddlg.showModal();
     if (again && ddlg.img) return; // the same picture: only the name, badge and buttons change
     $o("akdbig").replaceChildren(el("span", { class: "akwait" })); $o("akdcap").textContent = ""; $o("akdpick").replaceChildren();
+    if (opts.art) { ddlg.img = true; $o("akdbig").replaceChildren(opts.art); return; }
     let img;
     try { img = typeof opts.url === "string" ? await load(opts.url) : opts.url; }
     catch (e) { if (ddlg.key === opts.key) $o("akdcap").textContent = e.message; return; }

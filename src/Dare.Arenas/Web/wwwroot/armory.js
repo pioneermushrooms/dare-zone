@@ -227,7 +227,9 @@
       const it = armory?.items.find((i) => i.id === Number(ref));
       if (!it) return false;
       void Kit.detail({ key, name: it.name, badge: wornBadge(it.kind, it.id), set: Sets.partOf(armory.sets, it.set), prompt: it.prompt,
-        url: `${ACCT}/armory/sheet?id=${it.id}`, kind: it.kind, buttons: itemButtons(it), rename: () => void renameItem("item", it) });
+        url: `${ACCT}/armory/sheet?id=${it.id}`, kind: it.kind, buttons: itemButtons(it), rename: () => void renameItem("item", it),
+        // a single-icon patch (armory-icons.js, when loaded) shows as its icons over the sheet
+        art: window.ArmoryIcons?.isPatch?.(it) ? window.ArmoryIcons.cellsArt(`${ACCT}/armory/sheet?id=${it.id}`, it.kind, it.cells, 6) : null });
     } else if (what === "ship") {
       const s = yard?.ships.find((x) => x.id === Number(ref));
       if (!s) return false;
