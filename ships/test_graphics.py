@@ -1,4 +1,4 @@
-"""Run: python3 -m unittest test_graphics (needs Pillow). Uses the stock sheets the arena editor ships."""
+"""Run: python3 -m unittest test_graphics (needs Pillow and numpy). Uses the stock sheets the arena editor ships."""
 
 import base64
 import io
@@ -361,3 +361,81 @@ class GraphicTries(unittest.TestCase):
             service.graphic({"kind": "gradient", "template": base64.b64encode(stock("gradient")).decode(),
                              "mode": "prompt", "prompt": "x"})
         self.assertEqual(r.exception.status, 400)
+
+
+def rgba(png: bytes) -> Image.Image:
+    with Image.open(io.BytesIO(png)) as im:
+        return im.convert("RGBA")
+
+
+def cells(img: Image.Image, w: int, h: int, row: int) -> list[Image.Image]:
+    return [img.crop((c * w, row * h, c * w + w, row * h + h)) for c in range(img.width // w)]
+
+
+class Turns(unittest.TestCase):
+    """A sheet already made, turned another way: tumbling items in 3D, ships relit."""
+
+    def test_only_tumbling_items_and_ships_turn(self):
+        self.assertEqual(graphics.turnable("mines"), ["side", "end"])
+        self.assertEqual(graphics.turnable("flag"), ["side", "end"])
+        self.assertEqual(graphics.turnable("ship"), ["relit"])
+        self.assertEqual(graphics.turnable("ship3"), ["relit"])
+        self.assertEqual(graphics.turnable("bombs"), [])
+        with self.assertRaises(graphics.GraphicError):
+            graphics.turn_sheet("bombs", stock("bombs"), "side")
+        with self.assertRaises(graphics.GraphicError):
+            graphics.turn_sheet("mines", stock("mines"), "relit")
+
+    def test_tumbling_rows_turn_from_their_first_frame_and_other_rows_stay(self):
+        before = graphics.load_template(stock("mines"))
+        for how in ("side", "end"):
+            with self.subTest(how=how):
+                after = rgba(graphics.turn_sheet("mines", stock("mines"), how))
+                self.assertEqual(after.size, before.size)
+                for row in range(4):  # levels 1-4 tumble: frame 0 is the picture as it was
+                    first = cells(after, 16, 16, row)[0]
+                    self.assertEqual(first.getchannel("A").getbbox(), cells(before, 16, 16, row)[0].getchannel("A").getbbox())
+                    self.assertNotEqual(cells(after, 16, 16, row)[3].tobytes(), first.tobytes(), "it turns")
+                for row in range(4, 8):  # EMP rows crackle as made
+                    self.assertEqual([c.tobytes() for c in cells(after, 16, 16, row)],
+                                     [c.tobytes() for c in cells(rgba(graphics.encode(before.copy())), 16, 16, row)])
+
+    def test_a_flat_item_narrows_edge_on(self):
+        after = rgba(graphics.turn_sheet("flag", stock("flag"), "side"))
+        row = cells(after, 16, 16, 0)
+        drawn = lambda c: sum(1 for a in c.getchannel("A").getdata() if a)
+        self.assertLess(drawn(row[len(row) // 4]), drawn(row[0]) * 2 // 3)
+
+    def test_turned_pixels_keep_the_drawings_colours_or_steps_of_them(self):
+        before = graphics.load_template(stock("prizes"))
+        after = rgba(graphics.turn_sheet("prizes", stock("prizes"), "side"))
+        source = {px[:3] for px in cells(before, 16, 16, 0)[0].getdata() if px[3]}
+        self.assertEqual(cells(after, 16, 16, 0)[0].tobytes(), rgba(graphics.encode(cells(before, 16, 16, 0)[0].copy())).tobytes())
+        used = {px[:3] for c in cells(after, 16, 16, 0) for px in c.getdata() if px[3]}
+        self.assertLessEqual(len(used), len(source) * len(relief_levels()))
+
+    def test_relit_ship_keeps_every_pixel_and_heading_zero(self):
+        sheet = Image.open(io.BytesIO(stock("ships"))).convert("RGBA").crop((0, 0, 360, 144))
+        buf = io.BytesIO(); sheet.save(buf, "PNG")
+        before = rgba(graphics.encode(graphics.load_template(buf.getvalue())))
+        after = rgba(graphics.turn_sheet("ship", buf.getvalue(), "relit"))
+        self.assertEqual(after.getchannel("A").tobytes(), before.getchannel("A").tobytes(), "the same pixels drawn")
+        self.assertEqual(after.crop((0, 0, 36, 36)).tobytes(), before.crop((0, 0, 36, 36)).tobytes(), "heading 0 as made")
+        self.assertNotEqual(after.tobytes(), before.tobytes(), "the light moves on other headings")
+        with self.assertRaises(graphics.GraphicError):
+            graphics.turn_sheet("ship", stock("mines"), "relit")
+
+    def test_service_turns_and_refuses_clearly(self):
+        reply = service.turn({"kind": "shield", "turn": "end", "sheet": base64.b64encode(stock("shield")).decode()})
+        self.assertTrue(reply["ok"])
+        self.assertEqual(size(base64.b64decode(reply["sheet"])), size(stock("shield")))
+        for body in ({"kind": "bombs", "turn": "side", "sheet": base64.b64encode(stock("bombs")).decode()},
+                     {"kind": "shield", "turn": "end", "sheet": "not base64!"},
+                     {"kind": "../x", "turn": "end", "sheet": ""}):
+            with self.subTest(body=body["kind"]), self.assertRaises(service.Refused):
+                service.turn(body)
+
+
+def relief_levels():
+    import relief
+    return relief.LEVELS

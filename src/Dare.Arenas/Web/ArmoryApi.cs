@@ -25,7 +25,7 @@ internal sealed partial class WebServer
             return method == "GET" ? ArmorySheet(req) : MethodNotAllowed();
         if (method != "POST") return MethodNotAllowed();
         if (AccountPostCheck(req) is { } refused) return refused;
-        var (body, error) = await ReadJsonAsync(req, api == "/armory/add" ? MaxArmoryJsonBytes : MaxJsonBytes).ConfigureAwait(false);
+        var (body, error) = await ReadJsonAsync(req, api is "/armory/add" or "/armory/turn" ? MaxArmoryJsonBytes : MaxJsonBytes).ConfigureAwait(false);
         if (body is null) return error!;
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
         var id = cur.Account.Id;
@@ -34,6 +34,7 @@ internal sealed partial class WebServer
             "/armory/generate" => await GenerateWeaponAsync(req, id, body).ConfigureAwait(false),
             "/armory/picture" => await DrawPartAsync(req, "armory:prompt:" + id, body).ConfigureAwait(false),
             "/armory/add" => AddWeapon(id, body),
+            "/armory/turn" => await TurnSheetAsync("armory:turn:" + id, Str(body, "kind"), body).ConfigureAwait(false),
             "/armory/remove" => ResultReply(_m.Accounts.RemoveArmoryItem(id, Num(body, "id"))),
             "/armory/slot" => await ArmorySlotAsync(cur.Account, body).ConfigureAwait(false),
             _ => Text(404, "Not found."),

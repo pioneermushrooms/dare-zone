@@ -934,3 +934,58 @@ def generate(kind: str, mode: str, template_bytes: bytes, prompt: str | None = N
             raise GraphicError("That graphic can't be drawn from a description.")
         return from_picture(kind, template_bytes, draw_picture(kind, prompt or ""), seed=seed)
     raise GraphicError("Choose Recolour, New look or From a description.")
+
+
+# ---- turned in 3D (a choice on a sheet already made) ---------------------------------------
+
+# How a tumbling item may turn: the game's own frames, or the picture turned as a solid about an
+# axis (x right, y down) leaning TILT_DEGREES, so it reads like the stock items' tumble.
+_LEAN = math.radians(TILT_DEGREES)
+TURNS = {
+    "side": (math.sin(_LEAN), math.cos(_LEAN), 0.0),   # side to side, about a nearly upright axis
+    "end": (math.cos(_LEAN), -math.sin(_LEAN), 0.0),   # end over end, about a nearly level axis
+}
+ROUND = {"mines", "shield"}  # turned as a ball; other items as a slab
+SHIP_SHEET = (shipgen.CELL * shipgen.SHEET_COLUMNS, shipgen.CELL * (shipgen.HEADINGS // shipgen.SHEET_COLUMNS))
+
+
+def turnable(kind: str) -> list[str]:
+    """The turns `kind` offers besides its frames as made: ships "relit", tumbling items TURNS."""
+    if kind == "ship" or (kind.startswith("ship") and kind[4:].isdigit()):
+        return ["relit"]
+    sheet = SHEETS.get(kind)
+    return list(TURNS) if sheet and any(r.anim == "tilt" for r in sheet.rows) else []
+
+
+def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
+    """The sheet with its tumbling rows turned `how` (each row made from its first frame), or a
+    ship's headings "relit" (every pixel kept, only its light changed). Raises GraphicError."""
+    import relief  # numpy: only loaded when a turn is asked for
+
+    if how not in turnable(kind):
+        raise GraphicError("That graphic can't turn that way.")
+    img = load_template(data)
+    if how == "relit":
+        if img.size != SHIP_SHEET:
+            raise GraphicError("A ship sheet is 360×144: 40 headings of 36×36.")
+        c, cols = shipgen.CELL, shipgen.SHEET_COLUMNS
+        boxes = [(i % cols * c, i // cols * c, i % cols * c + c, i // cols * c + c) for i in range(shipgen.HEADINGS)]
+        out = img.copy()
+        for box, frame in zip(boxes, relief.relight([img.crop(b) for b in boxes])):
+            out.paste(frame, box[:2])
+        return encode(out)
+    sheet = SHEETS[kind]
+    cw, ch = sheet.cell
+    if img.width % cw or img.height % ch:
+        raise GraphicError(f"That picture doesn't match the game's {cw}×{ch} frames.")
+    cols = img.width // cw
+    out = img.copy()
+    for r in range(img.height // ch):
+        if row_spec(kind, r).anim != "tilt":
+            continue
+        first = img.crop((0, r * ch, cw, r * ch + ch))
+        if first.getchannel("A").getbbox() is None:
+            continue
+        for col, frame in enumerate(relief.turn(first, cols, TURNS[how], ball=kind in ROUND)):
+            out.paste(frame, (col * cw, r * ch))
+    return encode(out)

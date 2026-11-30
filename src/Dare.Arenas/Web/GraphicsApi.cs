@@ -47,6 +47,7 @@ internal sealed partial class WebServer
                 return method == "POST" ? await OwnerConfigActionAsync(req, (cfg, p, a, b) => _m.ClearGraphic(cfg, a, p, Str(b, "name") ?? "")).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/graphics/generate": return method == "POST" ? await GraphicGenerateAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/graphics/picture": return method == "POST" ? await GraphicPictureAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/graphics/turn": return method == "POST" ? await GraphicTurnAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             default: return null;
         }
     }
@@ -156,6 +157,43 @@ internal sealed partial class WebServer
             var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
             var status = (int)res.StatusCode;
             _m.Log(status == 200 ? LogLevel.Info : LogLevel.Warn, $"Picture {layer} {width}x{height} ({limitKey}): {status}.");
+            return JsonBytes(status == 200 ? 200 : status is 400 or 429 or 503 ? status : 502, bytes);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _m.Log(LogLevel.Warn, $"Ship service unreachable at {ShipServiceUrl}: {ex.GetType().Name}.");
+            return Bad("The generator is offline right now. Try again later.", 503);
+        }
+    }
+
+    /// <summary>POST {"name", "sheet", "turn"}: a picture already shown, turned another way (the generate dialog's Turn choice).</summary>
+    private async Task<Reply> GraphicTurnAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: true, out var player) is { } denied) return denied;
+        var (body, error) = await ReadJsonAsync(req, MaxArmoryJsonBytes).ConfigureAwait(false);
+        if (body is null) return error!;
+        return await TurnSheetAsync("gfx:turn:" + player, Str(body, "name"), body).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A sheet turned by the ship service's /turn: a tumbling item's rows turned in 3D ("side",
+    /// "end") or a ship's headings "relit". Pure code (nothing paid for), but capped like Random.
+    /// </summary>
+    private async Task<Reply> TurnSheetAsync(string limitKey, string? kind, JsonElement? body)
+    {
+        var turn = Str(body, "turn");
+        var sheet = Str(body, "sheet");
+        if (kind is not { Length: > 0 and <= 16 } || !kind.All(char.IsAsciiLetterOrDigit)) return Bad("Unknown graphic.");
+        if (turn is not ("side" or "end" or "relit")) return Bad("Choose how it turns.");
+        if (string.IsNullOrEmpty(sheet)) return Bad("Send the picture to turn.");
+        if (!_m.ShipRandomPerAccount.TryTake(limitKey)) return Bad(TooMany, 429);
+        try
+        {
+            using var content = JsonContent(new { kind, turn, sheet });
+            using var res = await ShipService.PostAsync(ShipServiceUrl + "/turn", content).ConfigureAwait(false);
+            var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            var status = (int)res.StatusCode;
+            if (status != 200) _m.Log(LogLevel.Warn, $"Turn {kind} {turn} ({limitKey}): {status}.");
             return JsonBytes(status == 200 ? 200 : status is 400 or 429 or 503 ? status : 502, bytes);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)

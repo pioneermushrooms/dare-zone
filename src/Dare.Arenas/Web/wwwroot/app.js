@@ -960,6 +960,7 @@ function openGenerator(arena, slot, mode) {
   $("gfxpromptform").hidden = !PROMPTED.has(mode);
   $("gfxagain").hidden = false;
   targetFor(slot);
+  $("gfxturnbox").hidden = true;
   const c = $("gfxcanvas"); c.width = 1; c.height = 1;
   $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true;
   msg($("gfxdlgmsg"), PROMPTED.has(mode) ? "Describe it, then Draw. It takes up to a minute." : "", true);
@@ -984,6 +985,7 @@ async function runGenerator() {
     if (!body?.ok || !body.sheet) { run.batch = null; msg($("gfxdlgmsg"), body?.message || "Couldn't draw that.", false); return; }
     run.batch = body.batch || null;
     run.png = Uint8Array.from(atob(body.sheet), (ch) => ch.charCodeAt(0));
+    run.turned = turnChoiceFor(run);
     paintSheet($("gfxcanvas"), await createImageBitmap(new Blob([run.png], { type: "image/png" })));
     msg($("gfxdlgmsg"), "Use it on this arena, just add it to your Armory, or try Again.", true);
     $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
@@ -997,10 +999,14 @@ async function runGenerator() {
   }
 }
 
+/** The dialog's Turn choice for the picture `run` shows (tumbling items in 3D, ships relit). */
+const turnChoiceFor = (run) => window.ArmoryKit.turnChoice($("gfxturnbox"), $("gfxturn"), run.slot.name, run.png, API + "/graphics/turn", HDR);
+
 /** Upload: shown first, like a generated one, then used on this arena or just kept. */
 async function openUpload(arena, slot, file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   gen = { arena, slot, mode: "upload", prompt: "", png: bytes, type: file.type || "image/png", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) };
+  gen.turned = turnChoiceFor(gen);
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `Upload a ship: ${file.name}` : `Upload ${slot.label.toLowerCase()}: ${file.name}`;
   $("gfxpromptform").hidden = true;
   $("gfxagain").hidden = true;
@@ -1038,6 +1044,18 @@ function wireGraphics() {
     runGenerator();
   });
   $("gfxagain").addEventListener("click", runGenerator);
+  $("gfxturn").addEventListener("change", async () => {
+    const run = gen, how = $("gfxturn").value;
+    if (!run?.turned) return;
+    $("gfxturn").disabled = true; $("gfxuse").disabled = true; $("gfxkeep").disabled = true;
+    try {
+      if (!("madeType" in run)) run.madeType = run.type;
+      run.png = await run.turned(how);
+      run.type = how ? "image/png" : run.madeType; // a turned upload comes back as PNG
+      if (gen === run) { paintSheet($("gfxcanvas"), await createImageBitmap(new Blob([run.png]))); msg($("gfxdlgmsg"), "", true); }
+    } catch (e) { if (gen === run) msg($("gfxdlgmsg"), e.message, false); }
+    finally { $("gfxturn").disabled = false; $("gfxuse").disabled = false; $("gfxkeep").disabled = false; }
+  });
   const keepInfo = () => gen.mode === "upload" ? { name: gen.name, source: "uploaded", prompt: "" }
     : { name: `New ${isShipSlot(gen.slot.name) ? "ship" : gen.slot.label.toLowerCase()}`, source: PROMPTED.has(gen.mode) ? "generated" : "random", prompt: PROMPTED.has(gen.mode) ? gen.prompt : "" };
   $("gfxuse").addEventListener("click", async () => {

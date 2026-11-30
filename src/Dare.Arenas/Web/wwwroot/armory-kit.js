@@ -837,5 +837,42 @@ window.ArmoryKit = (() => {
   }
   const aborted = (e) => e?.name === "AbortError";
 
-  return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, card, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load };
+  // ---- how a new picture turns: a choice shown before it's kept ----
+  // Tumbling items can turn in 3D (made from their first frame); a ship's headings can be relit, so
+  // the light stays put while the hull turns. "As made" is the picture the generator gave.
+  const ITEM_TURNS = new Set(["mines", "prizes", "flag", "shield"]);
+  function turns(kind) {
+    if (kind === "ship" || /^ship[1-8]$/.test(kind)) return [["", "As made"], ["relit", "Relit: the shine moves as it turns"]];
+    if (ITEM_TURNS.has(kind)) return [["", "As made"], ["side", "3D, side to side"], ["end", "3D, end over end"]];
+    return null;
+  }
+  const toB64 = (bytes) => {
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  /**
+   * Shows `box` (holding `select`) when `kind` can turn another way, with "As made" picked. Returns
+   * async (how) => the picture's bytes turned `how` ("" = `original`), asked of `url` (POST
+   * { kind, name, sheet, turn }) once per choice; it throws with the server's message.
+   */
+  function turnChoice(box, select, kind, original, url, headers) {
+    const list = turns(kind);
+    box.hidden = !list;
+    select.replaceChildren(...(list || []).map(([value, text]) => el("option", { value, text })));
+    select.value = "";
+    const made = new Map([["", original]]);
+    return async (how) => {
+      if (!made.has(how)) {
+        const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ kind, name: kind, sheet: toB64(original), turn: how }) });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok || body.ok === false || !body.sheet) throw new Error(body.message || "Couldn't turn it that way.");
+        made.set(how, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
+      }
+      return made.get(how);
+    };
+  }
+
+  return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, card, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();
