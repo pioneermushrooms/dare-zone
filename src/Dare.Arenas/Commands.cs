@@ -53,6 +53,9 @@ public sealed partial class ArenaOwnership
         // friends (?friend, ?friends, ?join)
         RegisterFriendCommands();
 
+        // matchmaking queues as a window (?play); the queues are SS.Matchmaking's (?next)
+        RegisterQueueCommands();
+
         // staff (mod and up)
         Add("approvearena", Command_approvearena);
         Add("declinearena", Command_declinearena);

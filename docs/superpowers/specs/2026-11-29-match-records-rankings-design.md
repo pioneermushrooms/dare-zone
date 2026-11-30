@@ -87,3 +87,39 @@ designed. Fallback: the command's chat lines.
 - **Site:** `/account/friends` (online first with arena, requests to accept or decline, ask by name, remove), an
   Add friend button on pilot pages, Friends in the pilot menu. API: `GET /account/api/friends`,
   `POST /account/api/friends/add|remove {name}`; a request made on the site is told to the other pilot in game.
+
+## Step 4 as built: the matchmaking queue on SS.Matchmaking (2026-11-30)
+
+SubspaceServer already runs the queues and the matches (`SS.Matchmaking`: `?next`, `?cancelnext`, `?group`, 1v1
+and team-versus boxes in `conf/TeamVersusMatch.conf`). Upstream, its stats and its team balancing go through an
+`IGameStatsRepository` backed by PostgreSQL, which Foundation doesn't run, so matches weren't kept and teams were
+random. Now:
+
+- **`Dare.Arenas.MatchmakingStats`** (a second module in our plugin, listed right after `MatchmakingQueues` by
+  `deploy/apply-local.sh`) is that repository, over the accounts db:
+  - `SaveGameAsync`: the game JSON (`MatchmakingGame`) becomes a match record and is rated; each rated pilot gets
+    "Rating (2v2): ...". Playlist: the arena's when staff ranked it, else the queue's name (GameTypeId → Queue in
+    `TeamVersusMatch.conf`), "1v1" for duels. Everyone the matchmaker put in counts (no farming: it picks teams).
+  - `GetPlayerRatingsAsync`: our ratings, so the matchmaker's balancer (best pilot to team A, next two to team B,
+    and so on) uses real skill; unrated pilots count as 1500.
+  - SS.Matchmaking loads in its own assembly context, so the module finds it at run time and registers a
+    `DispatchProxy` implementing its interface. If the matchmaking modules aren't loaded it logs and does nothing.
+- **`?play`**: the queues as a window (our clients) or chat lines: each queue, how many are searching, whether you
+  are, your rating there. Picking a queue runs `?next <queue>`, or `?cancelnext <queue>` if you're searching, and
+  the window refreshes. `?next` itself is unchanged for Continuum.
+
+Later: a fairer balancer than the snake order (try swaps until team totals are closest), parties from friends
+(`?group` exists; invite from the friends window), a widening rating window while waiting, visible tiers after
+placement games. The balancer lives in `TeamVersusStats`, so that is an upstream change.
+
+## Fairer teams (2026-11-30)
+
+- **`Dare.Arenas.TeamBalance`** (loaded right after `TeamVersusStats`, before `TeamVersusMatch`; `apply-local.sh`
+  places it) wraps the matchmaker's stats behaviour: `BalanceTeamsAsync` is ours, everything else goes on to
+  `TeamVersusStats` unchanged. `TeamBalancer` picks the split with the smallest gap between the teams' average
+  ratings (every split is tried for two teams of up to 16 pilots; beyond that a greedy split improved by swaps), at
+  random among equally fair ones. Each pilot is told "your team 1600, theirs 1550 (57% to win)". Premade groups are
+  kept together by the matchmaker, as before.
+- **Team rating changed:** pilots now win and lose as a team. The expected result uses the team averages, and each
+  member moves by the team's change scaled by their own RD. Before, each pilot was rated against the other team on
+  their own, so in a fair draw the strongest pilot lost points and the weakest gained.

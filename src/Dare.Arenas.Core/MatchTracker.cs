@@ -121,12 +121,14 @@ public sealed class MatchTracker(string arena, string mode, DateTimeOffset start
 }
 
 /// <summary>
-/// Turns a match's places into Glicko-2 games: each counted pilot plays each other team once, as that team's
-/// average rating and RMS RD (higher place wins, the same place draws). Pure.
+/// Turns a match's places into Glicko-2 games. Pilots win and lose as a team: the expected result comes from their
+/// team's average rating against each other team's (average rating, RMS RD), and each pilot moves by the change that
+/// result means for their team, scaled by their own RD (a new pilot moves more, a settled one less). So an even match
+/// that ends even moves nobody much, whoever carried. Higher place wins, the same place draws. Pure.
 /// </summary>
 public static class MatchRating
 {
-    /// <summary>New ratings for <paramref name="current"/>'s pilots (name → rating before), by team and place.</summary>
+    /// <summary>New ratings for the pilots (name → rating before), by team and place.</summary>
     public static Dictionary<string, GlickoRating> Rate(IReadOnlyList<MatchTeam> teams,
         IReadOnlyList<(string Name, short Team)> pilots, IReadOnlyDictionary<string, GlickoRating> current)
     {
@@ -144,7 +146,10 @@ public static class MatchRating
                 var score = place[team] < place[other] ? 1 : place[team] == place[other] ? 0.5 : 0;
                 games.Add((composite[other], score));
             }
-            result[name] = Glicko2.Update(current[name], games);
+            // the pilot's own RD and volatility, at their team's rating: the change is the team's, sized for this pilot
+            var me = current[name];
+            var asTeam = Glicko2.Update(me with { Rating = composite[team].Rating }, games);
+            result[name] = asTeam with { Rating = me.Rating + (asTeam.Rating - composite[team].Rating) };
         }
         return result;
     }
