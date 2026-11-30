@@ -75,3 +75,15 @@ designed. Fallback: the command's chat lines.
    feed it our ratings rather than writing a second queue.
 3. **Cross-zone chat channels on the account**: the biggest; needs a channel store, the web chat bridge, and a way
    for other zones to relay (biller-style or the site). Last, because it touches other zones.
+
+## Step 3 as built: friends (2026-11-30)
+
+- **Between people, not names:** a pilot's other names share their friends. One asks, the other accepts (or both
+  ask). Either side ends it, or withdraws or turns down a request. At most 200 friends and 25 open requests.
+- **Zone:** `?friend` (list; a table window for our clients, where picking a friend joins them and picking a request
+  accepts it), `?friend add|accept|remove|decline <name>`, `?join <friend>` (their arena, when public: private
+  arenas and `#` drafts show as "a private arena" and can't be joined). On logging in, online friends get
+  "Friend: Kim is online in ctf (?join Kim)" and the pilot gets who's on and any requests. Guests can't keep friends.
+- **Site:** `/account/friends` (online first with arena, requests to accept or decline, ask by name, remove), an
+  Add friend button on pilot pages, Friends in the pilot menu. API: `GET /account/api/friends`,
+  `POST /account/api/friends/add|remove {name}`; a request made on the site is told to the other pilot in game.

@@ -181,6 +181,7 @@ public sealed partial class AccountStore : IDisposable
         AddLibraryPersons();
         CreateSetTables();
         CreateMatchTables();
+        CreateFriendTables();
     }
 
     public void Dispose()

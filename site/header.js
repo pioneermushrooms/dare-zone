@@ -80,7 +80,8 @@
     list = el("div", { class: "pilotlist" });
     account = el("a", { role: "menuitem", class: "acctbtn", href: "/account/" }, "Account");
     const signout = el("button", { type: "button", role: "menuitem", class: "signout" }, "Sign out");
-    menu.append(el("p", { class: "menuhead" }, "Fly as"), list, account, signout);
+    const friends = el("a", { role: "menuitem", class: "acctbtn", href: "/account/friends" }, "Friends");
+    menu.append(el("p", { class: "menuhead" }, "Fly as"), list, account, friends, signout);
     box.append(button, menu);
 
     right = el("div", { class: "topright" });

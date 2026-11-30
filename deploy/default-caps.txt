@@ -21,3 +21,6 @@ cmd_tutorialclient
 cmd_rank
 cmd_top
 cmd_matches
+cmd_friend
+cmd_friends
+cmd_join

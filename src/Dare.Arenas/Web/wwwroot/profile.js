@@ -380,7 +380,27 @@ function renderMessageButton() {
   const b = $("msgbtn");
   b.hidden = !me || profile.mine;
   b.href = "/account/inbox?to=" + encodeURIComponent(profile.name) + "#messages";
+  renderFriendButton();
 }
+
+// Add friend: hidden on your own page and when signed out; says where things stand otherwise.
+async function renderFriendButton() {
+  const b = $("friendbtn");
+  if (!me || profile.mine) { b.hidden = true; return; }
+  const body = (await getJson(`${API}/friends`)).body;
+  if (!body || !body.ok) { b.hidden = true; return; }
+  const same = (f) => (f.names || [f.name]).some((n) => n.toLowerCase() === profile.name.toLowerCase());
+  const friend = body.friends.some(same), asked = body.outgoing.some(same), asking = body.incoming.some(same);
+  b.hidden = false;
+  b.disabled = friend || asked;
+  b.textContent = friend ? "Friends ✓" : asked ? "Asked" : asking ? "Accept friend" : "Add friend";
+}
+
+$("friendbtn").addEventListener("click", async () => {
+  const r = await post("/friends/add", { name: profile.name });
+  if (r && r.message) $("friendbtn").title = r.message;
+  renderFriendButton();
+});
 
 // ---- load --------------------------------------------------------------------------------------
 async function load() {
