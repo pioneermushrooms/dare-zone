@@ -76,6 +76,19 @@ public sealed class ShipyardStoreTests : IDisposable
     }
 
     [Fact]
+    public void rename_a_ship_keeps_its_slots()
+    {
+        Assert.True(_s.AddShipyardShip(_dare.Id, "Viper", "generated", Png(360, 144), out var viper).Ok);
+        Assert.True(_s.SetShipyardSlot(_dare.Id, 3, viper).Ok);
+        Assert.True(_s.RenameShipyardShip(_dare.Id, viper, " Night viper ").Ok);
+        Assert.Equal("Night viper", _s.Shipyard(_dare.Id).Ships.Single().Name);
+        Assert.Equal(viper, _s.Shipyard(_dare.Id).Slots[2]);
+        Assert.False(_s.RenameShipyardShip(_dare.Id, viper, "").Ok);
+        Assert.False(_s.RenameShipyardShip(_dare.Id, 9999, "Ghost").Ok);
+        Assert.Equal("Night viper", _s.Shipyard(_dare.Id).Ships.Single().Name);
+    }
+
+    [Fact]
     public void ships_are_the_accounts_own_and_bounded()
     {
         Assert.True(_s.AddPilot(_dare.Id, "nerd", out var nerd).Ok);

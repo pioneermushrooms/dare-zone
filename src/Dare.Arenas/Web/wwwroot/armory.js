@@ -146,16 +146,18 @@
     return b;
   }
 
-  function shipCard(s) {
-    const c = Kit.sprite(`${ACCT}/shipyard/sheet?id=${s.id}`, "ship", s.name);
-    const on = (yard.slots ?? []).map((id, i) => (id === s.id ? SHIPS[i] : "")).filter(Boolean);
+  const shipBadge = (s) => { const on = (yard.slots ?? []).map((id, i) => (id === s.id ? SHIPS[i] : "")).filter(Boolean); return on.length ? `As ${on.join(", ")}` : ""; };
+  function shipButtons(s) {
     const fly = el("select", { "aria-label": `Fly ${s.name} as`, "data-dd": "" },
       el("option", { value: "", text: "Fly as…" }), ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })));
     fly.addEventListener("change", () => { const n = Number(fly.value); if (n) void wearShip(s, n); });
-    const card = Kit.card({ name: s.name, badge: on.length ? `As ${on.join(", ")}` : "", badgeKind: "on", art: c, set: Sets.partOf(armory?.sets, s.set),
-      buttons: [fly, setBtn("ship", s), publishBtn("shipyard", s, "ship"), dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))] });
     queueMicrotask(() => window.Dropdown?.enhance(fly));
-    return card;
+    return [fly, setBtn("ship", s), publishBtn("shipyard", s, "ship"), dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))];
+  }
+  function shipCard(s) {
+    const c = Kit.sprite(`${ACCT}/shipyard/sheet?id=${s.id}`, "ship", s.name);
+    return Kit.card({ name: s.name, badge: shipBadge(s), badgeKind: "on", art: c, set: Sets.partOf(armory?.sets, s.set),
+      buttons: shipButtons(s), open: () => openCard(`ship:${s.id}`) });
   }
 
   /** "Wearing" on every ship, else the ships it is on. */
@@ -183,7 +185,7 @@
     return b;
   }
 
-  function itemCard(it) {
+  function itemButtons(it) {
     const url = `${ACCT}/armory/sheet?id=${it.id}`;
     const wearing = (armory.slots?.[it.kind]?.[0] || 0) === it.id;
     const buttons = [];
@@ -193,10 +195,15 @@
     buttons.push(setBtn("item", it));
     if (it.kind !== "gradient") buttons.push(publishBtn("armory", it, it.kind)); // the gradient is a colour table: not shared
     buttons.push(dl(url, it.name), removeBtn(it.name, () => void removeItem(it)));
-    return Kit.card({ name: it.name, badge: wornBadge(it.kind, it.id), badgeKind: "on", art: artFor(url, it.kind, it.name), buttons, set: Sets.partOf(armory.sets, it.set) });
+    return buttons;
+  }
+  function itemCard(it) {
+    const url = `${ACCT}/armory/sheet?id=${it.id}`;
+    return Kit.card({ name: it.name, badge: wornBadge(it.kind, it.id), badgeKind: "on", art: artFor(url, it.kind, it.name), buttons: itemButtons(it),
+      set: Sets.partOf(armory.sets, it.set), open: () => openCard(`item:${it.id}`) });
   }
 
-  function defaultCard(k) {
+  function defaultButtons(k) {
     const url = `${ACCT}/graphics/image?slot=${k.name}&stock=1`;
     const wearing = !(armory.slots?.[k.name]?.[0]);
     const buttons = [];
@@ -204,7 +211,41 @@
     if (Kit.flies(k.name)) buttons.push(flyBtn({ title: `Default ${k.label.toLowerCase()}`, kind: k.name, sheetUrl: url }));
     if (Kit.hasCells(k.name)) buttons.push(cellsBtn(k.name, k.label, url));
     buttons.push(dl(url, k.name));
-    return Kit.card({ name: "Default", badge: wornBadge(k.name, 0), badgeKind: "on", art: artFor(url, k.name, "Default"), buttons, cls: "default" });
+    return buttons;
+  }
+  function defaultCard(k) {
+    const url = `${ACCT}/graphics/image?slot=${k.name}&stock=1`;
+    return Kit.card({ name: "Default", badge: wornBadge(k.name, 0), badgeKind: "on", art: artFor(url, k.name, "Default"), buttons: defaultButtons(k), cls: "default",
+      open: () => openCard(`default:${k.name}`) });
+  }
+
+  // ---- an opened card: big, each picture of it to enlarge, every action, and Rename ----------------
+  /** Opens (or, after the page redraws, refreshes) the card `key` ("item:12", "ship:3", "default:bombs"); false when it's gone. */
+  function openCard(key) {
+    const [what, ref] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    if (what === "item") {
+      const it = armory?.items.find((i) => i.id === Number(ref));
+      if (!it) return false;
+      void Kit.detail({ key, name: it.name, badge: wornBadge(it.kind, it.id), set: Sets.partOf(armory.sets, it.set), prompt: it.prompt,
+        url: `${ACCT}/armory/sheet?id=${it.id}`, kind: it.kind, buttons: itemButtons(it), rename: () => void renameItem("item", it),
+        // a single-icon patch (armory-icons.js, when loaded) shows as its icons over the sheet
+        art: window.ArmoryIcons?.isPatch?.(it) ? window.ArmoryIcons.cellsArt(`${ACCT}/armory/sheet?id=${it.id}`, it.kind, it.cells, 6) : null });
+    } else if (what === "ship") {
+      const s = yard?.ships.find((x) => x.id === Number(ref));
+      if (!s) return false;
+      void Kit.detail({ key, name: s.name, badge: shipBadge(s), set: Sets.partOf(armory?.sets, s.set), prompt: s.prompt,
+        url: `${ACCT}/shipyard/sheet?id=${s.id}`, kind: "ship", buttons: shipButtons(s), rename: () => void renameItem("ship", s) });
+    } else {
+      const k = kindOf(ref);
+      if (!k) return false;
+      void Kit.detail({ key, name: `Default ${k.label.toLowerCase()}`, badge: wornBadge(k.name, 0), url: `${ACCT}/graphics/image?slot=${k.name}&stock=1`, kind: k.name, buttons: defaultButtons(k) });
+    }
+    return true;
+  }
+  async function renameItem(what, p) {
+    if (busy) return;
+    const name = await Sets.askName(`Rename ${p.name}`, p.name, "Rename");
+    if (name && name !== p.name) await act("Renaming…", async () => (await post(ACCT + (what === "ship" ? "/shipyard/rename" : "/armory/rename"), { id: p.id, name })).message);
   }
 
   function group(k, label, cards, wide = false, note = "") {
@@ -234,7 +275,7 @@
     const art = m.what === "ship" ? Kit.sprite(url, "ship", m.name) : artFor(url, m.kind, m.name);
     const out = el("button", { type: "button", class: "small ghost", text: "Take out", title: `Take ${m.name} out of ${set.name} (it stays in your Armory)` });
     out.addEventListener("click", () => void putIn(m.what, m, 0));
-    return Kit.card({ name: m.name, badge: m.what === "ship" ? "Ship" : kindOf(m.kind)?.label ?? m.kind, art, buttons: [out] });
+    return Kit.card({ name: m.name, badge: m.what === "ship" ? "Ship" : kindOf(m.kind)?.label ?? m.kind, art, buttons: [out], open: () => openCard(`${m.what}:${m.id}`) });
   }
 
   function setGroup(set) {
@@ -287,6 +328,8 @@
       }
     }
     $("groups").replaceChildren(...out);
+    const open = Kit.detailKey(); // an opened card shows what changed, or closes when it's gone
+    if (open && !openCard(open)) Kit.closeDetail();
   }
 
   // ---- actions ---------------------------------------------------------------------------------
@@ -368,33 +411,42 @@
   // ---- making new ones: Upload, Generate (Random, Prompt); shown before it's kept -----------------
   const genNote = (text, ok = true) => { $("genmsg").textContent = text || ""; $("genmsg").className = "msg " + (ok ? "ok" : "bad"); };
   /** The new-picture window at its first step: what to draw. */
+  // The prompt starts empty for each new picture; Up brings back earlier prompts (Kit.promptBox).
+  const prompts = Kit.promptBox($("prompt"));
   function openPrompt(what) {
     pending = null;
     $("reviewtitle").textContent = `New ${what}: describe it`;
     $("promptlabel").textContent = `Describe your ${what}`;
+    $("drawbtn").textContent = "Draw it";
+    prompts.clear();
     $("promptform").hidden = false; $("review").hidden = true; $("keep").hidden = true; $("again").hidden = true;
     $("discard").textContent = "Cancel"; genNote("");
     if (!$("gendlg").open) $("gendlg").showModal();
     $("prompt").focus();
   }
-  async function paintReview(bytes) {
+  /** The picture as the site shows it (a grid of types, or one picture playing); a tileset as it is. */
+  async function paintReview(bytes, kind, label) {
     const img = Kit.keyBlack(await createImageBitmap(new Blob([bytes])));
-    const c = $("reviewcanvas"), k = Math.max(1, Math.min(4, Math.floor(Math.min(640 / img.width, 360 / img.height)) || 1));
-    c.width = img.width * k; c.height = img.height * k;
-    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, c.width, c.height);
+    Kit.preview($("reviewart"), img, kind, label, kind === "tileset");
   }
   /** The new-picture window showing the picture, to keep or not; null closes it. */
   async function showReview(next) {
     pending = next;
     if (!next) { if ($("gendlg").open) $("gendlg").close(); return; }
-    $("promptform").hidden = true; $("review").hidden = false; $("keep").hidden = false;
+    // A prompted picture keeps its prompt in view, to change and draw again.
+    const prompted = next.source === "generated";
+    $("promptform").hidden = !prompted; $("review").hidden = false; $("keep").hidden = false;
+    if (prompted) { $("prompt").value = next.prompt; $("promptlabel").textContent = "Change the description to draw it again"; $("drawbtn").textContent = "Draw again"; }
     $("discard").textContent = "Discard"; genNote(next.note || "");
     if (!$("gendlg").open) $("gendlg").showModal();
-    await paintReview(next.bytes);
+    await paintReview(next.bytes, next.kind, next.name);
     $("reviewname").value = next.name;
     $("reviewtitle").textContent = next.title;
     next.turned = Kit.turnChoice($("turnbox"), $("turn"), next.source === "uploaded" ? "" : next.kind, next.bytes, ACCT + "/armory/turn", HDR);
     $("again").hidden = !next.again;
+    // A prompt's other takes come from the same drawing run (most are drawn already); Random makes a new one.
+    $("again").textContent = prompted ? "Another take" : "Try again";
+    $("again").title = prompted ? "Another version of the same description" : "";
     $("keep").focus();
   }
 
@@ -449,13 +501,14 @@
     e.preventDefault();
     const text = $("prompt").value.trim();
     if (!text) { genNote("Describe what to draw.", false); return; }
+    prompts.remember(text);
     void generate("prompt", text);
   });
   $("turn").addEventListener("change", async () => {
     const p = pending, how = $("turn").value;
     if (!p?.turned) return;
     $("turn").disabled = true; $("keep").disabled = true;
-    try { p.bytes = await p.turned(how); if (pending === p) { await paintReview(p.bytes); genNote(""); } }
+    try { p.bytes = await p.turned(how); if (pending === p) { await paintReview(p.bytes, p.kind, p.name); genNote(""); } }
     catch (e) { if (pending === p) genNote(e.message, false); }
     finally { $("turn").disabled = false; $("keep").disabled = false; }
   });

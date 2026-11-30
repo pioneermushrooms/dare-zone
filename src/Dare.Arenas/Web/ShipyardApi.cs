@@ -50,6 +50,7 @@ internal sealed partial class WebServer
             "/shipyard/generate" => await GenerateShipAsync(req, id, body).ConfigureAwait(false),
             "/shipyard/add" => AddShip(id, body),
             "/shipyard/remove" => ResultReply(_m.Accounts.RemoveShipyardShip(id, Num(body, "id"))),
+            "/shipyard/rename" => ResultReply(_m.Accounts.RenameShipyardShip(id, Num(body, "id"), Str(body, "name"))),
             "/shipyard/slot" => ResultReply(_m.Accounts.SetShipyardSlot(id, (int)Num(body, "slot"), Num(body, "id"))),
             _ => Text(404, "Not found."),
         };
