@@ -1221,6 +1221,18 @@ dialog.akcells::backdrop { background:#000a; }
 .akcellrow input[type="text"] { min-width:0; font-size:.85rem; }
 .akcellrow input[type="range"] { accent-color:var(--accent); min-width:0; }
 .akcellright.busy { opacity:.6; pointer-events:none; }
+/* what Add to Armory keeps: the entire sheet, or just the icons changed (each with a preview of exactly that) */
+.akkeep { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px; margin:14px 0 0; padding:0; border:0; }
+.akkeep legend { padding:0 0 6px; color:var(--dim); font:700 .7rem/1 var(--label); letter-spacing:.16em; text-transform:uppercase; }
+.akkeepopt { display:grid; grid-template-columns:auto auto 1fr; align-items:center; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+.akkeepopt.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 8%, transparent); }
+.akkeepopt.off { opacity:.55; cursor:default; }
+.akkeepopt input { accent-color:var(--accent); margin:0; }
+.akkeepart { display:grid; place-items:center; min-width:56px; min-height:48px; padding:3px; background:#000; border-radius:4px; }
+.akkeepart canvas { display:block; max-width:140px; image-rendering:pixelated; }
+.akkeepwords { display:grid; gap:2px; min-width:0; }
+/* a single-icon item's card: just its icons (armory-icons.js cellsArt) */
+canvas.akicons { display:block; margin:auto; max-width:100%; image-rendering:pixelated; }
 /* the drawing popup (armory-kit busy / site busy.js): a spinner, what's being made, the time, Cancel */
 dialog.akbusy { display:grid; justify-items:center; gap:10px; min-width:min(320px, calc(100vw - 32px)); padding:24px 28px 20px; background:var(--panel, var(--bg, #0b1119)); color:var(--text, #eef3fa); border:1px solid var(--line2, #4a6179); border-radius:12px; text-align:center; }
 dialog.akbusy::backdrop { background:#0009; }
@@ -1241,3 +1253,21 @@ dialog.armgen .armprompt { margin-bottom:12px; }
 dialog.armgen .armprompt p { margin:0; }
 dialog.armgen .armname { display:grid; gap:2px; font-size:.78rem; color:var(--dim); }
 .armgenacts { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:10px; }
+
+/* ratings and matches: the pilot page and the leaderboard */
+table.ranks { width:100%; border-collapse:collapse; font-size:.9rem; }
+table.ranks th { text-align:left; color:var(--dim); font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; padding:6px; border-bottom:1px solid #18243a; }
+table.ranks td { padding:6px; border-bottom:1px solid #131d2d; overflow-wrap:anywhere; }
+table.ranks .num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+table.ranks tr.me td { color:var(--accent); }
+.matchlist { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.matchlist li { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; padding-bottom:8px; border-bottom:1px solid #131d2d; }
+.matchlist .res { font-weight:700; min-width:4.5em; }
+.matchlist .res.won { color:var(--accent); }
+.matchlist .res.lost { color:var(--dim); }
+.matchlist .delta.up { color:var(--accent); }
+.matchlist .delta.down { color:var(--hot); }
+.boardtabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+.pager { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; }
+.panel.board, body[data-page="leaderboard"] .page-head { width:min(720px, calc(100% - 32px)); margin-left:auto; margin-right:auto; }
+@media (max-width:480px) { #board th:nth-child(4), #board td:nth-child(4) { display:none; } #board td { overflow-wrap:normal; word-break:normal; } }

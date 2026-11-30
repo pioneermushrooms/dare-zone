@@ -7,7 +7,7 @@
 // row order, is turned 9 degrees further clockwise. When a new ship's art faces some other way, the
 // pilot clicks the frame that points up and it becomes frame 0 (clockwise order kept). The game itself is reached through globalThis.dareShips (play/start.mjs).
 import { busy as drawingPopup, aborted } from "./busy.js?v=1";
-import { partOf } from "./graphics-sets.js?v=1";
+import { partOf } from "./graphics-sets.js?v=2";
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
 const FRAMES = 40, COLS = 10, ROWS = 4;
 const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };

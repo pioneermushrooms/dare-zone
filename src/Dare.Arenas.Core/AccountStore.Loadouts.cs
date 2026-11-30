@@ -28,6 +28,7 @@ public sealed partial class AccountStore
         (LoadoutParts.Keys, "pilot_settings", "text, updated"),
         (LoadoutParts.Ships, "shipyard_slots", "slot, ship_id"),
         (LoadoutParts.Armory, "armory_slots", "kind, ship, item_id"),
+        (LoadoutParts.Armory, "armory_patches", "item_id, pos"),
         (LoadoutParts.Graphics, "pilot_graphics", "slot, image, updated"),
         (LoadoutParts.Graphics, "pilot_graphics_prefs", "use_own"),
     ];

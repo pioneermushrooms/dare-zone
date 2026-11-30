@@ -22,10 +22,11 @@
   /** "Part of set: Money", or "" for a picture in no set. */
   const partOf = (sets, id) => { const n = nameOf(sets, id); return n ? `Part of set: ${n}` : ""; };
 
-  /** The pictures in set `setId`, in the order they were put in: { what: "item"|"ship", id, name, kind? }. */
+  /** The pictures in set `setId`, in the order they were put in: { what: "item"|"ship", id, name, kind?, cells? }.
+   * `cells` is on single-icon items only (armory-icons.js): the icons it holds, worn over the sheet. */
   function members(setId, items, ships) {
     const out = [
-      ...(items ?? []).filter((i) => i.set === setId).map((i) => ({ what: "item", id: i.id, name: i.name, kind: i.kind, pos: i.setPos ?? 0 })),
+      ...(items ?? []).filter((i) => i.set === setId).map((i) => ({ what: "item", id: i.id, name: i.name, kind: i.kind, pos: i.setPos ?? 0, ...(i.cells?.length ? { cells: i.cells } : {}) })),
       ...(ships ?? []).filter((s) => s.set === setId).map((s) => ({ what: "ship", id: s.id, name: s.name, pos: s.setPos ?? 0 })),
     ];
     return out.sort((a, b) => a.pos - b.pos || a.id - b.id);
@@ -50,13 +51,16 @@
    * What applying the set does, before anything is changed.
    * `list`: members(); `shipSlots`: ship id -> 1..8 (0 or missing: leave that ship out);
    * `env`: { label(kind) -> text, usable(kind) -> true | why not, wornItem(kind) -> { id?, name } | null,
-   *          wornShip(slot) -> { id?, name } | null }.
-   * Returns { steps: [{ member, kind?, slot?, where, replaces, same }], skipped: [{ member, why }], error }.
+   *          wornShip(slot) -> { id?, name } | null, wornPatches?(kind) -> [{ id, name, cells }] }.
+   * Returns { steps: [{ member, kind?, slot?, where, replaces, same, over? }], skipped: [{ member, why }], error }.
    * A step `replaces` names what is there now (and is lost from that slot); `same` steps change nothing.
+   * Single icons (a member with `cells`) don't take their kind's one place: they go `over` the sheet,
+   * after the whole sheets, and replace only worn single icons holding one of the same icons.
    */
   function plan(list, shipSlots, env) {
-    const steps = [], skipped = [], kinds = new Map(), slots = new Map();
+    const steps = [], skipped = [], kinds = new Map(), slots = new Map(), icons = [];
     let error = "";
+    const shares = (a, b) => a.some((c) => b.includes(c));
     for (const m of list) {
       if (m.what === "ship") {
         const slot = Number(shipSlots?.get(m.id)) || 0;
@@ -70,12 +74,24 @@
       }
       const ok = env.usable ? env.usable(m.kind) : true;
       if (ok !== true) { skipped.push({ member: m, why: typeof ok === "string" ? ok : "can't go here" }); continue; }
+      if (m.cells?.length) {
+        const clash = icons.find((o) => o.kind === m.kind && shares(o.cells, m.cells));
+        if (clash) { skipped.push({ member: m, why: `${clash.name} is the set's ${clash.cells.length === 1 ? "icon" : "icons"} there` }); continue; }
+        icons.push(m);
+        const worn = env.wornPatches?.(m.kind) ?? [];
+        const same = worn.some((w) => w.id === m.id);
+        const replaces = worn.filter((w) => w.id !== m.id && shares(w.cells, m.cells)).map((w) => w.name).join(", ");
+        steps.push({ member: m, kind: m.kind, where: `Over ${env.label(m.kind).toLowerCase()}`, replaces: same ? "" : replaces, same, over: true });
+        continue;
+      }
       if (kinds.has(m.kind)) { skipped.push({ member: m, why: `${kinds.get(m.kind).name} is the set's ${env.label(m.kind).toLowerCase()}` }); continue; }
       kinds.set(m.kind, m);
       const now = env.wornItem(m.kind);
       const same = !!now && now.id === m.id;
       steps.push({ member: m, kind: m.kind, where: env.label(m.kind), replaces: now && !same ? now.name : "", same });
     }
+    // single icons go on last, over whatever whole sheet the set puts on (a stable sort keeps the rest in order)
+    steps.sort((a, b) => (a.over ? 1 : 0) - (b.over ? 1 : 0));
     return { steps, skipped, error };
   }
 

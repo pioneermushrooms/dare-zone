@@ -104,6 +104,39 @@ function renderArenas() {
   $("arenas").querySelector("h2").textContent = p.show.arenas ? "Arenas" : "Arenas (hidden from others)";
 }
 
+// Ratings and recent matches (the zone records them; /account/api/ratings). Both stay hidden until there's something.
+const MODES = { ctf: "Capture the flag", holdbase: "Hold the base", lives: "Lives", firstto: "First to N", flags: "Flag game", rounds: "Rounds" };
+
+function signed(n) { return (n >= 0 ? "+" : "") + n; }
+
+function minutes(s) { return s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`; }
+
+async function loadRatings() {
+  const { body } = await getJson(`${API}/ratings?name=${encodeURIComponent(pilotName)}`);
+  if (!body || !body.ok) return;
+  const rows = body.ratings.map((r) => {
+    const tr = el("tr");
+    tr.append(el("td", null, r.playlist), el("td", "num", `${r.rating} ±${r.rd}`),
+      el("td", "num", r.rank ? `#${r.rank}` : r.provisional ? `provisional (${r.games}/${body.minGames})` : "–"),
+      el("td", "num", `${r.wins}-${r.losses}-${r.draws}`));
+    return tr;
+  });
+  $("ratinglist").replaceChildren(...rows);
+  $("ratings").hidden = rows.length === 0;
+
+  const items = body.matches.map((m) => {
+    const li = el("li");
+    const result = m.draw ? "Draw" : m.place === 1 ? "Won" : `Place ${m.place}`;
+    li.append(el("span", "res " + (m.draw ? "draw" : m.place === 1 ? "won" : "lost"), result));
+    li.append(el("span", null, `${MODES[m.mode] || m.mode} in ${m.arena}`));
+    li.append(el("span", "dim", `${m.score} · ${m.kills}-${m.deaths} K-D · ${minutes(m.seconds)} · ${new Date(m.ended).toLocaleDateString()}`));
+    if (m.before != null && m.after != null) li.append(el("span", "delta " + (m.after >= m.before ? "up" : "down"), `${m.playlist} ${m.after} (${signed(m.after - m.before)})`));
+    return li;
+  });
+  $("matchlist").replaceChildren(...items);
+  $("matches").hidden = items.length === 0;
+}
+
 // Contributions come from the shared gallery (its API); this section stays out of the way if the gallery is not there.
 let contribNext = null;
 async function loadContribs(more) {
@@ -369,7 +402,7 @@ async function load() {
   if (first) {
     me = (await getJson(`${API}/me`)).body?.name ?? null;
     renderMessageButton();
-    await Promise.all([loadWall(false), loadContribs(false)]);
+    await Promise.all([loadWall(false), loadContribs(false), loadRatings()]);
   }
 }
 

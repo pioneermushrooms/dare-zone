@@ -38,6 +38,8 @@ internal sealed partial class WebServer
             "/armory/remove" => ResultReply(_m.Accounts.RemoveArmoryItem(id, Num(body, "id"))),
             "/armory/rename" => ResultReply(_m.Accounts.RenameArmoryItem(id, Num(body, "id"), Str(body, "name"))),
             "/armory/slot" => await ArmorySlotAsync(cur.Account, body).ConfigureAwait(false),
+            // {"id"}: takes a worn single-icon item off (wearing one is /armory/slot, on every ship)
+            "/armory/patch/off" => ResultReply(_m.Accounts.TakeOffArmoryPatch(id, Num(body, "id"))),
             "/armory/sets/new" => NewArmorySet(id, body),
             "/armory/sets/rename" => ResultReply(_m.Accounts.RenameArmorySet(id, Num(body, "id"), Str(body, "name"))),
             "/armory/sets/delete" => ResultReply(_m.Accounts.DeleteArmorySet(id, Num(body, "id"))),
@@ -69,9 +71,12 @@ internal sealed partial class WebServer
             items = items.Select(i => new
             {
                 id = i.Id, kind = i.Kind, name = i.Name, source = i.Source, created = i.Created, prompt = i.Prompt,
+                cells = AccountStore.ParseCells(i.Cells), // [] for a whole sheet, else the single icons it holds
                 set = places.GetValueOrDefault(i.Id).SetId, setPos = places.GetValueOrDefault(i.Id).Pos,
             }),
             slots,
+            // single-icon items worn over the sheet in use, in the order they go on (later on top)
+            patches = _m.Accounts.ArmoryPatches(cur.Account.Id),
             max = AccountStore.MaxArmoryItems,
             // the pilot's sets; what is in each is on its items here and its ships in /shipyard
             sets = _m.Accounts.ArmorySets(cur.Account.Id).Select(x => new { id = x.Id, name = x.Name }),
@@ -116,7 +121,15 @@ internal sealed partial class WebServer
         byte[] image;
         try { image = Convert.FromBase64String(Str(body, "sheet") ?? ""); }
         catch (FormatException) { return Bad("That isn't a weapon sheet."); }
-        var r = _m.Accounts.AddArmoryItem(accountId, Str(body, "kind"), Str(body, "name"), Str(body, "source") ?? "", image, out var itemId, Str(body, "prompt"));
+        // "cells": [13, 23] keeps just those icons of the sheet; left out, the whole sheet
+        int[]? cells = null;
+        if (body is { } b && b.TryGetProperty("cells", out var cv) && cv.ValueKind == JsonValueKind.Array)
+        {
+            if (cv.GetArrayLength() > 512 || cv.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.Number || !x.TryGetInt32(out _)))
+                return Bad("That isn't a list of icons.");
+            cells = cv.EnumerateArray().Select(x => x.GetInt32()).ToArray();
+        }
+        var r = _m.Accounts.AddArmoryItem(accountId, Str(body, "kind"), Str(body, "name"), Str(body, "source") ?? "", image, out var itemId, Str(body, "prompt"), cells);
         return r.Ok ? JsonReply(200, new { ok = true, message = r.Message, id = itemId }) : Bad(r.Message);
     }
 

@@ -249,8 +249,8 @@ public sealed partial class AccountStore
         {
             var sql = from switch
             {
-                "armory" => "SELECT kind, name, prompt, png FROM armory_items WHERE id = $id AND person_id = $a",
-                "shipyard" => "SELECT 'ship', name, prompt, png FROM shipyard_ships WHERE id = $id AND person_id = $a",
+                "armory" => "SELECT kind, name, prompt, png, cells FROM armory_items WHERE id = $id AND person_id = $a",
+                "shipyard" => "SELECT 'ship', name, prompt, png, '' FROM shipyard_ships WHERE id = $id AND person_id = $a",
                 _ => null,
             };
             if (sql is null) return new(false, "Choose your armory or your shipyard.", 0, []);
@@ -258,6 +258,8 @@ public sealed partial class AccountStore
             using var r = c.ExecuteReader();
             if (!r.Read()) return new(false, $"That isn't in your {from}.", 0, []);
             (savedKind, savedName, prompt, image) = (r.GetString(0), r.GetString(1), r.GetString(2), (byte[])r.GetValue(3));
+            // a single icon is only part of a sheet: what others would keep is the whole one
+            if (r.GetString(4).Length > 0) return new(false, "That holds single icons, not a whole sheet. Publish a whole sheet instead.", 0, []);
         }
         return AddGalleryItem(accountId, string.IsNullOrWhiteSpace(kind) ? savedKind : kind, ship,
             string.IsNullOrWhiteSpace(name) ? savedName : name, keywords, prompt, from!, image);

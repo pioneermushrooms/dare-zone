@@ -10,7 +10,7 @@
 // Text goes in with textContent only.
 "use strict";
 (() => {
-  const Kit = window.ArmoryKit, Sets = window.ArmorySets;
+  const Kit = window.ArmoryKit, Sets = window.ArmorySets, Icons = window.ArmoryIcons;
   const ACCT = "/account/api", ARENA = "/arena/api";
   const HDR = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
   const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
@@ -168,13 +168,19 @@
     return ships.length ? `On ${ships.join(", ")}` : "";
   }
 
-  /** The cell editor for sheets of many small pictures: edit cell by cell, then keep it as a new picture. */
-  function openCells(kind, label, sheetUrl) {
+  /**
+   * The cell editor for sheets of many small pictures: edit cell by cell, then keep it as a new picture,
+   * for item icons either the entire sheet or just the icons changed (armory-icons.js). `patch` is a
+   * single-icon item to edit, opened over the sheet at sheetUrl.
+   */
+  function openCells(kind, label, sheetUrl, patch = null) {
     void Kit.editCells({
-      kind, title: `${label}: cells`, sheetUrl, name: `My ${label.toLowerCase()}`, doorUrl: boomUrl("icondoor"), pictureUrl: ACCT + "/armory/picture",
-      actions: [{ label: "Add to Armory", primary: true, run: async (bytes, name) => {
-        await post(ACCT + "/armory/add", { kind, name, source: "uploaded", sheet: b64(bytes) });
-        return `${name} is in your Armory. Wear it whenever you like.`;
+      kind, title: `${label}: cells`, sheetUrl, name: patch?.name ?? `My ${label.toLowerCase()}`, doorUrl: boomUrl("icondoor"), pictureUrl: ACCT + "/armory/picture",
+      patch: patch && { url: `${ACCT}/armory/sheet?id=${patch.id}`, cells: patch.cells },
+      actions: [{ label: "Add to Armory", primary: true, keeps: true, run: async (bytes, name, { cells } = {}) => {
+        await post(ACCT + "/armory/add", { kind, name, source: "uploaded", sheet: b64(bytes), cells });
+        return cells ? `${name} is in your Armory: wear it to change just ${cells.length === 1 ? "that icon" : `those ${cells.length} icons`} over the icons you use.`
+          : `${name} is in your Armory. Wear it whenever you like.`;
       } }],
       done: async (note) => { say(note); await load(); render(); },
     });
@@ -185,7 +191,22 @@
     return b;
   }
 
+  /** A single-icon item's buttons: worn over the sheet in use (and taken off on its own), edited over the icons you wear, not published. */
+  function patchButtons(it) {
+    const url = `${ACCT}/armory/sheet?id=${it.id}`, label = kindOf(it.kind)?.label ?? it.kind, on = Icons.wearing(armory, it);
+    const wear = el("button", { type: "button", class: "small", text: on ? "Take off" : "Wear" });
+    wear.addEventListener("click", () => void (on ? takeOffPatch(it) : wearItem(it, it.id)));
+    const edit = el("button", { type: "button", class: "small ghost", text: "Edit…", title: "Change its icons, over the icons you wear" });
+    edit.addEventListener("click", () => openCells(it.kind, label, wornSheetUrl(it.kind), it));
+    return [wear, edit, setBtn("item", it), dl(url, it.name), removeBtn(it.name, () => void removeItem(it))];
+  }
+  /** "Wearing over" for a worn single-icon item, else what it holds ("Guns level 2"). */
+  const patchBadge = (it) => (Icons.wearing(armory, it) ? "Wearing over" : Icons.describe(it.cells, Kit.CELLMAPS[it.kind]?.cells.map((c) => c.name)));
+  /** The whole sheet of `kind` worn now (or the default), which single icons go over. */
+  const wornSheetUrl = (k) => { const id = armory?.slots?.[k]?.[0]; return id ? `${ACCT}/armory/sheet?id=${id}` : `${ACCT}/graphics/image?slot=${k}&stock=1`; };
+
   function itemButtons(it) {
+    if (Icons?.isPatch(it)) return patchButtons(it);
     const url = `${ACCT}/armory/sheet?id=${it.id}`;
     const wearing = (armory.slots?.[it.kind]?.[0] || 0) === it.id;
     const buttons = [];
@@ -198,8 +219,9 @@
     return buttons;
   }
   function itemCard(it) {
-    const url = `${ACCT}/armory/sheet?id=${it.id}`;
-    return Kit.card({ name: it.name, badge: wornBadge(it.kind, it.id), badgeKind: "on", art: artFor(url, it.kind, it.name), buttons: itemButtons(it),
+    const url = `${ACCT}/armory/sheet?id=${it.id}`, patch = !!Icons?.isPatch(it);
+    return Kit.card({ name: it.name, badge: patch ? patchBadge(it) : wornBadge(it.kind, it.id), badgeKind: patch && !Icons.wearing(armory, it) ? "" : "on",
+      art: patch ? Icons.cellsArt(url, it.kind, it.cells) : artFor(url, it.kind, it.name), buttons: itemButtons(it),
       set: Sets.partOf(armory.sets, it.set), open: () => openCard(`item:${it.id}`) });
   }
 
@@ -226,7 +248,7 @@
     if (what === "item") {
       const it = armory?.items.find((i) => i.id === Number(ref));
       if (!it) return false;
-      void Kit.detail({ key, name: it.name, badge: wornBadge(it.kind, it.id), set: Sets.partOf(armory.sets, it.set), prompt: it.prompt,
+      void Kit.detail({ key, name: it.name, badge: Icons?.isPatch(it) ? patchBadge(it) : wornBadge(it.kind, it.id), set: Sets.partOf(armory.sets, it.set), prompt: it.prompt,
         url: `${ACCT}/armory/sheet?id=${it.id}`, kind: it.kind, buttons: itemButtons(it), rename: () => void renameItem("item", it),
         // a single-icon patch (armory-icons.js, when loaded) shows as its icons over the sheet
         art: window.ArmoryIcons?.isPatch?.(it) ? window.ArmoryIcons.cellsArt(`${ACCT}/armory/sheet?id=${it.id}`, it.kind, it.cells, 6) : null });
@@ -342,9 +364,11 @@
   }
   const wearShip = (s, n) => act(`Flying ${s.name} as ${SHIPS[n - 1]}…`, async () => { await post(ACCT + "/shipyard/slot", { slot: n, id: s.id }); return `${s.name} flies as ${SHIPS[n - 1]} now.`; });
   const wearItem = (it, id) => act(`Wearing ${it.name}…`, async () => {
-    await post(ACCT + "/armory/slot", { kind: it.kind, ship: 0, id });
+    const r = await post(ACCT + "/armory/slot", { kind: it.kind, ship: 0, id });
+    if (Icons?.isPatch(it)) return r.message; // over the sheet in use: the server says what it took off
     return `You wear ${it.name} now${id ? " (in the game while Use my own is on)" : ""}.`;
   });
+  const takeOffPatch = (it) => act(`Taking off ${it.name}…`, async () => (await post(ACCT + "/armory/patch/off", { id: it.id })).message);
   // Sets: names are asked for in a small window; Wear set shows what it replaces first.
   async function newSet(what = "", p = null) {
     if (busy) return;
@@ -379,6 +403,7 @@
         label: (k) => kindOf(k)?.label ?? k,
         usable: (k) => (kindOf(k) ? true : "the Armory doesn't keep this any more"),
         wornItem: (k) => { const id = armory.slots?.[k]?.[0] || 0; return id ? { id, name: itemName(id) } : null; },
+        wornPatches: (k) => Icons?.wornPatches(armory, k) ?? [],
         wornShip: (n) => { const id = yard?.slots?.[n - 1] || 0; return id ? { id, name: yard.ships.find((s) => s.id === id)?.name ?? "one of yours" } : null; },
       },
     });
@@ -388,7 +413,7 @@
         if (s.member.what === "ship") await post(ACCT + "/shipyard/slot", { slot: s.slot, id: s.member.id });
         else await post(ACCT + "/armory/slot", { kind: s.kind, ship: 0, id: s.member.id });
       }
-      return `You wear ${set.name} now: ${go.steps.map((s) => `${s.member.name} as ${s.member.what === "ship" ? `the ${s.where}` : s.where.toLowerCase()}`).join(", ")} (in the game while Use my own is on).`;
+      return `You wear ${set.name} now: ${go.steps.map((s) => `${s.member.name} ${s.over ? s.where.toLowerCase() : `as ${s.member.what === "ship" ? `the ${s.where}` : s.where.toLowerCase()}`}`).join(", ")} (in the game while Use my own is on).`;
     });
   }
 

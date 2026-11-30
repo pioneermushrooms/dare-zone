@@ -109,6 +109,8 @@ internal sealed partial class WebServer
         ["/account/reset"] = "account-reset.html",
         ["/account/account.js"] = "account.js",
         ["/account/profile.js"] = "profile.js",
+        ["/account/leaderboard"] = "leaderboard.html",
+        ["/account/leaderboard.js"] = "leaderboard.js",
         ["/account/inbox"] = "inbox.html",
         ["/account/inbox.js"] = "inbox.js",
         ["/account/armory"] = "armory.html",
@@ -116,13 +118,14 @@ internal sealed partial class WebServer
         ["/account/dropdown.js"] = "dropdown.js",
         ["/account/armory-kit.js"] = "armory-kit.js",
         ["/account/armory-sets.js"] = "armory-sets.js",
+        ["/account/armory-icons.js"] = "armory-icons.js",
         ["/account/style.css"] = "style.css",
         ["/account/header.css"] = "header.css",
         ["/account/header.js"] = "header.js",
     };
 
     internal static readonly string[] AccountStaticFiles =
-        ["account.html", "account-signup.html", "account-verify.html", "account-login.html", "account-forgot.html", "account-reset.html", "account.js", "profile.html", "profile.js", "inbox.html", "inbox.js", "armory.html", "armory.js", "armory-kit.js", "armory-sets.js"];
+        ["account.html", "account-signup.html", "account-verify.html", "account-login.html", "account-forgot.html", "account-reset.html", "account.js", "profile.html", "profile.js", "inbox.html", "inbox.js", "leaderboard.html", "leaderboard.js", "armory.html", "armory.js", "armory-kit.js", "armory-sets.js", "armory-icons.js"];
 
     private static bool IsAccountPath(string path) => path == AccountPrefix || path.StartsWith(AccountPrefix + "/", StringComparison.Ordinal);
 
@@ -148,6 +151,8 @@ internal sealed partial class WebServer
             return await GalleryRouteAsync(req, api).ConfigureAwait(false);
         if (api == "/profile" || api.StartsWith("/profile/", StringComparison.Ordinal))
             return await ProfileRouteAsync(req, api).ConfigureAwait(false);
+        if (IsRankingsApi(api))
+            return await RankingsRouteAsync(req, api).ConfigureAwait(false);
         if (IsFeaturesApi(api))
             return await FeaturesRouteAsync(req, api).ConfigureAwait(false);
         if (IsInboxApi(api))

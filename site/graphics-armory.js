@@ -14,7 +14,7 @@
 // the picture beside the pilot's name. The one on "every ship" is their banner, which the zone
 // shows (the server keeps it as the game's own 8-bit BMP and sets it as they enter an arena).
 import { busy as drawingPopup, aborted } from "./busy.js?v=1";
-import { partOf, noteSets } from "./graphics-sets.js?v=1";
+import { partOf, noteSets } from "./graphics-sets.js?v=2";
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
 const API = "/account/api/armory";
 const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
@@ -113,16 +113,48 @@ async function stockBytes(name) {
   return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
 }
 
+// Single icons (/account/armory-icons.js, globalThis.ArmoryIcons): items holding just some cells of
+// the item icons, worn over the sheet in use. The game takes whole sheets, so the page lays them over
+// the pilot's worn whole sheet (else the game's own) and hands the game that.
+const Icons = () => globalThis.ArmoryIcons;
+const holdsCells = (name) => !!Icons()?.holdsCells(name);
+const isPatch = (it) => !!Icons()?.isPatch(it);
+
+/** The sheet of `name` with the worn single icons over it, as PNG bytes, or null when none are worn. */
+async function withIcons(name) {
+  const patches = holdsCells(name) ? Icons().wornPatches(armory, name) : [];
+  if (!patches.length) return null;
+  const id = armory.slots?.[name]?.[0] || 0;
+  const base = id ? await itemBytes(id) : await stockBytes(name);
+  if (!base) throw new Error("Couldn't load the sheet the icons go over.");
+  return Icons().compose(name, base, patches.map((p) => ({ url: `${API}/sheet?id=${p.id}`, cells: p.cells })));
+}
+
+/** Gives the game what the pilot now wears for `name` (a kind that holds single icons): sheet and icons together. */
+async function applyCells(name) {
+  const game = globalThis.dareGraphics;
+  if (!game || !armory) return;
+  const composed = await withIcons(name);
+  const id = armory.slots?.[name]?.[0] || 0;
+  if (composed) game.set(name, composed);
+  else if (id) game.set(name, await itemBytes(id));
+  else game.clear(name);
+}
+// A set worn from graphics-sets.js puts single icons on through this too.
+globalThis.dareArmoryCells = async (name) => { await load(); await applyCells(name); };
+
 /** Puts the pilot's armory on, as the game starts (and again whenever asked). */
 async function applyArmory() {
   const game = globalThis.dareGraphics;
   if (!game || !(await load())) return;
   const jobs = [];
   for (const [name, row] of Object.entries(armory.slots))
-    if (!isBanner(name)) row.forEach((id, s) => {
+    if (!isBanner(name) && !holdsCells(name)) row.forEach((id, s) => {
       if (id) jobs.push(itemBytes(id).then((bytes) => game.set(gameName(name, s), bytes))
         .catch((error) => console.warn(`${gameName(name, s)}:`, error)));
     });
+  for (const name of Object.keys(armory.slots))
+    if (holdsCells(name)) jobs.push(applyCells(name).catch((error) => console.warn(`${name}:`, error)));
   await Promise.all(jobs);
 }
 globalThis.addEventListener("dare-ships-ready", () => void applyArmory());
@@ -330,7 +362,13 @@ async function showCurrent() {
   $("gfx-a-restore").textContent = isBanner(kind) ? "No banner" : "Restore default";
   let sheet = null, bytes = null, stem = "";
   try {
-    if (item) {
+    const icons = armory && !ship ? Icons()?.wornPatches(armory, kind) ?? [] : [];
+    if (icons.length) {
+      bytes = await withIcons(kind);
+      stem = `${kind}-worn`;
+      sheet = await sheetFromBytes(bytes);
+      label.textContent = `${k.label}: ${item ? item.name : "the game's own"}, with ${icons.map((p) => p.name).join(", ")} over it`;
+    } else if (item) {
       bytes = await itemBytes(item.id);
       stem = `${kind}-${slug(item.name) || item.id}`;
       sheet = await sheetFromBytes(bytes);
@@ -371,11 +409,15 @@ function renderList() {
     pick.title = `${it.name}: ${putOn(kind, k?.perShip ? ship : 0)}${set ? ` (${set})` : ""}`;
     // its first frame, played as the game plays it while the pointer is over it (/arena/sprites.js);
     // a kind sprites.js doesn't know shows its first cell
-    const art = window.DareSprites.iconCanvas(54, it.name);
+    let art;
+    if (isPatch(it)) art = Icons().cellsArt(`${API}/sheet?id=${it.id}`, kind, it.cells, 2); // just its icons
+    else {
+      art = window.DareSprites.iconCanvas(54, it.name);
+      const cell = cellOf(kind, k.width, k.height);
+      const cut = window.DareSprites.SPRITES[kind] ? null : { sx: 0, sy: 0, sw: cell.w, sh: cell.h };
+      void window.DareSprites.iconFrom(art, `${API}/sheet?id=${it.id}`, kind, cut);
+    }
     art.classList.add("art");
-    const cell = cellOf(kind, k.width, k.height);
-    const cut = window.DareSprites.SPRITES[kind] ? null : { sx: 0, sy: 0, sw: cell.w, sh: cell.h };
-    void window.DareSprites.iconFrom(art, `${API}/sheet?id=${it.id}`, kind, cut);
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = it.name;
@@ -387,7 +429,16 @@ function renderList() {
       pick.append(line);
     }
     const on = (armory.slots[kind] ?? []).map((id, s) => (id === it.id ? (s ? String(s) : "all") : "")).filter(Boolean);
-    if (on.length) {
+    if (isPatch(it)) {
+      pick.title = `${it.name}: ${Icons().wearing(armory, it) ? "take it off" : "wear it over your icons"} (${Icons().describe(it.cells)})`;
+      if (Icons().wearing(armory, it)) {
+        const badge = document.createElement("span");
+        badge.className = "on";
+        badge.textContent = "over";
+        badge.title = "Worn over your icons";
+        pick.append(badge);
+      }
+    } else if (on.length) {
       const badge = document.createElement("span");
       badge.className = "on";
       badge.textContent = isBanner(kind) ? "on" : on.join(" ");
@@ -445,9 +496,17 @@ const FALLBACK_KINDS = [
 /** Puts a saved item on the selected weapon for ship `s` (0 = every ship): on the account, then in the game. */
 async function useItem(it, s) {
   if (busy) return;
-  setBusy(true, `Putting ${it.name} on ${shipLabel(s)}…`);
+  setBusy(true, isPatch(it) ? `${Icons().wearing(armory, it) ? "Taking off" : "Putting on"} ${it.name}…` : `Putting ${it.name} on ${shipLabel(s)}…`);
   try {
+    if (isPatch(it)) {
+      // single icons: clicking one worn takes it off; either way the game gets the icons composed again
+      const r = Icons().wearing(armory, it) ? await call("/patch/off", { id: it.id }) : await call("/slot", { kind, ship: 0, id: it.id });
+      await load(); await applyCells(kind); await nextFrame();
+      say(r.message || "Done.");
+      return;
+    }
     await call("/slot", { kind, ship: s, id: it.id });
+    if (holdsCells(kind)) { await load(); await applyCells(kind); await nextFrame(); say(`${it.name} is on.`); return; }
     if (isBanner(kind)) { say(`${it.name} is your banner now.`); return; }
     globalThis.dareGraphics?.set(gameName(kind, s), await itemBytes(it.id));
     await nextFrame();
@@ -474,7 +533,8 @@ async function removeItem(it) {
   try {
     const on = (armory.slots[it.kind] ?? []).map((id, s) => (id === it.id ? s : -1)).filter((s) => s >= 0);
     await call("/remove", { id: it.id });
-    if (!isBanner(it.kind)) for (const s of on) globalThis.dareGraphics?.clear(gameName(it.kind, s));
+    if (holdsCells(it.kind)) { await load(); await applyCells(it.kind); }
+    else if (!isBanner(it.kind)) for (const s of on) globalThis.dareGraphics?.clear(gameName(it.kind, s));
     await nextFrame();
     say(`Removed ${it.name}.`);
   } catch (error) {
@@ -491,7 +551,8 @@ async function restoreDefault() {
   try {
     if (armory) await call("/slot", { kind, ship, id: 0 });
     if (isBanner(kind)) { say("No banner now."); return; }
-    globalThis.dareGraphics?.clear(gameName(kind, ship));
+    if (holdsCells(kind)) { await load(); await applyCells(kind); } // single icons stay on, over the default
+    else globalThis.dareGraphics?.clear(gameName(kind, ship));
     await nextFrame();
     say(ship ? `${kindOf(kind).label} on ship ${ship}: back to ${armory?.slots?.[kind]?.[0] ? "your every-ship one" : "the default"}.`
       : `${kindOf(kind).label}: back to the default.`);
@@ -575,7 +636,8 @@ async function approve(wear = true) {
     const added = await call("/add", { kind, name: pending.name, source: pending.source, prompt: pending.prompt || undefined, sheet: base64(bytes) });
     if (wear) {
       await call("/slot", { kind, ship: s, id: added.id });
-      if (!isBanner(kind)) globalThis.dareGraphics?.set(gameName(kind, s), bytes);
+      if (holdsCells(kind)) { await load(); await applyCells(kind); }
+      else if (!isBanner(kind)) globalThis.dareGraphics?.set(gameName(kind, s), bytes);
       ship = s;
     }
     showReview(null);

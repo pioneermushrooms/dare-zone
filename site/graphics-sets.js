@@ -86,6 +86,7 @@ async function wearSet(set) {
       label: (k) => kind(k)?.label ?? k,
       usable: (k) => (kind(k) ? true : "the Armory doesn't keep this any more"),
       wornItem: (k) => { const id = armory.slots?.[k]?.[0] || 0; return id ? { id, name: armory.items.find((i) => i.id === id)?.name ?? "one of yours" } : null; },
+      wornPatches: (k) => globalThis.ArmoryIcons?.wornPatches(armory, k) ?? [],
       wornShip: (n) => { const id = yard.slots?.[n - 1] || 0; return id ? { id, name: yard.ships.find((s) => s.id === id)?.name ?? "one of yours" } : null; },
     },
   });
@@ -100,8 +101,10 @@ async function wearSet(set) {
         done.push(`${s.member.name} as the ${s.where}`);
       } else {
         await postJson("/armory/slot", { kind: s.kind, ship: 0, id: s.member.id });
-        if (s.kind !== "banner") globalThis.dareGraphics?.set(s.kind, await bytesOf(`${ACCT}/armory/sheet?id=${s.member.id}`));
-        done.push(`${s.member.name} as ${s.where.toLowerCase()}`);
+        // single icons go over the sheet in use, so graphics-armory.js composes that kind afresh
+        if (globalThis.ArmoryIcons?.holdsCells(s.kind) && globalThis.dareArmoryCells) await globalThis.dareArmoryCells(s.kind);
+        else if (s.kind !== "banner") globalThis.dareGraphics?.set(s.kind, await bytesOf(`${ACCT}/armory/sheet?id=${s.member.id}`));
+        done.push(`${s.member.name} ${s.over ? "" : "as "}${s.where.toLowerCase()}`);
       }
     }
     say(`You wear ${set.name} now: ${done.join(", ")}.`);
