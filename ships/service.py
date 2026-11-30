@@ -268,7 +268,7 @@ def graphic(body: dict) -> dict:
 
 
 def turn(body: dict) -> dict:
-    """A sheet just made, turned another way: a tumbling item's rows remade "full" (round) or
+    """A sheet just made, turned another way: a tumbling item's rows remade "full" (a solid) or
     "flat" (a coin), or a ship's headings "relit". Pure code, nothing paid for."""
     kind, how = body.get("kind"), body.get("turn")
     if not isinstance(kind, str) or not kind.isalnum() or len(kind) > 16 or not isinstance(how, str):

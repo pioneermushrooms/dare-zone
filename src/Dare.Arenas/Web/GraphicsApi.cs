@@ -176,8 +176,8 @@ internal sealed partial class WebServer
     }
 
     /// <summary>
-    /// A sheet turned by the ship service's /turn: a tumbling item's rows remade "full" (round, as
-    /// the stock mines turn) or "flat" (a coin), or a ship's headings "relit". Pure code (nothing
+    /// A sheet turned by the ship service's /turn: a tumbling item's rows remade "full" (a solid on
+    /// a tilted axis) or "flat" (a coin), or a ship's headings "relit". Pure code (nothing
     /// paid for), but capped like Random.
     /// </summary>
     private async Task<Reply> TurnSheetAsync(string limitKey, string? kind, JsonElement? body)

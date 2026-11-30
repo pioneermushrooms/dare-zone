@@ -196,7 +196,7 @@ class SheetMeanings(unittest.TestCase):
         rim = graphics._hue_of(img, (0, 3 * 8, 80, 3 * 8 + 1))  # top edge of the first bounce row: its halo
         self.assertLess(gap(rim, 0.3), 0.08, "stock bouncing shrapnel's green carries to the halo")
 
-    def test_round_items_turn_full_the_flag_flat_and_super_spins_flat(self):
+    def test_tumbling_items_turn_as_solids_and_super_spins_flat(self):
         for kind, row in [("prizes", 0), ("mines", 0), ("flag", 0), ("shield", 0)]:
             for mode, sprite in [("new", None), ("prompt", gem())]:
                 img = sheet(kind, mode, sprite=sprite)
@@ -204,10 +204,9 @@ class SheetMeanings(unittest.TestCase):
                     edge_on = min(width(cell(img, kind, row, c)) for c in (2, 3))
                     frames = [cell(img, kind, row, c).tobytes() for c in range(10)]
                     self.assertGreater(len(set(frames)), 5, "it turns")
-                    if kind in graphics.FULL:  # full and round: the outline stays whole as it turns
-                        self.assertGreaterEqual(edge_on, width(cell(img, kind, row, 0)) - 1)
-                    else:  # a coin: narrow edge on
-                        self.assertLess(edge_on, width(cell(img, kind, row, 0)) * 0.7)
+                    # a solid on a tilted axis: narrower edge on, but with real thickness (a coin is 2 px)
+                    self.assertLess(edge_on, width(cell(img, kind, row, 0)))
+                    self.assertGreaterEqual(edge_on, 4)
         img = sheet("super")
         widths = [width(cell(img, "super", 0, c)) for c in range(10)]
         self.assertGreater(min(widths), max(widths) * 0.8, "super turns in the picture's plane")
@@ -391,7 +390,7 @@ class Turns(unittest.TestCase):
         with self.assertRaises(graphics.GraphicError):
             graphics.turn_sheet("mines", stock("mines"), "relit")
 
-    def test_full_keeps_the_outline_and_flat_narrows_and_other_rows_stay(self):
+    def test_full_remakes_as_made_flat_narrows_and_other_rows_stay(self):
         made = rgba(graphics.generate("mines", "new", stock("mines"), seed=2))
         for how in ("full", "flat"):
             with self.subTest(how=how):
@@ -402,7 +401,7 @@ class Turns(unittest.TestCase):
                     w0, edge = width(frames[0]), min(width(f) for f in frames[2:4])
                     if how == "full":
                         self.assertEqual(frames[0].tobytes(), cells(made, 16, 16, row)[0].tobytes(), "frame 0 as made")
-                        self.assertGreaterEqual(edge, w0 - 1)
+                        self.assertEqual([f.tobytes() for f in frames], [f.tobytes() for f in cells(made, 16, 16, row)], "full is as made")
                     else:
                         self.assertLess(edge, w0 * 0.7)
                 for row in range(4, 8):  # EMP rows crackle as made

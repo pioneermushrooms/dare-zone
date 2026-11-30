@@ -1,6 +1,6 @@
 """A flat pixel drawing turned in 3D, or relit as a solid, keeping it the same drawing.
 
-The drawing becomes a solid (a ball for round things, a slab rounded at its edges otherwise) with
+The drawing becomes a solid (thick in the middle, rounded toward its outline; a ball if asked) with
 the same picture on the back. A frame turns it, keeps the front-most point per game pixel and
 lights it from a fixed light. Two rules keep the picture crisp:
 
@@ -45,6 +45,11 @@ def _blur(a: np.ndarray, n: int) -> np.ndarray:
     return a
 
 
+def _up(a: np.ndarray, s: int) -> np.ndarray:
+    h, w = a.shape
+    return np.asarray(Image.fromarray(a.astype(np.float32), "F").resize((w * s, h * s), Image.BILINEAR))
+
+
 def _mask(src: np.ndarray) -> np.ndarray:
     return (src[..., 3] > 127) & (src[..., :3].max(axis=2) > 5)
 
@@ -83,48 +88,106 @@ def _step(level: np.ndarray) -> np.ndarray:
     return np.abs(level[..., None] - LEVELS).argmin(axis=-1)
 
 
-def globe(img: Image.Image, frames: int, gain: float = 0.35, metal: float = 0.2) -> list[Image.Image]:
-    """`frames` pictures of `img` turning side to side as a full, round thing (a mine, a bag): each
-    row of the drawing is a ring about the upright axis, so the outline stays whole while the
-    picture slides round it, the back showing the drawing mirrored. A fixed light shades it round.
-    Every pixel is a source pixel in its own colour or a step of it; frame 0 is the source."""
-    src = np.asarray(img.convert("RGBA"))
-    h, w = src.shape[:2]
-    mask = _mask(src)
-    ramp = ramps(src)
-    out = []
-    # each row's ring: its centre and radius across the drawn pixels
-    rings = []
-    for y in range(h):
-        xs = np.nonzero(mask[y])[0]
-        rings.append(None if not len(xs) else (xs, (xs[0] + xs[-1]) / 2, (xs[-1] - xs[0]) / 2 + 0.5))
+class Relief:
+    """A drawing as a lit solid. `depth` is its thickness as a share of its size."""
 
-    def normal(y, u):  # the outward surface direction at row y, across-fraction u (-1..1)
-        ys = np.nonzero(mask.any(axis=1))[0]
-        cy, ry = (ys[0] + ys[-1]) / 2, (ys[-1] - ys[0]) / 2 + 0.5
-        v = np.clip((y - cy) / ry, -0.95, 0.95)
-        n = np.stack([u * np.sqrt(1 - v * v), np.full_like(u, v), np.sqrt(np.clip(1 - u * u, 0, 1)) * np.sqrt(1 - v * v)], -1)
-        return n / np.linalg.norm(n, axis=-1, keepdims=True)
+    def __init__(self, img: Image.Image, scale: int = 4, depth: float = 0.3, sphere: bool = False):
+        src = np.asarray(img.convert("RGBA"))
+        h, w = src.shape[:2]
+        self.h, self.w, self.s = h, w, scale
+        mask = _mask(src)
+        s = scale
+        if sphere:
+            ys, xs = np.nonzero(mask)
+            cy, cx = (ys.mean(), xs.mean()) if len(ys) else ((h - 1) / 2, (w - 1) / 2)
+            rad = math.sqrt(mask.sum() / math.pi) + 0.5
+            yy, xx = np.mgrid[0:h, 0:w]
+            height = depth * np.sqrt(np.clip(rad * rad - (yy - cy) ** 2 - (xx - cx) ** 2, 0, None))
+        else:
+            d = _layers(mask)
+            height = depth * max(h, w) / 2 * np.sqrt(d / max(1.0, d.max()))
+        height = np.maximum(_blur(height * mask, 2), 0.5) * mask
+        M = np.kron(mask, np.ones((s, s), bool))
+        H = np.maximum(_up(height, s) * s, 0.5) * M
+        gy, gx = np.gradient(_blur(H, 2))
+        my, mx = np.gradient(_blur(M.astype(np.float32), 3))   # outward at the rim, for the sides
+        sy, sx = np.nonzero(M)
+        sid = (sy // s) * w + (sx // s)                           # the source pixel each sample shows
+        px, py, hz = sx - (w * s - 1) / 2, sy - (h * s - 1) / 2, H[sy, sx]
+        nf = np.stack([-gx[sy, sx], -gy[sy, sx], np.ones_like(hz)], 1)
+        nb = nf * np.array([1, 1, -1], np.float32)
+        nf /= np.linalg.norm(nf, axis=1, keepdims=True)
+        nb /= np.linalg.norm(nb, axis=1, keepdims=True)
+        pts, nrm, ids = [np.stack([px, py, hz], 1), np.stack([px, py, -hz], 1)], [nf, nb], [sid, sid]
+        rest, bias = [nf, nf], [np.zeros(len(sid)), np.zeros(len(sid))]
+        if not sphere and len(sid):  # a wall from back to front along the outline
+            rim = (_layers(mask) <= 1)[sy // s, sx // s]
+            k = np.maximum(1, np.ceil(2 * hz[rim] / 0.75).astype(int))
+            rep = np.repeat(np.nonzero(rim)[0], k)
+            off = np.arange(len(rep)) - np.repeat(np.cumsum(k) - k, k)
+            z = -hz[rep] + (off + 0.5) * (2 * hz[rep] / np.repeat(k, k))
+            sn = np.stack([-mx[sy, sx], -my[sy, sx], np.zeros_like(hz)], 1)[rep]
+            ln = np.linalg.norm(sn, axis=1, keepdims=True)
+            sn = np.where(ln > 1e-6, sn / np.maximum(ln, 1e-6), [0, 0, 1])
+            pts.append(np.stack([px[rep], py[rep], z], 1)); nrm.append(sn); ids.append(sid[rep])
+            rest.append(nf[rep]); bias.append(np.full(len(rep), -0.12))
+        self.pts = np.concatenate(pts).astype(np.float32)
+        self.nrm = np.concatenate(nrm).astype(np.float32)
+        self.ids = np.concatenate(ids)
+        self.rest = np.concatenate(rest).astype(np.float32)
+        self.bias = np.concatenate(bias).astype(np.float32)
+        self.ramps = ramps(src)
 
-    for f in range(frames):
-        turn = 2 * math.pi * f / frames
-        res = np.zeros_like(src)
-        for y, ring in enumerate(rings):
-            if ring is None:
-                continue
-            xs, cx, r = ring
-            u = np.clip((xs - cx) / r, -1, 1)
-            lon = np.arcsin(u) + turn                       # where on the ring this screen pixel looks
-            sx = np.clip(np.round(cx + r * np.sin(lon)), xs[0], xs[-1]).astype(int)
-            sx = np.array([xs[np.abs(xs - v).argmin()] for v in sx])   # land on a drawn pixel of the row
-            # light: the screen spot's own facing, against how the source pixel was lit where it was drawn
-            level = 1 + gain * (_shade(normal(y, u), metal) - _shade(normal(y, np.clip((sx - cx) / r, -1, 1)), metal))
-            level = np.minimum(level, 1.12) - 0.1 * (np.cos(lon) < 0)  # one lit step at most; the back a touch darker
-            idx = y * w + sx
-            res[y, xs, :3] = ramp[idx, _step(level)]
-            res[y, xs, 3] = 255
-        out.append(Image.fromarray(res, "RGBA"))
-    return out
+    def render(self, rot: np.ndarray, metal: float = 0.35, gain: float = 0.6) -> Image.Image:
+        """The solid turned by `rot` (3x3), lit, as an RGBA picture the drawing's size."""
+        s, w, h = self.s, self.w, self.h
+        W, H = w * s, h * s
+        p, n = self.pts @ rot.T, self.nrm @ rot.T
+        level = 1 + gain * (_shade(n, metal) - _shade(self.rest, metal)) + self.bias
+        x = np.round(p[:, 0] + (W - 1) / 2).astype(int)
+        y = np.round(p[:, 1] + (H - 1) / 2).astype(int)
+        order = np.argsort(p[:, 2], kind="stable")  # far first: the near one is written last and wins
+        idb = np.full((H, W), -1, np.int64)
+        lvb = np.zeros((H, W), np.float32)
+        # each point where it lands, then the holes a turn opens filled from neighbours
+        for dy, dx, holes in ((0, 0, False), (0, 1, True), (1, 0, True), (1, 1, True)):
+            xx, yy = x[order] + dx, y[order] + dy
+            ok = (xx >= 0) & (xx < W) & (yy >= 0) & (yy < H)
+            o, xx, yy = order[ok], xx[ok], yy[ok]
+            if holes:
+                keep = idb[yy, xx] < 0
+                o, xx, yy = o[keep], xx[keep], yy[keep]
+            idb[yy, xx] = self.ids[o]
+            lvb[yy, xx] = level[o]
+        # one source pixel per game pixel: the one most of its samples show
+        blk = idb.reshape(h, s, w, s).transpose(0, 2, 1, 3).reshape(h, w, s * s)
+        lvk = lvb.reshape(h, s, w, s).transpose(0, 2, 1, 3).reshape(h, w, s * s)
+        counts = np.where(blk >= 0, (blk[..., :, None] == blk[..., None, :]).sum(axis=3), 0)
+        win = np.take_along_axis(blk, counts.argmax(axis=2)[..., None], 2)[..., 0]
+        same = blk == win[..., None]
+        lv = (lvk * same).sum(axis=2) / np.maximum(1, same.sum(axis=2))
+        show = ((blk >= 0).sum(axis=2) * 2 >= s * s) & (win >= 0)
+        out = np.zeros((h, w, 4), np.uint8)
+        out[show, :3] = self.ramps[win[show], _step(lv)[show]]
+        out[show, 3] = 255
+        return Image.fromarray(out, "RGBA")
+
+
+def rot_axis(axis, angle) -> np.ndarray:
+    ax = np.array(axis, np.float64); ax /= np.linalg.norm(ax)
+    x, y, z = ax
+    c, s, t = math.cos(angle), math.sin(angle), 1 - math.cos(angle)
+    return np.array([[t * x * x + c, t * x * y - s * z, t * x * z + s * y],
+                     [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
+                     [t * x * z - s * y, t * y * z + s * x, t * z * z + c]], np.float32)
+
+
+def turn(img: Image.Image, frames: int, axis: tuple[float, float, float], depth: float = 0.3,
+         metal: float = 0.5) -> list[Image.Image]:
+    """`frames` pictures of `img` making one full turn about `axis` (x right, y down, z out), as a
+    solid `depth` of its size thick in the middle and rounded toward its outline."""
+    rel = Relief(img, depth=depth)
+    return [rel.render(rot_axis(axis, 2 * math.pi * f / frames), metal=metal) for f in range(frames)]
 
 
 def relight(frames: list[Image.Image], gain: float = 0.5, metal: float = 0.3, depth: float = 0.25) -> list[Image.Image]:

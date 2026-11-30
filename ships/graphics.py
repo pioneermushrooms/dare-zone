@@ -561,12 +561,12 @@ def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Im
             body = _tint(drawn, hue, base_hue)
         if sheet.body == "bullet":
             body = _shade(body, 1.2)
-        if row.anim == "tilt" and kind in FULL:  # tumbles full and round, as the stock mines do
+        if row.anim == "tilt":  # tumbles as a solid on a tilted axis, as the stock items do, not squashed flat
             import relief  # numpy: only loaded for the rows that need it
 
             still = _role(body, row, hue, accent, 0, cols, seed)
             still = _fit(still.filter(ImageFilter.GaussianBlur(S / 96)).resize((side, side), Image.LANCZOS), cw, ch)
-            for col, frame in enumerate(relief.globe(_hard(still), cols)):
+            for col, frame in enumerate(relief.turn(_hard(still), cols, TUMBLE_AXIS)):
                 out.alpha_composite(frame, (col * cw, r * ch))
             continue
         for col in range(cols):
@@ -946,7 +946,8 @@ def generate(kind: str, mode: str, template_bytes: bytes, prompt: str | None = N
 
 # ---- how a tumbling item turns, and ships relit (a choice on a picture just made) ------------
 
-FULL = {"mines", "prizes", "shield"}  # made turning full and round; the flag (on its pole) turns flat
+# A tumbling item turns about an axis leaning TILT_DEGREES from upright (x right, y down).
+TUMBLE_AXIS = (math.sin(math.radians(TILT_DEGREES)), math.cos(math.radians(TILT_DEGREES)), 0.0)
 SHIP_SHEET = (shipgen.CELL * shipgen.SHEET_COLUMNS, shipgen.CELL * (shipgen.HEADINGS // shipgen.SHEET_COLUMNS))
 
 
@@ -958,7 +959,7 @@ def _hard(img: Image.Image) -> Image.Image:
 
 
 def turnable(kind: str) -> list[str]:
-    """The turns `kind` offers: ships "relit"; tumbling items "full" (round, as made) or "flat" (a coin)."""
+    """The turns `kind` offers: ships "relit"; tumbling items "full" (a solid, as made) or "flat" (a coin)."""
     if kind == "ship" or (kind.startswith("ship") and kind[4:].isdigit()):
         return ["relit"]
     sheet = SHEETS.get(kind)
@@ -966,9 +967,9 @@ def turnable(kind: str) -> list[str]:
 
 
 def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
-    """The sheet with its tumbling rows remade from their first frame, "full" (round, as the stock
-    mines turn) or "flat" (a coin-like squash), or a ship's headings "relit" (every pixel kept, only
-    its light changed). Raises GraphicError."""
+    """The sheet with its tumbling rows remade from their first frame, "full" (a solid turning on
+    a tilted axis) or "flat" (a coin-like squash), or a ship's headings "relit" (every pixel kept,
+    only its light changed). Raises GraphicError."""
     import relief  # numpy: only loaded when a turn is asked for
 
     if how not in turnable(kind):
@@ -996,7 +997,7 @@ def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
         if first.getchannel("A").getbbox() is None:
             continue
         if how == "full":
-            frames = relief.globe(first, cols)
+            frames = relief.turn(first, cols, TUMBLE_AXIS)
         else:  # the coin, as "new" used to make it: turned at 4x, then brought down to the game's size
             side = max(cw, ch)
             big = first.resize((side * 4, side * 4), Image.NEAREST)
