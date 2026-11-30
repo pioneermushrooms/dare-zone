@@ -412,13 +412,25 @@
       el("p", { class: "hint", text: "Where the browser game and the desktop client show this arena's timers, score line, lives and banners, and timers and boards on the map. Saved changes are live for pilots at once." }),
       el("div", { class: "row lbtoggles" }, el("label", { class: "hint" }, screenOn, " Player's screen"), el("label", { class: "hint" }, mapOn, " On the map")),
       list, form, addSel, el("div", { class: "row" }, saveBtn), msg);
-    screenOn.addEventListener("change", () => { screen.show(screenOn.checked); draw(); });
+    // The map editor's handover (lvz-layer.js, labels-layer.js): one panel owns map clicks and the view over the map;
+    // "map:pointer" { owner } says who took them, "map:tool" that a drawing tool or tile was picked.
+    const takePointer = () => window.dispatchEvent(new CustomEvent("map:pointer", { detail: { owner: "hud" } }));
+    const letGo = () => {
+      if (screenOn.checked) { screenOn.checked = false; screen.show(false); }
+      if (mapOn.checked) { mapOn.checked = false; st.arming = null; st.mapSel = -1; addSel.value = ""; mv.redraw(); }
+      draw();
+    };
+    const openScreen = () => { if (!screenOn.checked) { screenOn.checked = true; screen.show(true); } takePointer(); };
+    screenOn.addEventListener("change", () => { screen.show(screenOn.checked); if (screenOn.checked) takePointer(); draw(); });
     mapOn.addEventListener("change", () => {
       if (mapOn.checked) window.dispatchEvent(new CustomEvent("map:pointer", { detail: { owner: "hud" } }));
       else { st.arming = null; st.mapSel = -1; addSel.value = ""; }
       draw(); mv.redraw();
     });
-    window.addEventListener("map:pointer", (e) => { if (e.detail && e.detail.owner !== "hud" && mapOn.checked) { mapOn.checked = false; st.arming = null; addSel.value = ""; draw(); mv.redraw(); } });
+    window.addEventListener("map:pointer", (e) => { if (e.detail && e.detail.owner !== "hud") letGo(); });
+    window.addEventListener("map:tool", letGo);
+    new MutationObserver(() => { if (document.body.classList.contains("lvzplacing")) letGo(); }) // LVZ placing starts without an event
+      .observe(document.body, { attributes: true, attributeFilter: ["class"] });
     addSel.addEventListener("change", () => {
       if (!addSel.value) return;
       if (!mapOn.checked) { mapOn.checked = true; mapOn.dispatchEvent(new Event("change")); }
@@ -447,7 +459,7 @@
         const shown = el("input", { type: "checkbox", "aria-label": `Show ${it.name}` }); shown.checked = it.show !== false;
         shown.addEventListener("change", () => { setPlace(it.key, { show: shown.checked }); touch(); });
         const b = el("button", { type: "button", class: "linkish" + (it.key === st.sel ? " on" : ""), text: it.name });
-        b.addEventListener("click", () => { st.sel = it.key; st.mapSel = -1; if (!screenOn.checked) { screenOn.checked = true; screen.show(true); } draw(); screen.redraw(); mv.redraw(); });
+        b.addEventListener("click", () => { st.sel = it.key; st.mapSel = -1; openScreen(); draw(); screen.redraw(); mv.redraw(); });
         list.append(el("li", {}, shown, " ", b));
       }
       form.replaceChildren();
@@ -485,7 +497,7 @@
       msg.textContent = st.msg; msg.className = st.bad ? "hint gmwarn" : "hint";
     }
 
-    if (location.hash === "#hud") { screenOn.checked = true; screen.show(true); host.scrollIntoView({ block: "nearest" }); }
+    if (location.hash === "#hud") { openScreen(); host.scrollIntoView({ block: "nearest" }); }
     draw();
     let tries = 0;
     const start = () => (arena() || tries++ > 40 ? load() : setTimeout(start, 250)); // editor.js learns the arena from /me
