@@ -479,6 +479,8 @@ dialog.gfxdlg { width:min(720px, calc(100vw - 32px)); }
 .gfxprompt { display:flex; gap:8px; margin-bottom:10px; }
 .gfxprompt input { flex:1; min-width:0; }
 dialog.gfxdlg.busy .gfxpreview canvas { opacity:.35; }
+#gfxart { flex-direction:column; align-items:center; gap:8px; }
+#gfxart .akpreview { border-color:#1f2a3a; }
 
 /* the generator's wait: a spinner over the preview with the time so far */
 .gfxpreview { position:relative; min-height:170px; align-items:center; }
