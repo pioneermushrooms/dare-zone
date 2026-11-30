@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Friends — SubSpace Foundation</title>
+<link rel="stylesheet" href="/account/style.css">
+<link rel="stylesheet" href="/account/header.css">
+<script src="/account/friends.js" defer></script>
+</head>
+<body data-page="friends">
+<header class="bar"><a class="brand" href="/" aria-label="SubSpace Foundation home"><span class="logo" aria-hidden="true">◈</span><span class="word">SubSpace <em>Foundation</em></span></a>
+  <nav class="toplinks" aria-label="Site"><a href="/" title="The home page: pick an arena, chat, and fly">Home</a><a href="/foundry.html" title="The Foundry: ships and graphics pilots designed, for everyone">Foundry</a><a href="/features.html" title="Features: the roadmap, and suggestions you can vote on">Features</a><a href="/account/armory" title="Your Armory: the ships, weapons, items and effects you made or kept">Armory</a><a href="/arena/me#overview" title="Make an arena; draw its map, set its rules, graphics and crew">Arena Editor</a></nav></header>
+<script src="/account/header.js"></script>
+
+<main class="panel narrow" id="loading"><p class="dim">Loading…</p></main>
+<main class="panel narrow" id="signin" hidden><h2>Friends</h2><p class="dim">Sign in to see your friends.</p><p class="links"><a href="/account/login?next=/account/friends">Sign in</a></p></main>
+
+<main id="page" hidden>
+<div class="page-head"><p class="eyebrow">YOUR FRIENDS</p><h1>Friends</h1>
+  <p class="dim">Friends belong to you, not one pilot name: your other names share them. In the game: <code>?friend</code>, <code>?join &lt;name&gt;</code>.</p></div>
+<section class="panel board">
+  <form class="addfriend" id="addform">
+    <label>Add a friend <input id="addname" autocomplete="off" maxlength="24" placeholder="Pilot name"></label>
+    <button type="submit">Ask</button>
+  </form>
+  <p class="msg" id="addmsg" role="status"></p>
+  <div id="incomingbox" hidden><h2>Requests</h2><ul class="matchlist" id="incoming"></ul></div>
+  <h2 id="friendshead">Friends</h2>
+  <ul class="matchlist" id="friends"></ul>
+  <p class="dim" id="none" hidden>No friends yet. Ask someone above, or from their pilot page.</p>
+  <div id="outgoingbox" hidden><h2>Waiting for an answer</h2><ul class="matchlist" id="outgoing"></ul></div>
+</section>
+</main>
+</body>
+</html>

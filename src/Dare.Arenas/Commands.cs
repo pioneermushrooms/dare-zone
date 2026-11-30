@@ -50,6 +50,9 @@ public sealed partial class ArenaOwnership
         // match records and rankings (?rank, ?top, ?matches; ?rankedarena is staff)
         RegisterMatchCommands();
 
+        // friends (?friend, ?friends, ?join)
+        RegisterFriendCommands();
+
         // staff (mod and up)
         Add("approvearena", Command_approvearena);
         Add("declinearena", Command_declinearena);

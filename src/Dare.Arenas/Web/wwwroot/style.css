@@ -1271,6 +1271,10 @@ table.ranks tr.me td { color:var(--accent); }
 .pager { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; }
 .panel.board, body[data-page="leaderboard"] .page-head { width:min(720px, calc(100% - 32px)); margin-left:auto; margin-right:auto; }
 @media (max-width:480px) { #board th:nth-child(4), #board td:nth-child(4) { display:none; } #board td { overflow-wrap:normal; word-break:normal; } }
+.addfriend { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; }
+.addfriend label { flex:1 1 200px; display:grid; gap:4px; }
+.addfriend button { flex:0 0 auto; }
+body[data-page="friends"] .page-head { width:min(720px, calc(100% - 32px)); margin-left:auto; margin-right:auto; }
 
 /* The Turn toggles in the new-picture windows (armory-kit turnChoice): rows of pressed/unpressed buttons. */
 .turnpick { display:grid; gap:6px; margin:8px 0 2px; }

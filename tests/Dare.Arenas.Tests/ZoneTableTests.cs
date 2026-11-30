@@ -19,7 +19,7 @@ public sealed class ZoneTableTests
             1, 9, .. "?rank Kim"u8, 1, (byte)'1', 3, .. "Kim"u8,
         ];
         Assert.Equal(want, b);
-        Assert.Equal(Convert.ToHexString(want), "3F800101" + "03546F70" + "0146" + "0201230301" + "0550696C6F741400" + "01093F72616E6B204B696D" + "0131" + "034B696D");
+        Assert.Equal("3F800101" + "03546F70" + "0146" + "0201230301" + "0550696C6F741400" + "01093F72616E6B204B696D" + "0131" + "034B696D", Convert.ToHexString(want));
     }
 
     [Fact]
