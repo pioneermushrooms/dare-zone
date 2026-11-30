@@ -325,7 +325,7 @@ class Prompts(unittest.TestCase):
         out = sheet("over1", "prompt", sprite=coins())
         frames = [frame(out, 16, i) for i in range(30)]
         self.assertGreater(difference(frames[14], frames[15]), 0, "row 2 carries on, not a restart")
-        self.assertLess(difference(frames[29], frames[0]), difference(frames[15], frames[0]), "and loops back")
+        self.assertLess(difference(frames[29], frames[0]), difference(frames[7], frames[0]), "and loops back")
         self.assertLess(gap(graphics._hue_of(out, (0, 0, 240, 32)), graphics._hue_of(coins(), (0, 0, 64, 64))), 0.05)
 
     def test_bricks_and_goals_keep_teams_apart(self):
@@ -478,14 +478,24 @@ class Turns(unittest.TestCase):
         left = rgba(graphics.turn_sheet("over2", made, "left")).crop((9 * 32, 2 * 32, 10 * 32, 3 * 32))
         self.assertEqual(right.tobytes(), left.tobytes(), "a step right is the last step of a turn left")
 
-    def test_relit_ship_keeps_every_pixel_and_heading_zero(self):
-        sheet_ = Image.open(io.BytesIO(stock("ships"))).convert("RGBA").crop((0, 0, 360, 144))
-        buf = io.BytesIO(); sheet_.save(buf, "PNG")
-        before = rgba(graphics.encode(graphics.load_template(buf.getvalue())))
-        after = rgba(graphics.turn_sheet("ship", buf.getvalue(), "relit"))
+    def test_shine_is_a_small_bright_glint_that_moves(self):
+        import shipgen
+        sheet = shipgen.generate_ship("", seed=7)[0]["ship-rotations.png"]
+        before = rgba(graphics.encode(graphics.load_template(sheet)))
+        after = rgba(graphics.turn_sheet("ship", sheet, "relit"))
         self.assertEqual(after.getchannel("A").tobytes(), before.getchannel("A").tobytes(), "the same pixels drawn")
-        self.assertEqual(after.crop((0, 0, 36, 36)).tobytes(), before.crop((0, 0, 36, 36)).tobytes(), "heading 0 as made")
-        self.assertNotEqual(after.tobytes(), before.tobytes(), "the light moves on other headings")
+        self.assertEqual(rgba(graphics.turn_sheet("ship", sheet, "plain")).tobytes(), before.tobytes(), "shine off is the ship as made")
+        spots = []
+        for i in range(0, 40, 5):
+            box = (i % 10 * 36, i // 10 * 36, i % 10 * 36 + 36, i // 10 * 36 + 36)
+            b, a = list(before.crop(box).getdata()), list(after.crop(box).getdata())
+            drawn = [k for k, p in enumerate(b) if p[3]]
+            changed = [k for k in drawn if a[k] != b[k]]
+            self.assertLess(len(changed), len(drawn) * 0.15, "a glint, not a wash")
+            for k in changed:  # only brighter, never darker
+                self.assertGreaterEqual(sum(a[k][:3]), sum(b[k][:3]))
+            spots.append(tuple(changed))
+        self.assertGreater(len(set(spots)), 4, "the glint moves as the ship turns")
         with self.assertRaises(graphics.GraphicError):
             graphics.turn_sheet("ship", stock("mines"), "relit")
 

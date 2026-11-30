@@ -1260,5 +1260,5 @@ dialog.armgen .armname { display:grid; gap:2px; font-size:.78rem; color:var(--di
 .turnlabel { min-width:5.5em; color:var(--dim, #9fb0c3); font-size:.9rem; }
 .turnbtn { padding:4px 10px; border:1px solid var(--line2, #4a6179); border-radius:999px; background:transparent; color:inherit; font:inherit; font-size:.9rem; cursor:pointer; }
 .turnbtn:hover:not(:disabled) { border-color:var(--accent, #f0b43c); }
-.turnbtn[aria-pressed="true"] { background:var(--accent, #f0b43c); border-color:var(--accent, #f0b43c); color:#10151d; font-weight:600; }
+.turnpick .turnbtn[aria-pressed="true"], .turnpick .turnbtn[aria-pressed="true"]:hover { background:var(--accent, #f0b43c); border-color:var(--accent, #f0b43c); color:#10151d; font-weight:600; }
 .turnbtn:disabled { opacity:.55; cursor:progress; }

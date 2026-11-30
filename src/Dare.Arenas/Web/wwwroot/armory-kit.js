@@ -1130,7 +1130,7 @@ window.ArmoryKit = (() => {
       return row;
     };
     if (ship) {
-      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "Lit as a solid: the shine moves across the hull as it turns"]], made, onPick));
+      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "A small glint that slides across the hull as the ship turns"]], made, onPick));
       return turned;
     }
     const rock = kind in { over1: 1, over2: 1, over3: 1 };

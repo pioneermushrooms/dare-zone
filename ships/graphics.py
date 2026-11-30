@@ -1102,7 +1102,7 @@ def _turned(kind: str, first: Image.Image, n: int, how: str) -> list[Image.Image
     cw, ch = first.size
     if how in DIRECTIONS:
         if kind in ROCKS:  # a lumpy round rock: a ball, matte
-            return relief.turn(first, n, DIRECTIONS[how], depth=0.9, metal=0.0, gain=0.45, sphere=True)
+            return relief.turn(first, n, DIRECTIONS[how], depth=0.75, metal=0.0, gain=0.4, sphere=True, shine=0.0, brightest=1.15)
         return relief.turn(first, n, DIRECTIONS[how])
     if kind in ROCKS:  # flat: spinning in the picture, as New look made them
         return [first.rotate(-360 * i / n, resample=Image.NEAREST) for i in range(n)]
