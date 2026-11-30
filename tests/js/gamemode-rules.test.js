@@ -8,14 +8,20 @@ const R = require("../../src/Dare.Arenas/Web/wwwroot/gamemode-rules.js");
 const INT_KEYS = ["Team:DesiredTeams", "Team:MaxPerTeam", "Team:MaxFrequency", "Team:MaxTeamDifference", "LegalShip:ArenaMask",
   "Misc:ShipChangeInterval", "Kill:FixedKillReward", "Misc:TimedGame", "GameMode:RoundTime", "Flag:CarryFlags", "Flag:FlagCount",
   "Flag:WinDelay", "Flag:FlagReward", "Flag:FlagDropDelay", "Flag:FlaggerSpeedAdjustment", "Soccer:BallCount", "Soccer:Reward",
-  "Soccer:WinBy", "GameMode:KingReward", "Periodic:RewardDelay", "Periodic:RewardPoints", "King:DeathCount", "King:MinPlayers", "King:RewardFactor"];
+  "Soccer:WinBy", "GameMode:KingReward", "Periodic:RewardDelay", "Periodic:RewardPoints", "King:DeathCount", "King:MinPlayers", "King:RewardFactor",
+  "GameMode:Lives", "GameMode:WinScore", "GameMode:RoundReward", "GameMode:CaptureReward", "GameMode:CtfReturnSec", "GameMode:HoldBaseSec", "GameMode:HoldBaseReward", "Flag:ResetDelay"];
 const BOOL_KEYS = ["GameMode:FlatFlagReward", "Team:ForceEvenTeams", "Misc:TeamKillPoints", "Flag:SplitPoints", "Flag:DropOwned", "Flag:DropCenter",
-  "Flag:FlaggerOnRadar", "Flag:PersistentTurfOwners", "Soccer:BallBounce", "Soccer:AllowGuns", "Soccer:AllowBombs", "King:AutoStart"];
+  "Flag:FlaggerOnRadar", "Flag:PersistentTurfOwners", "Soccer:BallBounce", "Soccer:AllowGuns", "Soccer:AllowBombs", "King:AutoStart", "GameMode:CtfNeedOwnFlag", "Flag:AutoStart"];
 function specs(extra = {}) {
   const s = {};
   for (const k of INT_KEYS) s[k] = { type: "int", min: k === "Kill:FixedKillReward" ? -1 : k === "Soccer:Reward" ? -1000000 : 0, max: k === "LegalShip:ArenaMask" ? 255 : k === "Flag:FlagCount" ? 256 : k === "Soccer:BallCount" ? 8 : 1000000 };
   for (const k of BOOL_KEYS) s[k] = { type: "bool" };
   s["Misc:TimerWarnings"] = { type: "text" };
+  s["GameMode:Rule"] = { type: "text" };
+  s["GameMode:HoldBaseSec"].min = 5;
+  s["GameMode:CtfReturnSec"].max = 600;
+  s["GameMode:Lives"].max = 999;
+  s["GameMode:WinScore"].max = 1000;
   s["GameMode:Attach"] = { type: "flags" };
   s["Soccer:Mode"] = { type: "enum", choices: R.GOAL_LAYOUTS.map((g) => g.id) };
   s["Flag:FlagMode"] = { type: "enum", choices: ["CarryAll", "OwnAllDropped", "None"] }; // as the server sends it
@@ -126,9 +132,82 @@ test("fixed kill reward or bounty", () => {
   assert.equal(R.settings(game("fight", { scoring: { kill: "fixed", fixedKill: 25 } }), specs())["Kill:FixedKillReward"], "25");
 });
 
-test("soon objectives fall back to fight", () => {
-  for (const id of ["ctf", "holdbase", "lives", "bogus"]) assert.equal(R.withDefaults({ objective: id }).objective, "fight");
-  assert.ok(R.OBJECTIVES.filter((o) => o.soon).length === 3);
+test("unknown objectives fall back to fight; none are coming soon now", () => {
+  assert.equal(R.withDefaults({ objective: "bogus" }).objective, "fight");
+  for (const id of ["ctf", "holdbase", "lives"]) assert.equal(R.withDefaults({ objective: id }).objective, id);
+  assert.equal(R.OBJECTIVES.filter((o) => o.soon).length, 0);
+});
+
+// ---- Phase 4: the rules -------------------------------------------------------------------------
+
+test("ctf writes the rule, one flag per team that never drops by itself, and no flag-hold attach", () => {
+  const out = R.settings(game("ctf", { teams: { count: 3 }, ctf: { returnSec: 45, needOwnFlag: false, captureReward: 250 } }), specs());
+  assert.equal(out["GameMode:Rule"], "Ctf");
+  assert.equal(out["Flag:CarryFlags"], "1");
+  assert.equal(out["Flag:FlagCount"], "3");
+  assert.equal(out["Flag:FlagMode"], "None");
+  assert.equal(out["Flag:FlagDropDelay"], "0");
+  assert.equal(out["Flag:AutoStart"], "1");
+  assert.equal(out["Flag:ResetDelay"], "0");
+  assert.equal(out["GameMode:CtfReturnSec"], "45");
+  assert.equal(out["GameMode:CtfNeedOwnFlag"], "0");
+  assert.equal(out["GameMode:CaptureReward"], "250");
+  assert.equal(out["Soccer:BallCount"], "0");
+  assert.doesNotMatch(out["GameMode:Attach"], /Flags/);
+  assert.equal(R.settings(game("ctf", { teams: { count: 0 } }), specs())["Flag:FlagCount"], "2"); // needs two teams
+});
+
+test("holdbase writes the rule and no flags", () => {
+  const out = R.settings(game("holdbase", { hold: { seconds: 20, reward: 50 } }), specs());
+  assert.equal(out["GameMode:Rule"], "HoldBase");
+  assert.equal(out["Flag:FlagCount"], "0");
+  assert.equal(out["GameMode:HoldBaseSec"], "20");
+  assert.equal(out["GameMode:HoldBaseReward"], "50");
+});
+
+test("the lives card is fight with ten lives", () => {
+  const out = R.settings(game("lives"), specs());
+  assert.equal(out["GameMode:Rule"], "None");
+  assert.equal(out["GameMode:Lives"], "10");
+  assert.equal(out["Flag:FlagCount"], "0");
+  assert.equal(R.settings(game("lives", { teams: { lives: 3 } }), specs())["GameMode:Lives"], "3");
+});
+
+test("every objective writes lives, win score, round reward and the rule", () => {
+  for (const o of R.OBJECTIVES.map((x) => x.id)) {
+    const out = R.settings(game(o), specs());
+    for (const k of ["GameMode:Lives", "GameMode:WinScore", "GameMode:RoundReward", "GameMode:Rule"]) assert.ok(k in out, `${o}: ${k}`);
+  }
+  const out = R.settings(game("fight", { teams: { lives: 5 }, scoring: { winScore: 20, roundReward: 100 } }), specs());
+  assert.equal(out["GameMode:Lives"], "5");
+  assert.equal(out["GameMode:WinScore"], "20");
+  assert.equal(out["GameMode:RoundReward"], "100");
+  assert.equal(R.settings(game("turf"), specs())["GameMode:Rule"], "None");
+});
+
+test("the summary says capture the flag, first to three", () => {
+  const s = R.summary(game("ctf", { scoring: { winScore: 3 } }));
+  assert.match(s, /Capture the flag: take the enemy flag to your base\./);
+  assert.match(s, /First to 3 captures wins the round\./);
+  assert.match(R.summary(game("holdbase", { hold: { seconds: 30 } })), /alone in a base for 30 seconds/);
+  assert.match(R.summary(game("lives")), /10 lives each/);
+  assert.match(R.summary(game("fight", { scoring: { winScore: 25 } })), /First to 25 kills wins the round\./);
+});
+
+test("the label check names what the map is missing", () => {
+  const labels = [{ kind: "base", team: 0 }, { kind: "flagspot", team: 0 }, { kind: "base", team: 1 }];
+  const r = R.labelCheck(game("ctf"), labels);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.lines, ["Capture the flag needs a flag spot for Blue."]);
+  assert.deepEqual(R.labelCheck(game("ctf"), []).lines, ["Capture the flag needs a base and a flag spot for Red, a base and a flag spot for Blue."]);
+  assert.deepEqual(R.labelCheck(game("holdbase"), []), { ok: false, lines: ["Hold the base needs a base."] });
+  assert.deepEqual(R.labelCheck(game("fight"), []), { ok: true, lines: [] });
+});
+
+test("the label check counts bases and flag spots when they're all there", () => {
+  const labels = [{ kind: "base", team: 0 }, { kind: "flagspot", team: 0 }, { kind: "base", team: 1 }, { kind: "flagspot", team: 1 }, { kind: "spawn", team: 0 }];
+  assert.deepEqual(R.labelCheck(game("ctf"), labels), { ok: true, lines: ["Your map has 2 bases and 2 flag spots."] });
+  assert.deepEqual(R.labelCheck(game("holdbase"), [{ kind: "base" }]), { ok: true, lines: ["Your map has 1 base."] });
 });
 
 test("defaults fill missing game fields", () => {

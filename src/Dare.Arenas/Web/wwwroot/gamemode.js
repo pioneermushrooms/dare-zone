@@ -9,7 +9,7 @@ const GameModeTab = (() => {
   const G = GameModeShips;
   const R = GameModeRules;
   const PANELS = [["objective", "Objective"], ["teams", "Teams"], ["scoring", "Scoring"], ["time", "Time"],
-    ["flags", "Flags / ball"], ["ships", "Ships"], ["review", "Review"], ["rules", "Timers & rules"]];
+    ["flags", "Flags / ball"], ["ships", "Ships"], ["review", "Review"], ["timers", "Timers"]];
   const PACE_LABELS = { slow: "Slow & deliberate", steady: "Steady", standard: "Standard", fast: "Fast", mayhem: "Crazy mayhem" };
   const ITEM_LABELS = { none: "None", few: "Few", standard: "Standard", lots: "Lots", loads: "Loads" };
   const UPGRADE_LABELS = { off: "Off", slow: "Slow", standard: "Standard", fast: "Fast" };
@@ -206,7 +206,9 @@ const GameModeTab = (() => {
   // ---- views: first time (one step at a time), some (one page), expert (tabs) -------------------
   const STEP_LABELS = Object.fromEntries(PANELS);
   /** The steps for this game: Flags / ball only when the objective uses flags or a ball. */
-  const steps = () => ["objective", "teams", "scoring", "time", ...(R.usesFlags(game()) || R.usesBall(game()) ? ["flags"] : []), "ships", "review"];
+  const RULE_GAMES = ["ctf", "holdbase"];
+  const steps = () => ["objective", "teams", "scoring", "time",
+    ...(R.usesFlags(game()) || R.usesBall(game()) || RULE_GAMES.includes(game().objective) ? ["flags"] : []), "ships", "review"];
 
   function renderBody() {
     const host = $("gmbody");
@@ -238,18 +240,14 @@ const GameModeTab = (() => {
       next.addEventListener("click", () => { if (last) apply(); else { st.step++; renderBody(); } });
       body = el("div", null, bar, panel(list[st.step]), el("div", { class: "gmnav" }, back, next));
     } else if (exp === "some") {
-      body = el("div", null, ...list.filter((id) => id !== "review").map((id) => el("section", { class: "gmsection" }, el("h3", { text: STEP_LABELS[id] }), panel(id))));
+      body = el("div", null, ...[...list.filter((id) => id !== "review"), "timers"].map((id) => el("section", { class: "gmsection" }, el("h3", { text: STEP_LABELS[id] }), panel(id))));
     } else {
-      if (!list.includes(st.tab)) st.tab = "objective";
+      if (!list.includes(st.tab) && st.tab !== "timers") st.tab = "objective";
       const tabs = el("div", { class: "gmtabs", role: "tablist" });
       for (const [id, label] of PANELS) {
         if (id === "flags" && !list.includes("flags")) continue;
-        const soon = id === "rules";
-        const t = el("button", { type: "button", role: "tab", class: soon ? "soon" : id === st.tab ? "on" : "", "aria-selected": String(id === st.tab), text: label });
-        t.addEventListener("click", () => {
-          if (soon) { note("Timers & rules come with the rules module (Phase 4).", true); return; }
-          st.tab = id; renderBody();
-        });
+        const t = el("button", { type: "button", role: "tab", class: id === st.tab ? "on" : "", "aria-selected": String(id === st.tab), text: label });
+        t.addEventListener("click", () => { st.tab = id; renderBody(); });
         tabs.append(t);
       }
       body = el("div", null, tabs, panel(st.tab));
@@ -271,10 +269,11 @@ const GameModeTab = (() => {
   // ---- panels -------------------------------------------------------------------------------
   // Which keys each panel shows under "What this changes"; anything else lands under Objective.
   const PANEL_KEYS = {
-    teams: (k) => k.startsWith("Team:") || k.startsWith("LegalShip:") || k === "Misc:ShipChangeInterval",
-    scoring: (k) => k.startsWith("Kill:") || ["Misc:TeamKillPoints", "Flag:FlagReward", "Flag:SplitPoints", "GameMode:FlatFlagReward", "Periodic:RewardPoints", "Soccer:Reward", "King:RewardFactor", "GameMode:KingReward"].includes(k),
+    teams: (k) => k.startsWith("Team:") || k.startsWith("LegalShip:") || k === "Misc:ShipChangeInterval" || k === "GameMode:Lives",
+    scoring: (k) => k.startsWith("Kill:") || ["Misc:TeamKillPoints", "Flag:FlagReward", "Flag:SplitPoints", "GameMode:FlatFlagReward", "Periodic:RewardPoints", "Soccer:Reward", "King:RewardFactor", "GameMode:KingReward",
+      "GameMode:WinScore", "GameMode:RoundReward", "GameMode:CaptureReward", "GameMode:HoldBaseReward"].includes(k),
     time: (k) => k === "Misc:TimedGame" || k === "GameMode:RoundTime" || k === "Misc:TimerWarnings",
-    flags: (k) => (k.startsWith("Flag:") && !["Flag:CarryFlags", "Flag:FlagMode", "Flag:FlagReward", "Flag:SplitPoints"].includes(k)) || (k.startsWith("Soccer:") && k !== "Soccer:Reward") || (k.startsWith("King:") && k !== "King:RewardFactor"),
+    flags: (k) => ["GameMode:CtfReturnSec", "GameMode:CtfNeedOwnFlag", "GameMode:HoldBaseSec"].includes(k) || (k.startsWith("Flag:") && !["Flag:CarryFlags", "Flag:FlagMode", "Flag:FlagReward", "Flag:SplitPoints"].includes(k)) || (k.startsWith("Soccer:") && k !== "Soccer:Reward") || (k.startsWith("King:") && k !== "King:RewardFactor"),
   };
   function changes(id) {
     if (!st.data.game) return null;
@@ -289,6 +288,7 @@ const GameModeTab = (() => {
   function panel(id) {
     const box = el("div", { class: "gmpanel" });
     if (id === "ships") { box.append(el("div", { id: "gmships" })); return box; }
+    if (id === "timers") { timersPanel(box); return box; }
     const parts = { objective: objectivePanel, teams: teamsPanel, scoring: scoringPanel, time: timePanel, flags: flagsPanel, review: reviewPanel }[id]?.() || [];
     box.append(...parts.filter(Boolean), ...(id === "review" ? [] : [changes(id)].filter(Boolean)));
     return box;
@@ -314,8 +314,6 @@ const GameModeTab = (() => {
     n.addEventListener("change", () => { const v = Math.max(min, Math.min(max, Math.round(+n.value) || 0)); n.value = v; onSet(v); });
     return suffix ? el("span", { class: "gmnum" }, n, el("span", { class: "dim small", text: " " + suffix })) : n;
   }
-  const soonRow = (label, text) => el("div", { class: "gmrow2 gmsoonrow" }, el("div", { class: "gmlab" }, el("b", { text: label })),
-    el("div", { class: "gmval dim small" }, text, " ", el("span", { class: "gmbadge", text: "COMING WITH RULES" })));
 
   function objectivePanel() {
     const g = game();
@@ -347,7 +345,12 @@ const GameModeTab = (() => {
       row("Private teams", "Pilots may make their own team with ?team.", yesNo(t.private, (v) => setG((g) => { g.teams.private = v; }), "Private teams")),
       row("Ships allowed", "Tap a ship to turn it off. At least one stays on.", shipsRow),
       row("Ship change wait", "Seconds between ship changes; 0 for none.", numBox(t.shipChangeSec, 0, 600, (v) => setG((g) => { g.teams.shipChangeSec = v; }), "Ship change wait", "seconds")),
-      soonRow("Lives", "Each pilot gets a set number of lives."),
+      row("Lives", "Lives per pilot each round. Out of lives, a pilot watches until the next round; the last team flying wins.",
+        choice([[false, "Off"], [true, "On"]], game().objective === "lives" || +t.lives > 0, (v) => setG((g) => {
+          if (v) g.teams.lives = +g.teams.lives > 0 ? g.teams.lives : 10;
+          else { g.teams.lives = 0; if (g.objective === "lives") g.objective = "fight"; }
+        }), "Lives"),
+        game().objective === "lives" || +t.lives > 0 ? numBox(+t.lives > 0 ? t.lives : 10, 1, 999, (v) => setG((g) => { g.teams.lives = v; }), "Lives each", "lives") : null),
     ];
   }
 
@@ -368,7 +371,13 @@ const GameModeTab = (() => {
       o === "turf" ? row("Every", "How often turf points are handed out.", numBox(s.turfEverySec, 10, 3600, (v) => setG((x) => { x.scoring.turfEverySec = v; }), "Turf interval", "seconds")) : null,
       o === "powerball" ? row("Goal reward", "Points for scoring a goal, as written or growing with the number of pilots.", numBox(s.goalReward, 0, 1000000, (v) => setG((x) => { x.scoring.goalReward = v; }), "Goal reward", "points"), scale("goalScale", "How the goal reward pays")) : null,
       o === "king" ? row("Winner's reward", "Points for the last crowned pilot, as written or growing with the number of pilots.", numBox(s.kingReward, 0, 100000, (v) => setG((x) => { x.scoring.kingReward = v; }), "King reward", "points"), scale("kingScale", "How the King reward pays")) : null,
-      soonRow("First to N points", "End the game when a team reaches a score."),
+      o === "ctf" ? row("Capture reward", "Points to each pilot on the team that captures.", numBox(g.ctf.captureReward, 0, 1000000, (v) => setG((x) => { x.ctf.captureReward = v; }), "Capture reward", "points")) : null,
+      o === "holdbase" ? row("Hold reward", "Points to each pilot on the team that holds a base.", numBox(g.hold.reward, 0, 1000000, (v) => setG((x) => { x.hold.reward = v; }), "Hold reward", "points")) : null,
+      row("First to", o === "ctf" ? "The first team to this many captures wins the round." : o === "holdbase" ? "The first team to hold bases this many times wins the round." : "The first team to this many kills wins the round.",
+        choice([[false, "Off"], [true, "On"]], +s.winScore > 0, (v) => setG((x) => { x.scoring.winScore = v ? (o === "ctf" ? 3 : o === "holdbase" ? 5 : 25) : 0; }), "First to"),
+        +s.winScore > 0 ? numBox(s.winScore, 1, 1000, (v) => setG((x) => { x.scoring.winScore = v; }), "First to", o === "ctf" ? "captures" : o === "holdbase" ? "holds" : "kills") : null),
+      row("Round reward", "Points to each pilot on the team that wins a round (first to, last team flying, or ahead when time runs out).",
+        numBox(s.roundReward, 0, 1000000, (v) => setG((x) => { x.scoring.roundReward = v; }), "Round reward", "points")),
     ];
   }
 
@@ -382,10 +391,11 @@ const GameModeTab = (() => {
       el("p", { class: "gmq", text: "How long is a round?" }),
       row("Time limit", "0 for no limit. Pilots see the time left with ?time.", numBox(t.minutes, 0, 600, (v) => setG((g) => { g.time.minutes = v; }), "Time limit", "minutes")),
       +t.minutes ? row("Warnings", "Seconds before the end, separated by commas.", warn) : null,
-      soonRow("When time runs out", "Points to the leader, restart, or warp everyone to spawn."),
       +t.minutes ? el("p", { class: "dim small", text: ["carryall", "ownall", "rabbit"].includes(game().objective)
         ? "When time runs out, the team with the most flags wins the flag reward (a tie is a draw), and the next round starts. A flag win starts the next round too."
-        : "When time runs out, the next round starts; nothing else happens yet." }) : null,
+        : RULE_GAMES.includes(game().objective) || +game().scoring.winScore > 0
+          ? "When time runs out, the team ahead wins the round (a tie is a draw), and the next round starts. Reaching the target score ends the round early."
+          : "When time runs out, the next round starts." }) : null,
     ];
   }
 
@@ -404,6 +414,20 @@ const GameModeTab = (() => {
         out.push(row("Carrier speed change", "Negative slows the carrier down.", numBox(f.carrierSpeed, -5000, 5000, (v) => setG((x) => { x.flags.carrierSpeed = v; }), "Carrier speed")));
       }
     }
+    if (o === "ctf") {
+      const c = g.ctf;
+      out.push(el("p", { class: "gmq", text: "Capture the flag" }));
+      out.push(el("p", { class: "dim small", text: "Each team's flag sits on its flag spot. Carry the enemy's flag into your own base to capture it. Place a base and a flag spot for each team in the map editor (Game labels)." }));
+      out.push(row("Own flag must be home", "A capture only counts while your own flag is on its spot.", yesNo(c.needOwnFlag, (v) => setG((x) => { x.ctf.needOwnFlag = v; }), "Own flag must be home")));
+      out.push(row("Dropped flags go home after", "Seconds; 0 to wait for a teammate to touch it.", numBox(c.returnSec, 0, 600, (v) => setG((x) => { x.ctf.returnSec = v; }), "Return time", "seconds")));
+      out.push(row("Carrier shows on radar", "Everyone sees the carrier as a red dot.", yesNo(g.flags.carrierOnRadar, (v) => setG((x) => { x.flags.carrierOnRadar = v; }), "Carrier on radar")));
+      out.push(row("Carrier speed change", "Negative slows the carrier down.", numBox(g.flags.carrierSpeed, -5000, 5000, (v) => setG((x) => { x.flags.carrierSpeed = v; }), "Carrier speed")));
+    }
+    if (o === "holdbase") {
+      out.push(el("p", { class: "gmq", text: "Hold the base" }));
+      out.push(el("p", { class: "dim small", text: "A team with pilots in a base and no one else in it starts a countdown. Hold it to the end to score; anyone else coming in stops it. Bases are the Base labels in the map editor." }));
+      out.push(row("Hold for", "Seconds a team must be alone in a base.", numBox(g.hold.seconds, 5, 3600, (v) => setG((x) => { x.hold.seconds = v; }), "Hold for", "seconds")));
+    }
     if (R.usesBall(g)) {
       out.push(el("p", { class: "gmq", text: "The ball" }));
       out.push(row("How many balls", "", numBox(b.count, 1, 8, (v) => setG((x) => { x.ball.count = v; }), "How many balls")));
@@ -421,6 +445,13 @@ const GameModeTab = (() => {
     }
     out.push(mapNote());
     return out;
+  }
+
+  /** The arena's timers (not part of the game mode: they belong to the arena, like its map). */
+  function timersPanel(box) {
+    const arena = typeof current !== "undefined" && current?.arena;
+    if (typeof GameModeTimers === "undefined" || !arena) { box.append(el("p", { class: "dim small", text: "Pick one of your arenas to edit its timers." })); return; }
+    GameModeTimers.mount(box, { arena, api: API });
   }
 
   function reviewPanel() {
@@ -465,8 +496,11 @@ const GameModeTab = (() => {
       const f = m.labels.find((l) => l.kind === "flagspawn");
       parts.push(f ? `Flags appear at the map's Flag spawn area (${f.x}, ${f.y}, radius ${f.r}).` : "Flags appear near the middle of the map; place a Flag spawn area label in the map editor to choose.");
     }
-    const bases = m.labels.filter((l) => l.kind === "base").length, spots = m.labels.filter((l) => l.kind === "flagspot").length;
-    if (bases || spots) parts.push(`The map has ${bases} base${bases === 1 ? "" : "s"} and ${spots} flag spot${spots === 1 ? "" : "s"}, ready for capture-the-flag and hold-the-base (rules, Phase 4).`);
+    if (RULE_GAMES.includes(o)) {
+      const check = R.labelCheck(game(), m.labels);
+      if (!check.ok) return el("div", { class: "gmwarn" }, el("span", { text: `${check.lines.join(" ")} ${m.arena}'s map doesn't have that yet.` }), editor());
+      parts.push(...check.lines);
+    }
     if (!parts.length) return null;
     return el("div", { class: "gmok small" }, parts.join(" "), " ", editor());
   }

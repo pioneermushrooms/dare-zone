@@ -15,13 +15,13 @@ public static class DareHud
     public const byte Type = 0x3F;
     public const byte Version = 1;
     public const ushort CapTimers = 1, CapBanners = 2;
-    private const byte MsgTimerSet = 1, MsgTimerClear = 2, MsgBanner = 3, MsgClearAll = 4;
+    private const byte MsgTimerSet = 1, MsgTimerClear = 2, MsgBanner = 3, MsgClearAll = 4, MsgText = 5;
     private const int MaxText = 64;
 
     /// <summary>A timer to show (or update): ms left, or ms elapsed when it counts up; the client counts from receipt.</summary>
     public static byte[] TimerSet(byte id, bool paused, bool countsUp, uint ms, byte anchor, short dx, short dy, byte style, uint rgba, string label)
     {
-        var text = Text(label);
+        var text = Utf8(label);
         var b = new byte[19 + text.Length];
         b[0] = Type; b[1] = MsgTimerSet; b[2] = id;
         b[3] = (byte)((paused ? 1 : 0) | (countsUp ? 2 : 0));
@@ -41,7 +41,7 @@ public static class DareHud
     /// <summary>A banner across the screen for <paramref name="ms"/>.</summary>
     public static byte[] Banner(ushort ms, byte style, uint rgba, string text)
     {
-        var t = Text(text);
+        var t = Utf8(text);
         var b = new byte[10 + t.Length];
         b[0] = Type; b[1] = MsgBanner;
         BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(2), ms);
@@ -49,6 +49,21 @@ public static class DareHud
         BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(5), rgba);
         b[9] = (byte)t.Length;
         t.CopyTo(b, 10);
+        return b;
+    }
+
+    /// <summary>A line of text that stays on screen until cleared (02, sharing ids with timers): a score line, your lives.</summary>
+    public static byte[] Text(byte id, byte anchor, short dx, short dy, byte style, uint rgba, string text)
+    {
+        var t = Utf8(text);
+        var b = new byte[14 + t.Length];
+        b[0] = Type; b[1] = MsgText; b[2] = id; b[3] = anchor;
+        BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(4), dx);
+        BinaryPrimitives.WriteInt16LittleEndian(b.AsSpan(6), dy);
+        b[8] = style;
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(9), rgba);
+        b[13] = (byte)t.Length;
+        t.CopyTo(b, 14);
         return b;
     }
 
@@ -64,7 +79,7 @@ public static class DareHud
     }
 
     /// <summary>UTF-8, cut to 64 bytes without splitting a character.</summary>
-    private static byte[] Text(string? s)
+    private static byte[] Utf8(string? s)
     {
         var all = Encoding.UTF8.GetBytes(s ?? "");
         if (all.Length <= MaxText) return all;
