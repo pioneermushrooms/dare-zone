@@ -4,6 +4,8 @@
 //   weapons are set in the game's overlay). Each kind is a group: its own Upload and Generate, the
 //   game's own picture (Default) first, then yours; the one you wear says so.
 //   Tilesets: the Tile Editor's library (/arena/api/tilesets), put into maps from the map editor.
+//   Game modes: the account's game modes (/arena/api/gamemodes): made in the Arena Editor or kept from the
+//   Foundry; Publish shares one there, Edit opens it in the Arena Editor.
 //   Sets: your own pictures linked under a name (armory-sets.js); Wear set puts them all on at once,
 //   after showing what it replaces. Any card's Set menu puts it in a set or takes it out.
 // Cards, type grids and Watch it fly come from armory-kit.js, as on the arena editor's Armory tab.
@@ -17,7 +19,7 @@
   const SECTIONS = [
     { key: "sets", label: "Sets" }, { key: "ships", label: "Ships" }, { key: "Weapons", label: "Weapons" }, { key: "Items", label: "Items" },
     { key: "Effects", label: "Effects" }, { key: "Map", label: "Map art" }, { key: "Screen", label: "Screen" },
-    { key: "HUD", label: "HUD" }, { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" },
+    { key: "HUD", label: "HUD" }, { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" }, { key: "gamemodes", label: "Game modes" },
   ];
   const $ = (id) => document.getElementById(id);
   const el = (tag, props, ...kids) => {
@@ -28,7 +30,7 @@
   };
   const say = (text, ok = true) => { $("msg").textContent = text || ""; $("msg").className = "msg " + (ok ? "ok" : "bad"); };
 
-  let armory = null, yard = null, sets = null;
+  let armory = null, yard = null, sets = null, modes = null;
   let section = "Weapons", kind = "bombs";
   let pending = null; // { bytes, kind, title, source, prompt, name, again }
   let busy = false;
@@ -64,6 +66,7 @@
       say(e.message, false); return false;
     }
     try { sets = await get(ARENA + "/tilesets"); } catch { sets = { tilesets: [], max: 0 }; }
+    try { modes = await get(ARENA + "/gamemodes"); } catch { modes = { modes: [], max: 25 }; }
     $("signin").hidden = true; $("body").hidden = false;
     return true;
   }
@@ -73,13 +76,14 @@
     if (key === "ships") return yard?.ships.length ?? 0;
     if (key === "sets") return armory?.sets?.length ?? 0;
     if (key === "tilesets") return sets?.tilesets.length ?? 0;
+    if (key === "gamemodes") return modes?.modes.length ?? 0;
     const names = new Set(kindsIn(key).map((k) => k.name));
     return (armory?.items ?? []).filter((i) => names.has(i.kind)).length;
   }
 
   // ---- the page ----------------------------------------------------------------------------------
   function renderNav() {
-    $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "sets" || s.key === "tilesets" || kindsIn(s.key).length).map((s) => {
+    $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "sets" || s.key === "tilesets" || s.key === "gamemodes" || kindsIn(s.key).length).map((s) => {
       const b = el("button", { type: "button", "aria-pressed": String(s.key === section) }, el("span", { text: s.label }), el("i", { text: String(countOf(s.key)) }));
       b.addEventListener("click", () => { if (busy) return; section = s.key; location.hash = s.key.toLowerCase(); say(""); render(); });
       return b;
@@ -356,6 +360,36 @@
       all.length ? null : el("ul", { class: "armgrid" }, empty("No sets yet. Make one, or use Set on any picture of yours."))), ...all];
   }
 
+  // ---- game modes ---------------------------------------------------------------------------------
+  /** A game mode has no picture: its summary (and what the map needs), read when its card is drawn. */
+  function modeArt(m) {
+    const box = el("div", { class: "gmart" }, el("p", { class: "dim small", text: "…" }));
+    get(`${ARENA}/gamemodes/get?id=${m.id}`).then((r) => {
+      const d = r.data || {};
+      box.replaceChildren(d.needs ? el("p", { class: "gmneeds small", text: "Map needs: " + d.needs }) : "",
+        el("p", { class: "small", text: d.summary || "Open it in the Arena Editor to see its rules." }));
+    }).catch(() => box.replaceChildren(el("p", { class: "dim small", text: "Couldn't read it." })));
+    return box;
+  }
+  function modeCard(m) {
+    const edit = el("a", { class: "small linkbtn", href: `/arena/me?gm=${m.id}#gamemode`, text: "Edit" });
+    return Kit.card({ name: m.name, badge: m.madeBy ? `by ${m.madeBy}` : "", art: modeArt(m), cls: "gmcard",
+      buttons: [edit, publishBtn("gamemode", m, "gamemode"), removeBtn(m.name, () => void removeMode(m))] });
+  }
+  function modesSection() {
+    const make = el("a", { class: "small linkbtn", href: "/arena/me#gamemode", text: "Make one" });
+    const browse = el("a", { class: "small linkbtn", href: "/foundry.html?kind=gamemode", text: "Browse the Foundry" });
+    const head = el("div", { class: "grouphead" },
+      el("div", { class: "gtitle" }, el("h3", { text: "Game modes" }),
+        el("span", { class: "dim small", text: `Rules you apply to your arenas from the Arena Editor. ${modes?.modes.length ?? 0} of ${modes?.max ?? 25}.` })),
+      el("div", { class: "armacts" }, make, browse));
+    const cards = (modes?.modes ?? []).map(modeCard);
+    return el("section", { class: "armgroup", "aria-label": "Game modes" }, head,
+      el("ul", { class: "armgrid wide" }, ...(cards.length ? cards : [empty("Game modes you make in the Arena Editor or keep from the Foundry land here.")])));
+  }
+  const removeMode = (m) => confirm(`Delete the game mode ${m.name}? Arenas already playing it keep their settings.`)
+    && act(`Deleting ${m.name}…`, async () => (await post(ARENA + "/gamemodes/remove", { id: String(m.id) })).message);
+
   function render() {
     renderNav();
     const out = [];
@@ -364,6 +398,8 @@
     } else if (section === "ships") {
       const cards = (yard?.ships ?? []).map(shipCard);
       out.push(group("ship", "Ships", cards.length ? cards : [empty("Ships you make or keep land here.")]));
+    } else if (section === "gamemodes") {
+      out.push(modesSection());
     } else if (section === "tilesets") {
       const cards = (sets?.tilesets ?? []).map((t) => Kit.card({ name: t.name,
         art: el("img", { src: `${ARENA}/tilesets/file?id=${t.id}`, alt: "", loading: "lazy" }),

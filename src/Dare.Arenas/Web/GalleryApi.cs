@@ -184,7 +184,7 @@ internal sealed partial class WebServer
     }
 
     /// <summary>
-    /// {"sheet"} (an upload) or {"from": "armory"|"shipyard", "id"} (one of the pilot's own), plus
+    /// {"sheet"} (an upload) or {"from": "armory"|"shipyard"|"gamemode", "id"} (one of the pilot's own), plus
     /// "kind"? "ship"? "name"? "keywords"?. When the size fits several kinds and none was chosen, the
     /// answer is 409 with "choices".
     /// </summary>
@@ -194,6 +194,7 @@ internal sealed partial class WebServer
         if (!_m.GalleryAddPerIp.TryTake("gallery:add:ip:" + ClientIp(req))) return Bad(TooMany, 429);
         var ship = (int)Math.Max(0, Num(body, "ship"));
         GalleryAddResult r;
+        if (Str(body, "from") == "gamemode") return ShareGameMode(accountId, Num(body, "id"), Str(body, "name"), Str(body, "keywords"));
         if (Str(body, "from") is { Length: > 0 } from)
         {
             r = _m.Accounts.AddGalleryFromSaved(accountId, from, Num(body, "id"), Str(body, "kind"), ship, Str(body, "name"), Str(body, "keywords"));
