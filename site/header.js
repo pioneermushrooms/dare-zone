@@ -49,6 +49,7 @@
   } else {
     const here = path === "/foundry.html" ? "foundry"
       : path === "/features.html" ? "features"
+      : path.startsWith("/account/leaderboard") ? "rankings"
       : path.startsWith("/account/armory") ? "armory"
       : path.startsWith("/arena/staff") ? "admin"
       : path.startsWith("/arena/") ? "editor" : null;
@@ -63,6 +64,7 @@
       link("home", "/", "Home", "The home page: pick an arena, chat, and fly"),
       link("foundry", "/foundry.html", "Foundry", "The Foundry: ships and graphics pilots designed, for everyone"),
       link("features", "/features.html", "Features", "Features: the roadmap, and suggestions you can vote on"),
+      link("rankings", "/account/leaderboard", "Rankings", "Rankings: the top pilots in each ranked playlist"),
       link("armory", "/account/armory", "Armory", "Your Armory: the ships, weapons, items and effects you made or kept"),
       link("editor", "/arena/me#overview", "Arena Editor", "Make an arena; draw its map, set its rules, graphics and crew"),
       admin);

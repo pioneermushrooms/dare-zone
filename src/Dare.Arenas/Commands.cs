@@ -47,6 +47,9 @@ public sealed partial class ArenaOwnership
         // drafts (any signed-in pilot)
         RegisterDraftCommands();
 
+        // match records and rankings (?rank, ?top, ?matches; ?rankedarena is staff)
+        RegisterMatchCommands();
+
         // staff (mod and up)
         Add("approvearena", Command_approvearena);
         Add("declinearena", Command_declinearena);

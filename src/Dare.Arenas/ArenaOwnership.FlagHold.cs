@@ -67,6 +67,7 @@ public sealed partial class ArenaOwnership
     {
         ShowBuiltIn(arena, RoundTimerId, "Round", length, dy: 0, style: 0);
         HudEvent(arena, "round.started");
+        MatchBegin(arena);
     }
 
     // ---- the flag rule, attached through GameMode:Attach ------------------------------------------------
@@ -213,6 +214,8 @@ public sealed partial class ArenaOwnership
         if (game is not null) { try { game.ResetGame(arena, freq, points, true); } finally { arena.ReleaseInterface(ref game); } }
         EndGameInterval(arena);
         HudBanner(arena, $"Freq {freq} wins {points:N0} points!");
+        MatchWinner(arena, freq);
+        if (restartRound) MatchFinish(arena); // a flag win ends the match (RoundOver finishes the time-up one)
         if (restartRound && _rounds.TryGetValue(arena, out var round) && _gameTimer?.SetTimer(arena, round) == true)
         {
             HudEvent(arena, "round.ended");
@@ -271,6 +274,12 @@ public sealed partial class ArenaOwnership
         ClearBuiltIn(arena, RoundTimerId);
         HudEvent(arena, "round.ended");
         RulesRoundOver(arena);
+        try { FlagRoundOver(arena); }
+        finally { MatchFinish(arena); }
+    }
+
+    private void FlagRoundOver(Arena arena)
+    {
         if (_flagRules.TryGetValue(arena, out var rule) && ReadFlags(arena, out _) is { } flags)
         {
             var top = FlagHold.MostFlags(flags);

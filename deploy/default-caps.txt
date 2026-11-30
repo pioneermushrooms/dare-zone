@@ -18,3 +18,6 @@ cmd_tutorial
 cmd_skip
 cmd_leave
 cmd_tutorialclient
+cmd_rank
+cmd_top
+cmd_matches
