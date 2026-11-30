@@ -66,6 +66,7 @@ public sealed class LivesLedger(int lives)
         if (!_pilots.TryGetValue(playerId, out var p)) return;
         p.Team = team;
         _played.Add(team);
+        if (_out.Contains(team)) p.Lives = 0; // moving onto a team that's out doesn't revive it
         UpdateOut();
     }
 

@@ -31,7 +31,7 @@ public sealed partial class ArenaOwnership
         public readonly LivesLedger? Lives = config.Lives > 0 ? new LivesLedger(config.Lives) : null;
         public readonly CtfFlags? Ctf = config.Rule == GameRule.Ctf ? new CtfFlags(teams, TimeSpan.FromSeconds(config.CtfReturnSec), config.CtfNeedOwnFlag) : null;
         public readonly BaseHold? Hold = config.Rule == GameRule.HoldBase ? new BaseHold(TimeSpan.FromSeconds(config.HoldBaseSec)) : null;
-        public InterfaceRegistrationToken<ICarryFlagBehavior>? CtfToken;
+        public bool CtfActive; // our CTF flags are in play (CtfFlagBehavior in Active mode)
         public readonly Dictionary<short, TileCoordinates> FlagSpots = new();
         public DateTime LastSaid;
         public bool Warned, Ending;
@@ -45,6 +45,7 @@ public sealed partial class ArenaOwnership
     private void StartRules(IComponentBroker broker)
     {
         _rulesMap = broker.GetInterface<IMapData>();
+        _rulesPrng = broker.GetInterface<IPrng>();
         KillCallback.Register(broker, Callback_RulesKill);
         ShipFreqChangeCallback.Register(broker, Callback_RulesShipFreq);
         PlayerActionCallback.Register(broker, Callback_RulesPlayerAction);
@@ -60,7 +61,9 @@ public sealed partial class ArenaOwnership
         PlayerActionCallback.Unregister(broker, Callback_RulesPlayerAction);
         MapRegionCallback.Unregister(broker, Callback_RulesRegion);
         foreach (var arena in _rules.Keys.ToList()) ForgetRules(arena);
+        foreach (var arena in _ctfTokens.Keys.ToList()) ForgetCtfBehavior(arena);
         if (_rulesMap is not null) broker.ReleaseInterface(ref _rulesMap);
+        if (_rulesPrng is not null) broker.ReleaseInterface(ref _rulesPrng);
     }
 
     // ---- settings ---------------------------------------------------------------------------------------
@@ -91,7 +94,7 @@ public sealed partial class ArenaOwnership
             Int("Lives", 0, 0, 999), Int("WinScore", 0, 0, 1000), Int("RoundReward", 0, 0, 1000000),
             Int("CaptureReward", 1000, 0, 1000000), Int("CtfNeedOwnFlag", 1, 0, 1) != 0, Int("CtfReturnSec", 30, 0, 600),
             Int("HoldBaseSec", 30, 5, 3600), Int("HoldBaseReward", 500, 0, 1000000));
-        var teams = config.Rule == GameRule.Ctf ? Math.Clamp(_configManager.GetInt(cfg, "Flag", "FlagCount", 2), 0, 4) : 0;
+        var teams = config.Rule == GameRule.Ctf ? Math.Clamp(FlagCountMax(_configManager.GetStr(cfg, "Flag", "FlagCount")), 0, 4) : 0;
 
         // Only rewards changed (or nothing): the round goes on with the new numbers.
         if (_rules.TryGetValue(arena, out var old) && old.Teams == teams
@@ -101,15 +104,25 @@ public sealed partial class ArenaOwnership
             LoadRuleLabels(arena, old);
             return;
         }
-        ForgetRules(arena);
-        if (!config.Any) return;
+        var hadCtf = ForgetRules(arena, restartFlags: false);
+        if (!config.Any) { if (hadCtf) RestartFlagGame(arena); return; }
         var state = new RulesState(config, teams);
         _rules[arena] = state;
+        if (hadCtf) RestartFlagGame(arena); // our behaviour now waits for the map labels (no flags) or hands over
         for (short t = 0; t < teams; t++) state.Score.Add(t, 0);
         Log(LogLevel.Info, $"{{{arena.Name}}} GameMode: rules on ({config.Rule}, lives {config.Lives}, first to {config.WinScore}).");
         if (state.Lives is not null) JoinAll(arena, state);
         ShowScore(arena, state);
         LoadRuleLabels(arena, state);
+    }
+
+    /// <summary>Flag:FlagCount as a number, or the top of a range ("2-4", which the flag game also takes); 2 when unset.</summary>
+    private static int FlagCountMax(string? v)
+    {
+        var t = v?.Trim() ?? "";
+        var dash = t.IndexOf('-', 1 < t.Length ? 1 : 0);
+        if (dash > 0) t = t[(dash + 1)..];
+        return int.TryParse(t, out var n) ? n : 2;
     }
 
     /// <summary>Reads the map's Game labels off the mainloop, then sets up what needs them (CTF flags).</summary>
@@ -169,15 +182,18 @@ public sealed partial class ArenaOwnership
         Log(LogLevel.Warn, $"{{{arena.Name}}} GameMode: {what}.");
     }
 
-    private void ForgetRules(Arena arena, bool destroying = false)
+    /// <summary>Drops the arena's rules; true when our CTF flags were in play (restarted here unless the caller will).</summary>
+    private bool ForgetRules(Arena arena, bool destroying = false, bool restartFlags = true)
     {
-        if (!_rules.Remove(arena, out var s)) return;
-        if (s.CtfToken is not null) { arena.UnregisterInterface(ref s.CtfToken); if (!destroying) RefireConfChanged(arena); }
-        if (destroying) return;
+        if (destroying) ForgetCtfBehavior(arena);
+        if (!_rules.Remove(arena, out var s)) return false;
+        if (destroying) return false;
+        if (s.CtfActive && restartFlags) RestartFlagGame(arena); // our flags leave with the rule; the behaviour hands over
         ClearText(arena, ScoreTextId);
         for (byte i = 0; i < MaxHolds; i++) ClearBuiltIn(arena, (byte)(FirstHoldId + i));
         foreach (var p in PlayersIn(arena, ships: false)) ClearTextTo(p, LivesTextId);
         Log(LogLevel.Info, $"{{{arena.Name}}} GameMode: rules off.");
+        return s.CtfActive;
     }
 
     // ---- score, win, reset ------------------------------------------------------------------------------
@@ -246,7 +262,7 @@ public sealed partial class ArenaOwnership
         for (byte i = 0; i < MaxHolds; i++) ClearBuiltIn(arena, (byte)(FirstHoldId + i));
         s.HoldBases.Clear();
         if (s.Lives is not null) { s.Lives.StartRound(); JoinAll(arena, s); }
-        if (s.CtfToken is not null)
+        if (s.CtfActive)
         {
             var game = arena.GetInterface<ICarryFlagGame>();
             if (game is not null) { try { game.ResetGame(arena, -1, 0, true); } finally { arena.ReleaseInterface(ref game); } }
@@ -304,7 +320,7 @@ public sealed partial class ArenaOwnership
         var now = DateTime.UtcNow;
         foreach (var (arena, s) in _rules.ToList())
         {
-            if (s.Ctf is not null && s.CtfToken is not null) TickCtf(arena, s, now);
+            if (s.Ctf is not null && s.CtfActive) TickCtf(arena, s, now);
             if (s.Hold is not null) TickHold(arena, s, now);
         }
         return true;
@@ -330,8 +346,10 @@ public sealed partial class ArenaOwnership
 
     private void Callback_RulesPlayerAction(Player player, PlayerAction action, Arena? arena)
     {
-        if (arena is null || !_rules.TryGetValue(arena, out var s) || s.Lives is null) return;
-        if (action == PlayerAction.LeaveArena) { s.Lives.Leave(player.Id); CheckLastTeam(arena, s); }
+        if (arena is null || !_rules.TryGetValue(arena, out var s)) return;
+        // a game that can't run on this map yet says so to everyone who arrives (the arena message went out once)
+        if (action == PlayerAction.EnterArena && MissingLabels(s) is { } what) _chat.SendMessage(player, $"{what} (map editor, Game labels).");
+        if (action == PlayerAction.LeaveArena && s.Lives is not null) { s.Lives.Leave(player.Id); CheckLastTeam(arena, s); }
     }
 
     // ---- lives ------------------------------------------------------------------------------------------

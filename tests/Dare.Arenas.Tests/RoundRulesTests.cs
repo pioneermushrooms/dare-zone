@@ -122,6 +122,17 @@ public sealed class RoundRulesTests
     }
 
     [Fact]
+    public void moving_onto_a_team_thats_out_doesnt_revive_it()
+    {
+        var l = new LivesLedger(1);
+        l.Join(1, 0); l.Join(2, 1); l.Join(3, 2);
+        l.Died(1); // Red is out
+        l.Moved(3, 0);
+        Assert.Equal(0, l.LivesOf(3));
+        Assert.True(l.TeamOut(0));
+    }
+
+    [Fact]
     public void start_round_resets()
     {
         var l = new LivesLedger(1);

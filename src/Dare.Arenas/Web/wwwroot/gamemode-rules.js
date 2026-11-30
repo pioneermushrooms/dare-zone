@@ -147,6 +147,7 @@
         Object.assign(v, noBall, noPeriodic, {
           "Flag:CarryFlags": 1, "Flag:FlagCount": ctfTeams(g), "Flag:FlagMode": "None",
           "Flag:FlagDropDelay": 0, // carriers keep the flag until they capture, die or leave
+          "Flag:AutoStart": 1, "Flag:ResetDelay": 0, // a capture restarts the flag game: flags come straight back
           "Flag:FlaggerOnRadar": b(f.carrierOnRadar), "Flag:FlaggerSpeedAdjustment": +f.carrierSpeed,
           "GameMode:CtfReturnSec": Math.round(+g.ctf.returnSec || 0), "GameMode:CtfNeedOwnFlag": b(g.ctf.needOwnFlag),
           "GameMode:CaptureReward": Math.round(+g.ctf.captureReward || 0),

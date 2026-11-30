@@ -9,9 +9,9 @@ const INT_KEYS = ["Team:DesiredTeams", "Team:MaxPerTeam", "Team:MaxFrequency", "
   "Misc:ShipChangeInterval", "Kill:FixedKillReward", "Misc:TimedGame", "GameMode:RoundTime", "Flag:CarryFlags", "Flag:FlagCount",
   "Flag:WinDelay", "Flag:FlagReward", "Flag:FlagDropDelay", "Flag:FlaggerSpeedAdjustment", "Soccer:BallCount", "Soccer:Reward",
   "Soccer:WinBy", "GameMode:KingReward", "Periodic:RewardDelay", "Periodic:RewardPoints", "King:DeathCount", "King:MinPlayers", "King:RewardFactor",
-  "GameMode:Lives", "GameMode:WinScore", "GameMode:RoundReward", "GameMode:CaptureReward", "GameMode:CtfReturnSec", "GameMode:HoldBaseSec", "GameMode:HoldBaseReward"];
+  "GameMode:Lives", "GameMode:WinScore", "GameMode:RoundReward", "GameMode:CaptureReward", "GameMode:CtfReturnSec", "GameMode:HoldBaseSec", "GameMode:HoldBaseReward", "Flag:ResetDelay"];
 const BOOL_KEYS = ["GameMode:FlatFlagReward", "Team:ForceEvenTeams", "Misc:TeamKillPoints", "Flag:SplitPoints", "Flag:DropOwned", "Flag:DropCenter",
-  "Flag:FlaggerOnRadar", "Flag:PersistentTurfOwners", "Soccer:BallBounce", "Soccer:AllowGuns", "Soccer:AllowBombs", "King:AutoStart", "GameMode:CtfNeedOwnFlag"];
+  "Flag:FlaggerOnRadar", "Flag:PersistentTurfOwners", "Soccer:BallBounce", "Soccer:AllowGuns", "Soccer:AllowBombs", "King:AutoStart", "GameMode:CtfNeedOwnFlag", "Flag:AutoStart"];
 function specs(extra = {}) {
   const s = {};
   for (const k of INT_KEYS) s[k] = { type: "int", min: k === "Kill:FixedKillReward" ? -1 : k === "Soccer:Reward" ? -1000000 : 0, max: k === "LegalShip:ArenaMask" ? 255 : k === "Flag:FlagCount" ? 256 : k === "Soccer:BallCount" ? 8 : 1000000 };
@@ -147,6 +147,8 @@ test("ctf writes the rule, one flag per team that never drops by itself, and no 
   assert.equal(out["Flag:FlagCount"], "3");
   assert.equal(out["Flag:FlagMode"], "None");
   assert.equal(out["Flag:FlagDropDelay"], "0");
+  assert.equal(out["Flag:AutoStart"], "1");
+  assert.equal(out["Flag:ResetDelay"], "0");
   assert.equal(out["GameMode:CtfReturnSec"], "45");
   assert.equal(out["GameMode:CtfNeedOwnFlag"], "0");
   assert.equal(out["GameMode:CaptureReward"], "250");
