@@ -374,8 +374,8 @@ const GameModeTab = (() => {
       o === "ctf" ? row("Capture reward", "Points to each pilot on the team that captures.", numBox(g.ctf.captureReward, 0, 1000000, (v) => setG((x) => { x.ctf.captureReward = v; }), "Capture reward", "points")) : null,
       o === "holdbase" ? row("Hold reward", "Points to each pilot on the team that holds a base.", numBox(g.hold.reward, 0, 1000000, (v) => setG((x) => { x.hold.reward = v; }), "Hold reward", "points")) : null,
       row("First to", o === "ctf" ? "The first team to this many captures wins the round." : o === "holdbase" ? "The first team to hold bases this many times wins the round." : "The first team to this many kills wins the round.",
-        choice([[false, "Off"], [true, "On"]], +s.winScore > 0, (v) => setG((x) => { x.scoring.winScore = v ? (o === "ctf" ? 3 : o === "holdbase" ? 5 : 25) : 0; }), "First to"),
-        +s.winScore > 0 ? numBox(s.winScore, 1, 1000, (v) => setG((x) => { x.scoring.winScore = v; }), "First to", o === "ctf" ? "captures" : o === "holdbase" ? "holds" : "kills") : null),
+        choice([[false, "Off"], [true, "On"]], +s.winScore > 0, (v) => setG((x) => { x.scoring.winScore = v ? (o === "ctf" ? 3 : o === "holdbase" || o === "powerball" ? 5 : 25) : 0; }), "First to"),
+        +s.winScore > 0 ? numBox(s.winScore, 1, 1000, (v) => setG((x) => { x.scoring.winScore = v; }), "First to", o === "ctf" ? "captures" : o === "holdbase" ? "holds" : o === "powerball" ? "goals" : "kills") : null),
       row("Round reward", "Points to each pilot on the team that wins a round (first to, last team flying, or ahead when time runs out).",
         numBox(s.roundReward, 0, 1000000, (v) => setG((x) => { x.scoring.roundReward = v; }), "Round reward", "points")),
     ];
