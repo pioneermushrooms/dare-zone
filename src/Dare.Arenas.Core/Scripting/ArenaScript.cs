@@ -14,10 +14,10 @@ public sealed record ScriptStats(double MsLastSecond, int Overruns, long MemoryE
 /// </summary>
 public sealed partial class ArenaScript : IDisposable
 {
-    public const int MaxSourceBytes = 64 * 1024, MaxLogLines = 200, MaxLogLine = 200, MaxQueue = 16;
+    public const int MaxSourceBytes = 64 * 1024, MaxLogLines = 200, MaxLogLine = 200, MaxQueue = 16, MaxChained = 64, MaxNesting = 200;
     public const int MaxEvery = 8, MaxAfter = 256, MaxHandlers = 256, OverrunsToSwitchOff = 3;
     public const double MsPerSecond = 20, MaxTimerSeconds = 7 * 86400;
-    public const long MaxKeptBytes = 16L << 20, MemoryCheckAfterBytes = 1L << 20;
+    public const long MaxKeptBytes = 16L << 20, MemoryCheckAfterBytes = 1L << 20, ParseStackBytes = 256L << 20;
     private static readonly TimeSpan OverrunSpan = TimeSpan.FromSeconds(60), MemoryEvery = TimeSpan.FromSeconds(10),
         FlushEvery = TimeSpan.FromSeconds(5);
 
@@ -49,7 +49,8 @@ public sealed partial class ArenaScript : IDisposable
     private string? _offReason;
     private readonly Queue<string> _log = new();
     private readonly Queue<GameEvent> _queue = new();
-    private bool _queueDropped, _busy;
+    private bool _queueDropped, _busy, _yielded;
+    private int _chain;
 
     private long _windowSecond = long.MinValue;
     private double _windowMs;
@@ -60,6 +61,7 @@ public sealed partial class ArenaScript : IDisposable
     private DateTime _lastMemoryCheck = DateTime.MinValue, _lastFlush;
     private long _memoryEstimate;
 
+    /// <param name="clock">Must return UTC: <c>now()</c> in Lua is its Unix time, and the switch-off windows are measured on it.</param>
     /// <param name="callMs">Test hook: if set, replaces the stopwatch reading of how long each Lua call took.</param>
     public ArenaScript(string arena, IScriptHost host, IScriptDataStore data, Func<DateTime> clock, Func<double>? callMs = null)
     {
@@ -69,6 +71,11 @@ public sealed partial class ArenaScript : IDisposable
         _clock = clock;
         _callMs = callMs;
     }
+
+    private readonly Dictionary<string, Action> _testNatives = [];
+
+    /// <summary>Test hook: makes a C# callback callable from the next loaded script as <c>name()</c> (Task 6's host actions don't exist yet).</summary>
+    internal void SetNativeForTest(string name, Action callback) => _testNatives[name] = callback;
 
     public string Arena => _arena;
     public bool On => _state != null;
@@ -92,24 +99,24 @@ public sealed partial class ArenaScript : IDisposable
     {
         if (_busy) return "game.lua can't be loaded while the script is running";
         if (Encoding.UTF8.GetByteCount(source) > MaxSourceBytes) return $"game.lua is over the {MaxSourceBytes / 1024} KB limit";
+        if (TooDeep(source) is var deepLine and > 0) return $"game.lua line {deepLine}: nested more than {MaxNesting} levels deep";
 
         var budget = new ScriptBudget();
         var st = new State(ScriptSandbox.Create(budget), budget);
         InstallGlobals(st);
-        DynValue chunk;
-        try
-        {
-            chunk = st.Script.LoadString(source, null, "game.lua");
-        }
-        catch (InterpreterException e)
-        {
-            return Friendly(e);
-        }
+        var (chunk, parseError) = Parse(st.Script, source);
+        if (chunk == null) return parseError;
         _busy = true;
         string? error;
         try { error = Invoke(st, "game.lua", chunk, [], loading: true); }
         finally { _busy = false; }
-        if (error != null) return error;
+        if (error != null)
+        {
+            // A chunk that raised events before failing must not leave them for the old script.
+            _queue.Clear();
+            _queueDropped = false;
+            return error;
+        }
 
         if (_state != null) Flush();
         _state = st;
@@ -118,9 +125,98 @@ public sealed partial class ArenaScript : IDisposable
         _queue.Clear();
         _queueDropped = false;
         _memoryEstimate = 0;
+        _memoryDirty = st.Budget.Allocated > MemoryCheckAfterBytes;
+        _lastMemoryCheck = DateTime.MinValue;
         _lastFlush = _clock();
         MaybeCheckMemory();
         return null;
+    }
+
+    /// <summary>
+    /// MoonSharp's parser is recursive, so a deeply nested or long-chained source can overflow the stack, which kills the process
+    /// and cannot be caught. The nesting scan (TooDeep) refuses the usual forms; the parse then runs on a thread with a
+    /// large stack so that what the scan cannot see (long "not not not", "a^a^a" or "a..a..a" chains, at most 64 KB of them) fits too.
+    /// </summary>
+    private static (DynValue? Chunk, string? Error) Parse(Script script, string source)
+    {
+        DynValue? chunk = null;
+        string? error = null;
+        var thread = new Thread(() =>
+        {
+            try { chunk = script.LoadString(source, null, "game.lua"); }
+            catch (InterpreterException e) { error = Friendly(e); }
+            catch (Exception e) { error = $"game.lua: could not be read ({e.GetType().Name})"; }
+        }, (int)ParseStackBytes) { IsBackground = true };
+        thread.Start();
+        thread.Join();
+        return chunk != null ? (chunk, null) : (null, error ?? "game.lua: could not be read");
+    }
+
+    /// <summary>The line where ( [ { and the block words function/do/if/repeat first nest deeper than MaxNesting, or 0. Skips strings and comments.</summary>
+    private static int TooDeep(string src)
+    {
+        int depth = 0, line = 1, i = 0;
+        var n = src.Length;
+        while (i < n)
+        {
+            var c = src[i];
+            if (c == '\n') { line++; i++; continue; }
+            if (c is '"' or '\'')
+            {
+                i++;
+                while (i < n && src[i] != c && src[i] != '\n') i += src[i] == '\\' ? 2 : 1;
+                i++;
+                continue;
+            }
+            if (c == '-' && i + 1 < n && src[i + 1] == '-')
+            {
+                i += 2;
+                if (i < n && src[i] == '[' && LongBracket(src, i) is { } lvl)
+                {
+                    i = SkipLong(src, i, lvl, ref line);
+                    continue;
+                }
+                while (i < n && src[i] != '\n') i++;
+                continue;
+            }
+            if (c == '[' && LongBracket(src, i) is { } level)
+            {
+                i = SkipLong(src, i, level, ref line);
+                continue;
+            }
+            if (c is '(' or '[' or '{') { if (++depth > MaxNesting) return line; i++; continue; }
+            if (c is ')' or ']' or '}') { depth = Math.Max(0, depth - 1); i++; continue; }
+            if (char.IsAsciiLetter(c) || c == '_')
+            {
+                var j = i;
+                while (j < n && (char.IsAsciiLetterOrDigit(src[j]) || src[j] == '_')) j++;
+                var word = src.AsSpan(i, j - i);
+                if (word is "function" or "do" or "if" or "repeat") { if (++depth > MaxNesting) return line; }
+                else if (word is "end" or "until") depth = Math.Max(0, depth - 1);
+                i = j;
+                continue;
+            }
+            i++;
+        }
+        return 0;
+    }
+
+    /// <summary>The level of a long bracket "[==[" starting at i, or null.</summary>
+    private static int? LongBracket(string s, int i)
+    {
+        var j = i + 1;
+        while (j < s.Length && s[j] == '=') j++;
+        return j < s.Length && s[j] == '[' ? j - i - 1 : null;
+    }
+
+    private static int SkipLong(string s, int i, int level, ref int line)
+    {
+        var close = "]" + new string('=', level) + "]";
+        var start = i + level + 2;
+        var end = s.IndexOf(close, start, StringComparison.Ordinal);
+        var stop = end < 0 ? s.Length : end + close.Length;
+        for (var k = i; k < stop; k++) if (s[k] == '\n') line++;
+        return stop;
     }
 
     /// <summary>Raises an event to the script's handlers. While a handler is running it is queued (at most 16) and run after it, never nested.</summary>
@@ -138,10 +234,12 @@ public sealed partial class ArenaScript : IDisposable
             return;
         }
         _busy = true;
+        _chain = 0;
+        _yielded = false;
         try
         {
-            Dispatch(e);
-            Drain();
+            if (Dispatch(e)) Drain();
+            else DropQueue();
         }
         finally { _busy = false; }
         MaybeCheckMemory();
@@ -154,6 +252,8 @@ public sealed partial class ArenaScript : IDisposable
         if (st == null || _busy) return;
         var now = _clock();
         _busy = true;
+        _chain = 0;
+        _yielded = false;
         try
         {
             foreach (var t in st.Timers.Where(t => t.Due <= now).OrderBy(t => t.Due).ToList())
@@ -162,7 +262,14 @@ public sealed partial class ArenaScript : IDisposable
                 if (t.Interval == 0) st.Timers.Remove(t);
                 else t.Due = now.AddSeconds(t.Interval);
                 Invoke(st, t.Interval == 0 ? "after timer" : "every timer", t.Fn, []);
+                if (_state != st) break;
+                if (OutOfTime())
+                {
+                    DropQueue();
+                    break; // the timers not run yet stay due and go on at the next Tick
+                }
                 Drain();
+                if (_yielded) break;
             }
         }
         finally { _busy = false; }
@@ -191,7 +298,8 @@ public sealed partial class ArenaScript : IDisposable
         AddLog($"switched off: {reason}");
         Unload();
         _offReason = reason;
-        SwitchedOff?.Invoke(reason);
+        try { SwitchedOff?.Invoke(reason); }
+        catch (Exception e) { AddLog($"switch-off listener failed ({e.GetType().Name})"); }
     }
 
     /// <summary>Saved data is written here (Task 7): at most every 5 s and on unload.</summary>
@@ -199,22 +307,56 @@ public sealed partial class ArenaScript : IDisposable
     {
     }
 
-    private void Dispatch(GameEvent e)
+    /// <summary>Runs the event's handlers. Returns false when it stopped early (out of time this second, or the script went off).</summary>
+    private bool Dispatch(GameEvent e)
     {
         var st = _state;
-        if (st == null || !st.Handlers.TryGetValue(e.Name, out var handlers)) return;
+        if (st == null || !st.Handlers.TryGetValue(e.Name, out var handlers)) return true;
         foreach (var h in handlers.ToArray())
         {
-            if (_state != st) return;
-            Invoke(st, $"on(\"{e.Name}\")", h, [Payload(st.Script, e)]);
+            if (_state != st) return false;
+            DynValue payload;
+            try { payload = Payload(st.Script, e); }
+            catch (Exception ex)
+            {
+                AddLog($"event {e.Name} skipped: {ex.Message}");
+                return true;
+            }
+            Invoke(st, $"on(\"{e.Name}\")", h, [payload]);
+            if (_state != st) return false;
+            if (OutOfTime()) return false;
         }
+        return true;
     }
 
     private void Drain()
     {
-        while (_queue.Count > 0 && _state != null) Dispatch(_queue.Dequeue());
+        while (_queue.Count > 0 && _state != null)
+        {
+            if (++_chain > MaxChained)
+            {
+                AddLog($"too many chained events: stopped after {MaxChained}");
+                _yielded = true;
+                break;
+            }
+            if (!Dispatch(_queue.Dequeue())) break;
+        }
+        DropQueue();
+    }
+
+    private void DropQueue()
+    {
         _queue.Clear();
         _queueDropped = false;
+    }
+
+    /// <summary>True (and logged once per Raise/Tick) when this second's script time is already over the limit, so the rest of the work waits.</summary>
+    private bool OutOfTime()
+    {
+        if (_windowSecond != Second(_clock()) || _windowMs <= MsPerSecond) return false;
+        if (!_yielded) AddLog("ran out of time this second: skipped the rest");
+        _yielded = true;
+        return true;
     }
 
     /// <summary>
@@ -251,7 +393,7 @@ public sealed partial class ArenaScript : IDisposable
             broken = true;
             error = $"{where} failed inside the script engine ({e.GetType().Name})";
         }
-        if (st.Budget.Allocated > MemoryCheckAfterBytes) _memoryDirty = true;
+        if (!loading && st.Budget.Allocated > MemoryCheckAfterBytes) _memoryDirty = true;
         var ms = _callMs?.Invoke() ?? Stopwatch.GetElapsedTime(start).TotalMilliseconds;
 
         var now = _clock();
@@ -355,14 +497,18 @@ public sealed partial class ArenaScript : IDisposable
         g["log"] = DynValue.NewCallback((_, a) =>
         {
             var sb = new StringBuilder();
-            for (var i = 0; i < a.Count && sb.Length <= MaxLogLine; i++)
+            // Copy only what the line can keep: a script may pass 1 MB strings many times.
+            for (var i = 0; i < a.Count && sb.Length < MaxLogLine; i++)
             {
                 if (i > 0) sb.Append(' ');
-                sb.Append(a[i].ToPrintString());
+                var text = a[i].ToPrintString();
+                sb.Append(text, 0, Math.Min(text.Length, MaxLogLine - sb.Length));
             }
             AddLog(sb.ToString());
             return DynValue.Nil;
         });
+        foreach (var (name, cb) in _testNatives)
+            g[name] = DynValue.NewCallback((_, _) => { cb(); return DynValue.Nil; });
         g["now"] = DynValue.NewCallback((_, _) =>
             DynValue.NewNumber(new DateTimeOffset(DateTime.SpecifyKind(_clock(), DateTimeKind.Utc)).ToUnixTimeSeconds()));
     }

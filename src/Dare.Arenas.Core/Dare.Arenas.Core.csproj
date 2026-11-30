@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Dare.Arenas.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.3" />
     <PackageReference Include="MoonSharp" Version="2.0.0" />
     <!-- the native SQLite of 2.1.10 (what Microsoft.Data.Sqlite 9.0.3 brings) has a known high-severity flaw -->

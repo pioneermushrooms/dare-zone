@@ -314,4 +314,217 @@ public class ArenaScriptTests
         Assert.EndsWith(" two", s.Log[^1]);
         Assert.Equal(1, s.Stats.Handlers);
     }
+
+    // ---- Fix round 1 ----
+
+    [Theory]
+    [InlineData("paren")]
+    [InlineData("brace")]
+    [InlineData("function")]
+    [InlineData("do")]
+    [InlineData("if")]
+    [InlineData("index")]
+    public void Deeply_nested_source_is_refused_not_crashed(string kind)
+    {
+        const int n = 2900;
+        var src = kind switch
+        {
+            "paren" => "local x = " + new string('(', 30000) + "1" + new string(')', 30000),
+            "brace" => "local x = " + string.Concat(Enumerable.Repeat("{", 30000)) + string.Concat(Enumerable.Repeat("}", 30000)),
+            "function" => "local x = " + string.Concat(Enumerable.Repeat("function() return ", n)) + "1" + string.Concat(Enumerable.Repeat(" end", n)),
+            "do" => string.Concat(Enumerable.Repeat("do ", 9000)) + string.Concat(Enumerable.Repeat("end ", 9000)),
+            "if" => string.Concat(Enumerable.Repeat("if true then ", 3700)) + string.Concat(Enumerable.Repeat("end ", 3700)),
+            "index" => "local x = a" + string.Concat(Enumerable.Repeat("[", 30000)) + "1" + string.Concat(Enumerable.Repeat("]", 30000)),
+            _ => throw new ArgumentException(kind),
+        };
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(src) <= ArenaScript.MaxSourceBytes);
+        var s = Make();
+        var err = s.Load(src);
+        Assert.NotNull(err);
+        Assert.StartsWith("game.lua", err);
+    }
+
+    [Theory]
+    [InlineData("not")]
+    [InlineData("minus")]
+    [InlineData("pow")]
+    [InlineData("concat")]
+    public void Long_operator_chains_do_not_crash_the_parser(string kind)
+    {
+        // The nesting scan can't see these; the big parse stack must hold them. Either result is fine, a crash is not.
+        var src = kind switch
+        {
+            "not" => "local x = " + string.Concat(Enumerable.Repeat("not ", 16000)) + "1",
+            "minus" => "local x = " + string.Concat(Enumerable.Repeat("- ", 30000)) + "1",
+            "pow" => "local x = 1" + string.Concat(Enumerable.Repeat("^1", 30000)),
+            _ => "local x = 'a'" + string.Concat(Enumerable.Repeat("..'a'", 10000)),
+        };
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(src) <= ArenaScript.MaxSourceBytes);
+        var err = Make().Load(src);
+        Assert.True(err == null || err.StartsWith("game.lua"));
+    }
+
+    [Fact]
+    public void Reasonable_nesting_still_loads()
+    {
+        var src = "local x = " + new string('(', 50) + "1" + new string(')', 50) + "\nlocal t = {{{{{{{{{{}}}}}}}}}}";
+        Assert.Null(Make().Load(src));
+    }
+
+    [Fact]
+    public void Load_of_garbage_returns_an_error_string()
+    {
+        Assert.NotNull(Make().Load("\u0000\u0001 \\x"));
+    }
+
+    [Fact]
+    public void Many_slow_handlers_stop_after_the_window_is_over()
+    {
+        var s = Loaded(Make(callMs: () => 25), "local n = 0\n" + string.Concat(Enumerable.Repeat("on('a', function() n = n + 1 log('ran', n) end)\n", 200)));
+        _now = _now.AddSeconds(1); // a fresh second: the load chunk's 25 ms is not in it
+        s.Raise(GameEvent.Of("a"));
+        Assert.Equal(1, s.Log.Count(l => System.Text.RegularExpressions.Regex.IsMatch(l, @" ran \d+$")));
+        Assert.Contains(s.Log, l => l.Contains("ran out of time"));
+        Assert.Equal(1, s.Stats.Overruns);
+    }
+
+    [Fact]
+    public void Re_raise_loop_is_capped()
+    {
+        var s = Make();
+        var raises = 0;
+        s.SetNativeForTest("again", () => { raises++; s.Raise(GameEvent.Of("a")); });
+        Loaded(s, "on('a', function() again() end)");
+        s.Raise(GameEvent.Of("a"));
+        Assert.InRange(raises, 1, ArenaScript.MaxChained + 1);
+        Assert.Contains(s.Log, l => l.Contains("too many chained events"));
+        Assert.True(s.On);
+        // the queue is empty afterwards: a fresh Raise starts a fresh chain
+        raises = 0;
+        s.Raise(GameEvent.Of("a"));
+        Assert.InRange(raises, 1, ArenaScript.MaxChained + 1);
+    }
+
+    [Fact]
+    public void Re_raise_loop_stops_when_the_window_is_over()
+    {
+        var s = Make(callMs: () => 25);
+        var raises = 0;
+        s.SetNativeForTest("again", () => { raises++; s.Raise(GameEvent.Of("a")); });
+        Loaded(s, "on('a', function() again() end)");
+        s.Raise(GameEvent.Of("a"));
+        Assert.Equal(1, raises);
+        Assert.Contains(s.Log, l => l.Contains("ran out of time"));
+    }
+
+    [Fact]
+    public void Slow_timers_stop_after_the_window_is_over()
+    {
+        var s = Loaded(Make(callMs: () => 25), "n = 0\n" + string.Concat(Enumerable.Repeat("after(1, function() n = n + 1 log('t', n) end)\n", 20)));
+        _now = _now.AddSeconds(2);
+        s.Tick();
+        Assert.Equal(1, s.Log.Count(l => l.Contains(" t ")));
+        Assert.Contains(s.Log, l => l.Contains("ran out of time"));
+    }
+
+    [Fact]
+    public void Unsupported_payload_field_is_logged_and_skipped()
+    {
+        var s = Loaded(Make(), "on('a', function() log('ran') end) on('b', function() log('b') end)");
+        s.Raise(GameEvent.Of("a", ("bad", new object())));
+        Assert.DoesNotContain(s.Log, l => l.EndsWith(" ran"));
+        Assert.Contains(s.Log, l => l.Contains("can't be given to a script"));
+        s.Raise(GameEvent.Of("b"));
+        Assert.EndsWith(" b", s.Log[^1]);
+        Assert.True(s.On);
+    }
+
+    [Fact]
+    public void Throwing_SwitchedOff_subscriber_does_not_escape()
+    {
+        var s = Make();
+        s.SwitchedOff += _ => throw new InvalidOperationException("boom");
+        Loaded(s, "on('a', function() while true do end end)");
+        for (var i = 0; i < 3; i++) s.Raise(GameEvent.Of("a"));
+        Assert.False(s.On);
+        Assert.Contains(s.Log, l => l.Contains("switch-off listener failed"));
+    }
+
+    [Fact]
+    public void SwitchedOff_subscriber_may_call_back_in()
+    {
+        var s = Make();
+        string? loadResult = null;
+        var raised = false;
+        s.SwitchedOff += _ => { s.Raise(GameEvent.Of("a")); loadResult = s.Load("log('x')"); s.Unload(); raised = true; };
+        Loaded(s, "on('a', function() while true do end end)");
+        for (var i = 0; i < 3; i++) s.Raise(GameEvent.Of("a"));
+        Assert.True(raised);
+        Assert.NotNull(loadResult);
+        Assert.False(s.On);
+    }
+
+    [Fact]
+    public void Failed_load_clears_queued_events()
+    {
+        var s = Make();
+        s.SetNativeForTest("raiseA", () => s.Raise(GameEvent.Of("a")));
+        Loaded(s, "on('a', function() log('ran') end)");
+        // The chunk raises an event (queued: a script is running), then fails.
+        Assert.NotNull(s.Load("raiseA() error('nope')"));
+        s.Raise(GameEvent.Of("none"));
+        Assert.DoesNotContain(s.Log, l => l.EndsWith(" ran"));
+    }
+
+    [Fact]
+    public void Handler_may_register_more_handlers_and_timers()
+    {
+        var s = Loaded(Make(), """
+            on('a', function()
+              on('b', function() log('b ran') end)
+              every(1, function() log('every') end)
+              after(1, function() log('after') end)
+            end)
+            """);
+        s.Raise(GameEvent.Of("a"));
+        s.Raise(GameEvent.Of("b"));
+        Assert.EndsWith(" b ran", s.Log[^1]);
+        _now = _now.AddSeconds(1);
+        s.Tick();
+        Assert.Contains(s.Log, l => l.EndsWith(" every"));
+        Assert.Contains(s.Log, l => l.EndsWith(" after"));
+    }
+
+    [Fact]
+    public void After_callback_may_register_more_timers()
+    {
+        var s = Loaded(Make(), "after(1, function() log('one') after(1, function() log('two') end) every(1, function() log('ev') end) end)");
+        _now = _now.AddSeconds(1);
+        s.Tick();
+        Assert.EndsWith(" one", s.Log[^1]);
+        _now = _now.AddSeconds(1);
+        s.Tick();
+        Assert.Contains(s.Log, l => l.EndsWith(" two"));
+        Assert.Contains(s.Log, l => l.EndsWith(" ev"));
+    }
+
+    [Fact]
+    public void Unload_during_a_tick_stops_the_remaining_timers()
+    {
+        var s = Make();
+        s.SetNativeForTest("bye", () => s.Unload());
+        Loaded(s, "after(1, function() log('first') bye() end) after(1, function() log('second') end)");
+        _now = _now.AddSeconds(2);
+        s.Tick();
+        Assert.False(s.On);
+        Assert.DoesNotContain(s.Log, l => l.EndsWith(" second"));
+    }
+
+    [Fact]
+    public void Log_copies_only_what_it_keeps()
+    {
+        var s = Loaded(Make(), "local big = string.rep('x', 1000000) log(big, big, 'tail')");
+        var line = s.Log[^1];
+        Assert.True(line.Length <= "12:00:00 ".Length + ArenaScript.MaxLogLine);
+    }
 }
