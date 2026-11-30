@@ -18,9 +18,9 @@
     { id: "turf", name: "Turf", blurb: "Flags fixed on the map. Points every minute for each one you hold." },
     { id: "powerball", name: "Powerball", blurb: "Get the ball into the other team's goal." },
     { id: "king", name: "King of the hill", blurb: "Everyone wears a crown. Last one crowned wins." },
-    { id: "ctf", name: "Capture the flag", blurb: "Take their flag back to your base.", soon: true },
-    { id: "holdbase", name: "Hold the base", blurb: "Keep an area clear of enemies.", soon: true },
-    { id: "lives", name: "Lives duel", blurb: "e.g. 4v4, 10 lives each. Last team flying wins.", soon: true },
+    { id: "ctf", name: "Capture the flag", blurb: "Take their flag back to your base." },
+    { id: "holdbase", name: "Hold the base", blurb: "Keep an area clear of enemies." },
+    { id: "lives", name: "Lives duel", blurb: "e.g. 4v4, 10 lives each. Last team flying wins." },
   ];
   const GOAL_LAYOUTS = [
     { id: "LeftRight", name: "Left vs right" },
@@ -38,14 +38,19 @@
   function defaults() {
     return {
       objective: "fight",
-      teams: { count: 2, perTeam: 8, even: true, private: false, ships: 255, shipChangeSec: 0 },
+      // lives: 0 = off (the Lives duel card turns it on, 10 by default)
+      teams: { count: 2, perTeam: 8, even: true, private: false, ships: 255, shipChangeSec: 0, lives: 0 },
       scoring: { kill: "bounty", fixedKill: 10, teamKills: false, winReward: 5000, split: false, turfPoints: 100, turfEverySec: 60, goalReward: 1000, kingReward: 1000,
         // "flat": pay the number as written; "players": scale like the server, (pilots)^2 * number / 1000
-        winScale: "flat", goalScale: "flat", kingScale: "flat" },
+        winScale: "flat", goalScale: "flat", kingScale: "flat",
+        // first to N points (captures, base holds or kills; 0 = off) and points to each pilot of a round's winners
+        winScore: 0, roundReward: 0 },
       time: { minutes: 0, warnings: [60, 30, 10] },
       flags: { count: 6, holdSec: 180, dropCenter: false, dropAfterSec: 0, carrierOnRadar: true, carrierSpeed: 0 },
       ball: { count: 1, layout: "LeftRight", bounce: true, guns: true, bombs: false, winBy: 0 },
       king: { deaths: 0, minPlayers: 2 },
+      ctf: { returnSec: 30, needOwnFlag: true, captureReward: 1000 },
+      hold: { seconds: 30, reward: 500 },
     };
   }
 
@@ -81,6 +86,13 @@
     return ATTACH_ORDER.filter((n) => set.has(n));
   }
 
+  /** Capture the flag: one flag per team, two to four. */
+  const ctfTeams = (g) => Math.min(4, Math.max(2, Math.round(+g.teams.count || 0)));
+  /** Lives per pilot (0 = off); the Lives duel card means at least one. */
+  const livesOf = (g) => {
+    const n = Math.max(0, Math.round(+g.teams.lives || 0));
+    return g.objective === "lives" ? n || 10 : n;
+  };
   const ticks = (sec) => Math.round(Math.max(0, +sec || 0) * 100);
   const b = (v) => (v ? 1 : 0);
 
@@ -104,6 +116,11 @@
       "GameMode:RoundTime": Math.round(Math.max(0, +g.time.minutes || 0) * 6000),
       "Misc:TimerWarnings": g.time.warnings.map((w) => Math.round(+w)).filter((w) => w > 0).join(","),
       "GameMode:Attach": attach(g).join(", ") || "None",
+      // the zone's rules (ArenaOwnership.Rules.cs)
+      "GameMode:Rule": g.objective === "ctf" ? "Ctf" : g.objective === "holdbase" ? "HoldBase" : "None",
+      "GameMode:Lives": livesOf(g),
+      "GameMode:WinScore": Math.max(0, Math.round(+s.winScore || 0)),
+      "GameMode:RoundReward": Math.max(0, Math.round(+s.roundReward || 0)),
     };
     const noBall = { "Soccer:BallCount": 0 };
     // CarryFlags 1 too: CarryFlags 0 is the static (turf) flag game, which runs whenever the map has flag tiles.
@@ -124,6 +141,20 @@
           "Flag:FlagDropDelay": ticks(f.dropAfterSec),
           "Flag:FlaggerOnRadar": b(f.carrierOnRadar),
           "Flag:FlaggerSpeedAdjustment": +f.carrierSpeed,
+        });
+        break;
+      case "ctf":
+        Object.assign(v, noBall, noPeriodic, {
+          "Flag:CarryFlags": 1, "Flag:FlagCount": ctfTeams(g), "Flag:FlagMode": "None",
+          "Flag:FlagDropDelay": 0, // carriers keep the flag until they capture, die or leave
+          "Flag:FlaggerOnRadar": b(f.carrierOnRadar), "Flag:FlaggerSpeedAdjustment": +f.carrierSpeed,
+          "GameMode:CtfReturnSec": Math.round(+g.ctf.returnSec || 0), "GameMode:CtfNeedOwnFlag": b(g.ctf.needOwnFlag),
+          "GameMode:CaptureReward": Math.round(+g.ctf.captureReward || 0),
+        });
+        break;
+      case "holdbase":
+        Object.assign(v, noFlags, noBall, noPeriodic, {
+          "GameMode:HoldBaseSec": Math.round(+g.hold.seconds || 0), "GameMode:HoldBaseReward": Math.round(+g.hold.reward || 0),
         });
         break;
       case "turf":
@@ -203,8 +234,15 @@
       case "turf": parts.push(`Turf: ${num(s.turfPoints)} points for each flag held, every ${dur(s.turfEverySec)}.`); break;
       case "powerball": parts.push(`Powerball with ${word(+g.ball.count)} ball${+g.ball.count === 1 ? "" : "s"}: ${pays(s.goalReward, s.goalScale)} a goal.`); break;
       case "king": parts.push(`King of the hill: the last crowned pilot wins ${pays(s.kingReward, s.kingScale)}.`); break;
+      case "ctf": parts.push(`Capture the flag: take the enemy flag to your base. A capture pays ${num(g.ctf.captureReward)} points to each pilot on the team${g.ctf.needOwnFlag ? ", and only counts while your own flag is home" : ""}.`); break;
+      case "holdbase": parts.push(`Hold the base: a team alone in a base for ${dur(g.hold.seconds)} scores and gets ${num(g.hold.reward)} points each.`); break;
+      case "lives": parts.push("Lives duel."); break;
       default: parts.push("Just fight.");
     }
+    const lives = livesOf(g);
+    if (lives) parts.push(`${lives} ${lives === 1 ? "life" : "lives"} each; out of lives, you watch until the next round, and the last team flying wins.`);
+    const winScore = Math.round(+s.winScore || 0);
+    if (winScore) parts.push(`First to ${winScore} ${g.objective === "ctf" ? "captures" : g.objective === "holdbase" ? "base holds" : "kills"} wins the round.`);
     parts.push(s.kill === "fixed" ? `Kills score ${num(s.fixedKill)} points.` : "Kills score the killed pilot's bounty.");
     const min = Math.round(+g.time.minutes || 0);
     const flagWin = ["carryall", "ownall", "rabbit"].includes(g.objective);
@@ -215,5 +253,28 @@
     return parts.join(" ");
   }
 
-  return { OBJECTIVES, GOAL_LAYOUTS, defaults, withDefaults, usesFlags, usesBall, attach, settings, summary };
+  // ---- the map's Game labels (map editor) -------------------------------------------------------
+  const TEAM_NAMES = ["Red", "Blue", "Green", "Yellow"];
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+  /** Whether the map has the labels the game needs: { ok, lines } (sentences to show). */
+  function labelCheck(game, labels) {
+    const g = withDefaults(game);
+    const list = Array.isArray(labels) ? labels : [];
+    const bases = list.filter((l) => l.kind === "base"), spots = list.filter((l) => l.kind === "flagspot");
+    if (g.objective === "holdbase")
+      return bases.length ? { ok: true, lines: [`Your map has ${plural(bases.length, "base", "bases")}.`] } : { ok: false, lines: ["Hold the base needs a base."] };
+    if (g.objective !== "ctf") return { ok: true, lines: [] };
+    const missing = [];
+    for (let t = 0; t < ctfTeams(g); t++) {
+      const need = [];
+      if (!bases.some((l) => l.team === t)) need.push("a base");
+      if (!spots.some((l) => l.team === t)) need.push("a flag spot");
+      if (need.length) missing.push(`${need.join(" and ")} for ${TEAM_NAMES[t]}`);
+    }
+    if (missing.length) return { ok: false, lines: [`Capture the flag needs ${missing.join(", ")}.`] };
+    return { ok: true, lines: [`Your map has ${plural(bases.length, "base", "bases")} and ${plural(spots.length, "flag spot", "flag spots")}.`] };
+  }
+
+  return { labelCheck, OBJECTIVES, GOAL_LAYOUTS, defaults, withDefaults, usesFlags, usesBall, attach, settings, summary };
 });
