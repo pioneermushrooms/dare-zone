@@ -71,5 +71,7 @@ designed. Fallback: the command's chat lines.
    window reuses the table window. Small, and the queue and channels both want it.
 2. **Matchmaking queue** (`?play <playlist>`): needs ratings (done) and playlists (done). Arenas opt in by being in
    a playlist with `Queue = on`; the zone groups queued players by rating, then sends them in and starts the round.
+   SubspaceServer already ships `SS.Matchmaking` (`?next`, 1v1 and team-versus matches, boxes); build on it and
+   feed it our ratings rather than writing a second queue.
 3. **Cross-zone chat channels on the account**: the biggest; needs a channel store, the web chat bridge, and a way
    for other zones to relay (biller-style or the site). Last, because it touches other zones.

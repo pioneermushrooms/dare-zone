@@ -1269,3 +1269,5 @@ table.ranks tr.me td { color:var(--accent); }
 .matchlist .delta.down { color:var(--hot); }
 .boardtabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
 .pager { display:flex; gap:8px; align-items:center; justify-content:flex-end; margin-top:10px; }
+.panel.board, body[data-page="leaderboard"] .page-head { width:min(720px, calc(100% - 32px)); margin-left:auto; margin-right:auto; }
+@media (max-width:480px) { #board th:nth-child(4), #board td:nth-child(4) { display:none; } #board td { overflow-wrap:normal; word-break:normal; } }

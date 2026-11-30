@@ -199,14 +199,14 @@ public sealed partial class ArenaOwnership
                 if (table)
                 {
                     var rows = ratings.Select(r => new TableRow(
-                        [r.Playlist, r.Rating.ToString(CultureInfo.InvariantCulture), $"±{r.Rd}", RankText(ranks[r.Playlist], r),
+                        [r.Playlist, r.Rating.ToString(CultureInfo.InvariantCulture), r.Rd.ToString(CultureInfo.InvariantCulture), RankText(ranks[r.Playlist], r),
                          $"{r.Wins}-{r.Losses}-{r.Draws}"], $"?top {r.Playlist}")).ToList();
                     Send(player, ZoneTable.Table(RankTableId, $"{known.Name}: ratings", "Pick a playlist for its top pilots. Esc closes.",
                         [new("Playlist", 12), new("Rating", 7, true), new("RD", 5, true), new("Rank", 11, true), new("W-L-D", 9, true)], rows));
                     return;
                 }
                 foreach (var r in ratings)
-                    Reply(player, $"Rank: {known.Name} {r.Playlist} {r.Rating} ±{r.Rd}, {RankText(ranks[r.Playlist], r)}, {r.Wins}-{r.Losses}-{r.Draws} (W-L-D).");
+                    Reply(player, $"Rank: {known.Name} {r.Playlist} {r.Rating} RD {r.Rd}, {RankText(ranks[r.Playlist], r)}, {r.Wins}-{r.Losses}-{r.Draws} (W-L-D).");
             }, 0);
         });
     }
@@ -242,12 +242,12 @@ public sealed partial class ArenaOwnership
                     Send(player, ZoneTable.Table(RankTableId, $"Top pilots: {playlist}", foot,
                         [new("#", 4, true), new("Pilot", 20), new("Rating", 7, true), new("RD", 5, true), new("W-L-D", 9, true)],
                         rows.Select(r => new TableRow([r.Rank.ToString(CultureInfo.InvariantCulture), r.Name,
-                            r.Rating.ToString(CultureInfo.InvariantCulture), $"±{r.Rd}", $"{r.Wins}-{r.Losses}-{r.Draws}"], $"?rank {r.Name}")).ToList()));
+                            r.Rating.ToString(CultureInfo.InvariantCulture), r.Rd.ToString(CultureInfo.InvariantCulture), $"{r.Wins}-{r.Losses}-{r.Draws}"], $"?rank {r.Name}")).ToList()));
                     return;
                 }
                 if (rows.Count == 0) { Reply(player, $"Top ({playlist}): nobody has {AccountStore.LeaderboardMinGames} rated games yet."); return; }
                 Reply(player, $"Top ({playlist}), page {page}/{pages}:");
-                foreach (var r in rows.Take(10)) Reply(player, $"  {r.Rank,3}. {r.Name,-20} {r.Rating,5} ±{r.Rd,-3} {r.Wins}-{r.Losses}-{r.Draws}");
+                foreach (var r in rows.Take(10)) Reply(player, $"  {r.Rank,3}. {r.Name,-20} {r.Rating,5} RD {r.Rd,-3} {r.Wins}-{r.Losses}-{r.Draws}");
                 if (rows.Count > 10 || page < pages) Reply(player, $"More on the site's leaderboard, or ?top {playlist} {page + 1}.");
                 if (others.Length > 0) Reply(player, $"Other playlists: {others}.");
             }, 0);
