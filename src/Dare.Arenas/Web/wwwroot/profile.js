@@ -133,7 +133,8 @@ async function loadContribs(more) {
     list.append(li);
     void window.DareSprites.iconFrom(img, it.image, it.kind);
   }
-  contribNext = body.next ?? null;
+  // the feed may answer next: 0 when nothing is left, so the count decides
+  contribNext = body.next && list.children.length < (body.count ?? Infinity) ? body.next : null;
   $("contribmore").hidden = contribNext == null;
   $("contribnone").hidden = list.children.length > 0;
   if (GALLERY_PAGE && body.count) {
