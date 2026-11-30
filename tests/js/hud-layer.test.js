@@ -82,7 +82,7 @@ test("fromApi fills defaults and toJson writes only what changed", () => {
   assert.deepEqual(JSON.parse(H.toJson(st)), {
     v: 1,
     items: { score: { anchor: 0, dx: 10, dy: 20 }, lives: { style: 2 }, "timer:hold": { show: false } },
-    map: [{ id: "m1", show: "round", at: { x: 5, y: 6 }, style: 0, colour: "#ffffff" }],
+    map: [{ id: "m1", show: "round", at: { x: 5, y: 6 }, style: 0 }],
   });
 });
 
@@ -101,4 +101,30 @@ test("mergeTimers skips deleted", () => {
   const { list, skipped } = H.mergeTimers([], { gone: { anchor: 1, dx: 0, dy: 0, style: 1, colour: "#ffffff" } });
   assert.deepEqual(list, []);
   assert.deepEqual(skipped, ["gone"]);
+});
+
+test("a map object without a colour keeps none (score boards show each team in its colour)", () => {
+  const st = H.fromApi({ map: [{ id: "m2", show: "score", at: { x: 1, y: 2 } }] });
+  assert.equal(st.map[0].colour, null);
+  assert.deepEqual(JSON.parse(H.toJson(st)).map[0], { id: "m2", show: "score", at: { x: 1, y: 2 }, style: 0 });
+  assert.equal(H.newMapObject("score", { x: 1, y: 2 }, "m3").colour, null);
+  assert.equal(H.newMapObject("bases", { label: "Red base" }, "m4").colour, "team");
+  assert.equal(H.newMapObject("timer:hold", { x: 1, y: 2 }, "m5").colour, null);
+});
+
+test("'its own colour' goes back to the item's default (nothing written)", () => {
+  const def = H.BUILT_INS.find((b) => b.key === "flaghold").def;
+  assert.equal(H.colourFor("item", "#ff0000", def.colour), "#ffd84a");
+  assert.equal(H.colourFor("item", "#ff0000", null), null);
+  assert.equal(H.colourFor("team", "#ff0000", def.colour), "team");
+  assert.equal(H.colourFor("pick", "team", def.colour), "#ffd84a");
+  assert.equal(H.colourChoice("#ffd84a", def.colour), "item");
+  assert.equal(H.colourChoice("team", def.colour), "team");
+  assert.equal(H.colourChoice("#123456", def.colour), "pick");
+  assert.equal(H.colourChoice(null, null), "item");
+});
+
+test("owner timers can't take the team colour (timers.json has no such colour)", () => {
+  assert.deepEqual(H.colourOptions({ key: "timer:hold" }).map((o) => o[0]), ["item", "pick"]);
+  assert.deepEqual(H.colourOptions({ key: "flaghold" }).map((o) => o[0]), ["item", "team", "pick"]);
 });

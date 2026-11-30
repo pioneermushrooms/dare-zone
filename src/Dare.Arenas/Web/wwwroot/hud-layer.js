@@ -107,7 +107,21 @@
     const where = typeof a.label === "string" ? { label: a.label } : { x: int(a.x, 0, 0, 16383), y: int(a.y, 0, 0, 16383) };
     const c = typeof o.colour === "string" ? o.colour : typeof o.color === "string" ? o.color : null;
     return { id: typeof o.id === "string" && o.id.trim() ? o.id.trim() : `m${i + 1}`, show: typeof o.show === "string" ? o.show : "round",
-      at: where, style: int(o.style, 0, 0, 9), colour: colourOk(c) ? c.toLowerCase() : WHITE };
+      at: where, style: int(o.style, 0, 0, 9), colour: colourOk(c) ? c.toLowerCase() : null };
+  }
+
+  /** A new map object: base holds in the holding team's colour; boards and timers in their own (no colour). */
+  const newMapObject = (show, where, id) => ({ id, show, at: { ...where }, style: show === "bases" ? 8 : 0, colour: show === "bases" ? "team" : null });
+
+  // The colour picker: "item" (the item's own colour: no colour written), "team", or "pick" (a fixed one).
+  const colourOptions = (item) => (String(item.key || "").startsWith("timer:")
+    ? [["item", "Its own colour"], ["pick", "Pick…"]] // timers.json has no team colour
+    : [["item", "Its own colour"], ["team", "Team colour"], ["pick", "Pick…"]]);
+  const colourChoice = (value, def) => (value === "team" ? "team" : value == null || value === def ? "item" : "pick");
+  function colourFor(choice, current, def) {
+    if (choice === "item") return def == null ? null : def;
+    if (choice === "team") return "team";
+    return /^#[0-9a-f]{6}$/i.test(current || "") ? current : def || WHITE;
   }
 
   /** The panel's state from the API's hud (hud.json): every built-in filled in, hidden timers, map objects. */
@@ -133,7 +147,7 @@
     for (const id of st.hidden) items[`timer:${id}`] = { show: false };
     const out = {};
     if (Object.keys(items).length) out.items = items;
-    if (st.map.length) out.map = st.map.map((m) => ({ id: m.id, show: m.show, at: { ...m.at }, style: m.style, colour: m.colour }));
+    if (st.map.length) out.map = st.map.map((m) => ({ id: m.id, show: m.show, at: { ...m.at }, style: m.style, ...(m.colour ? { colour: m.colour } : {}) }));
     return Object.keys(out).length ? JSON.stringify({ v: 1, ...out }) : "{}";
   }
 
@@ -380,8 +394,7 @@
         if (st.arming === "bases" && !(l && l.kind === "base")) { st.msg = "A base hold goes over a base: click inside one of the map's base labels."; st.bad = true; draw(); return; }
         let n = st.hud.map.length + 1;
         while (st.hud.map.some((m) => m.id === `m${n}`)) n++;
-        st.hud.map.push({ id: `m${n}`, show: st.arming, at: l ? { label: l.name } : { x: Math.max(0, Math.min(16383, px)), y: Math.max(0, Math.min(16383, py)) },
-          style: st.arming === "score" ? 0 : st.arming === "bases" ? 8 : 0, colour: st.arming === "bases" ? "team" : WHITE });
+        st.hud.map.push(newMapObject(st.arming, l ? { label: l.name } : { x: Math.max(0, Math.min(16383, px)), y: Math.max(0, Math.min(16383, py)) }, `m${n}`));
         i = st.hud.map.length - 1; st.arming = null; addSel.value = "";
         touch();
       }
@@ -444,13 +457,15 @@
       s.addEventListener("change", () => onSet(s.value));
       return s;
     }
-    function colourControls(value, onSet) {
-      const kind = select([["item", "Its own colour"], ["team", "Team colour"], ["pick", "Pick…"]], value === "team" ? "team" : "pick", (v) => onSet(v === "team" ? "team" : v === "pick" ? (value === "team" ? WHITE : value) : WHITE), "Colour");
-      const pick = el("input", { type: "color", value: value === "team" ? WHITE : value, "aria-label": "Colour" });
+    function colourControls(item, value, def, onSet) {
+      const choice = colourChoice(value, def);
+      const kind = select(colourOptions(item), choice, (v) => onSet(colourFor(v, value, def)), "Colour");
+      const pick = el("input", { type: "color", value: /^#[0-9a-f]{6}$/i.test(value || "") ? value : /^#[0-9a-f]{6}$/i.test(def || "") ? def : WHITE, "aria-label": "Colour" });
       pick.addEventListener("change", () => onSet(pick.value.toLowerCase()));
-      if (value === "team") pick.hidden = true;
+      if (choice !== "pick") pick.hidden = true;
       return [kind, pick];
     }
+    const defColour = (it) => { const b = builtIn(it.key); if (b) return b.def.colour; const t = st.timers.find((x) => `timer:${x.id}` === it.key); return t ? t.colour : null; };
     const row = (label, ...c) => el("div", { class: "gmrow2" }, el("div", { class: "gmlab" }, el("b", { text: label })), el("div", { class: "gmval" }, ...c));
 
     function draw() {
@@ -469,7 +484,7 @@
         form.append(el("p", { class: "hint", text: it.name }),
           row("Look", select(looks, lookOf(it.style), (v) => { setPlace(it.key, { style: style(+v, largeOf(it.style)) }); touch(); }, "Look"),
             select([[0, "Small"], [1, "Large"]], largeOf(it.style) ? 1 : 0, (v) => { setPlace(it.key, { style: style(lookOf(it.style), v === "1") }); touch(); }, "Size")),
-          row("Colour", ...colourControls(it.colour, (c) => { setPlace(it.key, { colour: c }); touch(); })));
+          row("Colour", ...colourControls(it, it.colour, defColour(it), (c) => { setPlace(it.key, { colour: c }); touch(); })));
         if (it.kind === "banner" && it.anchor != null) {
           const back = el("button", { type: "button", class: "small ghost", text: "Back to where the game puts it" });
           back.addEventListener("click", () => { setPlace("banner", { anchor: null, dx: 0, dy: 0 }); touch(); });
@@ -484,7 +499,7 @@
           row("Shows", select(shows, m.show, (v) => { m.show = v; if (v === "bases" && !m.at.label) { st.msg = "Drag it onto a base."; st.bad = true; } touch(); }, "Shows")),
           row("Look", select(looks, lookOf(m.style), (v) => { m.style = style(+v, largeOf(m.style)); touch(); }, "Look"),
             select([[0, "Small"], [1, "Large"]], largeOf(m.style) ? 1 : 0, (v) => { m.style = style(lookOf(m.style), v === "1"); touch(); }, "Size")),
-          row("Colour", ...colourControls(m.colour, (c) => { m.colour = c; touch(); })));
+          row("Colour", ...colourControls({ key: m.show }, m.colour, null, (c) => { m.colour = c; touch(); })));
         const del = el("button", { type: "button", class: "small ghost", text: "Remove from the map" });
         del.addEventListener("click", () => { st.hud.map.splice(st.mapSel, 1); st.mapSel = -1; touch(); });
         form.append(del);
@@ -520,5 +535,5 @@
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go); else go();
   }
 
-  return { LOOKS, TEXT_LOOKS, BANNER_LOOKS, BUILT_INS, MAX_MAP, style, lookOf, largeOf, itemFor, boxOf, placeAt, positionOf, fromApi, toJson, mergeTimers, mount };
+  return { LOOKS, TEXT_LOOKS, BANNER_LOOKS, BUILT_INS, MAX_MAP, newMapObject, colourOptions, colourChoice, colourFor, style, lookOf, largeOf, itemFor, boxOf, placeAt, positionOf, fromApi, toJson, mergeTimers, mount };
 });
