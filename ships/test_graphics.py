@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest import mock
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import graphics
 import service
@@ -113,12 +113,14 @@ def light(img: Image.Image) -> int:
     return round(sum(0.3 * px[0] + 0.59 * px[1] + 0.11 * px[2] for px in img.getdata() if px[3]))
 
 
-def specks(img: Image.Image) -> int:
-    """Lit pixels with no lit neighbour above, below or beside: the fizzle of pixel noise."""
-    a = img.getchannel("A").load()
-    on = lambda x, y: 0 <= x < img.width and 0 <= y < img.height and a[x, y]
-    return sum(1 for y in range(img.height) for x in range(img.width)
-               if on(x, y) and not (on(x - 1, y) or on(x + 1, y) or on(x, y - 1) or on(x, y + 1)))
+def holes(img: Image.Image) -> float:
+    """See-through pixels enclosed by the cloud, as a share of it: a cloud breaking up."""
+    m = img.getchannel("A").point(lambda a: 255 if a else 0)
+    pad = Image.new("L", (m.width + 2, m.height + 2), 0)
+    pad.paste(m, (1, 1))
+    ImageDraw.floodfill(pad, (0, 0), 128)
+    values = list(pad.getdata())
+    return values.count(0) / max(1, len(values) - values.count(128))
 
 
 def difference(a: Image.Image, b: Image.Image) -> float:
@@ -298,8 +300,8 @@ class Prompts(unittest.TestCase):
         self.assertLess(gap(hue, graphics._hue_of(coins(), (0, 0, 64, 64))), 0.05, "gold coins stay gold")
 
     def test_explosions_fade_smoothly_as_the_stock_ones_do(self):
-        """They cool and darken while they still hold together, then break up in soft patches
-        that grow steadily: no salt of lone pixels, no patch jumping about frame to frame."""
+        """They cool and darken while they still hold together, and only break up once dim (the
+        old ones were riddled with holes while still bright), then fade steadily."""
         for kind, side in (("explode1", 48), ("explode2", 80), ("empburst", 80), ("rocket", 24)):
             for how in ("drawing", "new"):
                 with self.subTest(kind=kind, how=how):
@@ -318,8 +320,9 @@ class Prompts(unittest.TestCase):
                         for a, b in zip(tail[fading:], tail[fading + 1:]):
                             self.assertLessEqual(light(b), light(a) * 1.05, "once it fades it only fades")
                     self.assertLess(light(tail[-1]), light(tail[0]) / 2, "and ends dark")
-                    worst = max(specks(f) / max(1, ink(f)) for f in tail)
-                    self.assertLess(worst, 0.06, "no fizzle of lone pixels")
+                    if kind.startswith("explode"):  # (the EMP and the rocket's smoke are rings)
+                        bright = [holes(f) for f in frames if light(f) > light(tail[0]) * 0.4]
+                        self.assertLess(max(bright), 0.01, "whole while it is bright, as the stock ones are")
 
     def test_asteroids_turn_once_through_every_frame_in_their_own_colours(self):
         out = sheet("over1", "prompt", sprite=coins())

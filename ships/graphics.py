@@ -299,53 +299,86 @@ def _cooling_ramp(img: Image.Image):
     return ramp
 
 
+def _noise(size: int, cells: int, seed: int):
+    """A smooth random field over a size x size picture, 0..1, about `cells` blobs across."""
+    import numpy as np
+
+    n = max(3, cells)
+    r = random.Random(seed)
+    field = Image.new("L", (n, n))
+    field.putdata([r.randrange(256) for _ in range(n * n)])
+    field = np.asarray(field.resize((size, size), Image.BICUBIC).filter(ImageFilter.GaussianBlur(size / (4 * n))),
+                       dtype=np.float32)
+    return (field - field.min()) / max(1e-6, float(field.max() - field.min()))
+
+
+# 2x2 ordered dither, as the stock sheets thin out: a checkerboard first, then single pixels
+DITHER = ((0.2, 0.6), (0.8, 0.4))
+
+
 def _burn_out(img: Image.Image, heat: float, thin: float, seed: int, ramp=None, *,
-              deepen: float = 1.0, grain: int = 10) -> Image.Image:
+              deepen: float = 1.0, grain: int = 10, pixel: int = 4) -> Image.Image:
     """`img` cooled and burnt out the way the stock explosions fade (black is see-through in the
     game, so fading is darkening, not transparency):
 
-    heat  1 as drawn .. toward 0: every pixel darkens to `heat` of its brightness and takes the
-          colour the picture has at that darker brightness (its cooling ramp), so a fireball
-          goes yellow, orange, red, dark red, as the stock ones do. `deepen` 1: embers deepen
-          in colour as they cool (fire); below 0 they grey out instead (smoke, as the stock
-          rocket's does).
-    thin  0 whole .. 1 gone: the cloud breaks up in soft patches that grow from its dimmest
-          parts, about 1/`grain` of the picture across. The patches come from `seed` alone, so they grow steadily frame to frame
-          rather than jumping about."""
+    heat  1 as drawn .. toward 0: pixels darken and take the colour the picture has at that
+          darker brightness (its cooling ramp), so a fireball goes yellow, orange, red, dark
+          red, as the stock ones do. Each pixel keeps its own shade against its neighbours, and
+          the puffs cool at different rates (some still orange beside dark red ones), so the
+          cloud keeps its detail. `deepen` 1: embers deepen in colour as they cool (fire);
+          below 0 they grey out instead (smoke, as the stock rocket's does).
+    thin  0 whole .. 1 gone: the cloud breaks up from its dimmest parts in patches about
+          1/`grain` of the picture across, their edges dithered on the game's pixel grid
+          (`pixel` drawn pixels to one game pixel) as the stock sheets are. The patches come
+          from `seed` alone, so they grow steadily frame to frame rather than jumping about."""
     import numpy as np
 
     if heat >= 1 and thin <= 0:
         return img
+    S = img.width
     a = np.asarray(img.convert("RGBA"), dtype=np.float32)
     rgb, alpha = a[..., :3], a[..., 3]
     v = rgb @ LUMA
     if ramp is None:
         ramp = _cooling_ramp(img)
-    # the dim parts cool faster than the bright ones, so the cloud gains contrast as it goes
-    rel = (v / max(1.0, float(v.max())))[..., None]
-    nv = np.clip(v * max(0.0, heat) ** (1.6 - 0.8 * rel[..., 0]), 0, 255)
-    chroma = ramp[nv.astype(int)]
-    cool = 1 - min(1.0, max(0.0, heat))
+    rel = v / max(1.0, float(v.max()))
+    heat = min(1.0, max(0.0, heat))
+    if heat < 1:
+        # the puffs cool at their own rates, and the dim parts faster than the bright ones,
+        # so the cloud gains contrast as it goes
+        # which parts stay hot longest: the drawing's own bright masses, stirred with noise, in
+        # steps, so they read as puffs with edges rather than an airbrush
+        mass = Image.fromarray((rel * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(S / 28))
+        mass = np.asarray(mass, dtype=np.float32) / 255
+        mass = (mass - mass.min()) / max(1e-6, float(mass.max() - mass.min()))
+        puff = np.floor((0.55 * mass + 0.45 * _noise(S, 7, seed + 1)) * 4.999) / 4
+        local = np.clip(heat ** (0.8 + 0.9 * (1 - puff) + 0.6 * (1 - rel)), 0, 1)
+    else:
+        local = np.ones_like(v)
+    nv = np.clip(v * local, 0, 255)
+    # each pixel's own colour moved as far along the ramp as its brightness drops
+    own = rgb / np.maximum(v, 1)[..., None]
+    shift = ramp[nv.astype(int)] / np.maximum(ramp[np.clip(v, 0, 255).astype(int)], 1e-3)
+    chroma = own * shift
+    cool = (1 - local)[..., None]
     top = chroma.max(2, keepdims=True)
-    if cool and deepen > 0:
-        # embers are deeper in colour than the flame (fire reddens, blue plasma deepens); the
-        # brightest parts least, so the cloud keeps its texture
-        chroma = top * (chroma / np.maximum(top, 1e-6)) ** (1 + 7 * deepen * cool ** 1.4 * (1 - 0.5 * rel))
-    elif cool and deepen < 0:
-        chroma = top - (top - chroma) * max(0.0, 1 + deepen * cool)
+    if deepen > 0:
+        # embers are deeper in colour than the flame (fire reddens, blue plasma deepens)
+        chroma = top * (chroma / np.maximum(top, 1e-6)) ** (1 + 7 * deepen * cool ** 1.4 * (1 - 0.5 * rel[..., None]))
+    elif deepen < 0:
+        chroma = top - (top - chroma) * np.maximum(0.0, 1 + deepen * cool)
     out = np.minimum(chroma * nv[..., None], 255)
     if thin > 0:
-        S = img.width
-        n = max(3, S * grain // 100)
-        r = random.Random(seed)
-        noise = Image.new("L", (n, n))
-        noise.putdata([r.randrange(256) for _ in range(n * n)])
-        noise = np.asarray(noise.resize(img.size, Image.BICUBIC).filter(ImageFilter.GaussianBlur(S / (4 * grain))),
-                           dtype=np.float32) / 255
-        noise = (noise - noise.min()) / max(1e-6, noise.max() - noise.min())
-        bright = v / max(1.0, float(v[alpha > 0].max()) if (alpha > 0).any() else 1.0)
-        score = 0.65 * noise + 0.35 * bright
-        alpha = alpha * np.clip((score - thin) / 0.12, 0, 1)
+        score = 0.65 * _noise(S, S * grain // 100, seed) + 0.35 * rel
+        keep = np.clip((score - thin) / 0.12, 0, 1)
+        # on the game's pixel grid: each game pixel kept, dropped or dithered as a whole
+        n = S // pixel
+        grid = keep[:n * pixel, :n * pixel].reshape(n, pixel, n, pixel).mean((1, 3))
+        yy, xx = np.mgrid[0:n, 0:n]
+        grid = (grid > np.array(DITHER)[yy % 2, xx % 2]).astype(np.float32)
+        full = np.zeros_like(keep)
+        full[:n * pixel, :n * pixel] = np.repeat(np.repeat(grid, pixel, 0), pixel, 1)
+        alpha = alpha * full
     res = np.dstack([out, alpha]).clip(0, 255).astype(np.uint8)
     return Image.fromarray(res, "RGBA")
 
@@ -668,6 +701,44 @@ def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Im
 
 # ---- timed animations played once -------------------------------------------------------------
 
+def _fireball(S: int, hue: float, seed: int, debris) -> Image.Image:
+    """A fireball at its fullest, at S x S, drawn the way the stock explosions look: billowing
+    puffs with volume (lit from the top left), white-hot where they are thickest, through
+    yellow and the row's colour to dark red at the thin edges. New look animates it as it
+    would a drawing."""
+    import numpy as np
+
+    yy, xx = (np.mgrid[0:S, 0:S].astype(np.float32) + 0.5) / S - 0.5
+    # a cluster of domes: a big middle, the debris puffs round it, small ones lumping the edge
+    r = random.Random(seed + 7)
+    puffs = [(0.0, 0.0, 0.17)] + [(math.cos(a) * 0.2 * sp, math.sin(a) * 0.2 * sp, 0.08 + sz) for a, sp, sz in debris]
+    for _ in range(26):
+        a, rad = r.uniform(0, 2 * math.pi), r.uniform(0.12, 0.25)
+        puffs.append((math.cos(a) * rad, math.sin(a) * rad, r.uniform(0.04, 0.085)))
+    mx = sum(p[0] for p in puffs) / len(puffs)
+    my = sum(p[1] for p in puffs) / len(puffs)
+    height = np.zeros((S, S), np.float32)
+    for cx, cy, rb in puffs:
+        dd = ((xx - cx + mx) ** 2 + (yy - cy + my) ** 2) / (rb * rb)
+        height = np.maximum(height, rb * np.sqrt(np.clip(1 - dd, 0, None)))
+    fbm = 0.5 * _noise(S, 6, seed + 11) + 0.3 * _noise(S, 13, seed + 12) + 0.2 * _noise(S, 27, seed + 13)
+    height = height * (0.75 + 0.5 * fbm)
+    inside = height > 0.004
+    # each dome lit from the top left; the seams between them fall into shade
+    gy, gx = np.gradient(height * S)
+    norm = np.sqrt(gx * gx + gy * gy + 1)
+    lambert = np.clip((gx + gy + 1.2) / (norm * math.sqrt(3.44)), 0, 1)  # light from (-1, -1, 1.2)
+    core = np.clip(1 - np.hypot(xx, yy) / 0.42, 0, 1)
+    temp = np.clip(0.7 * core + 0.5 * lambert + 0.08 + 0.2 * (_noise(S, 19, seed + 14) - 0.5), 0, 1)
+    stops = [(0.0, (hue - 0.05, 0.9, 0.25)), (0.25, (hue - 0.035, 1.0, 0.55)), (0.45, (hue, 0.95, 0.88)),
+             (0.65, (hue + 0.04, 0.8, 1.0)), (0.85, (hue + 0.07, 0.45, 1.0)), (1.0, (hue + 0.1, 0.08, 1.0))]
+    xs = [k for k, _ in stops]
+    cols = np.array([_rgb(*c)[:3] for _, c in stops], np.float32)
+    rgb = np.stack([np.interp(temp, xs, cols[:, c]) for c in range(3)], -1)
+    out = np.dstack([rgb, np.where(inside, 255, 0)]).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
 def _burst_frame(style: str, S: int, hue: float, t: float, debris, seed: int) -> Image.Image:
     """Frame at time t in [0, 1] of a one-shot animation, at 4x."""
     img = _blank(S)
@@ -762,6 +833,19 @@ def _fireball_fade(t: float) -> tuple[float, float]:
     return 0.13 + 0.87 * (1 - w) ** 2, 0.6 * max(0.0, (w - 0.15) / 0.85) ** 0.8
 
 
+def _few_colours(frame: Image.Image, colours: int = 20) -> Image.Image:
+    """A frame in a small palette of its own, as the stock frames are drawn: shades in clear
+    steps, so detail reads crisply at the game's size instead of as a smear."""
+    alpha = frame.getchannel("A")
+    if alpha.getbbox() is None:
+        return frame
+    flat = Image.new("RGB", frame.size, (0, 0, 0))
+    flat.paste(frame.convert("RGB"), mask=alpha.point(lambda a: 255 if a >= 40 else 0))
+    out = flat.quantize(colors=colours, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGBA")
+    out.putalpha(alpha)
+    return out
+
+
 def _whiten(img: Image.Image, k: float) -> Image.Image:
     """`img` blended toward white by k (0..1), outline kept: the white-hot start of a blast."""
     if k <= 0:
@@ -842,13 +926,19 @@ def new_burst(kind: str, template: Image.Image, rng: random.Random, sprite: Imag
             look = _tint(drawn, base_hue + hue - first_hue, base_hue)
         hue = rng.random() if hue is None else hue + shift
         live = [f for f in frames if used(f)]  # keep unused frames empty; play over the used ones
+        if look is None and spec.style == "explosion":
+            # New look draws its own fireball, then plays it as a drawing would be played
+            look = _scaled(_fireball(S, hue, seed, debris), 1.3)
         for i, f in enumerate(live):
             t = i / max(1, len(live) - 1)
             if look is not None:
                 frame = _burst_from_drawing(spec.style, look, t, seed)
             else:
                 frame = _burst_frame(spec.style, S, hue, t, debris, seed)
-            frame = frame.filter(ImageFilter.GaussianBlur(S / 80)).resize((side, side), Image.LANCZOS)
+            if look is None:  # smooth the procedural shapes' edges; a drawing keeps its own detail
+                # (the procedural fireball is played as a drawing, so it keeps its detail too)
+                frame = frame.filter(ImageFilter.GaussianBlur(S / 80))
+            frame = _few_colours(frame.resize((side, side), Image.LANCZOS))
             out.alpha_composite(frame, (f % cols * side, f // cols * side))
     return out
 
