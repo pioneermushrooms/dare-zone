@@ -67,4 +67,27 @@ public class ScriptSandboxTests
     [Fact]
     public void Setmetatable_still_works_on_unprotected_tables() =>
         Assert.Equal("hi", Run("local t = setmetatable({}, {__index=function() return 'hi' end}) setmetatable(t, {__index=function() return 'hi' end}) return t.x").String);
+
+    [Theory]
+    [InlineData("local function f(n) return pcall(f, n+1) end return f(1)")]
+    [InlineData("local function f(n) local t={1,2} table.sort(t, function(a,b) f(n+1) return a<b end) end f(1)")]
+    [InlineData("local t t = setmetatable({}, {__index=function(_, k) return t[k] end}) return t.x")]
+    [InlineData("local function f(n) return ('a'):gsub('a', function() return f(n+1) end) end return f(1)")]
+    [InlineData("local t t = setmetatable({}, {__tostring=function() return tostring(t) end}) return tostring(t)")]
+    public void Clr_reentrant_recursion_is_stopped_on_a_small_stack(string code)
+    {
+        Exception? caught = null;
+        var th = new Thread(() =>
+        {
+            try { Run(code); }
+            catch (Exception e) { caught = e; }
+        }, 1024 * 1024);
+        th.Start();
+        th.Join();
+        Assert.IsType<ScriptBudgetException>(caught);
+    }
+
+    [Fact]
+    public void Ordinary_deep_but_sane_recursion_is_not_tripped() =>
+        Assert.Equal(50, Run("local function f(n) if n == 0 then return 0 end return 1 + f(n-1) end return f(50)").Number);
 }

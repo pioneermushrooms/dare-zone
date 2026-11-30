@@ -147,8 +147,15 @@ public sealed partial class ArenaScript : IDisposable
             catch (InterpreterException e) { error = Friendly(e); }
             catch (Exception e) { error = $"game.lua: could not be read ({e.GetType().Name})"; }
         }, (int)ParseStackBytes) { IsBackground = true };
-        thread.Start();
-        thread.Join();
+        try
+        {
+            thread.Start();
+            thread.Join();
+        }
+        catch (Exception e) when (e is OutOfMemoryException or ThreadStartException or ThreadStateException)
+        {
+            return (null, $"game.lua: could not be read ({e.GetType().Name})");
+        }
         return chunk != null ? (chunk, null) : (null, error ?? "game.lua: could not be read");
     }
 

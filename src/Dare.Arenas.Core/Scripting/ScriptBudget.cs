@@ -32,6 +32,10 @@ public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8
     {
         if (++Steps > maxSteps) throw new ScriptBudgetException("script ran too many steps");
         CheckAlloc();
+        // Lua code that re-enters the CLR (sort comparators, pcall, gsub callbacks, metamethods) nests real stack frames;
+        // an overflow cannot be caught, so stop while there is still room.
+        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            throw new ScriptBudgetException("script nested too deeply");
         return false;
     }
 
