@@ -29,6 +29,9 @@ public sealed class SettingsPolicy
         "Map", "LevelFiles", "ScoreGroup", "NeedCap",
     };
 
+    /// <summary>Settings no owner may ever change (whatever the server documents): Modules, and the General keys above.</summary>
+    public static bool IsNeverEditable(string section, string key) => IsDenied(section, key);
+
     private static bool IsDenied(string section, string key) =>
         section.Equals("Modules", StringComparison.OrdinalIgnoreCase)
         || (section.Equals("General", StringComparison.OrdinalIgnoreCase) && DeniedGeneralKeys.Contains(key));

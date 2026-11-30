@@ -22,6 +22,7 @@ internal sealed partial class WebServer
             case "/api/gamemode/timers": return method == "GET" ? ArenaTimersGet(req) : method == "POST" ? await ArenaTimersSaveAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/gamemodes/get": return method == "GET" ? GameModeGet(req) : MethodNotAllowed();
             case "/api/gamemodes/save": return method == "POST" ? await GameModeSaveAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/gamemodes/share": return method == "POST" ? await GameModeShareAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/gamemodes/rename":
             case "/api/gamemodes/duplicate":
             case "/api/gamemodes/remove":
@@ -116,6 +117,24 @@ internal sealed partial class WebServer
         long? id = long.TryParse(Str(body, "id"), out var n) ? n : null;
         var result = _m.WebStore.SaveGameMode(person, player, id, Str(body, "name") ?? "game mode", data.GetRawText(), settings, out var savedId);
         return JsonReply(result.Ok ? 200 : 400, new { ok = result.Ok, message = result.Message, id = savedId });
+    }
+
+    /// <summary>POST {"id"}: shares a snapshot of that game mode to the Foundry (kind "gamemode"), credited to the
+    /// signed-in name; its maker stays in the snapshot. The same snapshot twice is "Already in the Foundry."</summary>
+    private async Task<Reply> GameModeShareAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: true, out _) is { } denied) return denied;
+        if (CurrentAccount(req) is not { } cur || _m.Accounts.PersonOf(cur.Account.Id) is not { } person) return NoPersonReply();
+        var (body, error) = await ReadJsonAsync(req).ConfigureAwait(false);
+        if (body is null) return error!;
+        if (!long.TryParse(Str(body, "id"), out var id) || _m.WebStore.GameModeOf(person, id) is not { } mode)
+            return JsonReply(404, new { ok = false, message = "That game mode isn't in your collection." });
+        var snapshot = GameModeSnapshot.Build(mode.Name, mode.MadeBy, mode.Data, mode.Settings);
+        if (GameModeSnapshot.Check(snapshot) is { } bad) return JsonReply(400, new { ok = false, message = bad });
+        var r = _m.Accounts.AddGalleryItem(cur.Account.Id, "gamemode", 0, mode.Name, null, null, "gamemode", snapshot);
+        if (!r.Ok && r.Message.Contains("already shared", StringComparison.OrdinalIgnoreCase))
+            return JsonReply(400, new { ok = false, message = "Already in the Foundry." });
+        return JsonReply(r.Ok ? 200 : 400, new { ok = r.Ok, message = r.Ok ? $"Shared “{mode.Name}” to the Foundry." : r.Message, id = r.Id });
     }
 
     /// <summary>POST {"id"} to remove or duplicate, {"id", "name"} to rename.</summary>

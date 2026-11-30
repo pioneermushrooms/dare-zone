@@ -54,7 +54,7 @@ public sealed partial class AccountStore
     public const int MaxGalleryImageBytes = 256 * 1024;
     public const int MaxGalleryKeywordsLength = 200;
     public const int MaxGalleryPageSize = 60;
-    public static readonly string[] GallerySources = ["uploaded", "armory", "shipyard"];
+    public static readonly string[] GallerySources = ["uploaded", "armory", "shipyard", "gamemode"];
 
     private static readonly (string Name, int W, int H)[] StockSizes =
     [
@@ -73,7 +73,7 @@ public sealed partial class AccountStore
     /// AccountStore.GalleryBanners.cs...). Add yours here: this one line is the only shared edit.
     /// Declared before <see cref="GalleryKinds"/>, which lists them last.
     /// </summary>
-    public static readonly IReadOnlyList<GalleryFileKind> GalleryFileKinds = [.. MapGalleryKinds(), .. BannerGalleryKinds()];
+    public static readonly IReadOnlyList<GalleryFileKind> GalleryFileKinds = [.. MapGalleryKinds(), .. BannerGalleryKinds(), .. GameModeGalleryKinds()];
 
     /// <summary>Ships first, then the armory's weapons, then the rest in the game's order, then the file kinds. The gradient (a colour table) isn't shared.</summary>
     public static readonly IReadOnlyList<GalleryKind> GalleryKinds =
