@@ -1004,6 +1004,14 @@ button.dd-menubtn::after { content:""; display:inline-block; width:10px; height:
 button.dd-menubtn[aria-expanded="true"]::after { transform:rotate(180deg); }
 .dd-list li[role="menuitem"]:focus { outline:0; background:#ffffff0d; border-left-color:var(--accent); }
 
+/* Map editor: HUD panel (hud-layer.js); its screen reuses lvz.css's .lvzscreen */
+.hudpanel .hudlist li { justify-content:flex-start; align-items:center; }
+.hudpanel .hudlist .linkish.on { color:var(--accent); font-weight:600; }
+.hudpanel .hudform .gmrow2 { display:flex; gap:8px; align-items:center; margin:4px 0; }
+.hudpanel .hudform .gmlab { min-width:4.5em; font-size:.8rem; }
+.hudpanel .hudform .gmval { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.hudscreen { z-index:5; }
+
 /* Map editor: Game labels panel (labels-layer.js) */
 .labelspanel { border-top:1px solid var(--line); padding-top:10px; }
 .lbtoggles { gap:14px; }

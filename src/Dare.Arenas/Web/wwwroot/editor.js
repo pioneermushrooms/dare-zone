@@ -483,7 +483,8 @@ function signedIn() {
   // Other scripts draw on the map through these (lvz-layer.js: the arena's LVZ map objects).
   const overlays = window.mapOverlays = window.mapOverlays || [];
   // changed(): another panel (the LVZ layer) has a change the map's Publish will carry
-  window.mapView = { view, get cam() { return cam; }, get arena() { return arena; }, redraw: () => draw(), changed: () => setDirty(true) };
+  // prefix: the map's eLVL prefix as edited now (hud-layer.js reads its Game labels to place things on them)
+  window.mapView = { view, get cam() { return cam; }, get arena() { return arena; }, get prefix() { return prefix; }, redraw: () => draw(), changed: () => setDirty(true) };
   // Game labels (labels-layer.js): team spawns, bases, flag spots, areas, kept as eLVL regions in this
   // map's own prefix, so they're published, downloaded and kept in Your maps with it.
   if (window.GameLabels) GameLabels.mount($("labelspanel"), {
