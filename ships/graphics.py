@@ -637,6 +637,12 @@ def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Im
             drawn = _scaled(drawn, 0.92)
     cols = min(sheet.frames, template.width // cw)
     colour_rows = _row_colours(template, cw, ch, rng)
+    if kind in ROCKS and drawn is not None:  # an asteroid: the drawing turned as a rock through every frame
+        cells = [(c, r) for r, colours in enumerate(colour_rows) if colours is not None for c in range(cols)]
+        still = _fit(drawn.filter(ImageFilter.GaussianBlur(S / 96)).resize((side, side), Image.LANCZOS), cw, ch)
+        for (c, r), frame in zip(cells, _turned(kind, _hard(still), len(cells), default_turn(kind))):
+            out.alpha_composite(frame, (c * cw, r * ch))
+        return out
     for r, colours in enumerate(colour_rows):
         if colours is None:
             continue
@@ -655,7 +661,7 @@ def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Im
 
             still = _role(body, row, hue, accent, 0, cols, seed)
             still = _fit(still.filter(ImageFilter.GaussianBlur(S / 96)).resize((side, side), Image.LANCZOS), cw, ch)
-            for col, frame in enumerate(relief.turn(_hard(still), cols, TUMBLE_AXIS)):
+            for col, frame in enumerate(_turned(kind, _hard(still), cols, default_turn(kind))):
                 out.alpha_composite(frame, (col * cw, r * ch))
             continue
         for col in range(cols):
@@ -1050,9 +1056,59 @@ def generate(kind: str, mode: str, template_bytes: bytes, prompt: str | None = N
 
 # ---- how a tumbling item turns, and ships relit (a choice on a picture just made) ------------
 
-# A tumbling item turns about an axis leaning TILT_DEGREES from upright (x right, y down).
-TUMBLE_AXIS = (math.sin(math.radians(TILT_DEGREES)), math.cos(math.radians(TILT_DEGREES)), 0.0)
+# Which way a turned thing goes: its front moving right, left, down toward you or up away, about an
+# axis leaning TILT_DEGREES from square (x right, y down), as the stock items and asteroids lean.
+_LEAN = math.radians(TILT_DEGREES)
+DIRECTIONS = {
+    "right": (math.sin(_LEAN), math.cos(_LEAN), 0.0),
+    "left": (-math.sin(_LEAN), -math.cos(_LEAN), 0.0),
+    "toward": (-math.cos(_LEAN), math.sin(_LEAN), 0.0),
+    "away": (math.cos(_LEAN), -math.sin(_LEAN), 0.0),
+}
+TUMBLE_AXIS = DIRECTIONS["right"]
+# Asteroids, and the way the stock ones turn: the large rolls toward you, the small turn right.
+ROCKS = {"over1": "right", "over2": "toward", "over3": "right"}
 SHIP_SHEET = (shipgen.CELL * shipgen.SHEET_COLUMNS, shipgen.CELL * (shipgen.HEADINGS // shipgen.SHEET_COLUMNS))
+
+
+def _is_ship(kind: str) -> bool:
+    return kind == "ship" or (kind.startswith("ship") and kind[4:].isdigit())
+
+
+def _tumbles(kind: str) -> bool:
+    sheet = SHEETS.get(kind)
+    return bool(sheet) and any(r.anim == "tilt" for r in sheet.rows)
+
+
+def default_turn(kind: str) -> str | None:
+    """How the generator makes `kind` turn: ships "plain", asteroids as the stock ones, items "right"."""
+    if _is_ship(kind):
+        return "plain"
+    return ROCKS.get(kind) or ("right" if _tumbles(kind) else None)
+
+
+def turnable(kind: str) -> list[str]:
+    """The turns `kind` offers: ships "plain" or "relit"; tumbling items and asteroids a 3D
+    direction (DIRECTIONS) or "flat" (an item's coin, an asteroid's spin in the picture)."""
+    if _is_ship(kind):
+        return ["plain", "relit"]
+    return [*DIRECTIONS, "flat"] if default_turn(kind) else []
+
+
+def _turned(kind: str, first: Image.Image, n: int, how: str) -> list[Image.Image]:
+    """`n` frames of `first` turning `how`: a ball for an asteroid, a solid for an item."""
+    import relief  # numpy: only loaded when something turns
+
+    cw, ch = first.size
+    if how in DIRECTIONS:
+        if kind in ROCKS:  # a lumpy round rock: a ball, matte
+            return relief.turn(first, n, DIRECTIONS[how], depth=0.9, metal=0.0, gain=0.45, sphere=True)
+        return relief.turn(first, n, DIRECTIONS[how])
+    if kind in ROCKS:  # flat: spinning in the picture, as New look made them
+        return [first.rotate(-360 * i / n, resample=Image.NEAREST) for i in range(n)]
+    side = max(cw, ch)  # an item's coin, as "new" used to make it: turned at 4x, then brought down
+    big = first.resize((side * 4, side * 4), Image.NEAREST)
+    return [_tilt(big, i / n).filter(ImageFilter.GaussianBlur(side / 24)).resize((cw, ch), Image.LANCZOS) for i in range(n)]
 
 
 def _hard(img: Image.Image) -> Image.Image:
@@ -1062,26 +1118,20 @@ def _hard(img: Image.Image) -> Image.Image:
     return out
 
 
-def turnable(kind: str) -> list[str]:
-    """The turns `kind` offers: ships "relit"; tumbling items "full" (a solid, as made) or "flat" (a coin)."""
-    if kind == "ship" or (kind.startswith("ship") and kind[4:].isdigit()):
-        return ["relit"]
-    sheet = SHEETS.get(kind)
-    return ["full", "flat"] if sheet and any(r.anim == "tilt" for r in sheet.rows) else []
-
-
 def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
-    """The sheet with its tumbling rows remade from their first frame, "full" (a solid turning on
-    a tilted axis) or "flat" (a coin-like squash), or a ship's headings "relit" (every pixel kept,
-    only its light changed). Raises GraphicError."""
+    """The sheet remade turning `how` from its first frame (tumbling rows, or every frame of an
+    asteroid), or a ship's headings "relit" (every pixel kept, only its light changed); "plain" is
+    the ship as it is. Raises GraphicError."""
     import relief  # numpy: only loaded when a turn is asked for
 
     if how not in turnable(kind):
         raise GraphicError("That graphic can't turn that way.")
     img = load_template(data)
-    if how == "relit":
+    if _is_ship(kind):
         if img.size != SHIP_SHEET:
             raise GraphicError("A ship sheet is 360×144: 40 headings of 36×36.")
+        if how == "plain":
+            return encode(img)
         c, cols = shipgen.CELL, shipgen.SHEET_COLUMNS
         boxes = [(i % cols * c, i // cols * c, i % cols * c + c, i // cols * c + c) for i in range(shipgen.HEADINGS)]
         out = img.copy()
@@ -1092,23 +1142,22 @@ def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
     cw, ch = sheet.cell
     if img.width % cw or img.height % ch:
         raise GraphicError(f"That picture doesn't match the game's {cw}×{ch} frames.")
-    cols = img.width // cw
+    cols, rows = img.width // cw, img.height // ch
+    if kind in ROCKS:  # one turn through every drawn frame, left to right, top to bottom
+        runs = [[(c, r) for r in range(rows) for c in range(cols)
+                 if img.crop((c * cw, r * ch, c * cw + cw, r * ch + ch)).getchannel("A").getbbox()]]
+    else:
+        runs = [[(c, r) for c in range(cols)] for r in range(rows) if row_spec(kind, r).anim == "tilt"]
     out = img.copy()
-    for r in range(img.height // ch):
-        if row_spec(kind, r).anim != "tilt":
+    blank = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    for cells in runs:
+        if not cells:
             continue
-        first = img.crop((0, r * ch, cw, r * ch + ch))
+        c0, r0 = cells[0]
+        first = img.crop((c0 * cw, r0 * ch, c0 * cw + cw, r0 * ch + ch))
         if first.getchannel("A").getbbox() is None:
             continue
-        if how == "full":
-            frames = relief.turn(first, cols, TUMBLE_AXIS)
-        else:  # the coin, as "new" used to make it: turned at 4x, then brought down to the game's size
-            side = max(cw, ch)
-            big = first.resize((side * 4, side * 4), Image.NEAREST)
-            frames = [_tilt(big, col / cols).filter(ImageFilter.GaussianBlur(side / 24)).resize((cw, ch), Image.LANCZOS)
-                      for col in range(cols)]
-        blank = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-        for col, frame in enumerate(frames):
-            out.paste(blank, (col * cw, r * ch))
-            out.alpha_composite(frame, (col * cw, r * ch))
+        for (c, r), frame in zip(cells, _turned(kind, first, len(cells), how)):
+            out.paste(blank, (c * cw, r * ch))
+            out.alpha_composite(frame, (c * cw, r * ch))
     return encode(out)

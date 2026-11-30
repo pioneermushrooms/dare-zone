@@ -170,6 +170,20 @@ class Relief:
         out = np.zeros((h, w, 4), np.uint8)
         out[show, :3] = self.ramps[win[show], _step(lv)[show]]
         out[show, 3] = 255
+        # pinholes (a steep part of the surface turned toward the viewer gets few samples): a gap
+        # with opaque pixels on most sides takes the colour of one of them
+        for _ in range(0 if np.allclose(rot, np.eye(3), atol=1e-6) else 2):  # unturned stays the source
+            a = out[..., 3] > 0
+            p = np.pad(out, ((1, 1), (1, 1), (0, 0)))
+            nb = [p[1 + dy:1 + dy + h, 1 + dx:1 + dx + w] for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx]
+            n = sum((q[..., 3] > 0).astype(int) for q in nb)
+            hole = ~a & (n >= 6)
+            if not hole.any():
+                break
+            for q in nb:
+                take = hole & (q[..., 3] > 0)
+                out[take] = q[take]
+                hole &= ~take
         return Image.fromarray(out, "RGBA")
 
 
@@ -183,11 +197,11 @@ def rot_axis(axis, angle) -> np.ndarray:
 
 
 def turn(img: Image.Image, frames: int, axis: tuple[float, float, float], depth: float = 0.3,
-         metal: float = 0.5) -> list[Image.Image]:
+         metal: float = 0.5, gain: float = 0.6, sphere: bool = False) -> list[Image.Image]:
     """`frames` pictures of `img` making one full turn about `axis` (x right, y down, z out), as a
-    solid `depth` of its size thick in the middle and rounded toward its outline."""
-    rel = Relief(img, depth=depth)
-    return [rel.render(rot_axis(axis, 2 * math.pi * f / frames), metal=metal) for f in range(frames)]
+    solid `depth` of its size thick in the middle and rounded toward its outline (or a ball)."""
+    rel = Relief(img, depth=depth, sphere=sphere)
+    return [rel.render(rot_axis(axis, 2 * math.pi * f / frames), metal=metal, gain=gain) for f in range(frames)]
 
 
 def relight(frames: list[Image.Image], gain: float = 0.5, metal: float = 0.3, depth: float = 0.25) -> list[Image.Image]:

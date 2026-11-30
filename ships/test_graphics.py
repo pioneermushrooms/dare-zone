@@ -419,28 +419,31 @@ class Turns(unittest.TestCase):
     """A picture just made, turned another way: tumbling items full or flat, ships relit."""
 
     def test_only_tumbling_items_and_ships_turn(self):
-        self.assertEqual(graphics.turnable("mines"), ["full", "flat"])
-        self.assertEqual(graphics.turnable("flag"), ["full", "flat"])
-        self.assertEqual(graphics.turnable("ship"), ["relit"])
-        self.assertEqual(graphics.turnable("ship3"), ["relit"])
+        dirs = ["right", "left", "toward", "away", "flat"]
+        for kind in ("mines", "flag", "prizes", "shield", "over1", "over2", "over3"):
+            self.assertEqual(graphics.turnable(kind), dirs, kind)
+        self.assertEqual(graphics.turnable("ship"), ["plain", "relit"])
+        self.assertEqual(graphics.turnable("ship3"), ["plain", "relit"])
         self.assertEqual(graphics.turnable("bombs"), [])
+        self.assertEqual(graphics.default_turn("over2"), "toward", "large asteroids roll toward you, as the stock ones")
+        self.assertEqual(graphics.default_turn("over1"), "right")
         with self.assertRaises(graphics.GraphicError):
-            graphics.turn_sheet("bombs", stock("bombs"), "full")
+            graphics.turn_sheet("bombs", stock("bombs"), "right")
         with self.assertRaises(graphics.GraphicError):
             graphics.turn_sheet("mines", stock("mines"), "relit")
 
     def test_full_remakes_as_made_flat_narrows_and_other_rows_stay(self):
         made = rgba(graphics.generate("mines", "new", stock("mines"), seed=2))
-        for how in ("full", "flat"):
+        for how in ("right", "flat"):
             with self.subTest(how=how):
                 after = rgba(graphics.turn_sheet("mines", graphics.encode(made.copy()), how))
                 self.assertEqual(after.size, made.size)
                 for row in range(4):
                     frames = cells(after, 16, 16, row)
                     w0, edge = width(frames[0]), min(width(f) for f in frames[2:4])
-                    if how == "full":
+                    if how == "right":
                         self.assertEqual(frames[0].tobytes(), cells(made, 16, 16, row)[0].tobytes(), "frame 0 as made")
-                        self.assertEqual([f.tobytes() for f in frames], [f.tobytes() for f in cells(made, 16, 16, row)], "full is as made")
+                        self.assertEqual([f.tobytes() for f in frames], [f.tobytes() for f in cells(made, 16, 16, row)], "right is as made")
                     else:
                         self.assertLess(edge, w0 * 0.7)
                 for row in range(4, 8):  # EMP rows crackle as made
@@ -452,6 +455,28 @@ class Turns(unittest.TestCase):
         source = {px[:3] for px in first.getdata() if px[3]}
         used = {px[:3] for c in cells(made, 16, 16, 0) for px in c.getdata() if px[3]}
         self.assertLessEqual(len(used), len(source) * len(relief_levels()))
+
+    def test_asteroids_turn_through_every_frame_each_way(self):
+        rock = graphics.load_template(stock("over2")).crop((0, 0, 32, 32))
+        made = rgba(graphics.from_picture("over2", stock("over2"), rock, seed=1))
+        frames = [made.crop((i % 10 * 32, i // 10 * 32, i % 10 * 32 + 32, i // 10 * 32 + 32)) for i in range(30)]
+        self.assertEqual(len({f.tobytes() for f in frames}), 30, "one turn through all 30 frames")
+        self.assertEqual(rgba(graphics.turn_sheet("over2", graphics.encode(made.copy()), "toward")).tobytes(), made.tobytes(),
+                         "made rolling toward you, as the stock large asteroid")
+        for how in ("right", "left", "away", "flat"):
+            with self.subTest(how=how):
+                after = rgba(graphics.turn_sheet("over2", graphics.encode(made.copy()), how))
+                self.assertEqual(after.crop((0, 0, 32, 32)).tobytes(), frames[0].tobytes(), "frame 0 as made")
+                self.assertNotEqual(after.tobytes(), made.tobytes())
+        # a ball stays full as it rolls: no frame loses much of the rock
+        drawn = lambda f: sum(1 for a in f.getchannel("A").getdata() if a)
+        self.assertGreater(min(drawn(f) for f in frames), drawn(frames[0]) * 0.8)
+
+    def test_right_and_left_turn_opposite_ways(self):
+        made = graphics.encode(graphics.load_template(stock("over2")))
+        right = rgba(graphics.turn_sheet("over2", made, "right")).crop((32, 0, 64, 32))
+        left = rgba(graphics.turn_sheet("over2", made, "left")).crop((9 * 32, 2 * 32, 10 * 32, 3 * 32))
+        self.assertEqual(right.tobytes(), left.tobytes(), "a step right is the last step of a turn left")
 
     def test_relit_ship_keeps_every_pixel_and_heading_zero(self):
         sheet_ = Image.open(io.BytesIO(stock("ships"))).convert("RGBA").crop((0, 0, 360, 144))
@@ -465,12 +490,12 @@ class Turns(unittest.TestCase):
             graphics.turn_sheet("ship", stock("mines"), "relit")
 
     def test_service_turns_and_refuses_clearly(self):
-        reply = service.turn({"kind": "shield", "turn": "flat", "sheet": base64.b64encode(stock("shield")).decode()})
+        reply = service.turn({"kind": "shield", "turn": "toward", "sheet": base64.b64encode(stock("shield")).decode()})
         self.assertTrue(reply["ok"])
         self.assertEqual(size(base64.b64decode(reply["sheet"])), size(stock("shield")))
-        for body in ({"kind": "bombs", "turn": "full", "sheet": base64.b64encode(stock("bombs")).decode()},
-                     {"kind": "shield", "turn": "full", "sheet": "not base64!"},
-                     {"kind": "../x", "turn": "full", "sheet": ""}):
+        for body in ({"kind": "bombs", "turn": "right", "sheet": base64.b64encode(stock("bombs")).decode()},
+                     {"kind": "shield", "turn": "right", "sheet": "not base64!"},
+                     {"kind": "../x", "turn": "right", "sheet": ""}):
             with self.subTest(body=body["kind"]), self.assertRaises(service.Refused):
                 service.turn(body)
 
