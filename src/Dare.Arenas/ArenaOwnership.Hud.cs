@@ -385,7 +385,8 @@ public sealed partial class ArenaOwnership
                     labels = MapLabels.Read(await File.ReadAllBytesAsync(lvl));
                 layout = HudLayout.Parse(json, labels, name => map is null ? null : RegionCentre(map, arena, name), out problems);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { problems = [$"can't read {HudFile}: {ex.Message}"]; }
+            catch (Exception ex) // a file it can't read, or the arena's map cleared meanwhile (FindRegionByName throws then)
+            { layout = HudLayout.Default; problems = [$"can't load {HudFile}: {ex.Message}"]; }
             _mainloop.QueueMainWorkItem(s =>
             {
                 if (_hudLayoutLoads.GetValueOrDefault(s.arena) != s.load) return; // a newer load is on its way
