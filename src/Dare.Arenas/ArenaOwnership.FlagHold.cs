@@ -270,6 +270,7 @@ public sealed partial class ArenaOwnership
     {
         ClearBuiltIn(arena, RoundTimerId);
         HudEvent(arena, "round.ended");
+        RulesRoundOver(arena);
         if (_flagRules.TryGetValue(arena, out var rule) && ReadFlags(arena, out _) is { } flags)
         {
             var top = FlagHold.MostFlags(flags);

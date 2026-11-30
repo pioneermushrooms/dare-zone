@@ -7,6 +7,7 @@
 // row order, is turned 9 degrees further clockwise. When a new ship's art faces some other way, the
 // pilot clicks the frame that points up and it becomes frame 0 (clockwise order kept). The game itself is reached through globalThis.dareShips (play/start.mjs).
 import { busy as drawingPopup, aborted } from "./busy.js?v=1";
+import { partOf } from "./graphics-sets.js?v=1";
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
 const FRAMES = 40, COLS = 10, ROWS = 4;
 const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
@@ -193,6 +194,9 @@ async function applyYard() {
   }));
 }
 globalThis.addEventListener("dare-ships-ready", () => void applyYard());
+// A set was put on (graphics-sets.js): show the ships worn now.
+dialog.addEventListener("gfx-armory-changed", () => { if (!$("gfx-ships").hidden) void refresh(); });
+dialog.addEventListener("gfx-sets-known", () => { if (yard) renderYard(); });
 
 // ---- the overlay -----------------------------------------------------------------------------
 function say(text, bad = false) {
@@ -238,7 +242,8 @@ function renderYard() {
     const pick = document.createElement("button");
     pick.type = "button";
     pick.className = "thumb";
-    pick.title = `${ship.name}: put it on ship ${selected}`;
+    const set = partOf(ship.set);
+    pick.title = `${ship.name}: put it on ship ${selected}${set ? ` (${set})` : ""}`;
     // nose-up, turning while the pointer is over it (/arena/sprites.js)
     const art = window.DareSprites.iconCanvas(54, ship.name);
     art.classList.add("art");
@@ -248,6 +253,12 @@ function renderYard() {
     label.className = "name";
     label.textContent = ship.name;
     pick.append(art, label);
+    if (set) {
+      const line = document.createElement("span");
+      line.className = "set";
+      line.textContent = set;
+      pick.append(line);
+    }
     if (on.length) {
       const badge = document.createElement("span");
       badge.className = "on";

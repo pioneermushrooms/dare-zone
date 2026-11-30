@@ -37,6 +37,11 @@ internal sealed partial class WebServer
             "/armory/turn" => await TurnSheetAsync("armory:turn:" + id, Str(body, "kind"), body).ConfigureAwait(false),
             "/armory/remove" => ResultReply(_m.Accounts.RemoveArmoryItem(id, Num(body, "id"))),
             "/armory/slot" => await ArmorySlotAsync(cur.Account, body).ConfigureAwait(false),
+            "/armory/sets/new" => NewArmorySet(id, body),
+            "/armory/sets/rename" => ResultReply(_m.Accounts.RenameArmorySet(id, Num(body, "id"), Str(body, "name"))),
+            "/armory/sets/delete" => ResultReply(_m.Accounts.DeleteArmorySet(id, Num(body, "id"))),
+            // {"what": "item" | "ship", "id", "set" (0 = out of its set)}: one picture into a set
+            "/armory/sets/put" => ResultReply(_m.Accounts.PutInArmorySet(id, Str(body, "what") == "ship", Num(body, "id"), Num(body, "set"))),
             _ => Text(404, "Not found."),
         };
     }
@@ -45,6 +50,7 @@ internal sealed partial class WebServer
     {
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
         var (items, slots) = _m.Accounts.Armory(cur.Account.Id);
+        var places = _m.Accounts.SetPlaces(cur.Account.Id, ships: false);
         return JsonReply(200, new
         {
             ok = true,
@@ -59,9 +65,16 @@ internal sealed partial class WebServer
                 group = k.Group,
                 generate = !k.Generate ? [] : k.Prompt ? new[] { "random", "prompt" } : ["random"],
             }),
-            items = items.Select(i => new { id = i.Id, kind = i.Kind, name = i.Name, source = i.Source, created = i.Created, prompt = i.Prompt }),
+            items = items.Select(i => new
+            {
+                id = i.Id, kind = i.Kind, name = i.Name, source = i.Source, created = i.Created, prompt = i.Prompt,
+                set = places.GetValueOrDefault(i.Id).SetId, setPos = places.GetValueOrDefault(i.Id).Pos,
+            }),
             slots,
             max = AccountStore.MaxArmoryItems,
+            // the pilot's sets; what is in each is on its items here and its ships in /shipyard
+            sets = _m.Accounts.ArmorySets(cur.Account.Id).Select(x => new { id = x.Id, name = x.Name }),
+            maxSets = AccountStore.MaxArmorySets,
         });
     }
 
@@ -89,6 +102,12 @@ internal sealed partial class WebServer
     {
         var px = _m.Accounts.PilotBanner(account.Id);
         await OnMain(() => { _m.ShowBanner(account.Name, px); return true; }).ConfigureAwait(false);
+    }
+
+    private Reply NewArmorySet(long accountId, JsonElement? body)
+    {
+        var r = _m.Accounts.CreateArmorySet(accountId, Str(body, "name"), out var setId);
+        return r.Ok ? JsonReply(200, new { ok = true, message = r.Message, id = setId }) : Bad(r.Message);
     }
 
     private Reply AddWeapon(long accountId, JsonElement? body)

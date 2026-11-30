@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=Press+Start+2P&family=VT323&display=swap">
 <link rel="stylesheet" href="/header.css?v=10">
 <link rel="stylesheet" href="/chat.css?v=7">
-<link rel="stylesheet" href="/play.css?v=35">
+<link rel="stylesheet" href="/play.css?v=37">
 <link rel="stylesheet" href="/tutorial.css?v=6">
 <!-- The game, its download and Play: /play/start.mjs (from the client's build). It uses the ids below.
      Raise ?v= with every client deploy: the script passes it on to every game file it loads. -->
@@ -17,11 +17,13 @@
 <script type="module" src="/chat.js?v=21"></script>
 <script type="module" src="/arena-list.js?v=2"></script>
 <script src="/arena/sprites.js?v=1" defer></script>
-<script type="module" src="/graphics.js?v=24"></script>
+<script src="/account/armory-sets.js?v=1" defer></script>
+<script type="module" src="/graphics-sets.js?v=1"></script>
+<script type="module" src="/graphics.js?v=25"></script>
 <script type="module" src="/tutorial.js?v=5"></script>
 <script type="module" src="/loading.js?v=16"></script>
 <script type="module" src="/graphics-other.js?v=20"></script>
-<script type="module" src="/graphics-armory.js?v=28"></script>
+<script type="module" src="/graphics-armory.js?v=29"></script>
 <script>
 // If the page script never starts (an old cached copy, a blocked script), say so instead of a grey button.
 // Once it has started (it sets foundationSignIn first thing), a slow game download is not a failure.
@@ -169,6 +171,8 @@ setTimeout(function () {
   <header class="gfxhead">
     <h2 id="gfx-title">Armory</h2>
     <nav class="gfxtabs" aria-label="Armory"><button type="button" class="tab" id="gfx-tab-ships" data-panel="gfx-ships" aria-current="page">Ships</button><button type="button" class="tab" id="gfx-tab-armory" data-panel="gfx-armory" data-group="Weapons">Weapons</button><button type="button" class="tab" id="gfx-tab-other" data-panel="gfx-armory" data-group="other">Items &amp; effects</button></nav>
+    <div class="gfxsets"><button type="button" class="ghostbtn" id="gfx-wearset" data-always hidden aria-haspopup="true" aria-controls="gfx-setmenu" title="Put one of your sets on: every picture in it at once">Wear set ▾</button>
+      <div class="gfxsetmenu" id="gfx-setmenu" role="menu" hidden></div></div>
     <label class="useown" title="Off: you see the arena's ships and graphics; yours are kept for when you turn it back on"><input type="checkbox" id="gfx-useown" data-always checked> Use my own</label>
     <button type="button" class="ghostbtn" id="gfx-close" data-always aria-label="Close graphics">✕</button>
   </header>

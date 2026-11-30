@@ -139,10 +139,12 @@ window.ArmoryKit = (() => {
   }
 
   /** A picture's card: the name on top with an optional badge, the picture, then its buttons. */
-  function card({ name, badge = "", badgeKind = "", art, buttons = [], tag = "li", cls = "" }) {
+  /** A picture's card. `set` is the line saying which set it is part of ("Part of set: Money"), if any. */
+  function card({ name, badge = "", badgeKind = "", art, buttons = [], tag = "li", cls = "", set = "" }) {
     const head = el("div", { class: "akhead" }, el("b", { class: "akname", text: name, title: name }),
       badge ? el("span", { class: "akbadge" + (badgeKind ? " " + badgeKind : ""), text: badge }) : null);
-    return el(tag, { class: ("akcard " + cls).trim() }, head, el("div", { class: "akart" }, art), el("div", { class: "akacts" }, ...buttons));
+    return el(tag, { class: ("akcard " + cls + (set ? " hasset" : "")).trim() }, head, set ? el("p", { class: "akset", text: set }) : null,
+      el("div", { class: "akart" }, art), el("div", { class: "akacts" }, ...buttons));
   }
 
   /** A Download button drawn as an icon. */

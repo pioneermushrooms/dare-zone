@@ -115,13 +115,14 @@ internal sealed partial class WebServer
         ["/account/armory.js"] = "armory.js",
         ["/account/dropdown.js"] = "dropdown.js",
         ["/account/armory-kit.js"] = "armory-kit.js",
+        ["/account/armory-sets.js"] = "armory-sets.js",
         ["/account/style.css"] = "style.css",
         ["/account/header.css"] = "header.css",
         ["/account/header.js"] = "header.js",
     };
 
     internal static readonly string[] AccountStaticFiles =
-        ["account.html", "account-signup.html", "account-verify.html", "account-login.html", "account-forgot.html", "account-reset.html", "account.js", "profile.html", "profile.js", "inbox.html", "inbox.js", "armory.html", "armory.js", "armory-kit.js"];
+        ["account.html", "account-signup.html", "account-verify.html", "account-login.html", "account-forgot.html", "account-reset.html", "account.js", "profile.html", "profile.js", "inbox.html", "inbox.js", "armory.html", "armory.js", "armory-kit.js", "armory-sets.js"];
 
     private static bool IsAccountPath(string path) => path == AccountPrefix || path.StartsWith(AccountPrefix + "/", StringComparison.Ordinal);
 

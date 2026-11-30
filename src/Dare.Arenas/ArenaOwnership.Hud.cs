@@ -21,11 +21,14 @@ public sealed partial class ArenaOwnership
     private const byte TopCentre = 6; // Lvz.REFS / hud.rs screen_refs: below the energy bar, centred
 
     private sealed record HudTimer(string Label, DateTime EndsAt, byte Anchor, short Dy, byte Style, uint Rgba, short? Team);
+    private sealed record HudText(string Text, short Dy, byte Style, uint Rgba);
 
     private INetwork? _hudNetwork;
     private readonly HashSet<Player> _hudPlayers = new();
     private readonly Dictionary<Arena, Dictionary<byte, HudTimer>> _hudBuiltIn = new();
     private readonly Dictionary<Arena, HudTimerSet> _hudSets = new();
+    private readonly Dictionary<Arena, Dictionary<byte, HudText>> _hudTexts = new();
+    private readonly Dictionary<Player, Dictionary<byte, HudText>> _hudPlayerTexts = new();
 
     private void StartHud(IComponentBroker broker)
     {
@@ -48,7 +51,7 @@ public sealed partial class ArenaOwnership
             _hudNetwork.RemovePacket((C2SPacketType)DareHud.Type, Packet_DareHello);
             broker.ReleaseInterface(ref _hudNetwork);
         }
-        _hudPlayers.Clear(); _hudBuiltIn.Clear(); _hudSets.Clear();
+        _hudPlayers.Clear(); _hudBuiltIn.Clear(); _hudSets.Clear(); _hudTexts.Clear(); _hudPlayerTexts.Clear();
     }
 
     // ---- clients ------------------------------------------------------------------------------------
@@ -66,7 +69,7 @@ public sealed partial class ArenaOwnership
 
     private void Callback_HudPlayerAction(Player player, PlayerAction action, Arena? arena)
     {
-        if (action is PlayerAction.LeaveArena or PlayerAction.Disconnect) _hudPlayers.Remove(player);
+        if (action is PlayerAction.LeaveArena or PlayerAction.Disconnect) { _hudPlayers.Remove(player); _hudPlayerTexts.Remove(player); }
     }
 
     /// <summary>Everything live in the arena, for a client that just said hello.</summary>
@@ -77,6 +80,10 @@ public sealed partial class ArenaOwnership
         if (_hudBuiltIn.TryGetValue(arena, out var built))
             foreach (var (id, t) in built)
                 if (t.Team is null || t.Team == p.Freq) Send(p, TimerBytes(id, t.Label, t.EndsAt - now, t.Anchor, 0, t.Dy, t.Style, t.Rgba));
+        if (_hudTexts.TryGetValue(arena, out var texts))
+            foreach (var (id, t) in texts) Send(p, TextBytes(id, t));
+        if (_hudPlayerTexts.TryGetValue(p, out var mine))
+            foreach (var (id, t) in mine) Send(p, TextBytes(id, t));
         if (_hudSets.TryGetValue(arena, out var set))
             foreach (var (d, left) in set.Running(now))
                 if (d.Team is null || d.Team == p.Freq) Send(p, TimerBytes(set.HudId(d), d.Label, left, d.Anchor, d.Dx, d.Dy, d.Style, d.Rgba));
@@ -105,6 +112,38 @@ public sealed partial class ArenaOwnership
     private void ClearBuiltIn(Arena arena, byte id)
     {
         if (_hudBuiltIn.TryGetValue(arena, out var built) && built.Remove(id)) SendHud(arena, DareHud.TimerClear(id));
+    }
+
+    private static byte[] TextBytes(byte id, HudText t) => DareHud.Text(id, TopCentre, 0, t.Dy, t.Style, t.Rgba, t.Text);
+
+    /// <summary>A line of text that stays on our clients' screens (the score line, a hold), for the whole arena.</summary>
+    private void ShowText(Arena arena, byte id, string text, short dy, byte style = 1, uint rgba = HudTimers.DefaultRgba)
+    {
+        if (!_hudTexts.TryGetValue(arena, out var texts)) _hudTexts[arena] = texts = new();
+        var t = new HudText(text, dy, style, rgba);
+        if (texts.TryGetValue(id, out var old) && old == t) return;
+        texts[id] = t;
+        SendHud(arena, TextBytes(id, t));
+    }
+
+    /// <summary>A line of text for one pilot only (their lives); only if they said hello, and resent when they do.</summary>
+    private void ShowTextTo(Player p, byte id, string text, short dy, byte style = 0, uint rgba = HudTimers.DefaultRgba)
+    {
+        if (!_hudPlayerTexts.TryGetValue(p, out var texts)) _hudPlayerTexts[p] = texts = new();
+        var t = new HudText(text, dy, style, rgba);
+        if (texts.TryGetValue(id, out var old) && old == t) return;
+        texts[id] = t;
+        if (_hudPlayers.Contains(p)) Send(p, TextBytes(id, t));
+    }
+
+    private void ClearText(Arena arena, byte id)
+    {
+        if (_hudTexts.TryGetValue(arena, out var texts) && texts.Remove(id)) SendHud(arena, DareHud.TimerClear(id));
+    }
+
+    private void ClearTextTo(Player p, byte id)
+    {
+        if (_hudPlayerTexts.TryGetValue(p, out var texts) && texts.Remove(id) && _hudPlayers.Contains(p)) Send(p, DareHud.TimerClear(id));
     }
 
     private void HudBanner(Arena arena, string text, uint rgba = 0xFFD84AFF, ushort ms = 4000) =>
@@ -186,5 +225,6 @@ public sealed partial class ArenaOwnership
     {
         _hudBuiltIn.Remove(arena);
         _hudSets.Remove(arena);
+        _hudTexts.Remove(arena);
     }
 }

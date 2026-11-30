@@ -14,6 +14,7 @@
 // the picture beside the pilot's name. The one on "every ship" is their banner, which the zone
 // shows (the server keeps it as the game's own 8-bit BMP and sets it as they enter an arena).
 import { busy as drawingPopup, aborted } from "./busy.js?v=1";
+import { partOf, noteSets } from "./graphics-sets.js?v=1";
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
 const API = "/account/api/armory";
 const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
@@ -94,6 +95,7 @@ async function load() {
   try {
     armory = await call("");
     kinds = armory.kinds;
+    noteSets(armory.sets);
   } catch {
     armory = null;
   }
@@ -365,7 +367,8 @@ function renderList() {
     const pick = document.createElement("button");
     pick.type = "button";
     pick.className = "thumb";
-    pick.title = `${it.name}: ${putOn(kind, k?.perShip ? ship : 0)}`;
+    const set = partOf(it.set);
+    pick.title = `${it.name}: ${putOn(kind, k?.perShip ? ship : 0)}${set ? ` (${set})` : ""}`;
     // its first frame, played as the game plays it while the pointer is over it (/arena/sprites.js);
     // a kind sprites.js doesn't know shows its first cell
     const art = window.DareSprites.iconCanvas(54, it.name);
@@ -377,6 +380,12 @@ function renderList() {
     name.className = "name";
     name.textContent = it.name;
     pick.append(art, name);
+    if (set) {
+      const line = document.createElement("span");
+      line.className = "set";
+      line.textContent = set;
+      pick.append(line);
+    }
     const on = (armory.slots[kind] ?? []).map((id, s) => (id === it.id ? (s ? String(s) : "all") : "")).filter(Boolean);
     if (on.length) {
       const badge = document.createElement("span");
@@ -614,6 +623,9 @@ dialog.addEventListener("close", () => { stopPlaying(); showReview(null); });
 // Reopening the overlay on this tab shows it afresh.
 new MutationObserver(() => { if (dialog.open && !panel.hidden) void refresh(); })
   .observe(dialog, { attributes: true, attributeFilter: ["open"] });
+// A set was put on (graphics-sets.js): show what is worn now.
+dialog.addEventListener("gfx-armory-changed", () => { if (!panel.hidden) void refresh(); });
+dialog.addEventListener("gfx-sets-known", () => { if (armory && !panel.hidden) renderList(); });
 // The tab bar (graphics-other.js) says which panel is showing.
 dialog.addEventListener("gfx-tab", (event) => {
   if (event.detail === "gfx-armory") { tabGroup = dialog.dataset.armoryGroup || "Weapons"; say(""); showReview(null); void refresh(); } else stopPlaying();

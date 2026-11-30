@@ -178,6 +178,7 @@ public sealed partial class AccountStore : IDisposable
         EnsurePeople(backup);
         CreateTutorialTable();
         AddLibraryPersons();
+        CreateSetTables();
     }
 
     public void Dispose()
