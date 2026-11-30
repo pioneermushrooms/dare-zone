@@ -1,4 +1,4 @@
-# Game mode — Phase 5: screen designer, looks, timers on the map (draft for Chris)
+# Game mode — Phase 5: screen designer, looks, timers on the map (approved by Chris, 2026-11-30)
 
 Parent design: `2026-11-27-game-mode-wizard-design.md` (Phase 5 row, "Map editor" Screen toggle, "Canned timer
 designs"). Builds on the live HUD (`2026-11-28-live-hud-timers-design.md`) and Phase 4
