@@ -1,0 +1,317 @@
+using Dare.Arenas.Core.Scripting;
+
+namespace Dare.Arenas.Tests;
+
+public class ArenaScriptTests
+{
+    /// <summary>Records host calls; Task 6 adds the actions and reads.</summary>
+    private sealed class FakeHost : IScriptHost
+    {
+        public List<string> Calls { get; } = [];
+    }
+
+    private sealed class FakeData : IScriptDataStore
+    {
+        public Dictionary<(string, long?), string> Rows { get; } = [];
+        public string? Load(string arena, long? person) => Rows.GetValueOrDefault((arena, person));
+        public void Save(string arena, long? person, string? name, string json) => Rows[(arena, person)] = json;
+        public IReadOnlyList<(string Name, double Value)> Top(string arena, string key, int n) => [];
+        public IReadOnlyList<long> Persons(string arena) => [];
+    }
+
+    private DateTime _now = new(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+
+    private ArenaScript Make(Func<double>? callMs = null) => new("#test", new FakeHost(), new FakeData(), () => _now, callMs);
+
+    private static ScriptPilot P(string name, int id = 1) => new(id, name, 1, 0, 100, 200, 5, 0, 3, 2, 42);
+
+    private static ArenaScript Loaded(ArenaScript s, string source)
+    {
+        Assert.Null(s.Load(source));
+        return s;
+    }
+
+    [Fact]
+    public void Handler_gets_payload()
+    {
+        var s = Loaded(Make(), "on('flag.captured', function(e) log(e.pilot.name, e.team) end)");
+        s.Raise(GameEvent.Of("flag.captured", ("pilot", P("Ann")), ("team", (short)1)));
+        Assert.EndsWith(" Ann 1", s.Log[^1]);
+    }
+
+    [Fact]
+    public void Pilot_tables_and_lists_have_all_fields()
+    {
+        var s = Loaded(Make(), """
+            on('x', function(e)
+              local p = e.pilot
+              log(p.id, p.name, p.ship, p.team, p.x, p.y, p.bounty, p.flags, p.kills, p.deaths)
+              log(#e.pilots, e.pilots[2].name, #e.teams, e.teams[1], e.none == nil, e.word)
+              local n = 0 for k, v in pairs(e) do n = n + 1 end
+              local m = 0 for i, v in ipairs(e.pilots) do m = m + 1 end
+              log(n, m)
+            end)
+            """);
+        s.Raise(GameEvent.Of("x", ("pilot", P("Ann", 7)),
+            ("pilots", (IReadOnlyList<ScriptPilot>)[P("Bo", 1), P("Cy", 2)]),
+            ("teams", (IReadOnlyList<short>)[(short)3, (short)4]), ("none", null), ("word", "hi")));
+        Assert.EndsWith(" 7 Ann 1 0 100 200 5 0 3 2", s.Log[^3]);
+        Assert.EndsWith(" 2 Cy 2 3 true hi", s.Log[^2]);
+        Assert.EndsWith(" 4 2", s.Log[^1]);
+    }
+
+    [Fact]
+    public void Log_lines_have_the_clock_time()
+    {
+        var s = Loaded(Make(), "log('hello', 3, true, nil)");
+        Assert.Equal("12:00:00 hello 3 true nil", s.Log[^1]);
+    }
+
+    [Fact]
+    public void Now_is_unix_seconds_from_the_clock()
+    {
+        var s = Loaded(Make(), "log(now())");
+        Assert.EndsWith(" " + new DateTimeOffset(_now).ToUnixTimeSeconds(), s.Log[^1]);
+    }
+
+    [Fact]
+    public void Compile_error_keeps_old_script()
+    {
+        var s = Loaded(Make(), "on('a', function() log('good') end)");
+        var err = s.Load("on(");
+        Assert.NotNull(err);
+        Assert.StartsWith("game.lua line 1: ", err);
+        s.Raise(GameEvent.Of("a"));
+        Assert.EndsWith(" good", s.Log[^1]);
+    }
+
+    [Fact]
+    public void Runtime_error_in_the_chunk_keeps_old_script()
+    {
+        var s = Loaded(Make(), "on('a', function() log('good') end)");
+        var err = s.Load("on('a', function() log('bad') end)\n\nerror('boom')");
+        Assert.NotNull(err);
+        Assert.StartsWith("game.lua line 3: ", err);
+        Assert.Contains("boom", err);
+        s.Raise(GameEvent.Of("a"));
+        Assert.EndsWith(" good", s.Log[^1]);
+        Assert.Equal(1, s.Stats.Handlers);
+    }
+
+    [Fact]
+    public void Runtime_error_logs_line_and_continues()
+    {
+        var s = Loaded(Make(), "on('a', function()\n  log('start')\n  local x = nil + 1\nend)");
+        s.Raise(GameEvent.Of("a"));
+        Assert.Contains("game.lua line 3: ", s.Log[^1]);
+        s.Raise(GameEvent.Of("a"));
+        Assert.EndsWith(" start", s.Log[^2]);
+        Assert.True(s.On);
+    }
+
+    [Fact]
+    public void Payload_is_read_only()
+    {
+        var s = Loaded(Make(), """
+            on('a', function(e) e.team = 5 end)
+            on('b', function(e) setmetatable(e, nil) end)
+            on('c', function(e) local f, t = pairs(e) t.team = 9 end)
+            on('d', function(e) log(e.team) end)
+            """);
+        var ev = GameEvent.Of("a", ("team", (short)1));
+        s.Raise(ev);
+        Assert.Contains("read-only", s.Log[^1]);
+        s.Raise(GameEvent.Of("b", ("team", (short)1)));
+        Assert.Contains("game.lua line 2: ", s.Log[^1]);
+        s.Raise(GameEvent.Of("c", ("team", (short)1)));
+        Assert.Contains("game.lua line 3: ", s.Log[^1]);
+        s.Raise(GameEvent.Of("d", ("team", (short)1)));
+        Assert.EndsWith(" 1", s.Log[^1]);
+        Assert.True(s.On);
+    }
+
+    [Fact]
+    public void Three_overruns_switch_off()
+    {
+        var s = Loaded(Make(), "on('a', function() while true do end end) on('b', function() log('b') end)");
+        var reasons = new List<string>();
+        s.SwitchedOff += reasons.Add;
+        s.Raise(GameEvent.Of("a"));
+        Assert.Contains(s.Log, l => l.Contains("stopped: too many steps"));
+        s.Raise(GameEvent.Of("a"));
+        Assert.True(s.On);
+        s.Raise(GameEvent.Of("a"));
+        Assert.False(s.On);
+        Assert.Equal(["used too much time"], reasons);
+        Assert.Equal("used too much time", s.OffReason);
+        var lines = s.Log.Count;
+        s.Raise(GameEvent.Of("b"));
+        s.Raise(GameEvent.Of("a"));
+        s.Tick();
+        Assert.Equal(lines, s.Log.Count);
+        Assert.Single(reasons);
+    }
+
+    [Fact]
+    public void Allocation_stop_counts_as_an_overrun()
+    {
+        var s = Loaded(Make(), "on('a', function() local t = {} for i = 1, 20 do t[i] = string.rep('x', 1000000) end end)");
+        s.Raise(GameEvent.Of("a"));
+        Assert.Contains(s.Log, l => l.Contains("stopped: allocated too much memory"));
+        Assert.Equal(1, s.Stats.Overruns);
+    }
+
+    [Fact]
+    public void Overruns_age_out()
+    {
+        var s = Loaded(Make(), "on('a', function() while true do end end)");
+        s.Raise(GameEvent.Of("a"));
+        s.Raise(GameEvent.Of("a"));
+        Assert.Equal(2, s.Stats.Overruns);
+        _now = _now.AddSeconds(61);
+        Assert.Equal(0, s.Stats.Overruns);
+        s.Raise(GameEvent.Of("a"));
+        Assert.True(s.On);
+        Assert.Equal(1, s.Stats.Overruns);
+    }
+
+    [Fact]
+    public void Slow_handlers_add_up()
+    {
+        // Each call is reported as taking 5 ms: four fit in the 20 ms second, the fifth goes over.
+        var s = Loaded(Make(callMs: () => 5), "on('a', function() end)");
+        for (var i = 0; i < 3; i++) s.Raise(GameEvent.Of("a"));
+        // The load chunk counted too: 4 × 5 ms = 20 ms, not over.
+        Assert.Equal(0, s.Stats.Overruns);
+        Assert.Equal(20, s.Stats.MsLastSecond);
+        s.Raise(GameEvent.Of("a"));
+        Assert.Equal(1, s.Stats.Overruns);
+        s.Raise(GameEvent.Of("a"));
+        s.Raise(GameEvent.Of("a"));
+        Assert.Equal(1, s.Stats.Overruns); // one overrun per window
+        _now = _now.AddSeconds(1);
+        for (var i = 0; i < 4; i++) s.Raise(GameEvent.Of("a"));
+        Assert.Equal(1, s.Stats.Overruns);
+        Assert.True(s.On);
+    }
+
+    [Fact]
+    public void Real_time_is_measured()
+    {
+        var s = Loaded(Make(), "on('a', function() local n = 0 for i = 1, 20000 do n = n + i end end)");
+        s.Raise(GameEvent.Of("a"));
+        Assert.True(s.Stats.MsLastSecond > 0);
+    }
+
+    [Fact]
+    public void After_and_every()
+    {
+        var s = Loaded(Make(), "after(2, function() log('after') end) every(1, function() log('every') end)");
+        int Count(string w) => s.Log.Count(l => l.EndsWith(" " + w));
+        s.Tick();
+        Assert.Equal(0, Count("after") + Count("every"));
+        _now = _now.AddSeconds(1);
+        s.Tick();
+        Assert.Equal((0, 1), (Count("after"), Count("every")));
+        _now = _now.AddSeconds(0.5);
+        s.Tick();
+        Assert.Equal((0, 1), (Count("after"), Count("every")));
+        _now = _now.AddSeconds(0.5);
+        s.Tick();
+        Assert.Equal((1, 2), (Count("after"), Count("every")));
+        _now = _now.AddSeconds(5);
+        s.Tick();
+        Assert.Equal((1, 3), (Count("after"), Count("every")));
+
+        var e = Make().Load("every(0.5, function() end)");
+        Assert.Contains("at least 1 second", e);
+        e = Make().Load("for i = 1, 9 do every(1, function() end) end");
+        Assert.Contains("at most 8", e);
+    }
+
+    [Fact]
+    public void Timer_errors_are_logged()
+    {
+        var s = Loaded(Make(), "every(1, function()\n  error('tick fail')\nend)");
+        _now = _now.AddSeconds(1);
+        s.Tick();
+        Assert.Contains("game.lua line 2: ", s.Log[^1]);
+        Assert.Contains("tick fail", s.Log[^1]);
+    }
+
+    [Fact]
+    public void Unload_stops_everything()
+    {
+        var s = Loaded(Make(), "after(1, function() log('ran') end) on('a', function() log('a') end)");
+        s.Unload();
+        s.Unload();
+        _now = _now.AddSeconds(2);
+        s.Tick();
+        s.Raise(GameEvent.Of("a"));
+        Assert.DoesNotContain(s.Log, l => l.EndsWith(" ran") || l.EndsWith(" a"));
+        Assert.False(s.On);
+        s.Dispose();
+    }
+
+    [Fact]
+    public void Memory_cap_switches_off()
+    {
+        // Each call keeps two 600,000-character strings (about 2.4 MB real, about 4.8 MB allocated):
+        // under 8 MB per call, but the kept estimate passes 16 MB after a few calls.
+        var s = Loaded(Make(), "local t = {} on('a', function() t[#t + 1] = string.rep('x', 600000) t[#t + 1] = string.rep('y', 600000) end)");
+        var reasons = new List<string>();
+        s.SwitchedOff += reasons.Add;
+        for (var i = 0; i < 10 && s.On; i++)
+        {
+            s.Raise(GameEvent.Of("a"));
+            _now = _now.AddSeconds(10);
+        }
+        Assert.False(s.On);
+        Assert.Equal(["uses too much memory"], reasons);
+        Assert.True(s.Stats.MemoryEstimate > 16L << 20);
+    }
+
+    [Fact]
+    public void Memory_is_checked_at_most_every_10_seconds()
+    {
+        var s = Loaded(Make(), "local t = {} on('a', function() t[#t + 1] = string.rep('x', 600000) t[#t + 1] = string.rep('y', 600000) end)");
+        for (var i = 0; i < 4; i++) s.Raise(GameEvent.Of("a"));
+        // Only the first allocating call was checked; the rest wait for the 10 s mark.
+        Assert.True(s.On);
+        _now = _now.AddSeconds(10);
+        s.Tick();
+        Assert.False(s.On);
+        Assert.Equal("uses too much memory", s.OffReason);
+    }
+
+    [Fact]
+    public void Log_keeps_200_lines()
+    {
+        var s = Loaded(Make(), "for i = 1, 250 do log('line', i) end");
+        Assert.Equal(200, s.Log.Count);
+        Assert.EndsWith(" line 51", s.Log[0]);
+        Assert.EndsWith(" line 250", s.Log[^1]);
+    }
+
+    [Fact]
+    public void Script_over_64_KB_is_refused()
+    {
+        var s = Make();
+        var err = s.Load(new string('-', 65537));
+        Assert.Contains("64 KB", err);
+        Assert.Null(s.Load(new string('-', 65536)));
+    }
+
+    [Fact]
+    public void Successful_load_replaces_handlers_and_timers()
+    {
+        var s = Loaded(Make(), "on('a', function() log('one') end) every(1, function() log('tick1') end)");
+        Loaded(s, "on('a', function() log('two') end)");
+        s.Raise(GameEvent.Of("a"));
+        _now = _now.AddSeconds(2);
+        s.Tick();
+        Assert.DoesNotContain(s.Log, l => l.EndsWith(" one") || l.EndsWith(" tick1"));
+        Assert.EndsWith(" two", s.Log[^1]);
+        Assert.Equal(1, s.Stats.Handlers);
+    }
+}

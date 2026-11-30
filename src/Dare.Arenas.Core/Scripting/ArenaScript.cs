@@ -1,0 +1,460 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.RegularExpressions;
+using MoonSharp.Interpreter;
+
+namespace Dare.Arenas.Core.Scripting;
+
+public sealed record ScriptStats(double MsLastSecond, int Overruns, long MemoryEstimate, int Handlers);
+
+/// <summary>
+/// One arena's script: loads game.lua into a sandbox, raises game events to its handlers, runs its timers,
+/// and switches it off when it uses too much time or memory. Runs on the server's main loop, so every Lua call
+/// is bounded (ScriptBudget) and no script error escapes.
+/// </summary>
+public sealed partial class ArenaScript : IDisposable
+{
+    public const int MaxSourceBytes = 64 * 1024, MaxLogLines = 200, MaxLogLine = 200, MaxQueue = 16;
+    public const int MaxEvery = 8, MaxAfter = 256, MaxHandlers = 256, OverrunsToSwitchOff = 3;
+    public const double MsPerSecond = 20, MaxTimerSeconds = 7 * 86400;
+    public const long MaxKeptBytes = 16L << 20, MemoryCheckAfterBytes = 1L << 20;
+    private static readonly TimeSpan OverrunSpan = TimeSpan.FromSeconds(60), MemoryEvery = TimeSpan.FromSeconds(10),
+        FlushEvery = TimeSpan.FromSeconds(5);
+
+    private sealed class Timer(DynValue fn, DateTime due, double interval)
+    {
+        public DynValue Fn { get; } = fn;
+        public DateTime Due { get; set; } = due;
+        public double Interval { get; } = interval; // 0 = after (runs once)
+    }
+
+    /// <summary>Everything one loaded game.lua owns; replaced whole on a successful Load.</summary>
+    private sealed class State(Script script, ScriptBudget budget)
+    {
+        public Script Script { get; } = script;
+        public ScriptBudget Budget { get; } = budget;
+        public Dictionary<string, List<DynValue>> Handlers { get; } = new(StringComparer.Ordinal);
+        public List<Timer> Timers { get; } = [];
+        public int HandlerCount { get; set; }
+        public int EveryCount { get; set; }
+    }
+
+    private readonly string _arena;
+    private readonly IScriptHost _host;
+    private readonly IScriptDataStore _data;
+    private readonly Func<DateTime> _clock;
+    private readonly Func<double>? _callMs;
+
+    private State? _state;
+    private string? _offReason;
+    private readonly Queue<string> _log = new();
+    private readonly Queue<GameEvent> _queue = new();
+    private bool _queueDropped, _busy;
+
+    private long _windowSecond = long.MinValue;
+    private double _windowMs;
+    private bool _windowCounted;
+    private readonly List<DateTime> _overruns = [];
+
+    private bool _memoryDirty;
+    private DateTime _lastMemoryCheck = DateTime.MinValue, _lastFlush;
+    private long _memoryEstimate;
+
+    /// <param name="callMs">Test hook: if set, replaces the stopwatch reading of how long each Lua call took.</param>
+    public ArenaScript(string arena, IScriptHost host, IScriptDataStore data, Func<DateTime> clock, Func<double>? callMs = null)
+    {
+        _arena = arena;
+        _host = host;
+        _data = data;
+        _clock = clock;
+        _callMs = callMs;
+    }
+
+    public string Arena => _arena;
+    public bool On => _state != null;
+    public string? OffReason => _offReason;
+    public event Action<string>? SwitchedOff;
+    public IReadOnlyList<string> Log => _log.ToArray();
+
+    public ScriptStats Stats
+    {
+        get
+        {
+            var now = _clock();
+            var sec = Second(now);
+            var ms = _windowSecond == sec || _windowSecond == sec - 1 ? _windowMs : 0;
+            return new ScriptStats(ms, _overruns.Count(t => now - t < OverrunSpan), _memoryEstimate, _state?.HandlerCount ?? 0);
+        }
+    }
+
+    /// <summary>Loads game.lua. Returns null when it loaded, else the error ("game.lua line N: …"); on error the previous script keeps running.</summary>
+    public string? Load(string source)
+    {
+        if (_busy) return "game.lua can't be loaded while the script is running";
+        if (Encoding.UTF8.GetByteCount(source) > MaxSourceBytes) return $"game.lua is over the {MaxSourceBytes / 1024} KB limit";
+
+        var budget = new ScriptBudget();
+        var st = new State(ScriptSandbox.Create(budget), budget);
+        InstallGlobals(st);
+        DynValue chunk;
+        try
+        {
+            chunk = st.Script.LoadString(source, null, "game.lua");
+        }
+        catch (InterpreterException e)
+        {
+            return Friendly(e);
+        }
+        _busy = true;
+        string? error;
+        try { error = Invoke(st, "game.lua", chunk, [], loading: true); }
+        finally { _busy = false; }
+        if (error != null) return error;
+
+        if (_state != null) Flush();
+        _state = st;
+        _offReason = null;
+        _overruns.Clear();
+        _queue.Clear();
+        _queueDropped = false;
+        _memoryEstimate = 0;
+        _lastFlush = _clock();
+        MaybeCheckMemory();
+        return null;
+    }
+
+    /// <summary>Raises an event to the script's handlers. While a handler is running it is queued (at most 16) and run after it, never nested.</summary>
+    public void Raise(GameEvent e)
+    {
+        if (_state == null) return;
+        if (_busy)
+        {
+            if (_queue.Count < MaxQueue) _queue.Enqueue(e);
+            else if (!_queueDropped)
+            {
+                _queueDropped = true;
+                AddLog($"too many events at once: dropped {e.Name} and any more until the queue empties");
+            }
+            return;
+        }
+        _busy = true;
+        try
+        {
+            Dispatch(e);
+            Drain();
+        }
+        finally { _busy = false; }
+        MaybeCheckMemory();
+    }
+
+    /// <summary>Runs due after/every timers, flushes saved data every 5 s, and runs a waiting memory check.</summary>
+    public void Tick()
+    {
+        var st = _state;
+        if (st == null || _busy) return;
+        var now = _clock();
+        _busy = true;
+        try
+        {
+            foreach (var t in st.Timers.Where(t => t.Due <= now).OrderBy(t => t.Due).ToList())
+            {
+                if (_state != st) break;
+                if (t.Interval == 0) st.Timers.Remove(t);
+                else t.Due = now.AddSeconds(t.Interval);
+                Invoke(st, t.Interval == 0 ? "after timer" : "every timer", t.Fn, []);
+                Drain();
+            }
+        }
+        finally { _busy = false; }
+        if (_state == st && now - _lastFlush >= FlushEvery)
+        {
+            Flush();
+            _lastFlush = now;
+        }
+        MaybeCheckMemory();
+    }
+
+    /// <summary>Flushes saved data and drops handlers and timers. Idempotent; later Raise/Tick do nothing.</summary>
+    public void Unload()
+    {
+        if (_state == null) return;
+        Flush();
+        _state = null;
+        _queue.Clear();
+    }
+
+    public void Dispose() => Unload();
+
+    private void SwitchOff(string reason)
+    {
+        if (_state == null) return;
+        AddLog($"switched off: {reason}");
+        Unload();
+        _offReason = reason;
+        SwitchedOff?.Invoke(reason);
+    }
+
+    /// <summary>Saved data is written here (Task 7): at most every 5 s and on unload.</summary>
+    private void Flush()
+    {
+    }
+
+    private void Dispatch(GameEvent e)
+    {
+        var st = _state;
+        if (st == null || !st.Handlers.TryGetValue(e.Name, out var handlers)) return;
+        foreach (var h in handlers.ToArray())
+        {
+            if (_state != st) return;
+            Invoke(st, $"on(\"{e.Name}\")", h, [Payload(st.Script, e)]);
+        }
+    }
+
+    private void Drain()
+    {
+        while (_queue.Count > 0 && _state != null) Dispatch(_queue.Dequeue());
+        _queue.Clear();
+        _queueDropped = false;
+    }
+
+    /// <summary>
+    /// The one way into Lua: budget, time, errors, overruns and the memory trigger. Logs errors and returns null,
+    /// except while loading, when it returns the error and leaves overruns alone (the owner sees the error directly).
+    /// </summary>
+    private string? Invoke(State st, string where, DynValue fn, DynValue[] args, bool loading = false)
+    {
+        string? error = null;
+        bool stopped = false, broken = false;
+        var start = Stopwatch.GetTimestamp();
+        st.Budget.Begin();
+        try
+        {
+            st.Script.Call(fn, args);
+        }
+        catch (ScriptBudgetException e)
+        {
+            stopped = true;
+            error = $"{where} stopped: {e.Message switch
+            {
+                "script ran too many steps" => "too many steps",
+                "script allocated too much memory" => "allocated too much memory",
+                var m => m,
+            }}";
+        }
+        catch (InterpreterException e)
+        {
+            error = Friendly(e);
+        }
+        catch (Exception e)
+        {
+            // Not a script error: MoonSharp itself failed. The state may be damaged, so the script can't go on.
+            broken = true;
+            error = $"{where} failed inside the script engine ({e.GetType().Name})";
+        }
+        if (st.Budget.Allocated > MemoryCheckAfterBytes) _memoryDirty = true;
+        var ms = _callMs?.Invoke() ?? Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+
+        var now = _clock();
+        var sec = Second(now);
+        if (sec != _windowSecond)
+        {
+            _windowSecond = sec;
+            _windowMs = 0;
+            _windowCounted = false;
+        }
+        _windowMs += ms;
+        var overrun = stopped;
+        if (_windowMs > MsPerSecond && !_windowCounted)
+        {
+            _windowCounted = true;
+            overrun = true;
+        }
+
+        if (loading) return error;
+        if (error != null) AddLog(error);
+        if (broken)
+        {
+            SwitchOff("hit an error in the script engine");
+            return null;
+        }
+        if (overrun)
+        {
+            _overruns.RemoveAll(t => now - t >= OverrunSpan);
+            _overruns.Add(now);
+            if (_overruns.Count >= OverrunsToSwitchOff) SwitchOff("used too much time");
+        }
+        return null;
+    }
+
+    private void MaybeCheckMemory()
+    {
+        var st = _state;
+        if (st == null || !_memoryDirty) return;
+        var now = _clock();
+        if (now - _lastMemoryCheck < MemoryEvery) return;
+        _memoryDirty = false;
+        _lastMemoryCheck = now;
+        // Handler and timer closures aren't reachable from globals, so they are walked as extra roots.
+        var roots = st.Handlers.Values.SelectMany(l => l).Concat(st.Timers.Select(t => t.Fn)).ToList();
+        _memoryEstimate = ScriptMemory.Estimate(st.Script, roots, stopAfter: MaxKeptBytes);
+        if (_memoryEstimate > MaxKeptBytes) SwitchOff("uses too much memory");
+    }
+
+    private void AddLog(string text)
+    {
+        if (text.Length > MaxLogLine) text = text[..(MaxLogLine - 1)] + "…";
+        _log.Enqueue($"{_clock():HH:mm:ss} {text}");
+        while (_log.Count > MaxLogLines) _log.Dequeue();
+    }
+
+    private static long Second(DateTime t) => t.Ticks / TimeSpan.TicksPerSecond;
+
+    [GeneratedRegex(@"^[^:(]*:\((\d+),[^)]*\):\s*")]
+    private static partial Regex Location();
+
+    /// <summary>MoonSharp's "game.lua:(5,10-14): text" becomes "game.lua line 5: text".</summary>
+    private static string Friendly(InterpreterException e)
+    {
+        var msg = e.DecoratedMessage ?? e.Message;
+        var m = Location().Match(msg);
+        return m.Success ? $"game.lua line {m.Groups[1].Value}: {msg[m.Length..]}" : $"game.lua: {msg}";
+    }
+
+    // ---- Lua globals: on, every, after, log, now ----
+
+    private void InstallGlobals(State st)
+    {
+        var g = st.Script.Globals;
+        g["on"] = DynValue.NewCallback((_, a) =>
+        {
+            if (a.Count < 2 || a[0].Type != DataType.String || !IsFunction(a[1]))
+                throw new ScriptRuntimeException("on: expects an event name and a function, like on(\"flag.captured\", function(e) ... end)");
+            if (st.HandlerCount >= MaxHandlers) throw new ScriptRuntimeException($"on: at most {MaxHandlers} handlers");
+            if (!st.Handlers.TryGetValue(a[0].String, out var list)) st.Handlers[a[0].String] = list = [];
+            list.Add(a[1]);
+            st.HandlerCount++;
+            return DynValue.Nil;
+        });
+        g["every"] = DynValue.NewCallback((_, a) =>
+        {
+            var sec = TimerArgs(a, "every");
+            if (sec < 1) throw new ScriptRuntimeException("every: the interval must be at least 1 second");
+            if (st.EveryCount >= MaxEvery) throw new ScriptRuntimeException($"every: at most {MaxEvery} per script");
+            st.EveryCount++;
+            st.Timers.Add(new Timer(a[1], _clock().AddSeconds(sec), sec));
+            return DynValue.Nil;
+        });
+        g["after"] = DynValue.NewCallback((_, a) =>
+        {
+            var sec = TimerArgs(a, "after");
+            if (st.Timers.Count(t => t.Interval == 0) >= MaxAfter)
+                throw new ScriptRuntimeException($"after: at most {MaxAfter} waiting at once");
+            st.Timers.Add(new Timer(a[1], _clock().AddSeconds(sec), 0));
+            return DynValue.Nil;
+        });
+        g["log"] = DynValue.NewCallback((_, a) =>
+        {
+            var sb = new StringBuilder();
+            for (var i = 0; i < a.Count && sb.Length <= MaxLogLine; i++)
+            {
+                if (i > 0) sb.Append(' ');
+                sb.Append(a[i].ToPrintString());
+            }
+            AddLog(sb.ToString());
+            return DynValue.Nil;
+        });
+        g["now"] = DynValue.NewCallback((_, _) =>
+            DynValue.NewNumber(new DateTimeOffset(DateTime.SpecifyKind(_clock(), DateTimeKind.Utc)).ToUnixTimeSeconds()));
+    }
+
+    private static bool IsFunction(DynValue v) => v.Type is DataType.Function or DataType.ClrFunction;
+
+    private static double TimerArgs(CallbackArguments a, string name)
+    {
+        if (a.Count < 2 || a[0].Type != DataType.Number || !IsFunction(a[1]))
+            throw new ScriptRuntimeException($"{name}: expects seconds and a function, like {name}(5, function() ... end)");
+        var sec = a[0].Number;
+        if (double.IsNaN(sec) || sec < 0 || sec > MaxTimerSeconds)
+            throw new ScriptRuntimeException($"{name}: seconds must be from 0 to {MaxTimerSeconds}");
+        return sec;
+    }
+
+    // ---- Event payloads: fresh read-only tables ----
+
+    private static DynValue Payload(Script s, GameEvent e)
+    {
+        var data = new Table(s);
+        foreach (var (key, value) in e.Fields)
+        {
+            var v = ToLua(s, value);
+            if (v.IsNotNil()) data[key] = v;
+        }
+        return ReadOnly(s, data);
+    }
+
+    private static DynValue ToLua(Script s, object? value) => value switch
+    {
+        null => DynValue.Nil,
+        string x => DynValue.NewString(x),
+        bool x => DynValue.NewBoolean(x),
+        short x => DynValue.NewNumber(x),
+        int x => DynValue.NewNumber(x),
+        long x => DynValue.NewNumber(x),
+        double x => DynValue.NewNumber(x),
+        ScriptPilot p => Pilot(s, p),
+        IReadOnlyList<ScriptPilot> ps => List(s, ps.Select(p => Pilot(s, p))),
+        IReadOnlyList<short> ts => List(s, ts.Select(t => DynValue.NewNumber(t))),
+        _ => throw new ArgumentException($"event field of type {value.GetType().Name} can't be given to a script"),
+    };
+
+    private static DynValue Pilot(Script s, ScriptPilot p)
+    {
+        var t = new Table(s)
+        {
+            ["id"] = p.Id, ["name"] = p.Name, ["ship"] = p.Ship, ["team"] = (int)p.Team, ["x"] = p.X, ["y"] = p.Y,
+            ["bounty"] = p.Bounty, ["flags"] = p.Flags, ["kills"] = p.Kills, ["deaths"] = p.Deaths,
+        };
+        return ReadOnly(s, t);
+    }
+
+    private static DynValue List(Script s, IEnumerable<DynValue> items)
+    {
+        var t = new Table(s);
+        var i = 1;
+        foreach (var v in items) t[i++] = v;
+        return ReadOnly(s, t);
+    }
+
+    private static readonly DynValue ReadOnlyError = DynValue.NewCallback((_, _) =>
+        throw new ScriptRuntimeException("this table is read-only"));
+
+    /// <summary>
+    /// An empty proxy whose metatable reads from data. pairs/ipairs/# go through metamethods that never hand out
+    /// the data table itself, and __metatable stops setmetatable from unlocking it.
+    /// </summary>
+    private static DynValue ReadOnly(Script s, Table data)
+    {
+        var proxy = DynValue.NewTable(s);
+        var next = DynValue.NewCallback((_, a) =>
+        {
+            var p = data.NextKey(a.Count > 1 ? a[1] : DynValue.Nil);
+            return p == null || p.Value.Key.IsNil() ? DynValue.Nil : DynValue.NewTuple(p.Value.Key, p.Value.Value);
+        });
+        var inext = DynValue.NewCallback((_, a) =>
+        {
+            var i = (a.Count > 1 && a[1].Type == DataType.Number ? (int)a[1].Number : 0) + 1;
+            var v = data.Get(i);
+            return v.IsNil() ? DynValue.Nil : DynValue.NewTuple(DynValue.NewNumber(i), v);
+        });
+        proxy.Table.MetaTable = new Table(s)
+        {
+            ["__index"] = data,
+            ["__newindex"] = ReadOnlyError,
+            ["__len"] = DynValue.NewCallback((_, _) => DynValue.NewNumber(data.Length)),
+            ["__pairs"] = DynValue.NewCallback((_, _) => DynValue.NewTuple(next, proxy, DynValue.Nil)),
+            ["__ipairs"] = DynValue.NewCallback((_, _) => DynValue.NewTuple(inext, proxy, DynValue.NewNumber(0))),
+            ["__metatable"] = "read-only",
+        };
+        return proxy;
+    }
+}

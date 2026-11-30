@@ -1,0 +1,14 @@
+namespace Dare.Arenas.Core.Scripting;
+
+/// <summary>A pilot as a script sees it. PersonId is for saved data, not shown to the script.</summary>
+public sealed record ScriptPilot(int Id, string Name, int Ship, short Team, int X, int Y, int Bounty, int Flags, int Kills, int Deaths, long? PersonId);
+
+/// <summary>
+/// An event raised to a script. Field values: ScriptPilot, short (team), int, string,
+/// IReadOnlyList&lt;ScriptPilot&gt;, IReadOnlyList&lt;short&gt;, or null.
+/// </summary>
+public sealed record GameEvent(string Name, IReadOnlyList<KeyValuePair<string, object?>> Fields)
+{
+    public static GameEvent Of(string name, params (string Key, object? Value)[] fields) =>
+        new(name, fields.Select(f => new KeyValuePair<string, object?>(f.Key, f.Value)).ToArray());
+}
