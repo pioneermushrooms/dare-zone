@@ -36,7 +36,7 @@ if [ $SET_KEY != 0 ]; then
 fi
 
 echo "== copying ships/ to $HOST:/opt/dare-ships"
-COPYFILE_DISABLE=1 tar -C ships --exclude __pycache__ -czf - foundation_ships shipgen.py graphics.py relief.py service.py requirements.txt pyproject.toml | $SSH "$HOST" 'set -e
+COPYFILE_DISABLE=1 tar -C ships --exclude __pycache__ -czf - foundation_ships shipgen.py graphics.py relief.py digits.py service.py requirements.txt pyproject.toml | $SSH "$HOST" 'set -e
   id -u dare-ships >/dev/null 2>&1 || useradd --system --home /opt/dare-ships --shell /usr/sbin/nologin dare-ships
   mkdir -p /opt/dare-ships && rm -f /opt/dare-ships/._* /opt/dare-ships/stylegen.py /opt/dare-ships/style-refs.png && tar -C /opt/dare-ships -xzf - && chown -R root:root /opt/dare-ships'
 
