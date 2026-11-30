@@ -261,6 +261,95 @@ def _dissolve(img: Image.Image, amount: float, seed: int) -> Image.Image:
     return out
 
 
+LUMA = (0.3, 0.59, 0.11)
+
+
+def _cooling_ramp(img: Image.Image):
+    """The picture's own colours by brightness (a 256 x 3 array of colour per unit of luminance):
+    what a pixel looks like as it cools to a darker brightness. Fire runs white, yellow, orange,
+    red, dark red, as the stock explosions do; blue plasma runs white, cyan, blue."""
+    import numpy as np
+
+    a = np.asarray(img.convert("RGBA"), dtype=np.float32)
+    on = a[..., 3] > 0
+    rgb = a[..., :3][on]
+    ramp = np.zeros((256, 3), np.float32)
+    if not len(rgb):
+        ramp[:] = 1.0
+        return ramp
+    v = rgb @ LUMA
+    keep = v > 8
+    rgb, v = rgb[keep], v[keep]
+    if not len(rgb):
+        ramp[:] = 1.0
+        return ramp
+    chroma = rgb / v[:, None]  # the colour, its brightness taken out (white and yellow stay apart)
+    bins = np.clip((v / 8).astype(int), 0, 31)
+    sums = np.zeros((32, 3), np.float32)
+    counts = np.zeros(32, np.float32)
+    np.add.at(sums, bins, chroma)
+    np.add.at(counts, bins, 1)
+    have = counts > 0
+    idx = np.arange(32)
+    table = np.stack([np.interp(idx, idx[have], sums[have, c] / counts[have]) for c in range(3)], 1)
+    # smooth it so neighbouring brightnesses don't band
+    k = np.array([1, 2, 3, 2, 1], np.float32) / 9
+    table = np.stack([np.convolve(np.pad(table[:, c], 2, mode="edge"), k, "valid") for c in range(3)], 1)
+    ramp = np.stack([np.interp(np.arange(256) / 8, idx, table[:, c]) for c in range(3)], 1)
+    return ramp
+
+
+def _burn_out(img: Image.Image, heat: float, thin: float, seed: int, ramp=None, *,
+              deepen: float = 1.0, grain: int = 10) -> Image.Image:
+    """`img` cooled and burnt out the way the stock explosions fade (black is see-through in the
+    game, so fading is darkening, not transparency):
+
+    heat  1 as drawn .. toward 0: every pixel darkens to `heat` of its brightness and takes the
+          colour the picture has at that darker brightness (its cooling ramp), so a fireball
+          goes yellow, orange, red, dark red, as the stock ones do. `deepen` 1: embers deepen
+          in colour as they cool (fire); below 0 they grey out instead (smoke, as the stock
+          rocket's does).
+    thin  0 whole .. 1 gone: the cloud breaks up in soft patches that grow from its dimmest
+          parts, about 1/`grain` of the picture across. The patches come from `seed` alone, so they grow steadily frame to frame
+          rather than jumping about."""
+    import numpy as np
+
+    if heat >= 1 and thin <= 0:
+        return img
+    a = np.asarray(img.convert("RGBA"), dtype=np.float32)
+    rgb, alpha = a[..., :3], a[..., 3]
+    v = rgb @ LUMA
+    if ramp is None:
+        ramp = _cooling_ramp(img)
+    # the dim parts cool faster than the bright ones, so the cloud gains contrast as it goes
+    rel = (v / max(1.0, float(v.max())))[..., None]
+    nv = np.clip(v * max(0.0, heat) ** (1.6 - 0.8 * rel[..., 0]), 0, 255)
+    chroma = ramp[nv.astype(int)]
+    cool = 1 - min(1.0, max(0.0, heat))
+    top = chroma.max(2, keepdims=True)
+    if cool and deepen > 0:
+        # embers are deeper in colour than the flame (fire reddens, blue plasma deepens); the
+        # brightest parts least, so the cloud keeps its texture
+        chroma = top * (chroma / np.maximum(top, 1e-6)) ** (1 + 7 * deepen * cool ** 1.4 * (1 - 0.5 * rel))
+    elif cool and deepen < 0:
+        chroma = top - (top - chroma) * max(0.0, 1 + deepen * cool)
+    out = np.minimum(chroma * nv[..., None], 255)
+    if thin > 0:
+        S = img.width
+        n = max(3, S * grain // 100)
+        r = random.Random(seed)
+        noise = Image.new("L", (n, n))
+        noise.putdata([r.randrange(256) for _ in range(n * n)])
+        noise = np.asarray(noise.resize(img.size, Image.BICUBIC).filter(ImageFilter.GaussianBlur(S / (4 * grain))),
+                           dtype=np.float32) / 255
+        noise = (noise - noise.min()) / max(1e-6, noise.max() - noise.min())
+        bright = v / max(1.0, float(v[alpha > 0].max()) if (alpha > 0).any() else 1.0)
+        score = 0.65 * noise + 0.35 * bright
+        alpha = alpha * np.clip((score - thin) / 0.12, 0, 1)
+    res = np.dstack([out, alpha]).clip(0, 255).astype(np.uint8)
+    return Image.fromarray(res, "RGBA")
+
+
 def _bolt(d: ImageDraw.ImageDraw, c: float, r0: float, r1: float, a: float, rng: random.Random, fill, width: int):
     """A jagged lightning stroke from radius r0 to r1 along angle a."""
     pts = []
@@ -616,7 +705,8 @@ def _burst_frame(style: str, S: int, hue: float, t: float, debris, seed: int) ->
             x, y = c + math.cos(a + 0.3) * r, c + math.sin(a + 0.3) * r
             k = S * 0.03 * (1 - t) + 1
             d.ellipse((x - k, y - k, x + k, y + k), fill=_rgb(hue + 0.05, 0.4, 1.0))
-        img = _dissolve(img, 0.1 + max(0.0, (t - 0.45) / 0.55 * 0.85), seed + int(t * 1000))
+        heat, thin = _fireball_fade(t)
+        img = _burn_out(img, 0.3 + 0.7 * heat, thin, seed)
     elif style == "emp":  # an electric ring rushing outward, crackling, then gone
         R = S * (0.1 + 0.38 * t)
         for i in range(4, 0, -1):
@@ -628,7 +718,7 @@ def _burst_frame(style: str, S: int, hue: float, t: float, debris, seed: int) ->
             a = rng.uniform(0, 2 * math.pi)
             _bolt(d, c, R * rng.uniform(0.1, 0.5), R * 1.05, a, rng, _rgb(hue, 0.25, 0.4 + 0.6 * fade), max(2, int(S * 0.025)))
         if t > 0.5:
-            img = _dissolve(img, (t - 0.5) / 0.5 * 0.9, seed + int(t * 1000))
+            img = _burn_out(img, 1 - 0.6 * (t - 0.5) / 0.5, 0.72 * ((t - 0.5) / 0.5) ** 1.6, seed, grain=30)
     elif style == "warp":  # arms swirl in, flash, and swirl out
         R = S * 0.46 * math.sin(math.pi * t)
         for k in range(3):
@@ -660,8 +750,16 @@ def _burst_frame(style: str, S: int, hue: float, t: float, debris, seed: int) ->
             u = (t - 0.45) / 0.55
             R = S * (0.34 + 0.12 * u)  # starts where the ball ended, so it only grows
             ring(R, _rgb(hue, 0.35 * (1 - u), 0.7 - 0.3 * u), R * 0.45)
-            img = _dissolve(img, 0.25 + 0.7 * u, seed + int(t * 1000))
+            img = _burn_out(img, 1 - 0.6 * u, 0.75 * u ** 1.3, seed, deepen=-0.9)
     return img
+
+
+def _fireball_fade(t: float) -> tuple[float, float]:
+    """(heat, thin) for an explosion at time t, as the stock ones go: bright until about three
+    quarters through, then cooling fast and slower toward a dim red (an eighth of its brightness),
+    breaking up only over the last frames."""
+    w = max(0.0, (t - 0.72) / 0.28)
+    return 0.13 + 0.87 * (1 - w) ** 2, 0.6 * max(0.0, (w - 0.15) / 0.85) ** 0.8
 
 
 def _whiten(img: Image.Image, k: float) -> Image.Image:
@@ -676,31 +774,37 @@ def _whiten(img: Image.Image, k: float) -> Image.Image:
 def _burst_from_drawing(style: str, img: Image.Image, t: float, seed: int) -> Image.Image:
     """Frame at time t in [0, 1] of a one-shot animation made from one drawing of the effect at
     its fullest (`img`, at 4x): each style moves it the way the stock animation moves."""
-    frame = seed + int(t * 1000)
-    if style in ("explosion", "spark"):  # flash and bloom out, then spread, darken and break up
-        if t < 0.3:
-            u = t / 0.3
+    # Fading is cooling and darkening toward the black the game sees through, then breaking up
+    # in soft patches (_burn_out), as the stock sheets do; never holes punched at random.
+    ramp = _cooling_ramp(img)
+    if style in ("explosion", "spark"):  # flash and bloom out, spread, then cool and burn out
+        if t < 0.35:
+            u = t / 0.35
             return _whiten(_scaled(img, 0.2 + 0.8 * (1 - (1 - u) ** 2)), 0.7 * (1 - u))
-        v = (t - 0.3) / 0.7
-        return _dissolve(_shade(_scaled(img, 1 + 0.3 * v), 1 - 0.55 * v), 0.05 + 0.9 * v ** 1.3, frame)
+        v = (t - 0.35) / 0.65
+        heat, thin = _fireball_fade(t)
+        return _burn_out(_scaled(img, 1 + 0.2 * v), heat, thin, seed, ramp)
     if style == "emp":  # rushes outward, crackling (a small twitch every frame), then gone
         out = _scaled(img, 0.15 + 0.95 * t).rotate((-1) ** int(t * 40) * 10, resample=Image.BICUBIC)
         out = _whiten(out, 0.5 * (1 - t) ** 2)
-        return _dissolve(out, (t - 0.5) / 0.5 * 0.9, frame) if t > 0.5 else out
+        if t <= 0.4:
+            return out
+        u = (t - 0.4) / 0.6
+        return _burn_out(out, 1 - 0.35 * u, 0.7 * max(0.0, (u - 0.2) / 0.8) ** 0.9, seed, ramp, grain=30)
     if style == "warp":  # swirls in from a point, flashes, and swirls out
         k = math.sin(math.pi * t)
         return _whiten(_scaled(img, 0.1 + 0.9 * k).rotate(-t * 540, resample=Image.BICUBIC), 0.5 * (1 - k))
     if style == "grow":  # repel: only grows, thinning out
-        out = _shade(_scaled(img, 0.15 + 0.85 * t), 1.0, 1 - 0.6 * t)
-        return _dissolve(out, (t - 0.6) / 0.4 * 0.85, frame) if t > 0.6 else out
+        return _burn_out(_scaled(img, 0.15 + 0.85 * t), 1 - 0.72 * t, 0.35 * max(0.0, (t - 0.7) / 0.3), seed, ramp,
+                         deepen=0)
     if style in ("rocket", "puff"):  # a flash, a swell, then smoke breaking up
         if t < 0.1:
             return _whiten(_scaled(img, 0.3 + 2 * t), 0.8)
         if t < 0.5:
             u = (t - 0.1) / 0.4
             return _whiten(_scaled(img, 0.5 + 0.5 * u), 0.3 * (1 - u))
-        v = (t - 0.5) / 0.5
-        return _dissolve(_shade(_scaled(img, 1 + 0.15 * v), 1 - 0.5 * v), 0.2 + 0.75 * v, frame)
+        v = (t - 0.5) / 0.5  # smoke: dims steadily, thinning as it goes
+        return _burn_out(_scaled(img, 1 + 0.15 * v), 0.75 - 0.6 * v, 0.75 * v ** 1.3, seed, ramp, deepen=-0.9)
     return img
 
 
