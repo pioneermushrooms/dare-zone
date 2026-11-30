@@ -34,6 +34,7 @@ public sealed partial class ArenaOwnership
         Add("rmlvz", Command_rmlvz);
         Add("weblogin", Command_weblogin);
         Add("bots", Command_bots);
+        Add("gamemode", Command_gamemode); // anyone sees the arena's game mode; owners and co-mods list and switch
 
         // voice menu (any player; the Dare client's V menu sends these)
         Add("v", Command_v);
