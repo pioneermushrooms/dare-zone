@@ -20,11 +20,13 @@ internal static class ScriptLibrary
         str["rep"] = DynValue.NewCallback((ctx, a) =>
         {
             var x = a.AsType(0, "rep", DataType.String).String;
-            var n = (long)Math.Max(0, Math.Min(int.MaxValue, a.AsType(1, "rep", DataType.Number).Number));
+            var nv = a.AsType(1, "rep", DataType.Number).Number;
+            var n = double.IsNaN(nv) || nv < 1 ? 0L : (long)Math.Min(int.MaxValue, nv);
             var sep = a.Count > 2 && a[2].Type == DataType.String ? a[2].String : "";
-            if ((long)x.Length * n + (long)sep.Length * Math.Max(0, n - 1) > MaxString)
+            if (n == 0 || x.Length + sep.Length == 0) return DynValue.NewString("");
+            if ((long)x.Length * n + (long)sep.Length * (n - 1) > MaxString)
                 throw new ScriptRuntimeException($"string.rep: result over {MaxString} characters");
-            var sb = new StringBuilder();
+            var sb = new StringBuilder(checked((int)((long)x.Length * n + (long)sep.Length * (n - 1))));
             for (long i = 0; i < n; i++)
             {
                 if (i > 0) sb.Append(sep);
@@ -92,21 +94,37 @@ internal static class ScriptLibrary
                 var whole = subj.Substring(st - 1, en - st + 1);
                 var caps = t.Length > 2 ? t.Skip(2).ToArray() : [DynValue.NewString(whole)];
                 sb.Append(subj, pos - 1, st - pos);
-                var rep = repl.Type switch
+                if (repl.Type == DataType.String)
                 {
-                    DataType.String => DynValue.NewString(Regex.Replace(repl.String, "%(.)", m => m.Groups[1].Value switch
+                    // expand into the shared builder, checking the cap as we go
+                    var rs = repl.String;
+                    for (var k = 0; k < rs.Length; k++)
                     {
-                        "%" => "%",
-                        "0" => whole,
-                        var d when d.Length == 1 && char.IsAsciiDigit(d[0]) && d[0] - '0' <= caps.Length => caps[d[0] - '1'].CastToString() ?? "",
-                        _ => throw new ScriptRuntimeException("invalid use of '%' in replacement string"),
-                    })),
-                    DataType.Table => repl.Table.Get(caps[0]),
-                    DataType.Function or DataType.ClrFunction => sc.Call(repl, caps),
-                    _ => throw new ScriptRuntimeException("bad argument #3 to 'gsub' (string/function/table expected)"),
-                };
-                if (rep.Type == DataType.Nil || (rep.Type == DataType.Boolean && !rep.Boolean)) sb.Append(whole);
-                else sb.Append(rep.CastToString());
+                        if (rs[k] != '%') { sb.Append(rs[k]); }
+                        else
+                        {
+                            if (++k >= rs.Length) throw new ScriptRuntimeException("invalid use of '%' in replacement string");
+                            var c = rs[k];
+                            if (c == '%') sb.Append('%');
+                            else if (c == '0') sb.Append(whole);
+                            else if (c >= '1' && c <= '9' && c - '0' <= caps.Length) sb.Append(caps[c - '1'].CastToString() ?? "");
+                            else throw new ScriptRuntimeException("invalid use of '%' in replacement string");
+                        }
+                        if (sb.Length > MaxString) throw new ScriptRuntimeException($"string.gsub: result over {MaxString} characters");
+                    }
+                }
+                else
+                {
+                    var rep = repl.Type switch
+                    {
+                        DataType.Table => repl.Table.Get(caps[0]),
+                        DataType.Function or DataType.ClrFunction => sc.Call(repl, caps).ToScalar(),
+                        _ => throw new ScriptRuntimeException("bad argument #3 to 'gsub' (string/function/table expected)"),
+                    };
+                    if (rep.Type is DataType.Void or DataType.Nil || (rep.Type == DataType.Boolean && !rep.Boolean)) sb.Append(whole);
+                    else if (rep.Type is DataType.String or DataType.Number) sb.Append(rep.CastToString());
+                    else throw new ScriptRuntimeException($"invalid replacement value (a {rep.Type.ToLuaTypeString()})");
+                }
                 n++;
                 if (sb.Length > MaxString) throw new ScriptRuntimeException($"string.gsub: result over {MaxString} characters");
                 b.CheckAlloc();

@@ -56,4 +56,38 @@ public class ScriptLibraryTests
         Assert.Equal("", Run("return ('ab'):rep(0)").String);
         Assert.Equal("hello", Run("return ('say hello'):match('%a+$')").String);
     }
+
+    [Theory]
+    [InlineData("return (''):rep(2e9)")]
+    [InlineData("return (''):rep(2e9, '')")]
+    [InlineData("return ('x'):rep(0/0)")]
+    public void Rep_of_nothing_is_instant_and_empty(string code) => Assert.Equal("", Run(code).ToScalar().String);
+
+    [Fact]
+    public void Gsub_expansion_is_bounded_while_building() => Assert.Contains("string.gsub", Assert.Throws<ScriptRuntimeException>(() =>
+        Run("local r=('%0'):rep(524288) return (('x'):rep(2000)):gsub('.*', r)")).Message);
+
+    [Theory]
+    [InlineData("return ('abc'):gsub('%w', function(w) end)", "abc", 3)]
+    [InlineData("return ('abc'):gsub('%w', function(w) return nil, 1 end)", "abc", 3)]
+    [InlineData("return ('abc'):gsub('%w', function(w) return false end)", "abc", 3)]
+    [InlineData("return ('abc'):gsub('b', '%0%0')", "abbc", 1)]
+    [InlineData("return ('abc'):gsub('b', '100%%')", "a100%c", 1)]
+    public void Gsub_edge_replacements(string code, string text, int n)
+    {
+        var r = Run(code).Tuple;
+        Assert.Equal(text, r[0].String);
+        Assert.Equal(n, (int)r[1].Number);
+    }
+
+    [Theory]
+    [InlineData("return ('abc'):gsub('b', '%2')")]
+    [InlineData("return ('abc'):gsub('b', '%')")]
+    [InlineData("return ('abc'):gsub('b', '%x')")]
+    [InlineData("return ('abc'):gsub('b', function() return {} end)")]
+    public void Gsub_invalid_replacement_errors(string code) => Assert.Throws<ScriptRuntimeException>(() => Run(code));
+
+    [Fact]
+    public void Gmatch_within_caps_works() =>
+        Assert.Equal(3, (int)Run("local c=0 for _ in ('a b c'):gmatch('%a') do c=c+1 end return c").ToScalar().Number);
 }
