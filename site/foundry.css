@@ -148,3 +148,9 @@ dialog::backdrop { background: #02050bcc; }
   .filters .btn.primary { width: 100%; }
   .tools { position: static; }
 }
+
+/* game modes: text, no picture */
+.card .art .gmart { align-self: stretch; width: 100%; padding: 10px 12px; overflow: auto; font-size: .85rem; line-height: 1.35; text-align: left; }
+.gmart .gmsum { margin: 0; }
+.gmart .gmneeds { margin: 0 0 6px; color: var(--accent, #7fd0ff); }
+.savedgrid .gmglyph { display: grid; place-items: center; width: 48px; height: 48px; font-size: 26px; color: var(--cyan, #7fd0ff); }

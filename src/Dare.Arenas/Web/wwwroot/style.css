@@ -943,6 +943,9 @@ ul.notelist { list-style:none; margin:0; padding:0; }
 .gamemode button.gmcard.soon { opacity:.55; cursor:not-allowed; }
 .gmbadge { font-size:.62rem; letter-spacing:.06em; color:var(--accent); border:1px solid #2a4a63; border-radius:4px; padding:0 5px; }
 .gmcard .gmbadge { order:-1; margin-bottom:2px; }
+.gmstartdlg { max-width:760px; width:calc(100% - 32px); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:16px; }
+.gmstartdlg h3 { margin:0 0 4px; }
+.gmcard .gmneeds { color:var(--accent); margin-top:4px; }
 .gmrow2 { display:grid; grid-template-columns:minmax(0, 230px) minmax(0, 1fr); gap:8px 14px; align-items:center; margin:8px 0; }
 .gmlab b { display:block; font-size:.92rem; }
 .gmval { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
@@ -1314,3 +1317,9 @@ body[data-page="friends"] .page-head { width:min(720px, calc(100% - 32px)); marg
 .akfrontbox p { margin:0; text-align:center; }
 canvas.akfront { justify-self:center; width:min(360px, 100%); image-rendering:pixelated; cursor:crosshair; background:#000; border:1px solid var(--line); border-radius:4px; }
 .akfrontrow { display:flex; align-items:center; gap:6px; }
+
+/* Armory: game modes are text, not pictures */
+.akcard.gmcard .akart { align-items:stretch; justify-content:flex-start; }
+.akcard .gmart { text-align:left; max-height:150px; overflow:auto; line-height:1.35; }
+.akcard .gmart p { margin:0 0 4px; }
+.akcard .gmart .gmneeds { color:var(--accent); }

@@ -112,8 +112,20 @@ const KIND_RENDER = {
     tilesetCanvas(it.file ?? it.image).then((ts) => c.getContext("2d").drawImage(ts, 0, 0)).catch(() => c.setAttribute("aria-label", `${it.name} (couldn't be drawn)`));
     return zoomable(c, it);
   },
+  gamemode: (it) => gameModeArt(it),
   banner: (it) => zoomable(el("img", { class: "sheet banner", src: it.image, alt: `Banner: ${it.name}`, loading: "lazy", width: "96", height: "64" }), it),
 };
+
+/** A game mode has no picture: its summary and what the map needs, read from the shared file. */
+function gameModeArt(it) {
+  const box = el("div", { class: "gmart" }, el("p", { class: "gmsum", text: "…" }));
+  fetch(it.file ?? it.image).then((r) => r.json()).then((s) => {
+    const d = s?.data || {};
+    box.replaceChildren(d.needs ? el("p", { class: "gmneeds", text: "Map needs: " + d.needs }) : "",
+      el("p", { class: "gmsum", text: d.summary || "A game mode made before summaries were kept: keep it to see its rules." }));
+  }).catch(() => box.replaceChildren(el("p", { class: "gmsum", text: "Couldn't read this game mode." })));
+  return box;
+}
 
 function zoomable(art, it) {
   const b = el("button", { type: "button", class: "zoomer", title: "Show it bigger", "aria-label": `Show ${it.name} bigger` }, art);
@@ -181,7 +193,7 @@ function writeAddress() {
   history.replaceState(null, "", location.pathname + (s ? "?" + s : ""));
 }
 
-const PLURAL = { map: "Maps", tileset: "Tilesets", banner: "Banners" };
+const PLURAL = { map: "Maps", tileset: "Tilesets", banner: "Banners", gamemode: "Game modes" };
 
 /** The Category menu (each kind's group), then the Kind menu: every kind, or only that category's. */
 let kindsFor = null;
@@ -344,10 +356,10 @@ function card(it) {
   return li;
 }
 
-const KEEP = { shipyard: "Add to my Armory", armory: "Add to my Armory", maps: "Add to my maps", tilesets: "Add to my tilesets" };
+const KEEP = { shipyard: "Add to my Armory", armory: "Add to my Armory", maps: "Add to my maps", tilesets: "Add to my tilesets", gamemodes: "Add to my game modes" };
 const keepLabel = (k) => KEEP[k?.save] ?? `Use as my ${(k?.label ?? "graphic").toLowerCase()}`;
 /** What a card says instead of the add button once the viewer has the design. */
-const haveLabel = (k) => (k?.save === "graphics" ? `Your ${(k?.label ?? "graphic").toLowerCase()} now` : "In your Armory");
+const haveLabel = (k) => (k?.save === "graphics" ? `Your ${(k?.label ?? "graphic").toLowerCase()} now` : k?.save === "gamemodes" ? "In your game modes" : "In your Armory");
 const haveNote = (k) => el("span", { class: "have", text: "✓ " + haveLabel(k) });
 
 async function keepIt(it, k, button) {
@@ -356,6 +368,12 @@ async function keepIt(it, k, button) {
   button.disabled = true;
   try {
     const r = await call("/gallery/save", { id: it.id });
+    if (r.kept === "gamemodes") {
+      // In the account's game modes now (the Armory and the Arena Editor list them); nothing else changes.
+      say(r.message, "good");
+      button.replaceWith(haveNote(k));
+      return;
+    }
     if (r.kept === "maps" || r.kept === "tilesets") {
       // Kept in the Arena Editor's library: the map editor opens a map as a draft, or puts a tileset into the map there.
       const href = r.kept === "maps" ? `/arena/map?lib=${r.keptId}` : `/arena/map?tileset=${r.keptId}`;
@@ -437,13 +455,14 @@ async function loadSaved() {
   const list = $("savedlist");
   list.replaceChildren(el("p", { class: "empty", text: "Loading…" }));
   try {
-    const [a, y] = await Promise.all([call("/armory"), call("/shipyard")]);
+    const [a, y, g] = await Promise.all([call("/armory"), call("/shipyard"), gameModes()]);
     const labels = Object.fromEntries(a.kinds.map((k) => [k.name, k.label]));
     const items = [
       ...y.ships.map((s) => ({ from: "shipyard", id: s.id, kind: "ship", name: s.name, prompt: s.prompt ?? "", created: s.created ?? "", url: `${API}/shipyard/sheet?id=${s.id}`,
         label: "Ship" })),
       ...a.items.map((i) => ({ from: "armory", id: i.id, kind: i.kind, name: i.name, prompt: i.prompt ?? "", created: i.created ?? "", url: `${API}/armory/sheet?id=${i.id}`,
         label: labels[i.kind] ?? i.kind })),
+      ...g.map((m) => ({ from: "gamemode", id: m.id, kind: "gamemode", name: m.name, prompt: "", created: m.updated ?? "", url: null, label: "Game mode" })),
     ];
     if (!items.length) { list.replaceChildren(el("p", { class: "empty", text: "Your Armory is empty. Make some on the Armory page, or in the game (Esc → G)." })); return; }
     list.replaceChildren(...savedGroups(items).map(([title, group]) =>
@@ -451,7 +470,8 @@ async function loadSaved() {
         el("h3", null, title, el("small", { text: String(group.length) })),
         el("ul", { class: "savedgrid" }, ...group.map((it) => {
           const b = el("button", { type: "button", "aria-pressed": "false", title: it.name },
-            iconFrom(iconCanvas(48, it.name), it.url, it.kind), el("span", { class: "name", text: it.name }));
+            it.kind === "gamemode" ? el("span", { class: "gmglyph", "aria-hidden": "true", text: "⚑" }) : iconFrom(iconCanvas(48, it.name), it.url, it.kind),
+            el("span", { class: "name", text: it.name }));
           b.addEventListener("click", () => {
             for (const x of list.querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
             void pickSaved(it);
@@ -473,6 +493,15 @@ function savedGroups(items) {
   const newest = (a, b) => String(b.created).localeCompare(String(a.created)) || b.id - a.id;
   return [...byKind].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b)).map(([kind, group]) =>
     [kind === "ship" ? "Ships" : PLURAL[kind] ?? kindOf(kind)?.label ?? group[0].label, group.sort(newest)]);
+}
+
+/** The account's game modes (the Arena Editor's API); none when it can't say. */
+async function gameModes() {
+  try {
+    const r = await fetch("/arena/api/gamemodes", { credentials: "same-origin", cache: "no-store" });
+    const d = await r.json();
+    return d?.ok ? d.modes ?? [] : [];
+  } catch { return []; }
 }
 
 async function pickSaved(it) {
@@ -582,6 +611,7 @@ const kb = (n) => Math.max(1, Math.round(n / 1024)) + " KB";
 /** The preview of the picked file as `kind`: a map's preview, a tileset sheet, or the sheet's animated icon. */
 function previewAs(canvas, src, kind) {
   window.DareSprites.forget(canvas);
+  if (kind === "gamemode") { canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height); return; } // no picture: the card shows its summary
   const own = picked?.previews?.[kind];
   if (own || KIND_RENDER[kind]) {
     const img = new Image();

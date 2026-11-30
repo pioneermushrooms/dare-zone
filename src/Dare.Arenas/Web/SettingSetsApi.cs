@@ -131,6 +131,10 @@ internal sealed partial class WebServer
                 return JsonReply(200, new { ok = true, arena, rows, fileSkipped });
             }
             var (result, applied) = await OnMain(() => _m.WebApplySettings(cfg, arena, player, settings)).ConfigureAwait(false);
+            // a game mode's apply (gamemode.js sends its id after saving): the arena now plays that mode (?gamemode)
+            if (result.Ok && long.TryParse(Str(body, "gameModeId"), out var modeId) && modeId > 0
+                && PersonKey(req) is { } person && _m.WebStore.GameModeOf(person, modeId) is { } mode)
+                _m.RecordGameModeApplied(arena, GameModeApplied.From(modeId, person, player, DateTimeOffset.UtcNow, mode.Name, mode.MadeBy, mode.Data));
             return JsonReply(result.Ok ? 200 : 400, new { ok = result.Ok, message = result.Message, arena, rows = applied, fileSkipped });
         }
         finally

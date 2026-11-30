@@ -8,6 +8,7 @@
 const GameModeTab = (() => {
   const G = GameModeShips;
   const R = GameModeRules;
+  const T = GameModeTemplates;
   const PANELS = [["objective", "Objective"], ["teams", "Teams"], ["scoring", "Scoring"], ["time", "Time"],
     ["flags", "Flags / ball"], ["ships", "Ships"], ["review", "Review"], ["timers", "Timers"]];
   const PACE_LABELS = { slow: "Slow & deliberate", steady: "Steady", standard: "Standard", fast: "Fast", mayhem: "Crazy mayhem" };
@@ -55,7 +56,9 @@ const GameModeTab = (() => {
 
   // ---- loading and saving -------------------------------------------------------------------
   async function show() {
-    if (!st.loaded) { st.loaded = true; await loadList(); }
+    // ?gm=<id>: open that game mode (the Foundry links here after a Keep)
+    const want = Number(new URLSearchParams(location.search).get("gm")) || null;
+    if (!st.loaded) { st.loaded = true; await loadList(want ?? undefined); }
     render();
   }
 
@@ -86,19 +89,54 @@ const GameModeTab = (() => {
   async function create() {
     await flush();
     if (st.modes.length >= st.max) { note(`You have ${st.max} game modes; delete one to add another.`, false); return; }
+    const start = await pickStart();
+    if (start == null) return;
+    const tpl = start === "blank" ? null : T.find(start);
     const experience = await Dlg.choose("Is this your first time making a game mode?", {
       title: "New game mode", choices: [{ value: "first", label: "Yes, walk me through it" },
         { value: "some", label: "No, show me everything" }, { value: "expert", label: "I know what I'm doing" }] });
     if (experience == null) return;
-    const name = await Dlg.prompt("Name your game mode.", { value: "My game mode", maxLength: 40 });
+    const name = await Dlg.prompt("Name your game mode.", { value: tpl ? tpl.name : "My game mode", maxLength: 40 });
     if (name == null) return;
-    const data = { version: 1, ships: G.defaults(), game: R.defaults(), wizard: { experience } };
+    const data = { version: 1, ships: tpl ? tpl.ships : G.defaults(), game: tpl ? tpl.game : R.defaults(),
+      wizard: tpl ? { experience, template: tpl.id } : { experience } };
+    Object.assign(data, described(data));
     const settings = { ...G.settings(data.ships, specs()), ...R.settings(data.game, specs()) };
     const { body } = await postJson("/gamemodes/save", { name, data, settings });
     if (!body?.ok) { note(body?.message, false); return; }
     await loadList(body.id);
     note(body.message, true);
     render();
+  }
+
+  /** "Start from": the five starting points or Blank, as cards. Resolves to a template id, "blank", or null (cancelled). */
+  function pickStart() {
+    return new Promise((resolve) => {
+      const dlg = el("dialog", { class: "gamemode gmstartdlg", "aria-labelledby": "gmstarttitle" });
+      let picked = null;
+      const card = (id, name, blurb, needs) => {
+        const c = el("button", { type: "button", class: "gmcard" }, el("b", { text: name }), el("span", { class: "dim small", text: blurb }),
+          needs ? el("span", { class: "gmneeds small", text: "Map needs: " + needs }) : null);
+        c.addEventListener("click", () => { picked = id; dlg.close(); });
+        return c;
+      };
+      const cards = el("div", { class: "gmcards" }, ...T.list().map((t) => card(t.id, t.name, t.blurb, t.needs)),
+        card("blank", "Blank", "Start from nothing and choose everything yourself.", ""));
+      const cancel = el("button", { type: "button", text: "Cancel" });
+      cancel.addEventListener("click", () => dlg.close());
+      dlg.append(el("h3", { id: "gmstarttitle", text: "Start from" }),
+        el("p", { class: "dim small", text: "A starting point fills in the rules and ships. You can change every one of them afterwards." }),
+        cards, el("div", { class: "gmnav" }, el("span"), cancel));
+      dlg.addEventListener("close", () => { dlg.remove(); resolve(picked); });
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+  }
+
+  /** What a save also stores for the server and the Foundry: the plain summary and what the map needs. */
+  function described(data) {
+    if (!data.game) return { summary: "", needs: "" };
+    return { summary: R.summary(data.game, data.ships), needs: R.needs(data.game) };
   }
 
   function changed() {
@@ -109,7 +147,7 @@ const GameModeTab = (() => {
   }
 
   // What a save sends, taken when it starts (not when its reply comes back).
-  const saveBody = () => ({ id: st.id, name: st.name, data: st.data, settings: computed() });
+  const saveBody = () => ({ id: st.id, name: st.name, data: { ...st.data, ...described(st.data) }, settings: computed() });
 
   async function save() {
     if (st.id == null) return;
@@ -153,6 +191,17 @@ const GameModeTab = (() => {
     if (body?.ok) { await loadList(body.id); render(); }
   }
 
+  /** Shares a snapshot to the Foundry, where anyone can keep a copy. */
+  async function share() {
+    if (!await Dlg.confirm(`Share “${st.name}” to the Foundry? Anyone can keep a copy (yours stays yours), and it's credited to its maker.`, { ok: "Share" })) return;
+    await flush();
+    const { body } = await postJson("/gamemodes/share", { id: st.id });
+    const box = $("gmmsg");
+    if (!body?.ok) { note(body?.message || "Not shared.", false); return; }
+    msg(box, body.message, true);
+    box.append(" ", el("a", { href: `/foundry.html#d${body.id}`, text: "See it in the Foundry" }));
+  }
+
   async function remove() {
     await flush();
     if (!await Dlg.confirm(`Delete the game mode ${st.name}? This can't be undone.`, { title: "Delete game mode", ok: "Delete", danger: true })) return;
@@ -169,8 +218,9 @@ const GameModeTab = (() => {
     if (body?.ok && typeof loadSettingSets === "function") loadSettingSets(body.id);
   }
 
-  function apply() {
-    openDiff({ settings: computed() }, `Apply ${st.name}`, st.name, $("gmmsg"));
+  async function apply() {
+    await flush(); // the arena records the saved mode, so save first
+    openDiff({ settings: computed(), gameModeId: st.id }, `Apply ${st.name}`, st.name, $("gmmsg"));
   }
 
   const note = (text, ok) => msg($("gmmsg"), text || "", ok);
@@ -191,6 +241,7 @@ const GameModeTab = (() => {
     const btn = (text, fn, cls = "small ghost") => { const b = el("button", { type: "button", class: cls, text }); b.addEventListener("click", fn); return b; };
     const top = el("div", { class: "gmtop" }, pick,
       st.id != null ? btn("Rename", rename) : null, st.id != null ? btn("Duplicate", duplicate) : null, st.id != null ? btn("Delete", remove) : null,
+      st.id != null ? btn("Share to the Foundry…", share) : null,
       el("span", { class: "dim small", text: "Saved to your account: every pilot name on it sees these." }));
     if (st.id == null) {
       const start = btn("Make a game mode", create, "hot");
@@ -219,7 +270,8 @@ const GameModeTab = (() => {
       b.addEventListener("click", () => { st.data.wizard.experience = to; st.step = 0; changed(); });
       return b;
     };
-    const head = el("div", { class: "gmsummary" }, el("p", { text: st.data.game ? R.summary(st.data.game, ships())
+    const from = T.find(st.data.wizard.template);
+    const head = el("div", { class: "gmsummary" }, el("p", { text: st.data.game ? (from ? `Started from ${from.name}. ` : "") + R.summary(st.data.game, ships())
       : "Ships only so far: applying changes ship and prize settings. Choose an objective, teams, scoring or time to add the game." }),
       el("div", { class: "gmviews small" }, exp !== "first" ? link("Walk me through it", "first") : null,
         exp !== "some" ? link("Show everything on one page", "some") : null, exp !== "expert" ? link("Show as tabs", "expert") : null));
@@ -374,8 +426,8 @@ const GameModeTab = (() => {
       o === "ctf" ? row("Capture reward", "Points to each pilot on the team that captures.", numBox(g.ctf.captureReward, 0, 1000000, (v) => setG((x) => { x.ctf.captureReward = v; }), "Capture reward", "points")) : null,
       o === "holdbase" ? row("Hold reward", "Points to each pilot on the team that holds a base.", numBox(g.hold.reward, 0, 1000000, (v) => setG((x) => { x.hold.reward = v; }), "Hold reward", "points")) : null,
       row("First to", o === "ctf" ? "The first team to this many captures wins the round." : o === "holdbase" ? "The first team to hold bases this many times wins the round." : "The first team to this many kills wins the round.",
-        choice([[false, "Off"], [true, "On"]], +s.winScore > 0, (v) => setG((x) => { x.scoring.winScore = v ? (o === "ctf" ? 3 : o === "holdbase" ? 5 : 25) : 0; }), "First to"),
-        +s.winScore > 0 ? numBox(s.winScore, 1, 1000, (v) => setG((x) => { x.scoring.winScore = v; }), "First to", o === "ctf" ? "captures" : o === "holdbase" ? "holds" : "kills") : null),
+        choice([[false, "Off"], [true, "On"]], +s.winScore > 0, (v) => setG((x) => { x.scoring.winScore = v ? (o === "ctf" ? 3 : o === "holdbase" || o === "powerball" ? 5 : 25) : 0; }), "First to"),
+        +s.winScore > 0 ? numBox(s.winScore, 1, 1000, (v) => setG((x) => { x.scoring.winScore = v; }), "First to", o === "ctf" ? "captures" : o === "holdbase" ? "holds" : o === "powerball" ? "goals" : "kills") : null),
       row("Round reward", "Points to each pilot on the team that wins a round (first to, last team flying, or ahead when time runs out).",
         numBox(s.roundReward, 0, 1000000, (v) => setG((x) => { x.scoring.roundReward = v; }), "Round reward", "points")),
     ];
@@ -483,9 +535,10 @@ const GameModeTab = (() => {
     const m = st.map, o = game().objective;
     if (!m) return null;
     const editor = () => { const a = el("a", { href: "/arena/map?arena=" + encodeURIComponent(m.arena), text: "Open the map editor" }); return a; };
-    if (o === "turf" && m.flags === 0) return el("div", { class: "gmwarn" }, el("span", { text: `Turf needs flags on the map, and ${m.arena}'s map has none.` }), editor());
+    const fix = () => el("a", { class: "btn hot", href: "/arena/map?arena=" + encodeURIComponent(m.arena), text: "Fix the map" });
+    if (o === "turf" && m.flags === 0) return el("div", { class: "gmwarn" }, el("span", { text: `Turf needs flags on the map, and ${m.arena}'s map has none.` }), fix());
     if (o === "turf") return el("div", { class: "gmok small", text: `${m.arena}'s map has ${m.flags} flag${m.flags === 1 ? "" : "s"}.` });
-    if (o === "powerball" && m.goals === 0) return el("div", { class: "gmwarn" }, el("span", { text: `Powerball needs goals on the map, and ${m.arena}'s map has none.` }), editor());
+    if (o === "powerball" && m.goals === 0) return el("div", { class: "gmwarn" }, el("span", { text: `Powerball needs goals on the map, and ${m.arena}'s map has none.` }), fix());
     const parts = [];
     if (o === "powerball") {
       parts.push(`${m.arena}'s map has ${m.goals} goal tile${m.goals === 1 ? "" : "s"}.`);
@@ -498,7 +551,7 @@ const GameModeTab = (() => {
     }
     if (RULE_GAMES.includes(o)) {
       const check = R.labelCheck(game(), m.labels);
-      if (!check.ok) return el("div", { class: "gmwarn" }, el("span", { text: `${check.lines.join(" ")} ${m.arena}'s map doesn't have that yet.` }), editor());
+      if (!check.ok) return el("div", { class: "gmwarn" }, el("span", { text: `${check.lines.join(" ")} ${m.arena}'s map doesn't have that yet.` }), fix());
       parts.push(...check.lines);
     }
     if (!parts.length) return null;

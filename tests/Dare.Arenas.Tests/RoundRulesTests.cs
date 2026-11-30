@@ -183,4 +183,27 @@ public sealed class RoundRulesTests
         s.Add(7);
         Assert.Equal("Red 2 · Blue 1 · Freq 7 1", s.Line());
     }
+
+    // ---- what the round score counts (Phase 6: goals in Powerball) ------------------------------
+
+    [Fact]
+    public void score_word_follows_the_rule_and_goals()
+    {
+        Assert.Equal("goals", new RulesConfig(GameRule.None, 0, 5, 0, 1000, true, 30, 30, 500, Goals: true).ScoreWord);
+        Assert.Equal("kills", new RulesConfig(GameRule.None, 0, 5, 0, 1000, true, 30, 30, 500).ScoreWord);
+        Assert.Equal("captures", new RulesConfig(GameRule.Ctf, 0, 3, 0, 1000, true, 30, 30, 500).ScoreWord);
+        Assert.Equal("base holds", new RulesConfig(GameRule.HoldBase, 0, 3, 0, 1000, true, 30, 30, 500).ScoreWord);
+    }
+
+    [Fact]
+    public void fifth_goal_wins()
+    {
+        var s = new RoundScore(5);
+        s.Add(0, 0); s.Add(1, 0);
+        for (var i = 0; i < 4; i++) s.Add(0);
+        Assert.Null(s.Winner);
+        s.Add(1);
+        s.Add(0);
+        Assert.Equal((short)0, s.Winner);
+    }
 }

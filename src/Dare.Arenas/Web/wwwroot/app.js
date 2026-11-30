@@ -1565,7 +1565,8 @@ async function applyDiff(e) {
   const arena = $("difftarget").value;
   const settings = Object.fromEntries(rows.map((r) => [`${r.section}:${r.key}`, r.value]));
   $("diffapply").disabled = true;
-  const { body } = await postJson("/settings/apply", { arena, settings });
+  const mode = diff.source?.gameModeId ? { gameModeId: diff.source.gameModeId } : {}; // the arena then plays that game mode
+  const { body } = await postJson("/settings/apply", { arena, settings, ...mode });
   if (!body.ok) { msg($("diffmsg"), webMessage(body.message), false); diffCount(); return; }
   $("diffdlg").close();
   msg(diff.out || $("setsmsg"), webMessage(body.message), true);

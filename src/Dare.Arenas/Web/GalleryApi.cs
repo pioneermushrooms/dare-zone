@@ -49,6 +49,7 @@ internal sealed partial class WebServer
                 return GalleryAdd(req, id, body);
             case "/gallery/save":
                 if (!_m.GallerySavePerAccount.TryTake("gallery:save:" + id)) return Bad(TooMany, 429);
+                if (KeepGameMode(cur.Account.Id, Num(body, "id")) is { } keptMode) return keptMode;
                 if (KeepInLibrary(cur.Account.Name, Num(body, "id")) is { } kept) return kept;
                 if (IsYes(body, "use"))
                 {
@@ -76,6 +77,16 @@ internal sealed partial class WebServer
         name = k.Name, label = k.Label, group = k.Group, width = k.Width, height = k.Height, save = k.Save,
         file = AccountStore.FindGalleryFileKind(k.Name) is { } f ? f.Extension : null,
     };
+
+    /// <summary>Keep for game modes: a copy in the keeper's account (by person), credited to its maker; null for other kinds.</summary>
+    private Reply? KeepGameMode(long accountId, long itemId)
+    {
+        if (_m.Accounts.GalleryImage(itemId) is not { Kind: "gamemode" } item) return null;
+        if (_m.Accounts.PersonOf(accountId) is not { } person) return NoPersonReply();
+        var r = _m.WebStore.KeepGameMode(person, item.Image, out var keptId);
+        if (r.Ok) _m.Accounts.CountGallerySave(itemId);
+        return JsonReply(r.Ok ? 200 : 400, new { ok = r.Ok, message = r.Ok ? $"Added “{item.Name}” to your game modes." : r.Message, kept = r.Ok ? "gamemodes" : null, keptId });
+    }
 
     /// <summary>Keep for maps and tilesets (into the pilot's maps or tilesets, the Arena Editor's library); null for every other kind.</summary>
     private Reply? KeepInLibrary(string pilot, long itemId)
@@ -173,7 +184,7 @@ internal sealed partial class WebServer
     }
 
     /// <summary>
-    /// {"sheet"} (an upload) or {"from": "armory"|"shipyard", "id"} (one of the pilot's own), plus
+    /// {"sheet"} (an upload) or {"from": "armory"|"shipyard"|"gamemode", "id"} (one of the pilot's own), plus
     /// "kind"? "ship"? "name"? "keywords"?. When the size fits several kinds and none was chosen, the
     /// answer is 409 with "choices".
     /// </summary>
@@ -183,6 +194,7 @@ internal sealed partial class WebServer
         if (!_m.GalleryAddPerIp.TryTake("gallery:add:ip:" + ClientIp(req))) return Bad(TooMany, 429);
         var ship = (int)Math.Max(0, Num(body, "ship"));
         GalleryAddResult r;
+        if (Str(body, "from") == "gamemode") return ShareGameMode(accountId, Num(body, "id"), Str(body, "name"), Str(body, "keywords"));
         if (Str(body, "from") is { Length: > 0 } from)
         {
             r = _m.Accounts.AddGalleryFromSaved(accountId, from, Num(body, "id"), Str(body, "kind"), ship, Str(body, "name"), Str(body, "keywords"));

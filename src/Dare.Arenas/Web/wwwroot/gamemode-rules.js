@@ -168,6 +168,9 @@
       case "powerball":
         Object.assign(v, noFlags, noPeriodic, {
           "Soccer:BallCount": +ball.count, "Soccer:Mode": ball.layout, "Soccer:Reward": s.goalScale === "players" ? +s.goalReward : -Math.abs(+s.goalReward), // negative: as written
+          // absolute scoring (1 point a goal): the default 1 is "steal" points, which ends the soccer game on the
+          // first goal of a two-goal map. First to N goals (GameMode:WinScore) ends at N; otherwise practically never.
+          "Soccer:CapturePoints": -(Math.round(+s.winScore || 0) || 1000),
           "Soccer:WinBy": +ball.winBy, "Soccer:BallBounce": b(ball.bounce), "Soccer:AllowGuns": b(ball.guns),
           "Soccer:AllowBombs": b(ball.bombs),
         });
@@ -243,7 +246,7 @@
     const lives = livesOf(g);
     if (lives) parts.push(`${lives} ${lives === 1 ? "life" : "lives"} each; out of lives, you watch until the next round, and the last team flying wins.`);
     const winScore = Math.round(+s.winScore || 0);
-    if (winScore) parts.push(`First to ${winScore} ${g.objective === "ctf" ? "captures" : g.objective === "holdbase" ? "base holds" : "kills"} wins the round.`);
+    if (winScore) parts.push(`First to ${winScore} ${g.objective === "ctf" ? "captures" : g.objective === "holdbase" ? "base holds" : g.objective === "powerball" ? "goals" : "kills"} wins the round.`);
     parts.push(s.kill === "fixed" ? `Kills score ${num(s.fixedKill)} points.` : "Kills score the killed pilot's bounty.");
     const min = Math.round(+g.time.minutes || 0);
     const flagWin = ["carryall", "ownall", "rabbit"].includes(g.objective);
@@ -277,5 +280,16 @@
     return { ok: true, lines: [`Your map has ${plural(bases.length, "base", "bases")} and ${plural(spots.length, "flag spot", "flag spots")}.`] };
   }
 
-  return { labelCheck, OBJECTIVES, GOAL_LAYOUTS, defaults, withDefaults, usesFlags, usesBall, attach, settings, summary };
+  /** What the map must have for the game, as one sentence ("" when it needs nothing). */
+  function needs(game) {
+    switch (withDefaults(game).objective) {
+      case "ctf": return "A base and a flag spot for each team.";
+      case "holdbase": return "A base.";
+      case "turf": return "Flag tiles on the map.";
+      case "powerball": return "Goal tiles on the map.";
+      default: return "";
+    }
+  }
+
+  return { needs, labelCheck, OBJECTIVES, GOAL_LAYOUTS, defaults, withDefaults, usesFlags, usesBall, attach, settings, summary };
 });

@@ -46,6 +46,7 @@ public sealed partial class ArenaOwnership
         _rulesMap = broker.GetInterface<IMapData>();
         _rulesPrng = broker.GetInterface<IPrng>();
         KillCallback.Register(broker, Callback_RulesKill);
+        BallGoalCallback.Register(broker, Callback_RulesGoal);
         ShipFreqChangeCallback.Register(broker, Callback_RulesShipFreq);
         PlayerActionCallback.Register(broker, Callback_RulesPlayerAction);
         MapRegionCallback.Register(broker, Callback_RulesRegion);
@@ -56,6 +57,7 @@ public sealed partial class ArenaOwnership
     {
         _mainloopTimer.ClearTimer(TickRules, null);
         KillCallback.Unregister(broker, Callback_RulesKill);
+        BallGoalCallback.Unregister(broker, Callback_RulesGoal);
         ShipFreqChangeCallback.Unregister(broker, Callback_RulesShipFreq);
         PlayerActionCallback.Unregister(broker, Callback_RulesPlayerAction);
         MapRegionCallback.Unregister(broker, Callback_RulesRegion);
@@ -72,7 +74,7 @@ public sealed partial class ArenaOwnership
     [ConfigHelp<int>("GameMode", "Lives", ConfigScope.Arena, Default = 0, Min = 0, Max = 999,
         Description = "Lives per pilot per round (0 = off). Out of lives: spectator until the next round; the last team flying wins.")]
     [ConfigHelp<int>("GameMode", "WinScore", ConfigScope.Arena, Default = 0, Min = 0, Max = 1000,
-        Description = "First team to this many points wins the round (0 = off): captures, base holds, or kills in other games.")]
+        Description = "First team to this many points wins the round (0 = off): captures, base holds, goals in a ball game, or kills in other games.")]
     [ConfigHelp<int>("GameMode", "RoundReward", ConfigScope.Arena, Default = 0, Min = 0, Max = 1000000,
         Description = "Points to each pilot on the team that wins a round (first to N, last team flying, or ahead when time runs out).")]
     [ConfigHelp<int>("GameMode", "CaptureReward", ConfigScope.Arena, Default = 1000, Min = 0, Max = 1000000,
@@ -93,6 +95,8 @@ public sealed partial class ArenaOwnership
             Int("Lives", 0, 0, 999), Int("WinScore", 0, 0, 1000), Int("RoundReward", 0, 0, 1000000),
             Int("CaptureReward", 1000, 0, 1000000), Int("CtfNeedOwnFlag", 1, 0, 1) != 0, Int("CtfReturnSec", 30, 0, 600),
             Int("HoldBaseSec", 30, 5, 3600), Int("HoldBaseReward", 500, 0, 1000000));
+        // A ball game with no rule of its own (Powerball): the round score counts goals, not kills.
+        if (config.Rule == GameRule.None && _configManager.GetInt(cfg, "Soccer", "BallCount", 0) > 0) config = config with { Goals = true };
         var teams = config.Rule == GameRule.Ctf ? Math.Clamp(FlagCountMax(_configManager.GetStr(cfg, "Flag", "FlagCount")), 0, 4) : 0;
 
         // Only rewards changed (or nothing): the round goes on with the new numbers.
@@ -333,9 +337,15 @@ public sealed partial class ArenaOwnership
     private void Callback_RulesKill(Arena arena, Player killer, Player killed, short bounty, short flagCount, short points, Prize green)
     {
         if (!_rules.TryGetValue(arena, out var s)) return;
-        if (s.Config.Rule == GameRule.None && s.Config.WinScore > 0 && killer != killed && killer.Freq != killed.Freq)
-            RulesScore(arena, killer.Freq, 1, $"reaches {s.Config.WinScore} kills");
+        if (s.Config.Rule == GameRule.None && !s.Config.Goals && s.Config.WinScore > 0 && killer != killed && killer.Freq != killed.Freq)
+            RulesScore(arena, killer.Freq, 1, $"reaches {s.Config.WinScore} {s.Config.ScoreWord}");
         if (s.Lives is not null) LivesDied(arena, s, killed);
+    }
+
+    private void Callback_RulesGoal(Arena arena, Player player, byte ballId, TileCoordinates goalCoordinates)
+    {
+        if (!_rules.TryGetValue(arena, out var s) || !s.Config.Goals || s.Config.WinScore == 0) return;
+        RulesScore(arena, player.Freq, 1, $"reaches {s.Config.WinScore} {s.Config.ScoreWord}");
     }
 
     private void Callback_RulesShipFreq(Player player, ShipType newShip, ShipType oldShip, short newFreq, short oldFreq)
