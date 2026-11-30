@@ -172,6 +172,7 @@ public sealed partial class AccountStore : IDisposable
         CreateBannerTables();
         CreateProfileTable();
         CreateWallTable();
+        CreateFeatureTables();
         CreateInboxTables();
         MoveWeaponGraphicsToArmory();
         EnsurePeople(backup);

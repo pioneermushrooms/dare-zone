@@ -1,4 +1,4 @@
-// The top bar on every page, so it always matches the home page: Home, Foundry, Armory, Arena Editor, Admin (zone staff),
+// The top bar on every page, so it always matches the home page: Home, Foundry, Features, Armory, Arena Editor, Admin (zone staff),
 // the inbox (signed in: unread count, and a pop-up when something new arrives), and the pilot button with its menu
 // (fly as another of your names, Account, Sign out). Not signed in, the pilot button is Sign in, and signing in
 // comes back to this page.
@@ -48,6 +48,7 @@
     right?.insertBefore(inbox, right.querySelector(".pilotbox"));
   } else {
     const here = path === "/foundry.html" ? "foundry"
+      : path === "/features.html" ? "features"
       : path.startsWith("/account/armory") ? "armory"
       : path.startsWith("/arena/staff") ? "admin"
       : path.startsWith("/arena/") ? "editor" : null;
@@ -61,6 +62,7 @@
     nav.append(
       link("home", "/", "Home", "The home page: pick an arena, chat, and fly"),
       link("foundry", "/foundry.html", "Foundry", "The Foundry: ships and graphics pilots designed, for everyone"),
+      link("features", "/features.html", "Features", "Features: the roadmap, and suggestions you can vote on"),
       link("armory", "/account/armory", "Armory", "Your Armory: the ships, weapons, items and effects you made or kept"),
       link("editor", "/arena/me#overview", "Arena Editor", "Make an arena; draw its map, set its rules, graphics and crew"),
       admin);

@@ -148,6 +148,8 @@ internal sealed partial class WebServer
             return await GalleryRouteAsync(req, api).ConfigureAwait(false);
         if (api == "/profile" || api.StartsWith("/profile/", StringComparison.Ordinal))
             return await ProfileRouteAsync(req, api).ConfigureAwait(false);
+        if (IsFeaturesApi(api))
+            return await FeaturesRouteAsync(req, api).ConfigureAwait(false);
         if (IsInboxApi(api))
             return await InboxRouteAsync(req, api).ConfigureAwait(false);
         if (api == "/me")
