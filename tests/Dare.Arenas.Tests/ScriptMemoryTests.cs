@@ -51,4 +51,36 @@ public class ScriptMemoryTests
         var e0 = ScriptMemory.Estimate(s);
         Assert.True(ScriptMemory.Estimate(s, new[] { f }) > e0);
     }
+
+    [Fact]
+    public void Table_used_as_key_is_counted()
+    {
+        var s = New();
+        s.DoString("k={}");
+        var e0 = ScriptMemory.Estimate(s);
+        s.DoString("local key={} for i=1,500 do key[i]='v'..i end m={[key]=1}");
+        Assert.True(ScriptMemory.Estimate(s) - e0 > 500 * 50);
+    }
+
+    [Fact]
+    public void Data_held_only_in_a_metatable_is_counted()
+    {
+        var s = New();
+        s.DoString("o=setmetatable({}, {})");
+        var e0 = ScriptMemory.Estimate(s);
+        s.DoString("local mt={} for i=1,500 do mt[i]='data'..i end o=setmetatable({}, mt)");
+        Assert.True(ScriptMemory.Estimate(s) - e0 > 500 * 50);
+    }
+
+    [Fact]
+    public void StopAfter_returns_early()
+    {
+        var s = New();
+        s.DoString("big={} for i=1,20000 do big[i]={name='p'..i} end");
+        var full = ScriptMemory.Estimate(s);
+        var cap = full / 10;
+        var capped = ScriptMemory.Estimate(s, null, cap);
+        Assert.True(capped >= cap);
+        Assert.True(capped < full / 2, $"{capped} vs {full}");
+    }
 }
