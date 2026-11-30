@@ -124,6 +124,20 @@ public sealed partial class AccountStore
         return r;
     }
 
+    /// <summary>Renames an item (the name is cleaned as when it was added); what wears it keeps wearing it.</summary>
+    public Result RenameArmoryItem(long accountId, long itemId, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return Fail("Give it a name.");
+        var clean = CleanShipName(name);
+        return Tx(() =>
+        {
+            if (Scalar("SELECT COUNT(*) FROM armory_items WHERE id = $id AND person_id = $p", ("$id", itemId), ("$p", PersonKey(accountId))) == 0)
+                return Fail("That isn't in your Armory.");
+            Run("UPDATE armory_items SET name = $n WHERE id = $id", ("$n", clean), ("$id", itemId));
+            return Ok($"Renamed to {clean}.");
+        });
+    }
+
     /// <summary>Removes an item; any weapon wearing it goes back to the arena's.</summary>
     public Result RemoveArmoryItem(long accountId, long itemId) => Tx(() =>
     {

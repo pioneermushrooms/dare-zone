@@ -76,19 +76,45 @@ window.ArmoryKit = (() => {
   }
   // The site's rule for saved and shared pictures (as /arena/sprites.js): a still first frame (a ship
   // nose-up), playing only while the pointer is over its card or the card has keyboard focus.
-  const hoverTarget = (c) => c.closest(".akcard, .gfxcard, .card, li, button") ?? c;
+  // A whole preview (.akplay) plays together while hovered; an enlarged picture (a.always) plays all the time.
+  const hoverTarget = (c) => c.closest("button, .akplay, .akcard, .gfxcard, .card, li") ?? c;
   const playing = (c) => { const t = hoverTarget(c); return t.matches(":hover") || t.contains(document.activeElement); };
+  const drawer = (a) => a.draw ?? (a.sprite ? drawSprite : drawChip);
   setInterval(() => {
     tick++;
     for (const [c, a] of chips) {
       if (!c.isConnected) { chips.delete(c); continue; }
-      const on = !still && playing(c);
+      const on = !still && (a.always || playing(c));
       if (on) a.t = (a.t ?? 0) + 1;
       else if (a.t) a.t = 0; // back to the first frame
       else continue; // already still
-      (a.sprite ? drawSprite : drawChip)(c, a);
+      drawer(a)(c, a);
     }
   }, 80);
+
+  /** How a picture plays: a row of a type grid (`row`), else the picture as the game plays it. */
+  function animOf(img, kind, row = null) {
+    const t = TYPES[kind];
+    if (t && row != null) { const n = Math.max(1, Math.floor(img.width / t.w)); return { img, w: t.w, h: t.h, sy: row * t.h, n, cols: n }; }
+    if (kind === "ship") return { img, w: img.width / 10, h: img.height / 4, sy: 0, cols: 10, n: 40 };
+    const [w, h, r] = CELLS[kind] ?? [img.width, img.height, 1];
+    const cols = Math.max(1, Math.floor(img.width / w)), rows = Math.max(1, Math.floor(img.height / h));
+    return { img, w, h, sy: 0, cols, n: r ? Math.min(r, cols) : cols * rows };
+  }
+  // An enlarged picture: the biggest whole-pixel scale that fits (shrunk only when it can't fit at 1x).
+  function drawZoom(c, a) {
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height);
+    const fit = Math.min(c.width / a.w, c.height / a.h), s = fit >= 1 ? Math.max(1, Math.floor(fit * 0.92)) : fit;
+    const w = Math.round(a.w * s), h = Math.round(a.h * s), f = (a.t ?? 0) % a.n;
+    g.drawImage(a.img, (f % a.cols) * a.w, a.sy + Math.floor(f / a.cols) * a.h, a.w, a.h, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
+  }
+  /** A big canvas playing one picture all the time (a type grid's `row`, or the whole picture). */
+  function zoom(img, kind, row = null, label = "") {
+    const c = el("canvas", { class: "akzoom", width: "320", height: "320", role: "img", "aria-label": label || kind });
+    const a = { ...animOf(img, kind, row), always: true, draw: drawZoom };
+    chips.set(c, a); drawZoom(c, a);
+    return c;
+  }
 
   /** A single picture (`url`), animated as the game plays it, at its game scale. kind "ship": 40 headings. */
   function sprite(url, kind, label = "") {
@@ -96,22 +122,18 @@ window.ArmoryKit = (() => {
     (async () => {
       try {
         const img = typeof url === "string" ? await load(url) : url;
-        let a;
-        if (kind === "ship") a = { w: img.width / 10, h: img.height / 4, cols: 10, n: 40 };
-        else {
-          const [w, h, row] = CELLS[kind] ?? [img.width, img.height, 1];
-          const cols = Math.max(1, Math.floor(img.width / w)), rows = Math.max(1, Math.floor(img.height / h));
-          a = { w, h, cols, n: row ? Math.min(row, cols) : cols * rows };
-        }
-        Object.assign(a, { img, sprite: true });
+        const a = { ...animOf(img, kind), sprite: true };
         chips.set(c, a); drawSprite(c, a);
       } catch { /* left blank */ }
     })();
     return c;
   }
 
-  /** A many-row sheet (at `url`, or an image already loaded) as a grid of its types. */
-  function types(source, kind, label = "") {
+  /**
+   * A many-row sheet (at `url`, or an image already loaded) as a grid of its types. With `pick`, each
+   * picture is a button: pick({ row, name, img }) when clicked (the first is picked to start).
+   */
+  function types(source, kind, label = "", pick = null) {
     const t = TYPES[kind];
     const grid = el("div", { class: "aktypes" + (t.big ? " big" : ""), role: "table", "aria-label": label ? `${label}: every type` : "Every type" });
     grid.style.gridTemplateColumns = `${t.rows.some(([r]) => r) ? "auto " : ""}repeat(${t.cols.length}, minmax(26px, max-content))`;
@@ -123,16 +145,25 @@ window.ArmoryKit = (() => {
       if (labelled) grid.append(el("span", { class: "akrow", text: name }));
       for (let i = 0; i < t.cols.length; i++) {
         if (i >= rows.length) { grid.append(el("span")); continue; }
-        const c = el("canvas", { width: t.big ? "96" : "52", height: t.big ? "96" : "52", role: "img", "aria-label": `${name || t.cols[i]}${name ? " " + t.cols[i] : ""}` });
-        cells.push([c, rows[i]]);
-        grid.append(c);
+        const what = name ? `${name} ${/^\d+$/.test(t.cols[i]) ? "level " : ""}${t.cols[i]}` : t.cols[i];
+        const c = el("canvas", { width: t.big ? "96" : "52", height: t.big ? "96" : "52", role: "img", "aria-label": what });
+        cells.push([c, rows[i], what]);
+        if (pick) {
+          const b = el("button", { type: "button", class: "akpick", title: `See ${what} bigger`, "aria-pressed": "false" }, c);
+          b.addEventListener("click", () => {
+            for (const x of grid.querySelectorAll(".akpick")) x.setAttribute("aria-pressed", String(x === b));
+            if (grid.img) pick({ row: rows[i], name: what, img: grid.img });
+          });
+          grid.append(b);
+        } else grid.append(c);
       }
     }
     (async () => {
       try {
         const img = typeof source === "string" ? await load(source) : source;
-        const n = Math.max(1, Math.floor(img.width / t.w));
-        for (const [c, row] of cells) { const a = { img, w: t.w, h: t.h, sy: row * t.h, n, cols: n }; chips.set(c, a); drawChip(c, a); }
+        for (const [c, row] of cells) { const a = animOf(img, kind, row); chips.set(c, a); drawChip(c, a); }
+        grid.img = img;
+        if (pick) grid.querySelector(".akpick")?.click();
       } catch { /* left blank */ }
     })();
     return grid;
@@ -140,12 +171,153 @@ window.ArmoryKit = (() => {
 
   /** A picture's card: the name on top with an optional badge, the picture, then its buttons. */
   /** A picture's card. `set` is the line saying which set it is part of ("Part of set: Money"), if any. */
-  function card({ name, badge = "", badgeKind = "", art, buttons = [], tag = "li", cls = "", set = "" }) {
+  /** With `open`, the card lights up under the pointer and a click on it (not on one of its buttons) or Enter opens it. */
+  function card({ name, badge = "", badgeKind = "", art, buttons = [], tag = "li", cls = "", set = "", open = null }) {
     const head = el("div", { class: "akhead" }, el("b", { class: "akname", text: name, title: name }),
       badge ? el("span", { class: "akbadge" + (badgeKind ? " " + badgeKind : ""), text: badge }) : null);
-    return el(tag, { class: ("akcard " + cls + (set ? " hasset" : "")).trim() }, head, set ? el("p", { class: "akset", text: set }) : null,
+    const c = el(tag, { class: ("akcard " + cls + (set ? " hasset" : "") + (open ? " akopen" : "")).trim() }, head, set ? el("p", { class: "akset", text: set }) : null,
       el("div", { class: "akart" }, art), el("div", { class: "akacts" }, ...buttons));
+    if (open) {
+      c.tabIndex = 0;
+      c.title = `Open ${name}`;
+      const own = (e) => !e.target.closest("button, a, select, input, label, .dd-btn, .dd-menu");
+      c.addEventListener("click", (e) => { if (own(e)) open(); });
+      c.addEventListener("keydown", (e) => { if (e.target === c && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); } });
+    }
+    return c;
   }
+
+  // ---- an opened card: the picture big, each of its pictures to pick and enlarge, and every action ----
+  let ddlg = null;
+  function detailDialog() {
+    if (ddlg) return ddlg;
+    ddlg = el("dialog", { class: "akdetail", "aria-labelledby": "akdtitle" },
+      el("div", { class: "akdhead" }, el("h3", { id: "akdtitle" }), el("span", { id: "akdbadge" }), el("span", { id: "akdren" })),
+      el("p", { class: "akset", id: "akdset" }),
+      el("div", { class: "akdbody" },
+        el("figure", { class: "akdzoom" }, el("div", { id: "akdbig" }), el("figcaption", { class: "dim small", id: "akdcap" })),
+        el("div", { class: "akdpick", id: "akdpick" })),
+      el("p", { class: "dim small akdprompt", id: "akdprompt" }),
+      el("div", { class: "akacts", id: "akdacts" }),
+      el("div", { class: "akfoot" }, el("button", { type: "button", class: "ghost", id: "akdclose" }, "Close")));
+    document.body.append(ddlg);
+    ddlg.querySelector("#akdclose").addEventListener("click", () => ddlg.close());
+    ddlg.addEventListener("close", () => { if (!ddlg.open) { ddlg.key = null; ddlg.querySelector("#akdbig").replaceChildren(); ddlg.querySelector("#akdpick").replaceChildren(); } });
+    return ddlg;
+  }
+  const $o = (id) => ddlg.querySelector("#" + id);
+
+  /**
+   * Opens a picture's card big. opts: { key, name, badge?, set?, prompt?, url (or a loaded image), kind,
+   * buttons, rename?(), art? }. `art` (an element) is shown big instead, as is. A sheet of types shows each to pick, the one picked enlarged and playing;
+   * any other picture plays enlarged. Opening it again with the same key (after the page redraws)
+   * keeps the picked type.
+   */
+  async function detail(opts) {
+    detailDialog();
+    const again = ddlg.open && ddlg.key === opts.key;
+    ddlg.key = opts.key;
+    if (!again) ddlg.img = null;
+    $o("akdtitle").textContent = opts.name;
+    $o("akdbadge").replaceChildren(...(opts.badge ? [el("span", { class: "akbadge on", text: opts.badge })] : []));
+    let ren = null;
+    if (opts.rename) { ren = el("button", { type: "button", class: "small ghost", text: "Rename…" }); ren.addEventListener("click", () => opts.rename()); }
+    $o("akdren").replaceChildren(...(ren ? [ren] : []));
+    $o("akdset").textContent = opts.set || ""; $o("akdset").hidden = !opts.set;
+    $o("akdprompt").textContent = opts.prompt ? `Drawn from: “${opts.prompt}”` : ""; $o("akdprompt").hidden = !opts.prompt;
+    $o("akdacts").replaceChildren(...opts.buttons);
+    if (!ddlg.open) ddlg.showModal();
+    if (again && ddlg.img) return; // the same picture: only the name, badge and buttons change
+    $o("akdbig").replaceChildren(el("span", { class: "akwait" })); $o("akdcap").textContent = ""; $o("akdpick").replaceChildren();
+    if (opts.art) { ddlg.img = true; $o("akdbig").replaceChildren(opts.art); return; }
+    let img;
+    try { img = typeof opts.url === "string" ? await load(opts.url) : opts.url; }
+    catch (e) { if (ddlg.key === opts.key) $o("akdcap").textContent = e.message; return; }
+    if (ddlg.key !== opts.key) return;
+    ddlg.img = img;
+    const show = (row, name) => { $o("akdbig").replaceChildren(zoom(img, opts.kind, row, name)); $o("akdcap").textContent = name; };
+    if (hasTypes(opts.kind)) {
+      $o("akdpick").replaceChildren(el("p", { class: "dim small", text: "Pick one to see it bigger." }), types(img, opts.kind, opts.name, ({ row, name }) => show(row, name)));
+    } else {
+      show(null, opts.kind === "ship" ? "Turning through its 40 headings" : "As the game plays it");
+    }
+  }
+  const detailKey = () => (ddlg?.open ? ddlg.key : null);
+  const closeDetail = () => { if (ddlg?.open) ddlg.close(); };
+
+  // ---- the prompt field: edits like any text box, and remembers what was drawn ----
+  /**
+   * Up steps back through earlier prompts (newest first) and Down forward again to what was being typed,
+   * as a shell does. Home and End go to the start and end (Shift selects): Mac browsers scroll the page
+   * with them instead. Returns { remember(text), clear() }; clear() empties it for a new picture.
+   */
+  function promptBox(input, storeKey = "dare.prompts") {
+    const MAX = 30;
+    const read = () => { try { const v = JSON.parse(localStorage.getItem(storeKey) || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } };
+    let at = -1, draft = "";
+    input.addEventListener("keydown", (e) => {
+      if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "Home" || e.key === "End") {
+        e.preventDefault(); e.stopPropagation();
+        const n = input.value.length;
+        // Shift keeps the selection's fixed end (its anchor) and moves the other.
+        const anchor = input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart;
+        if (!e.shiftKey) { const to = e.key === "Home" ? 0 : n; input.setSelectionRange(to, to); }
+        else if (e.key === "Home") input.setSelectionRange(0, anchor, "backward");
+        else input.setSelectionRange(anchor, n, "forward");
+        return;
+      }
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown" || e.shiftKey) return;
+      const list = read();
+      if (e.key === "ArrowUp") {
+        if (!list.length || at >= list.length - 1) return;
+        if (at === -1) draft = input.value;
+        at++;
+      } else {
+        if (at === -1) return;
+        at--;
+      }
+      e.preventDefault(); e.stopPropagation();
+      input.value = at === -1 ? draft : list[at];
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
+    input.addEventListener("input", () => { at = -1; });
+    return {
+      remember(text) {
+        text = String(text || "").trim();
+        if (!text) return;
+        try { localStorage.setItem(storeKey, JSON.stringify([text, ...read().filter((x) => x !== text)].slice(0, MAX))); } catch { /* private window: no history */ }
+        at = -1;
+      },
+      clear() { input.value = ""; at = -1; draft = ""; },
+    };
+  }
+
+  // ---- the new-picture window's preview: as the site shows it, not the raw sheet ----
+  /**
+   * Fills `host` with `img` (black already see-through) as a card shows it, bigger: a sheet of types as
+   * its grid, anything else as one picture; all of it plays while the pointer is over it. "Show the sheet"
+   * swaps in the whole sheet as it's saved. `kind` "ship" turns through the headings.
+   */
+  function preview(host, img, kind, label = "", startOnSheet = false) {
+    // One still picture (a HUD sheet, a palette, a banner) or something that isn't art (a tileset): the sheet itself.
+    const plain = startOnSheet || (!hasTypes(kind) && kind !== "ship" && animOf(img, kind).n === 1);
+    const art = hasTypes(kind) ? types(img, kind, label) : sprite(img, kind, label);
+    const view = el("div", { class: "akplay akpreview" + (hasTypes(kind) ? " typed" : "") , title: "Point at it to see it play" }, art);
+    const sheet = el("canvas", { class: "aksheet", "aria-label": "The whole sheet", hidden: "" });
+    const k = Math.max(1, Math.min(4, Math.floor(Math.min(640 / img.width, 360 / img.height)) || 1));
+    sheet.width = img.width * k; sheet.height = img.height * k;
+    const g = sheet.getContext("2d"); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, sheet.width, sheet.height);
+    const flip = el("button", { type: "button", class: "small ghost akflip", text: "Show the sheet", "aria-pressed": "false" });
+    flip.addEventListener("click", () => {
+      const raw = sheet.hidden;
+      sheet.hidden = !raw; view.hidden = raw;
+      flip.textContent = raw ? "Show it as it plays" : "Show the sheet"; flip.setAttribute("aria-pressed", String(raw));
+    });
+    if (plain) { view.hidden = true; sheet.hidden = false; flip.hidden = true; }
+    host.replaceChildren(view, sheet, flip);
+  }
+
 
   /** A Download button drawn as an icon. */
   function downloadButton(label, onClick) {
@@ -942,5 +1114,5 @@ window.ArmoryKit = (() => {
     };
   }
 
-  return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, card, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
+  return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();

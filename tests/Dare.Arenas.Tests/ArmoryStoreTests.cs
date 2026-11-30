@@ -78,6 +78,23 @@ public sealed class ArmoryStoreTests : IDisposable
     }
 
     [Fact]
+    public void rename_an_item_keeps_it_worn()
+    {
+        Assert.True(_s.AddArmoryItem(_dare.Id, "bombs", "Plasma", "generated", Png(160, 208, 1), out var plasma).Ok);
+        Assert.True(_s.SetArmorySlot(_dare.Id, "bombs", 0, plasma).Ok);
+        var r = _s.RenameArmoryItem(_dare.Id, plasma, "  Green\u0001 plasma  ");
+        Assert.True(r.Ok);
+        Assert.Equal("Renamed to Green plasma.", r.Message);
+        Assert.Equal("Green plasma", _s.Armory(_dare.Id).Items.Single().Name);
+        Assert.Equal(plasma, _s.Armory(_dare.Id).Slots["bombs"][0]); // still worn
+        Assert.True(_s.RenameArmoryItem(_dare.Id, plasma, new string('x', 99)).Ok); // cut to the longest name
+        Assert.False(_s.RenameArmoryItem(_dare.Id, plasma, "   ").Ok); // a name is needed
+        Assert.False(_s.RenameArmoryItem(_other.Id, plasma, "Mine now").Ok); // not theirs
+        Assert.False(_s.RenameArmoryItem(_dare.Id, 9999, "Nothing").Ok);
+        Assert.Equal(new string('x', AccountStore.MaxShipNameLength), _s.Armory(_dare.Id).Items.Single().Name);
+    }
+
+    [Fact]
     public void sheets_keep_the_stock_layout()
     {
         Assert.False(_s.AddArmoryItem(_dare.Id, "bombs", "x", "uploaded", Png(320, 416), out _).Ok);

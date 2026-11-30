@@ -1031,14 +1031,27 @@ function targetFor(slot) {
     $("gfxtarget").value = slot.name;
   }
 }
+/** The Generate window's picture as the site shows it (a grid of types, or one picture playing), not the raw sheet. */
+async function showGenerated(slot, bytes) {
+  const img = keyBlack(await createImageBitmap(new Blob([bytes])));
+  window.ArmoryKit.preview($("gfxart"), img, isShipSlot(slot.name) ? "ship" : slot.name, slot.label);
+}
+// The prompt starts empty for each new picture; Up and Down step through earlier prompts (shared with the Armory page).
+let gfxPrompts = null;
 function openGenerator(arena, slot, mode) {
   gen = { arena, slot, mode, prompt: "", png: null };
+  gfxPrompts ??= window.ArmoryKit.promptBox($("gfxprompt"));
+  gfxPrompts.clear();
+  $("gfxdraw").textContent = "Draw";
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `New ship: ${GEN_LABELS[mode]}` : `New ${slot.label.toLowerCase()}: ${GEN_LABELS[mode]}`;
   $("gfxpromptform").hidden = !PROMPTED.has(mode);
   $("gfxagain").hidden = false;
+  // A prompt's Again is another take of the same description (most are drawn already); change the words and Draw for a new one.
+  $("gfxagain").textContent = PROMPTED.has(mode) ? "Another take" : "Again";
+  $("gfxagain").title = PROMPTED.has(mode) ? "Another version of the same description" : "";
   targetFor(slot);
   $("gfxturnbox").hidden = true;
-  const c = $("gfxcanvas"); c.width = 1; c.height = 1;
+  $("gfxart").replaceChildren();
   $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true;
   msg($("gfxdlgmsg"), PROMPTED.has(mode) ? "Describe it, then Draw. It takes up to a minute." : "", true);
   $("gfxdlg").showModal();
@@ -1063,8 +1076,9 @@ async function runGenerator() {
     run.batch = body.batch || null;
     run.png = Uint8Array.from(atob(body.sheet), (ch) => ch.charCodeAt(0));
     run.turned = turnChoiceFor(run);
-    paintSheet($("gfxcanvas"), await createImageBitmap(new Blob([run.png], { type: "image/png" })));
-    msg($("gfxdlgmsg"), "Use it on this arena, just add it to your Armory, or try Again.", true);
+    await showGenerated(run.slot, run.png);
+    if (PROMPTED.has(run.mode)) $("gfxdraw").textContent = "Draw again";
+    msg($("gfxdlgmsg"), PROMPTED.has(run.mode) ? "Use it on this arena, just add it to your Armory, change the words and Draw again, or get Another take." : "Use it on this arena, just add it to your Armory, or try Again.", true);
     $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
   } catch (e) {
     msg($("gfxdlgmsg"), window.ArmoryKit.aborted(e) ? "Cancelled." : "Couldn't reach the generator.", window.ArmoryKit.aborted(e));
@@ -1090,7 +1104,7 @@ async function openUpload(arena, slot, file) {
   targetFor(slot);
   $("gfxdlg").showModal();
   try {
-    paintSheet($("gfxcanvas"), await createImageBitmap(new Blob([bytes])));
+    await showGenerated(slot, bytes);
     msg($("gfxdlgmsg"), "Use it on this arena, or just add it to your Armory. It must keep the game's size and frame layout.", true);
     $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
   } catch {
@@ -1118,6 +1132,7 @@ function wireGraphics() {
     gen.prompt = $("gfxprompt").value.trim();
     gen.batch = null; // Draw starts a new run of tries
     if (!gen.prompt) return msg($("gfxdlgmsg"), "Describe what to draw.", false);
+    gfxPrompts?.remember(gen.prompt);
     runGenerator();
   });
   $("gfxagain").addEventListener("click", runGenerator);
@@ -1129,7 +1144,7 @@ function wireGraphics() {
       if (!("madeType" in run)) run.madeType = run.type;
       run.png = await run.turned(how);
       run.type = how ? "image/png" : run.madeType; // a turned upload comes back as PNG
-      if (gen === run) { paintSheet($("gfxcanvas"), await createImageBitmap(new Blob([run.png]))); msg($("gfxdlgmsg"), "", true); }
+      if (gen === run) { await showGenerated(run.slot, run.png); msg($("gfxdlgmsg"), "", true); }
     } catch (e) { if (gen === run) msg($("gfxdlgmsg"), e.message, false); }
     finally { $("gfxturn").disabled = false; $("gfxuse").disabled = false; $("gfxkeep").disabled = false; }
   });

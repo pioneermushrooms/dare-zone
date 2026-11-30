@@ -479,6 +479,8 @@ dialog.gfxdlg { width:min(720px, calc(100vw - 32px)); }
 .gfxprompt { display:flex; gap:8px; margin-bottom:10px; }
 .gfxprompt input { flex:1; min-width:0; }
 dialog.gfxdlg.busy .gfxpreview canvas { opacity:.35; }
+#gfxart { flex-direction:column; align-items:center; gap:8px; }
+#gfxart .akpreview { border-color:#1f2a3a; }
 
 /* the generator's wait: a spinner over the preview with the time so far */
 .gfxpreview { position:relative; min-height:170px; align-items:center; }
@@ -1092,6 +1094,36 @@ dialog.flydlg h3 { margin:0 0 10px; }
 /* ---- shared by the Armory page and the arena editor's Armory tab (armory-kit.js) ---- */
 .akcard { display:grid; grid-template-rows:auto 1fr auto; gap:8px; min-width:0; padding:10px 12px 10px; border:1px solid var(--line); border-radius:8px; background:none; }
 .akcard.default { border-style:dashed; }
+/* A card that opens: lit under the pointer or with keyboard focus; a click off its buttons opens it big. */
+.akcard.akopen { cursor:pointer; transition:border-color .12s, background-color .12s; }
+.akcard.akopen:hover, .akcard.akopen:focus-visible { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 7%, transparent); outline:none; }
+.akcard.akopen .akacts { cursor:default; }
+dialog.akdetail { width:min(780px, calc(100vw - 32px)); max-height:calc(100vh - 32px); background:var(--panel, var(--bg)); color:var(--text); border:1px solid var(--line2); border-radius:10px; padding:18px; }
+dialog.akdetail::backdrop { background:#000a; }
+.akdhead { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.akdhead h3 { margin:0; min-width:0; overflow-wrap:anywhere; }
+#akdren { margin-left:auto; }
+dialog.akdetail .akset { margin:6px 0 0; }
+.akdbody { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:18px; align-items:start; margin:14px 0 10px; }
+.akdbody:has(.akdpick:empty) { grid-template-columns:1fr; justify-items:center; }
+@media (max-width:680px) { .akdbody { grid-template-columns:1fr; justify-items:center; } }
+.akdzoom { margin:0; display:grid; gap:6px; justify-items:center; }
+.akzoom { display:block; width:320px; height:320px; max-width:100%; height:auto; aspect-ratio:1; image-rendering:pixelated; background:#000; border-radius:8px; }
+.akdpick { display:grid; gap:8px; align-content:start; min-width:0; }
+.akdpick p { margin:0; }
+.akdpick .aktypes canvas { width:40px; height:40px; }
+.akdpick .aktypes.big canvas { width:64px; height:64px; }
+.akpick { display:block; padding:2px; min-height:0; line-height:0; background:none; border:1px solid transparent; border-radius:4px; box-shadow:none; cursor:pointer; }
+.akpick:hover, .akpick:focus-visible { border-color:var(--line2); background:none; }
+.akpick[aria-pressed="true"] { border-color:var(--accent); }
+.akdprompt { margin:0 0 8px; overflow-wrap:anywhere; }
+/* The new-picture window: the picture as the site shows it (playing while pointed at), or the whole sheet. */
+.armreviewart { display:grid; gap:8px; justify-items:start; }
+.akpreview { display:flex; align-items:center; justify-content:center; min-width:min(240px, 100%); min-height:120px; padding:10px 14px; border:1px solid var(--line); border-radius:8px; }
+.akpreview .aksprite { width:224px; height:224px; }
+.akpreview .aktypes canvas { width:44px; height:44px; }
+.akpreview .aktypes.big canvas { width:80px; height:80px; }
+.aksheet { max-width:100%; image-rendering:pixelated; }
 .akcard.hasset { grid-template-rows:auto auto 1fr auto; }
 .akset { margin:-4px 0 0; font-size:.74rem; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .akhead { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; min-height:22px; }
@@ -1215,6 +1247,9 @@ dialog.armgen::backdrop { background:#000a; }
 dialog.armgen h3 { margin:0 0 12px; }
 dialog.armgen .armprompt, dialog.armgen .armreview { border:0; padding:0; }
 dialog.armgen .armreview { display:grid; gap:10px; }
-dialog.armgen .armreview canvas { max-width:100%; image-rendering:pixelated; background:#000; border-radius:6px; justify-self:center; }
+dialog.armgen .armreview .aksheet { max-width:100%; image-rendering:pixelated; background:#000; border-radius:6px; }
+dialog.armgen .armreviewart { justify-items:center; }
+dialog.armgen .armprompt { margin-bottom:12px; }
+dialog.armgen .armprompt p { margin:0; }
 dialog.armgen .armname { display:grid; gap:2px; font-size:.78rem; color:var(--dim); }
 .armgenacts { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:10px; }

@@ -38,10 +38,11 @@
   <form class="armprompt" id="promptform" hidden>
     <label for="prompt" id="promptlabel">Describe it</label>
     <div class="row"><input id="prompt" maxlength="500" placeholder="e.g. glowing green plasma" autocomplete="off">
-      <button type="submit" class="small hot">Draw it</button></div>
+      <button type="submit" class="small hot" id="drawbtn">Draw it</button></div>
+    <p class="dim small">Up and Down bring back what you described before.</p>
   </form>
   <div class="armreview" id="review" hidden>
-    <canvas id="reviewcanvas" aria-label="The new picture"></canvas>
+    <div class="armreviewart" id="reviewart" aria-label="The new picture"></div>
     <label class="armname">Name <input id="reviewname" maxlength="40" autocomplete="off"></label>
     <label class="armname" id="turnbox" hidden>Turn <select id="turn"></select></label>
   </div>
