@@ -463,6 +463,9 @@
         return path.endsWith(".lvl") ? new Uint8Array(await r.arrayBuffer()) : r.text();
       }));
       if (typeof win.dareStartTraining !== "function") throw new Error("the game can't train offline");
+      // the loading screen opened on Enter names the arena picked on the page; this is the training
+      const loaderArena = doc.getElementById?.("loader-arena");
+      if (loaderArena) loaderArena.textContent = "training";
       trainingHud(true);
       try { await win.dareStartTraining(...files); } catch (error) { trainingHud(false); throw error; }
     }

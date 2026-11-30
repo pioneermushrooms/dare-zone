@@ -147,8 +147,11 @@ function fakePage(opts = {}) {
   const fetched = [];
   const assigned = [];
   const started = [];
+  const loaderArena = new Node("h2");
+  loaderArena._text = "public";
   const win = {
-    document: { body, createElement: (tag) => new Node(tag), createTextNode: text },
+    document: { body, createElement: (tag) => new Node(tag), createTextNode: text,
+      getElementById: (id) => (id === "loader-arena" ? loaderArena : null) },
     MutationObserver: class { observe() {} },
     dareTutorial: { command: (cmd) => sent.push(cmd), keyFor: (a) => KEYS[a] ?? "" },
     localStorage: storage(),
@@ -169,7 +172,7 @@ function fakePage(opts = {}) {
   }
   Tutorial.mount(win);
   const buttonNamed = (label) => body.all((n) => n.tag === "button" && n.textContent === label)[0];
-  return { win, body, sent, fetched, assigned, started, find: (cls) => body.find(cls), buttonNamed };
+  return { win, body, sent, fetched, assigned, started, loaderArena, find: (cls) => body.find(cls), buttonNamed };
 }
 
 test("the objective tracker shows the line with the player's keys, and an empty one clears it", () => {
@@ -297,6 +300,8 @@ test("a newcomer's Play shows the welcome card, and START TRAINING starts the tr
   assert.ok(level instanceof Uint8Array);
   assert.deepEqual([...level], [66, 77]);
   assert.equal(settings, FILES["/tutorial/settings.json"]);
+  // the loading screen (opened on Enter, naming the picked arena) says where the pilot is going
+  assert.equal(page.loaderArena.textContent, "training");
   assert.equal(page.find("tut-skipall").hidden, false);
   assert.equal(page.find("tut-skipall").textContent, "Skip tutorial →");
 });
@@ -464,4 +469,31 @@ test("the training's overlays keep clear of the HUD and line up with Vex's box",
   assert.match(keys, /bottom:\s*var\(--tut-bottom\)/);
   assert.match(keys, /left:\s*calc\(32px \+ var\(--tut-width\)\)/);
   assert.match(keys, /right:\s*calc\(100vw \/ 6/);
+  // Vex and the training's HUD stay under the loading screen's warp until it opens onto the game
+  assert.match(css, /body\.loading-game \.tut, body\.loading-game \.tut-hud \{ visibility: hidden; \}/);
+});
+
+test("the home page's enter=1 presses Enter only once tutorial.js can answer whether to train", () => {
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../site/index.html"), "utf8");
+  const from = html.indexOf("(function () {\n  var q = new URLSearchParams(location.search);");
+  const code = html.slice(from, html.indexOf("})();", from) + 5);
+  assert.ok(from > 0 && code.includes('q.get("enter")'));
+  let tick = null;
+  let clicks = 0;
+  const button = { disabled: false, click: () => { clicks++; } };
+  const ctx = {
+    URLSearchParams, location: { search: "?enter=1", pathname: "/", hash: "" },
+    history: { replaceState() {} },
+    document: { getElementById: (id) => (id === "start" ? button : null) },
+    setInterval: (fn) => { tick = fn; return 1; }, clearInterval: () => { tick = null; },
+  };
+  ctx.window = ctx;
+  ctx.foundationSignIn = () => {};
+  require("node:vm").runInNewContext(code, ctx);
+  for (let i = 0; i < 5; i++) tick();
+  assert.equal(clicks, 0, "not before the training gate is there");
+  ctx.foundationTrainingGate = async () => "play";
+  tick();
+  assert.equal(clicks, 1);
+  assert.equal(tick, null);
 });

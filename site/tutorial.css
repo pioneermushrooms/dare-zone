@@ -17,6 +17,8 @@
   position: fixed; left: 16px; bottom: var(--tut-bottom); z-index: 20;
   width: var(--tut-width); max-width: calc(100vw - 32px); }
 .tut[hidden], body:not(.playing) .tut { display: none; }
+/* while the loading screen's warp is up, Vex and the training's HUD wait under it (the game sends its first lines early) */
+body.loading-game .tut, body.loading-game .tut-hud { visibility: hidden; }
 .tut, .tut *, .tut-card, .tut-card *, .tut-hud, .tut-hud * { box-sizing: border-box; }
 
 .tut-box, .tut-offer { display: grid; grid-template-columns: 112px 1fr; gap: 14px; padding: 12px; }
