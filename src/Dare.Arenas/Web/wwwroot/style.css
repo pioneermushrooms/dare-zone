@@ -435,6 +435,9 @@ canvas.icon { display:block; flex:none; max-width:100%; max-height:100%; image-r
 .gfxgroups .savedthumb .name { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   font:600 .68rem/1.2 var(--sans); letter-spacing:0; text-transform:none; color:var(--dim); }
 .gfxgroups .savedthumb:hover .name { color:var(--text); }
+.gfxgroups .savedthumb .set { max-width:100%; overflow:hidden; overflow-wrap:anywhere; text-align:center; font:500 .6rem/1.15 var(--sans); letter-spacing:0; text-transform:none; color:var(--accent); opacity:.85; }
+.gfxsetbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:12px; padding:8px 10px; border:1px solid var(--line); border-radius:5px; }
+.gfxsetbar h3 { margin:0; color:var(--accent); }
 .gfxcard .acts select { font-size:.8rem; padding:2px 6px; max-width:100%; }
 /* a section: its bar (which picture, Upload, Generate) once, the pilot's own shelf once, then the cards */
 .gfxsection { display:grid; gap:10px; margin-top:18px; }
@@ -1085,6 +1088,8 @@ dialog.flydlg h3 { margin:0 0 10px; }
 /* ---- shared by the Armory page and the arena editor's Armory tab (armory-kit.js) ---- */
 .akcard { display:grid; grid-template-rows:auto 1fr auto; gap:8px; min-width:0; padding:10px 12px 10px; border:1px solid var(--line); border-radius:8px; background:none; }
 .akcard.default { border-style:dashed; }
+.akcard.hasset { grid-template-rows:auto auto 1fr auto; }
+.akset { margin:-4px 0 0; font-size:.74rem; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .akhead { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; min-height:22px; }
 .akname { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:600 .92rem/1.2 var(--sans); }
 .akcard.default .akname { color:var(--dim); font-weight:500; }
@@ -1106,6 +1111,22 @@ dialog.flydlg h3 { margin:0 0 10px; }
 .aktypes canvas { width:26px; height:26px; image-rendering:pixelated; }
 .aktypes .akcol { font:600 .66rem/1 var(--sans); color:var(--dim); padding-bottom:2px; }
 .aktypes .akrow { justify-self:start; padding-right:6px; font:700 .66rem/1 var(--label, 'Barlow Condensed', sans-serif); letter-spacing:.12em; text-transform:uppercase; color:var(--dim); }
+/* Armory sets (armory-sets.js): applying one asks first, listing what it replaces */
+dialog.aksetdlg { width:min(520px, calc(100vw - 32px)); background:var(--panel, var(--bg)); color:var(--text); border:1px solid var(--line2); border-radius:10px; padding:18px; }
+dialog.aksetdlg::backdrop { background:#000a; }
+dialog.aksetdlg h3 { margin:0 0 10px; }
+.aksetships { display:grid; gap:6px; margin-bottom:10px; }
+.aksetships p { margin:0; }
+.aksetship { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.aksetship span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.aksetwarn { margin:0 0 8px; padding:8px 10px; border:1px solid var(--hot, #f5b14c); border-radius:6px; color:var(--hot, #f5b14c); font-size:.86rem; }
+.aksetlist { list-style:none; margin:0; padding:0; display:grid; gap:4px; font-size:.88rem; }
+.aksetlist b { display:inline-block; min-width:92px; color:var(--dim); font-weight:600; }
+.aksetlist em { color:var(--hot, #f5b14c); font-style:normal; }
+.aksetlist i, .aksetlist .skipped { color:var(--dim); }
+.aksetfoot { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+.aksetname { display:grid; gap:4px; }
+.aksetname input { width:100%; }
 /* Watch it fly */
 dialog.akfly { width:min(860px, calc(100vw - 32px)); background:var(--panel, var(--bg)); color:var(--text); border:1px solid var(--line2); border-radius:10px; padding:18px; }
 dialog.akfly::backdrop { background:#000a; }

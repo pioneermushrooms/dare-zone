@@ -4,16 +4,18 @@
 //   weapons are set in the game's overlay). Each kind is a group: its own Upload and Generate, the
 //   game's own picture (Default) first, then yours; the one you wear says so.
 //   Tilesets: the Tile Editor's library (/arena/api/tilesets), put into maps from the map editor.
+//   Sets: your own pictures linked under a name (armory-sets.js); Wear set puts them all on at once,
+//   after showing what it replaces. Any card's Set menu puts it in a set or takes it out.
 // Cards, type grids and Watch it fly come from armory-kit.js, as on the arena editor's Armory tab.
 // Text goes in with textContent only.
 "use strict";
 (() => {
-  const Kit = window.ArmoryKit;
+  const Kit = window.ArmoryKit, Sets = window.ArmorySets;
   const ACCT = "/account/api", ARENA = "/arena/api";
   const HDR = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
   const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
   const SECTIONS = [
-    { key: "ships", label: "Ships" }, { key: "Weapons", label: "Weapons" }, { key: "Items", label: "Items" },
+    { key: "sets", label: "Sets" }, { key: "ships", label: "Ships" }, { key: "Weapons", label: "Weapons" }, { key: "Items", label: "Items" },
     { key: "Effects", label: "Effects" }, { key: "Map", label: "Map art" }, { key: "Screen", label: "Screen" },
     { key: "HUD", label: "HUD" }, { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" },
   ];
@@ -69,6 +71,7 @@
   const kindOf = (name) => armory?.kinds.find((k) => k.name === name);
   function countOf(key) {
     if (key === "ships") return yard?.ships.length ?? 0;
+    if (key === "sets") return armory?.sets?.length ?? 0;
     if (key === "tilesets") return sets?.tilesets.length ?? 0;
     const names = new Set(kindsIn(key).map((k) => k.name));
     return (armory?.items ?? []).filter((i) => names.has(i.kind)).length;
@@ -76,7 +79,7 @@
 
   // ---- the page ----------------------------------------------------------------------------------
   function renderNav() {
-    $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "tilesets" || kindsIn(s.key).length).map((s) => {
+    $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "sets" || s.key === "tilesets" || kindsIn(s.key).length).map((s) => {
       const b = el("button", { type: "button", "aria-pressed": String(s.key === section) }, el("span", { text: s.label }), el("i", { text: String(countOf(s.key)) }));
       b.addEventListener("click", () => { if (busy) return; section = s.key; location.hash = s.key.toLowerCase(); say(""); render(); });
       return b;
@@ -149,8 +152,8 @@
     const fly = el("select", { "aria-label": `Fly ${s.name} as`, "data-dd": "" },
       el("option", { value: "", text: "Fly as…" }), ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })));
     fly.addEventListener("change", () => { const n = Number(fly.value); if (n) void wearShip(s, n); });
-    const card = Kit.card({ name: s.name, badge: on.length ? `As ${on.join(", ")}` : "", badgeKind: "on", art: c,
-      buttons: [fly, publishBtn("shipyard", s, "ship"), dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))] });
+    const card = Kit.card({ name: s.name, badge: on.length ? `As ${on.join(", ")}` : "", badgeKind: "on", art: c, set: Sets.partOf(armory?.sets, s.set),
+      buttons: [fly, setBtn("ship", s), publishBtn("shipyard", s, "ship"), dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))] });
     queueMicrotask(() => window.Dropdown?.enhance(fly));
     return card;
   }
@@ -187,9 +190,10 @@
     if (!wearing) { const w = el("button", { type: "button", class: "small", text: "Wear" }); w.addEventListener("click", () => void wearItem(it, it.id)); buttons.push(w); }
     if (Kit.flies(it.kind)) buttons.push(flyBtn({ title: it.name, kind: it.kind, sheetUrl: url }));
     if (Kit.hasCells(it.kind)) buttons.push(cellsBtn(it.kind, kindOf(it.kind)?.label ?? it.kind, url));
+    buttons.push(setBtn("item", it));
     if (it.kind !== "gradient") buttons.push(publishBtn("armory", it, it.kind)); // the gradient is a colour table: not shared
     buttons.push(dl(url, it.name), removeBtn(it.name, () => void removeItem(it)));
-    return Kit.card({ name: it.name, badge: wornBadge(it.kind, it.id), badgeKind: "on", art: artFor(url, it.kind, it.name), buttons });
+    return Kit.card({ name: it.name, badge: wornBadge(it.kind, it.id), badgeKind: "on", art: artFor(url, it.kind, it.name), buttons, set: Sets.partOf(armory.sets, it.set) });
   }
 
   function defaultCard(k) {
@@ -208,10 +212,65 @@
   }
   const empty = (text) => el("li", { class: "empty", text });
 
+  // ---- sets -------------------------------------------------------------------------------------
+  /** A card's Set menu: put it in one of your sets (or a new one), or take it out of its own. */
+  function setBtn(what, p) {
+    const b = el("button", { type: "button", class: "small ghost", text: "Set", title: p.set ? Sets.partOf(armory?.sets, p.set) : "Put it in a set, to wear with others" });
+    window.Dropdown?.menu(b, () => [
+      ...(armory?.sets ?? []).filter((x) => x.id !== p.set).map((x) => ({ value: `put:${x.id}`, text: `Put in ${x.name}` })),
+      { value: "new", text: "New set…", title: "Make a set and put this in it" },
+      ...(p.set ? [{ value: "out", text: `Take out of ${Sets.nameOf(armory?.sets, p.set)}` }] : []),
+    ], (v) => {
+      if (v === "out") void putIn(what, p, 0);
+      else if (v === "new") void newSet(what, p);
+      else void putIn(what, p, Number(v.slice(4)));
+    });
+    return b;
+  }
+
+  const memberUrl = (m) => (m.what === "ship" ? `${ACCT}/shipyard/sheet?id=${m.id}` : `${ACCT}/armory/sheet?id=${m.id}`);
+  function memberCard(set, m) {
+    const url = memberUrl(m);
+    const art = m.what === "ship" ? Kit.sprite(url, "ship", m.name) : artFor(url, m.kind, m.name);
+    const out = el("button", { type: "button", class: "small ghost", text: "Take out", title: `Take ${m.name} out of ${set.name} (it stays in your Armory)` });
+    out.addEventListener("click", () => void putIn(m.what, m, 0));
+    return Kit.card({ name: m.name, badge: m.what === "ship" ? "Ship" : kindOf(m.kind)?.label ?? m.kind, art, buttons: [out] });
+  }
+
+  function setGroup(set) {
+    const list = Sets.members(set.id, armory.items, yard?.ships);
+    const wear = el("button", { type: "button", class: "small hot", text: "Wear set" });
+    wear.disabled = !list.length;
+    wear.addEventListener("click", () => void wearSet(set, list));
+    const ren = el("button", { type: "button", class: "small ghost", text: "Rename…" });
+    ren.addEventListener("click", () => void renameSet(set));
+    const del = el("button", { type: "button", class: "small ghost", text: "Delete set", title: "The pictures stay in your Armory" });
+    del.addEventListener("click", () => void deleteSet(set, list.length));
+    const head = el("div", { class: "grouphead" },
+      el("div", { class: "gtitle" }, el("h3", { text: set.name }), el("span", { class: "dim small", text: list.length === 1 ? "1 picture" : `${list.length} pictures` })),
+      el("div", { class: "armacts" }, wear, ren, del));
+    const cards = list.map((m) => memberCard(set, m));
+    return el("section", { class: "armgroup", "aria-label": `Set: ${set.name}` }, head,
+      el("ul", { class: "armgrid" }, ...(cards.length ? cards : [empty("Empty for now. Use Set on any picture of yours to put it in.")])));
+  }
+
+  function setsSection() {
+    const add = el("button", { type: "button", class: "small", text: "New set…" });
+    add.addEventListener("click", () => void newSet());
+    const head = el("div", { class: "grouphead" },
+      el("div", { class: "gtitle" }, el("h3", { text: "Sets" }), el("span", { class: "dim small", text: "Link pictures you made, then wear them together. A picture is in one set at most." })),
+      el("div", { class: "armacts" }, add));
+    const all = (armory?.sets ?? []).map(setGroup);
+    return [el("section", { class: "armgroup", "aria-label": "Sets" }, head,
+      all.length ? null : el("ul", { class: "armgrid" }, empty("No sets yet. Make one, or use Set on any picture of yours."))), ...all];
+  }
+
   function render() {
     renderNav();
     const out = [];
-    if (section === "ships") {
+    if (section === "sets") {
+      out.push(...setsSection());
+    } else if (section === "ships") {
       const cards = (yard?.ships ?? []).map(shipCard);
       out.push(group("ship", "Ships", cards.length ? cards : [empty("Ships you make or keep land here.")]));
     } else if (section === "tilesets") {
@@ -243,6 +302,53 @@
     await post(ACCT + "/armory/slot", { kind: it.kind, ship: 0, id });
     return `You wear ${it.name} now${id ? " (in the game while Use my own is on)" : ""}.`;
   });
+  // Sets: names are asked for in a small window; Wear set shows what it replaces first.
+  async function newSet(what = "", p = null) {
+    if (busy) return;
+    const name = await Sets.askName(p ? `New set with ${p.name}` : "New set", "", "Make set");
+    if (!name) return;
+    await act(`Making ${name}…`, async () => {
+      const r = await post(ACCT + "/armory/sets/new", { name });
+      if (p) { await post(ACCT + "/armory/sets/put", { what, id: p.id, set: r.id }); return `Made ${name} with ${p.name} in it.`; }
+      return `${r.message} Use Set on any picture of yours to put it in.`;
+    });
+  }
+  const putIn = (what, p, set) => act(set ? `Putting ${p.name} in a set…` : `Taking ${p.name} out…`, async () => {
+    const r = await post(ACCT + "/armory/sets/put", { what, id: p.id, set });
+    return set ? `${p.name}: ${r.message}` : `${p.name} is in no set now (it's still in your Armory).`;
+  });
+  async function renameSet(set) {
+    if (busy) return;
+    const name = await Sets.askName(`Rename ${set.name}`, set.name, "Rename");
+    if (name && name !== set.name) await act("Renaming…", async () => (await post(ACCT + "/armory/sets/rename", { id: set.id, name })).message);
+  }
+  const deleteSet = (set, n) => confirm(`Delete the set ${set.name}? ${n ? `Its ${n === 1 ? "picture stays" : `${n} pictures stay`} in your Armory, worn or not as now.` : ""}`.trim())
+    && act(`Deleting ${set.name}…`, async () => (await post(ACCT + "/armory/sets/delete", { id: set.id })).message);
+
+  /** Puts every picture of the set on (every ship for weapons and items; ships on the ship you pick), after asking. */
+  async function wearSet(set, list) {
+    if (busy) return;
+    const itemName = (id) => armory.items.find((i) => i.id === id)?.name ?? "one of yours";
+    const go = await Sets.confirm({
+      title: `Wear set: ${set.name}`, list, ok: "Wear set",
+      replacedNote: "What it replaces stays in your Armory.",
+      env: {
+        label: (k) => kindOf(k)?.label ?? k,
+        usable: (k) => (kindOf(k) ? true : "the Armory doesn't keep this any more"),
+        wornItem: (k) => { const id = armory.slots?.[k]?.[0] || 0; return id ? { id, name: itemName(id) } : null; },
+        wornShip: (n) => { const id = yard?.slots?.[n - 1] || 0; return id ? { id, name: yard.ships.find((s) => s.id === id)?.name ?? "one of yours" } : null; },
+      },
+    });
+    if (!go) return;
+    await act(`Wearing ${set.name}…`, async () => {
+      for (const s of go.steps) {
+        if (s.member.what === "ship") await post(ACCT + "/shipyard/slot", { slot: s.slot, id: s.member.id });
+        else await post(ACCT + "/armory/slot", { kind: s.kind, ship: 0, id: s.member.id });
+      }
+      return `You wear ${set.name} now: ${go.steps.map((s) => `${s.member.name} as ${s.member.what === "ship" ? `the ${s.where}` : s.where.toLowerCase()}`).join(", ")} (in the game while Use my own is on).`;
+    });
+  }
+
   const removeItem = (it) => confirm(`Remove ${it.name} from your Armory?`) && act(`Removing ${it.name}…`, async () => (await post(ACCT + "/armory/remove", { id: it.id })).message);
   const removeShip = (s) => confirm(`Remove ${s.name} from your Armory?`) && act(`Removing ${s.name}…`, async () => (await post(ACCT + "/shipyard/remove", { id: s.id })).message);
   const removeTileset = (t) => confirm(`Remove ${t.name} from your tilesets?`) && act(`Removing ${t.name}…`, async () => (await post(ARENA + "/tilesets/remove", { id: String(t.id) })).message);

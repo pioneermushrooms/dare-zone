@@ -59,11 +59,16 @@ internal sealed partial class WebServer
     {
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
         var (ships, slots) = _m.Accounts.Shipyard(cur.Account.Id);
+        var places = _m.Accounts.SetPlaces(cur.Account.Id, ships: true);
         return JsonReply(200, new
         {
             ok = true,
             name = cur.Account.Name,
-            ships = ships.Select(s => new { id = s.Id, name = s.Name, source = s.Source, created = s.Created, prompt = s.Prompt }),
+            ships = ships.Select(s => new
+            {
+                id = s.Id, name = s.Name, source = s.Source, created = s.Created, prompt = s.Prompt,
+                set = places.GetValueOrDefault(s.Id).SetId, setPos = places.GetValueOrDefault(s.Id).Pos,
+            }),
             slots,
             max = AccountStore.MaxShipyardShips,
         });

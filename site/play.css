@@ -422,3 +422,23 @@ dialog.akbusy b { font-size:1rem; }
 .akspin { width:36px; height:36px; border-radius:50%; border:3px solid var(--line2, #4a6179); border-top-color:var(--accent, #5cc4da); animation:akspin .9s linear infinite; }
 @keyframes akspin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .akspin { animation-duration:3s; } }
+
+/* Armory sets in the overlay (graphics-sets.js; the window is /account/armory-sets.js) */
+.gfx .gfxsets { position: relative; flex: none; }
+.gfx .gfxsetmenu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: grid; min-width: 180px; max-height: 50vh; overflow-y: auto; padding: 4px; background: #0a121f; border: 1px solid #344762; border-radius: 4px; box-shadow: 0 8px 24px #000a; }
+.gfx .gfxsetmenu button { text-align: left; min-height: 0; padding: 7px 10px; font: 600 .85rem Inter, system-ui, sans-serif; color: var(--ink); background: transparent; border: 0; border-radius: 3px; }
+.gfx .gfxsetmenu button:hover, .gfx .gfxsetmenu button:focus-visible { background: #5cc4da1a; color: #fff; }
+.yardlist .thumb .set { max-width: 100%; min-width: 0; overflow: hidden; overflow-wrap: anywhere; white-space: normal; text-align: center; line-height: 1.15; font-size: .62rem; color: var(--cyan); opacity: .85; }
+dialog.aksetdlg { width: min(520px, calc(100vw - 32px)); color: var(--ink); background: #0a121f; border: 1px solid #344762; border-radius: 6px; padding: 18px; }
+dialog.aksetdlg::backdrop { background: #000a; }
+dialog.aksetdlg h3 { margin: 0 0 10px; font-size: 1rem; }
+.aksetships { display: grid; gap: 6px; margin-bottom: 10px; }
+.aksetships p { margin: 0; color: var(--muted); font-size: .85rem; }
+.aksetship { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: .9rem; }
+.aksetwarn { margin: 0 0 8px; padding: 8px 10px; border: 1px solid #ffcf7a; border-radius: 4px; color: #ffcf7a; font-size: .86rem; }
+.aksetlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .88rem; }
+.aksetlist b { display: inline-block; min-width: 92px; color: var(--muted); }
+.aksetlist em { color: #ffcf7a; font-style: normal; }
+.aksetlist i, .aksetlist .skipped { color: var(--muted); }
+.aksetfoot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+dialog.aksetdlg .msg.bad { color: #ff8f8f; margin: 0 0 8px; }

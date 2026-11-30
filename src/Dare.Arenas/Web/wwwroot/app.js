@@ -580,14 +580,14 @@ let gfxArena = "";
 // so you can wear it, download it, or put it
 // on another arena later. Other graphics are only the arena's.
 const ACCT = "/account/api";
-let saved = null; // { armory: items[], ships: ships[] } of the signed-in pilot, or null
+let saved = null; // { armory: items[], ships: ships[], sets: [{ id, name }] } of the signed-in pilot, or null
 const isShipSlot = (name) => /^ship[1-8]$/.test(name);
 const keepsOnAccount = () => true; // every picture an arena can replace has a home in the Armory
 const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
 async function loadSaved() {
   const [a, y] = await Promise.all([getJson(ACCT + "/armory"), getJson(ACCT + "/shipyard")]);
-  saved = a.body?.ok || y.body?.ok ? { armory: a.body?.ok ? a.body.items : [], ships: y.body?.ok ? y.body.ships : [] } : null;
+  saved = a.body?.ok || y.body?.ok ? { armory: a.body?.ok ? a.body.items : [], ships: y.body?.ok ? y.body.ships : [], sets: a.body?.ok ? a.body.sets ?? [] : [] } : null;
 }
 
 /** The pilot's saved items that fit `slot`: Armory items of its kind, or any of their ships. */
@@ -720,7 +720,7 @@ async function loadGraphics() {
     if (!groups.has(slot.group)) groups.set(slot.group, []);
     groups.get(slot.group).push(slot);
   }
-  host.replaceChildren(...[...groups].map(([group, slots]) => gfxSection(arena, group, slots, owner)), tilesetSection(arena));
+  host.replaceChildren(...(owner ? [setsBar(arena)] : []), ...[...groups].map(([group, slots]) => gfxSection(arena, group, slots, owner)), tilesetSection(arena));
   sweepIcons();
 }
 
@@ -788,13 +788,68 @@ function savedShelf(arena, slots, pick) {
     const img = new Image();
     img.addEventListener("load", () => showIcon(art, img, slot.name));
     img.src = it.url;
-    const b = el("button", { type: "button", class: "savedthumb", title: `${it.name}: put it on ${slot.label}` }, art, el("span", { class: "name", text: it.name }));
+    const partOf = window.ArmorySets?.partOf(saved?.sets, it.set) ?? "";
+    const b = el("button", { type: "button", class: "savedthumb", title: `${it.name}: put it on ${slot.label}${partOf ? ` (${partOf})` : ""}` }, art, el("span", { class: "name", text: it.name }),
+      partOf ? el("span", { class: "set", text: partOf }) : null);
     b.addEventListener("click", () => void useSaved(arena, slot, it));
     const dl = dlButton(`Download ${it.name}`, "savedget");
     dl.addEventListener("click", () => void downloadUrl(it.url, it.name, it.name));
     list.append(el("li", null, b, dl));
   }
   return box;
+}
+
+// ---- sets: the pilot's own pictures linked under a name (made on the Armory page, armory-sets.js) ----
+/** The owner's bar over the sections: Use set on this arena, for each of their sets. */
+function setsBar(arena) {
+  const sets = (saved?.sets ?? []).filter((x) => window.ArmorySets.members(x.id, saved.armory, saved.ships).length);
+  const bar = el("div", { class: "gfxsetbar" }, el("h3", { text: "Sets" }));
+  if (!sets.length) {
+    bar.append(el("span", { class: "dim small", text: saved ? "Link pictures of yours into a set in your Armory, then put the whole set on this arena at once." : "Sign in to use sets from your Armory." }),
+      el("a", { class: "btn small ghost", href: "/account/armory#sets", text: "Sets in your Armory" }));
+    return bar;
+  }
+  const use = el("button", { type: "button", class: "small", text: "Use set on this arena" });
+  window.Dropdown?.menu(use, sets.map((x) => ({ value: String(x.id), text: x.name })), (v) => void useSet(arena, sets.find((x) => x.id === Number(v))));
+  bar.append(use, el("a", { class: "small", href: "/account/armory#sets", text: "Edit sets" }));
+  return bar;
+}
+
+/** Puts each picture of a set on its arena slot (a ship on the ship picked), after showing what it replaces. */
+async function useSet(arena, set) {
+  const Sets = window.ArmorySets;
+  if (!set) return;
+  const list = Sets.members(set.id, saved.armory, saved.ships);
+  const custom = (name) => findSlot(name)?.source === "arena";
+  const go = await Sets.confirm({
+    title: `Use set on this arena: ${set.name}`, list, ok: "Use set",
+    whose: "this arena has now",
+    replacedNote: "This arena's own picture is not kept anywhere: Download it first if you want it.",
+    env: {
+      label: (k) => findSlot(k)?.label ?? k,
+      usable: (k) => (findSlot(k) ? true : "arenas don't have this"),
+      wornItem: (k) => (custom(k) ? { name: `this arena's own ${(findSlot(k)?.label ?? k).toLowerCase()}` } : null),
+      wornShip: (n) => (custom(`ship${n}`) ? { name: `this arena's own ${SHIPS[n - 1]}` } : null),
+    },
+  });
+  if (!go) return;
+  const done = [], failed = [];
+  for (const s of go.steps) {
+    const slot = s.member.what === "ship" ? findSlot(`ship${s.slot}`) : findSlot(s.kind);
+    msg($("gfxmsg"), `Putting ${s.member.name} on ${slot.label}…`, true);
+    try {
+      const url = s.member.what === "ship" ? `${ACCT}/shipyard/sheet?id=${s.member.id}` : `${ACCT}/armory/sheet?id=${s.member.id}`;
+      const r = await fetch(url, { credentials: "same-origin" });
+      if (!r.ok) throw new Error(`Couldn't load ${s.member.name}.`);
+      const { body } = await post(`${API}/graphics/set?arena=${encodeURIComponent(arena)}&name=${slot.name}`, await r.blob(), "application/octet-stream");
+      if (!body?.ok) throw new Error(webMessage(body?.message) || "It wasn't saved.");
+      done.push(`${s.member.name} as ${slot.label}`);
+    } catch (e) { failed.push(`${s.member.name}: ${e.message}`); }
+  }
+  const text = (done.length ? `${set.name} is on this arena: ${done.join(", ")}.` : "") + (failed.length ? ` Not put on: ${failed.join("; ")}` : "");
+  msg($("gfxmsg"), text.trim(), !failed.length);
+  await loadGraphics();
+  if (done.length) { msg($("gfxmsg"), text.trim(), !failed.length); refreshRestart(); }
 }
 
 /** The cell editor on one of the arena's sheets of many small pictures: used on the arena, or kept. */

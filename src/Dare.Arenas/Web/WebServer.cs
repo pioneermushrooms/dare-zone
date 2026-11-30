@@ -494,6 +494,7 @@ internal sealed partial class WebServer : IDisposable
             case "/dialogs.js": return Get(method, () => Static("dialogs.js"));
             case "/dropdown.js": return Get(method, () => Static("dropdown.js"));
             case "/armory-kit.js": return Get(method, () => Static("armory-kit.js"));
+            case "/armory-sets.js": return Get(method, () => Static("armory-sets.js"));
             case "/tiles.bm2": return Get(method, () => Static("tiles.bm2"));
             case "/drawtools.js": return Get(method, () => Static("drawtools.js"));
             case "/standard-tiles.bmp": return Get(method, () => Static("standard-tiles.bmp"));
