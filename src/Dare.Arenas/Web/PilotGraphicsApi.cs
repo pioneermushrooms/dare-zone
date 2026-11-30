@@ -112,7 +112,10 @@ internal sealed partial class WebServer
         if (template is null) return Bad("There's no picture to start from.");
         try
         {
-            using var content = JsonContent(new { kind = slot.Name, mode, prompt = mode == "prompt" && batch is null ? prompt : null, batch, template = Convert.ToBase64String(template) });
+            var request = LookFields(body);
+            request["kind"] = slot.Name; request["mode"] = mode; request["prompt"] = mode == "prompt" && batch is null ? prompt : null;
+            request["batch"] = batch; request["template"] = Convert.ToBase64String(template);
+            using var content = JsonContent(request);
             using var res = await ShipService.PostAsync(ShipServiceUrl + "/graphic", content).ConfigureAwait(false);
             var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
             var status = (int)res.StatusCode;

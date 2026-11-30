@@ -25,7 +25,7 @@ internal sealed partial class WebServer
             return method == "GET" ? ArmorySheet(req) : MethodNotAllowed();
         if (method != "POST") return MethodNotAllowed();
         if (AccountPostCheck(req) is { } refused) return refused;
-        var (body, error) = await ReadJsonAsync(req, api is "/armory/add" or "/armory/turn" ? MaxArmoryJsonBytes : MaxJsonBytes).ConfigureAwait(false);
+        var (body, error) = await ReadJsonAsync(req, api is "/armory/add" or "/armory/turn" or "/armory/restyle" ? MaxArmoryJsonBytes : MaxJsonBytes).ConfigureAwait(false);
         if (body is null) return error!;
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
         var id = cur.Account.Id;
@@ -35,6 +35,10 @@ internal sealed partial class WebServer
             "/armory/picture" => await DrawPartAsync(req, "armory:prompt:" + id, body).ConfigureAwait(false),
             "/armory/add" => AddWeapon(id, body),
             "/armory/turn" => await TurnSheetAsync("armory:turn:" + id, Str(body, "kind"), body).ConfigureAwait(false),
+            // {"kind", "base", ...}: one type, a row or all of a sheet of types restyled (the type editor)
+            "/armory/restyle" => AccountStore.FindArmoryKind(Str(body, "kind")) is { Prompt: true } k
+                ? await RestyleAsync(req, "armory:prompt:" + id, "armory:random:" + id, k.Name, "for account " + id, body).ConfigureAwait(false)
+                : Bad("That picture can't be restyled."),
             "/armory/remove" => ResultReply(_m.Accounts.RemoveArmoryItem(id, Num(body, "id"))),
             "/armory/rename" => ResultReply(_m.Accounts.RenameArmoryItem(id, Num(body, "id"), Str(body, "name"))),
             "/armory/slot" => await ArmorySlotAsync(cur.Account, body).ConfigureAwait(false),
@@ -171,7 +175,10 @@ internal sealed partial class WebServer
         if (Stock(kind.Name) is not { } template) return Bad("There's no picture to start from.");
         try
         {
-            using var content = JsonContent(new { kind = kind.Name, mode = serviceMode, prompt = serviceMode == "prompt" && batch is null ? prompt : null, batch, template = Convert.ToBase64String(template) });
+            var request = LookFields(body); // how a prompt is used (Start clean...), when the page says
+            request["kind"] = kind.Name; request["mode"] = serviceMode; request["prompt"] = serviceMode == "prompt" && batch is null ? prompt : null;
+            request["batch"] = batch; request["template"] = Convert.ToBase64String(template);
+            using var content = JsonContent(request);
             using var res = await ShipService.PostAsync(ShipServiceUrl + "/graphic", content).ConfigureAwait(false);
             var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
             var status = (int)res.StatusCode;

@@ -409,6 +409,129 @@ class GraphicTries(unittest.TestCase):
         self.assertEqual(r.exception.status, 400)
 
 
+def spear() -> Image.Image:
+    """A stand-in for a drawing that is nothing like a bomb: a long thin spear, gold head, brown shaft."""
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.line((8, 56, 50, 14), fill=(150, 90, 40, 255), width=4)
+    d.polygon([(46, 10), (60, 4), (54, 18)], fill=(240, 200, 40, 255))
+    return img
+
+
+def clean_sheet(kind: str, look: "graphics.Look", sprite=None, template=None) -> Image.Image:
+    return graphics.load_template(graphics.from_picture(kind, template or stock(kind), sprite or spear(), seed=3, look=look))
+
+
+class StartClean(unittest.TestCase):
+    """How the prompt is used: Start clean draws the subject and keeps it; rows and types on their own."""
+
+    def test_start_clean_asks_for_the_subject_not_a_bomb(self):
+        with mock.patch.object(graphics, "pixel_lab_sprite", return_value=spear()) as drawn:
+            graphics.draw_picture("bombs", "a white cat", look=graphics.Look.of("clean"))
+        self.assertEqual(drawn.call_args.args[0], "a white cat")
+        self.assertIs(drawn.call_args.kwargs["prompt"], graphics.CLEAN_PROMPT)
+        self.assertIsNone(drawn.call_args.kwargs["init_image"])
+        with mock.patch.object(graphics, "pixel_lab_sprite", return_value=spear()) as drawn:
+            graphics.draw_picture("bombs", "a white cat", look=graphics.Look.of("game"))
+        self.assertIn("bomb", drawn.call_args.args[0])
+
+    def test_a_reference_is_the_picture_it_starts_from(self):
+        ref = graphics.load_template(stock("mines"))
+        with mock.patch.object(graphics, "pixel_lab_sprite", return_value=spear()) as drawn:
+            graphics.draw_picture("mines", "a sea urchin", look=graphics.Look.of("reference"),
+                                  reference=graphics.reference_cell("mines", ref, [5]))
+        init = drawn.call_args.kwargs["init_image"]
+        img = Image.open(io.BytesIO(base64.b64decode(init["base64"])))
+        self.assertEqual(img.size, (64, 64))
+        self.assertIsNotNone(img.getchannel("A").getbbox())
+
+    def test_only_the_rows_picked_change(self):
+        tpl = graphics.load_template(stock("bombs"))
+        for rows in ([5], [4, 5, 6, 7], [12]):
+            with self.subTest(rows=rows):
+                out = clean_sheet("bombs", graphics.Look.of("clean", rows=rows))
+                for r in range(tpl.height // 16):
+                    box = (0, r * 16, tpl.width, r * 16 + 16)
+                    same = difference(out.crop(box), tpl.crop(box)) == 0
+                    self.assertEqual(same, r not in rows, r)
+
+    def test_a_clean_drawing_keeps_its_shape_in_every_row(self):
+        """No bomb orb for Thor, no dark halo on bouncing, no shrunken core in the crackle."""
+        out = clean_sheet("bombs", graphics.Look.of("clean", tints=False))
+        game = clean_sheet("bombs", graphics.Look.of("game"))
+        regular = ink(cell(out, "bombs", 0, 0))
+        for row in (4, 8, 12):
+            with self.subTest(row=row):
+                self.assertLess(abs(ink(cell(out, "bombs", row, 0)) - regular), regular * 0.3)
+                self.assertLess(gap(graphics._hue_of(cell(out, "bombs", row, 0), (0, 0, 16, 16)),
+                                    graphics._hue_of(spear(), (0, 0, 64, 64))), 0.06, "its own colours")
+        self.assertGreater(ink(cell(game, "bombs", 8, 0)), regular * 1.6, "the game's look: a filled halo")
+        self.assertGreater(ink(cell(game, "bombs", 12, 0)), regular * 1.6, "and the thor orb")
+
+    def test_the_ring_and_the_crackle_are_optional_and_light(self):
+        plain = clean_sheet("bombs", graphics.Look.of("clean", tints=False))
+        decorated = clean_sheet("bombs", graphics.Look.of("clean", tints=False, halo=True, crackle=True))
+        for row in (4, 8):
+            self.assertGreater(ink(cell(decorated, "bombs", row, 0)), ink(cell(plain, "bombs", row, 0)), row)
+        # the clean ring is a rim, not the game's filled disc
+        game = clean_sheet("bombs", graphics.Look.of("game"))
+        self.assertLess(ink(cell(decorated, "bombs", 8, 0)), ink(cell(game, "bombs", 8, 0)))
+        # and the game's look can drop them too
+        bare = clean_sheet("bombs", graphics.Look.of("game", halo=False, crackle=False))
+        self.assertLess(ink(cell(bare, "bombs", 8, 0)), ink(cell(game, "bombs", 8, 0)))
+
+    def test_a_restyled_row_tells_its_levels_apart_from_its_first(self):
+        tpl = graphics.load_template(stock("bombs"))
+        out = clean_sheet("bombs", graphics.Look.of("clean", rows=[0, 1, 2, 3]))
+        drawn = graphics._hue_of(spear(), (0, 0, 64, 64))
+        hues = [graphics._hue_of(out, (0, r * 16, 160, r * 16 + 16)) for r in range(4)]
+        stock_hues = [graphics._hue_of(tpl, (0, r * 16, 160, r * 16 + 16)) for r in range(4)]
+        self.assertLess(gap(hues[0], drawn), 0.06, "level 1 as drawn")
+        for r in (1, 2, 3):
+            if gap(stock_hues[r], stock_hues[0]) > 0.08:
+                self.assertGreater(gap(hues[r], hues[0]), 0.05, r)
+
+    def test_a_grey_drawing_takes_a_light_wash(self):
+        cat = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        ImageDraw.Draw(cat).ellipse((10, 10, 54, 54), fill=(235, 235, 235, 255))
+        out = clean_sheet("bombs", graphics.Look.of("clean", rows=[0, 1, 2, 3]), sprite=cat)
+        first = cell(out, "bombs", 0, 0).convert("RGB").getcolors(4096)
+        self.assertTrue(all(abs(c[0] - c[1]) < 12 and abs(c[1] - c[2]) < 12 for _, c in first), "level 1 stays white")
+
+    def test_service_takes_the_look_and_an_upload(self):
+        tpl = base64.b64encode(stock("bombs")).decode()
+        buf = io.BytesIO()
+        spear().save(buf, "PNG")
+        pic = base64.b64encode(buf.getvalue()).decode()
+        with mock.patch.object(graphics, "pixel_lab_sprite", side_effect=AssertionError("paid")):
+            out = service.graphic({"kind": "bombs", "mode": "picture", "template": tpl, "picture": pic,
+                                   "look": "clean", "rows": [12]})
+            self.assertEqual(size(base64.b64decode(out["sheet"])), size(stock("bombs")))
+            for bad in ({"rows": []}, {"rows": ["1"]}, {"rows": [99]}, {"picture": "%%"}):
+                with self.subTest(bad=bad), self.assertRaises(service.Refused):
+                    body = {"kind": "bombs", "mode": "picture", "template": tpl, "picture": pic, "look": "clean", **bad}
+                    if bad.get("rows") == [99]:
+                        body["mode"] = "prompt"; body["prompt"] = "x"
+                        with mock.patch.dict(os.environ, {"PIXEL_LAB_API_KEY": "k"}):
+                            service.graphic(body)
+                    else:
+                        service.graphic(body)
+
+    def test_service_prompt_passes_the_look_to_the_drawing(self):
+        service._tries.clear()
+        tpl = base64.b64encode(stock("bombs")).decode()
+        with mock.patch.dict(os.environ, {"PIXEL_LAB_API_KEY": "k"}), \
+                mock.patch.object(graphics, "pixel_lab_sprite", return_value=spear()) as drawn:
+            out = service.graphic({"kind": "bombs", "mode": "prompt", "prompt": "a spear", "template": tpl,
+                                   "look": "clean", "rows": [12]})
+            tries = service._found(out["batch"])
+            tries._drawing and tries._drawing.join()
+        self.assertTrue(all(c.kwargs["prompt"] is graphics.CLEAN_PROMPT for c in drawn.call_args_list))
+        got = graphics.load_template(base64.b64decode(out["sheet"]))
+        base = graphics.load_template(stock("bombs"))
+        self.assertEqual(difference(got.crop((0, 0, 160, 192)), base.crop((0, 0, 160, 192))), 0, "levels untouched")
+
+
 def rgba(png: bytes) -> Image.Image:
     with Image.open(io.BytesIO(png)) as im:
         return im.convert("RGBA")

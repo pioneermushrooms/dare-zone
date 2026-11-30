@@ -14,6 +14,9 @@ read from this process's environment (PIXEL_LAB_API_KEY), so it never leaves the
     POST /front     {"sheet": <base64 ship-rotations.png>, "frame": 0-39}   that frame becomes the front
       -> 200 {"ok": true, "sheet": <base64>}
     POST /graphic   {"kind", "mode": "recolor"|"new", "template": <base64 current sheet>}
+                    {..., "look": "clean"|"game"|"reference", "rows": [sheet rows], "halo", "crackle", "tints",
+                     "reference": <base64 sheet>}   how a drawing becomes the sheet (graphics.Look)
+                    {"kind", "mode": "picture", "picture": <base64>, "template": ..., look...}   an upload
     POST /picture   {"prompt", "width", "height", "layer"}: one part of a HUD icon drawn to size
                     {"kind", "mode": "prompt", "prompt": "...", "template": ...}   drawn from a description
                     {"kind", "mode": "prompt", "batch": "<token>", "template": ...}  Try again: unlike those shown
@@ -37,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import graphics
 from foundation_ships import designer, shipgen
 
-MAX_BODY = 512 * 1024
+MAX_BODY = 3 * 1024 * 1024  # a sheet, a reference and an uploaded picture, base64
 MAX_PROMPT = 500
 # PixelLab is paid: one prompted ship at a time across the zone, and a short gap between them
 # (the same pacing the Discord bot uses).
@@ -191,17 +194,18 @@ def generate(body: dict) -> dict:
 _picture_slots = threading.BoundedSemaphore(4)
 
 
-def _graphic_tries(kind: str, prompt: str, template: bytes) -> designer.Tries:
+def _graphic_tries(kind: str, prompt: str, template: bytes, look: graphics.Look = graphics.GAME_LOOK,
+                   reference=None) -> designer.Tries:
     def draw(brief: str) -> list:
         if not _picture_slots.acquire(timeout=1):
             raise designer.Busy("The painter is busy. Try again in a few seconds.")
         try:
-            return [graphics.draw_picture(kind, brief, seed=secrets.randbelow(2**31))]
+            return [graphics.draw_picture(kind, brief, seed=secrets.randbelow(2**31), look=look, reference=reference)]
         finally:
             _picture_slots.release()
 
     def files(picture) -> dict:
-        return {"sheet": graphics.from_picture(kind, template, picture, seed=secrets.randbelow(2**31))}
+        return {"sheet": graphics.from_picture(kind, template, picture, seed=secrets.randbelow(2**31), look=look)}
 
     tries = designer.Tries(
         prompt=prompt, draw_fn=draw, files_fn=files, again_fn=graphics.again, recheck=True
@@ -222,11 +226,41 @@ def _next_graphic(tries: designer.Tries, token: str) -> dict:
     return {"ok": True, "sheet": _b64(files["sheet"]), "batch": token, "ready": tries.ready}
 
 
+def _image_field(body: dict, key: str) -> bytes | None:
+    """A base64 picture in the request (None when absent); refused when it isn't base64 or is too big."""
+    value = body.get(key)
+    if value is None or value == "":
+        return None
+    try:
+        data = base64.b64decode(value if isinstance(value, str) else "", validate=True)
+    except binascii.Error:
+        data = b""
+    if not data or len(data) > 2 * 1024 * 1024:
+        raise Refused(400, "That picture can't be read.")
+    return data
+
+
+def _look(kind: str, body: dict) -> graphics.Look:
+    """How the picture becomes the sheet: "look" (clean | game | reference), "halo", "crackle",
+    "tints", and "rows" (the sheet rows to draw, the rest kept from the template)."""
+    rows = body.get("rows")
+    if rows is not None:
+        sheet = graphics.SHEETS.get(kind)
+        if (sheet is None or not isinstance(rows, list) or not rows or len(rows) > 64
+                or not all(isinstance(r, int) and not isinstance(r, bool) and 0 <= r < 64 for r in rows)):
+            raise Refused(400, "Pick the types to change.")
+    return graphics.Look.of(body.get("look"), halo=body.get("halo"), crackle=body.get("crackle"),
+                            tints=body.get("tints"), rows=rows)
+
+
 def graphic(body: dict) -> dict:
     """A new sheet for one of the game's other graphics, from the arena's current one (the template).
 
     A prompt starts a run of tries ("batch" in the answer); sending it back draws a take unlike
-    the ones shown, as ships do.
+    the ones shown, as ships do. "look", "rows", "halo", "crackle", "tints" say how the drawing
+    becomes the sheet (graphics.Look); "reference" (look "reference") is a picture of the same kind
+    the drawing starts from. Mode "picture" with "picture": an uploaded drawing made into the rows
+    the same way (nothing paid for).
     """
     kind, mode = body.get("kind"), body.get("mode")
     if not isinstance(kind, str) or not kind.isalnum() or len(kind) > 16:
@@ -240,6 +274,14 @@ def graphic(body: dict) -> dict:
     seed = body.get("seed")
     seed = seed if isinstance(seed, int) and 0 <= seed < 2**31 else None
     try:
+        if mode == "picture":
+            if kind not in graphics.SHEETS:
+                raise Refused(400, "That graphic takes a whole picture: upload it instead.")
+            picture = _image_field(body, "picture")
+            if picture is None:
+                raise Refused(400, "Send the picture.")
+            look = _look(kind, body)
+            return {"ok": True, "sheet": _b64(graphics.from_picture(kind, template, graphics.read_picture(picture), seed=seed, look=look))}
         if mode != "prompt":
             return {"ok": True, "sheet": _b64(graphics.generate(kind, mode, template, seed=seed))}
         if not graphics.promptable(kind):
@@ -258,8 +300,15 @@ def graphic(body: dict) -> dict:
             raise Refused(400, f"Use plain text, under {MAX_PROMPT + 1} characters.")
         if not os.environ.get("PIXEL_LAB_API_KEY", "").strip():
             raise Refused(503, "Drawing from a description is not set up on this server yet.")
-        graphics.load_template(template)  # a bad template is refused before anything is paid for
-        tries = _graphic_tries(kind, prompt, template)
+        look = _look(kind, body)
+        tpl = graphics.load_template(template)  # a bad template is refused before anything is paid for
+        if look.rows is not None and max(look.rows) >= tpl.height // graphics.SHEETS[kind].cell[1]:
+            raise Refused(400, "Pick the types to change.")
+        reference = None
+        if look.mode == "reference" and kind in graphics.SHEETS:
+            ref = _image_field(body, "reference")
+            reference = graphics.reference_cell(kind, graphics.load_template(ref) if ref else tpl, look.rows)
+        tries = _graphic_tries(kind, prompt, template, look, reference)
         return _next_graphic(tries, _keep(tries))
     except graphics.GraphicError as exc:
         raise Refused(400, str(exc)) from exc

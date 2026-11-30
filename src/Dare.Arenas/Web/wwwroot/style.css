@@ -1284,3 +1284,19 @@ body[data-page="friends"] .page-head { width:min(720px, calc(100% - 32px)); marg
 .turnbtn:hover:not(:disabled) { border-color:var(--accent, #f0b43c); }
 .turnpick .turnbtn[aria-pressed="true"], .turnpick .turnbtn[aria-pressed="true"]:hover { background:var(--accent, #f0b43c); border-color:var(--accent, #f0b43c); color:#10151d; font-weight:600; }
 .turnbtn:disabled { opacity:.55; cursor:progress; }
+
+/* The type editor (armory-kit.js editTypes): a type, a row of them or the whole sheet picked to restyle. */
+.aktypedit .akteditgrid canvas { width:52px; height:52px; }
+.aktypedit .akpick.insel { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
+.aktypedit .akpick.changed { box-shadow:inset 0 -2px 0 var(--hot); }
+.aktypedit .akrowpick { min-height:0; padding:4px 6px; background:none; border:1px solid transparent; border-radius:4px; box-shadow:none; cursor:pointer; }
+.aktypedit .akrowpick:hover, .aktypedit .akrowpick:focus-visible { border-color:var(--line2); color:var(--text); }
+.aktypedit .akrowpick[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+.aktypedit .akcellops button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+.aktypedit .akzoom { width:200px; justify-self:start; }
+.aktypedit .akcellbody { grid-template-columns:minmax(0, 1fr) 320px; }
+@media (max-width:760px) { .aktypedit .akcellbody { grid-template-columns:1fr; } }
+.akdecos { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.8rem; color:var(--dim); }
+.akdeco { display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
+.akdeco input { accent-color:var(--accent); }
+.aktypedit .turnrow { flex-wrap:wrap; }

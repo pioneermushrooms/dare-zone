@@ -894,6 +894,29 @@ function openArenaCells(arena, slot) {
   });
 }
 
+/** The type editor on one of the arena's sheets of types: one type, a row or all of it restyled, then used on the arena or kept. */
+function openArenaTypes(arena, slot) {
+  const Kit = window.ArmoryKit, stock = `${API}/graphics/image?arena=${encodeURIComponent(arena)}&name=${slot.name}&stock=1`;
+  void Kit.editTypes({
+    kind: slot.name, title: `${slot.label}: types`, sheetUrl: imageUrl(arena, slot.name), name: `${arena} ${slot.label.toLowerCase()}`.slice(0, 40),
+    restyleUrl: API + "/graphics/restyle", fields: { arena, name: slot.name },
+    refs: [{ name: "This arena's picture", url: imageUrl(arena, slot.name) }, ...(slot.source === "stock" ? [] : [{ name: "Default", url: stock }])],
+    boomUrl: (n) => imageUrl(arena, n), speedFor: (section, key) => Number(findSetting(section, key)?.value) || 0,
+    actions: [
+      { label: "Use on this arena", primary: true, run: async (bytes, name) => {
+        if (!await setGraphic(arena, slot, new Blob([bytes], { type: "image/png" }), { name, source: "generated" })) throw new Error($("gfxmsg").textContent || "Couldn't save it.");
+        return $("gfxmsg").textContent;
+      } },
+      { label: "Add to Armory", run: async (bytes, name) => {
+        const note = (await keepOnAccount(slot, bytes, name, "generated", "")).trim();
+        if (!note.startsWith("Added")) throw new Error(note || "It wasn't added to your Armory.");
+        return `${name} is in your Armory; this arena is unchanged.`;
+      } },
+    ],
+    done: (note) => { msg($("gfxmsg"), note, true); loadGraphics(); },
+  });
+}
+
 // A picture's card, drawn by armory-kit.js like the Armory page's: name and where it comes from on
 // top, the picture (a sheet's every type, or its animation), then Watch it fly, Download, Reset.
 const imageUrl = (arena, name) => `${API}/graphics/image?arena=${encodeURIComponent(arena)}&name=${name}`;
@@ -915,6 +938,11 @@ function gfxCard(arena, slot, owner) {
     const cells = el("button", { type: "button", class: "small ghost", text: "Edit…", title: "Change it cell by cell: prompt, colour, upload" });
     cells.addEventListener("click", () => openArenaCells(arena, slot));
     buttons.push(cells);
+  }
+  if (owner && Kit.hasTypes(slot.name) && (slot.generate ?? []).includes("prompt")) {
+    const edit = el("button", { type: "button", class: "small ghost", text: "Edit…", title: "Restyle one type, a row (every level) or all of it: prompt, colour, upload" });
+    edit.addEventListener("click", () => openArenaTypes(arena, slot));
+    buttons.push(edit);
   }
   buttons.push(Kit.downloadButton(`Download ${slot.label}`, () => void downloadGraphic(arena, slot)));
 
@@ -1045,6 +1073,9 @@ function openGenerator(arena, slot, mode) {
   $("gfxdraw").textContent = "Draw";
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `New ship: ${GEN_LABELS[mode]}` : `New ${slot.label.toLowerCase()}: ${GEN_LABELS[mode]}`;
   $("gfxpromptform").hidden = !PROMPTED.has(mode);
+  // how the prompt is used: Start clean (the default) or the game's look, for sheets that offer it
+  gen.lookOf = PROMPTED.has(mode) ? window.ArmoryKit.lookChoice($("gfxlookbox"), slot.name) : () => ({});
+  if (!PROMPTED.has(mode)) $("gfxlookbox").hidden = true;
   $("gfxagain").hidden = false;
   // A prompt's Again is another take of the same description (most are drawn already); change the words and Draw for a new one.
   $("gfxagain").textContent = PROMPTED.has(mode) ? "Another take" : "Again";
@@ -1070,7 +1101,7 @@ async function runGenerator() {
     // Again on a prompt continues its run (run.batch): the generator shows a take unlike the ones shown.
     const { body } = await postJson("/graphics/generate", run.batch
       ? { arena: run.arena, name: run.slot.name, mode: run.mode, batch: run.batch }
-      : { arena: run.arena, name: run.slot.name, mode: run.mode, prompt: run.prompt || null }, stopWait.signal);
+      : { arena: run.arena, name: run.slot.name, mode: run.mode, prompt: run.prompt || null, ...(run.lookOf?.() ?? {}) }, stopWait.signal);
     if (gen !== run) return;
     if (!body?.ok || !body.sheet) { run.batch = null; msg($("gfxdlgmsg"), body?.message || "Couldn't draw that.", false); return; }
     run.batch = body.batch || null;
@@ -1111,7 +1142,7 @@ async function openUpload(arena, slot, file) {
   gen = { arena, slot, mode: "upload", prompt: "", png: bytes, type: file.type || "image/png", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) };
   $("gfxturnbox").hidden = true; // an upload keeps its own frames
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `Upload a ship: ${file.name}` : `Upload ${slot.label.toLowerCase()}: ${file.name}`;
-  $("gfxpromptform").hidden = true;
+  $("gfxpromptform").hidden = true; $("gfxlookbox").hidden = true;
   $("gfxagain").hidden = true;
   targetFor(slot);
   $("gfxdlg").showModal();

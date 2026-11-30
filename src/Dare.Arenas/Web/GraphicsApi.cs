@@ -48,6 +48,7 @@ internal sealed partial class WebServer
             case "/api/graphics/generate": return method == "POST" ? await GraphicGenerateAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/graphics/picture": return method == "POST" ? await GraphicPictureAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/graphics/turn": return method == "POST" ? await GraphicTurnAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/graphics/restyle": return method == "POST" ? await GraphicRestyleAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             default: return null;
         }
     }
@@ -204,6 +205,100 @@ internal sealed partial class WebServer
         }
     }
 
+    /// <summary>
+    /// How a drawing becomes the sheet, passed to the ship service's /graphic as given (graphics.Look there):
+    /// "look" (clean | game | reference), "halo", "crackle", "tints" (true or false) and "rows" (the sheet
+    /// rows to draw). Anything else in the body is left out; what isn't sent takes the service's default.
+    /// </summary>
+    internal static Dictionary<string, object?> LookFields(JsonElement? body)
+    {
+        var d = new Dictionary<string, object?>();
+        if (Str(body, "look") is "clean" or "game" or "reference") d["look"] = Str(body, "look");
+        if (body is not { ValueKind: JsonValueKind.Object } b) return d;
+        foreach (var k in new[] { "halo", "crackle", "tints" })
+            if (b.TryGetProperty(k, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False) d[k] = v.GetBoolean();
+        if (b.TryGetProperty("rows", out var rows) && rows.ValueKind == JsonValueKind.Array)
+        {
+            var list = new List<int>();
+            foreach (var r in rows.EnumerateArray())
+            {
+                // the service refuses a bad row, so one is passed on rather than dropped
+                if (list.Count >= 64) break;
+                list.Add(r.TryGetInt32(out var n) ? n : -1);
+            }
+            d["rows"] = list;
+        }
+        return d;
+    }
+
+    /// <summary>POST {"arena", "name", "base", ...}: one type, a row or all of an arena sheet of types restyled (RestyleAsync).</summary>
+    private async Task<Reply> GraphicRestyleAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: true, out var player) is { } denied) return denied;
+        var (body, error) = await ReadJsonAsync(req, MaxArmoryJsonBytes).ConfigureAwait(false);
+        if (body is null) return error!;
+        if (PickArena(req, player, Str(body, "arena"), ownerOnly: true, out var arena) is { } refused) return refused;
+        if (GameGraphics.Find(Str(body, "name")) is not { } slot || GameGraphics.ShipIndex(slot.Name) > 0 || !slot.Generate.Contains("prompt"))
+            return Bad("That picture can't be restyled here.");
+        return await RestyleAsync(req, "gfx:prompt:" + player, "gfx:random:" + player, slot.Name, $"[{arena}] by {player}", body).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The type editor (armory-kit.js editTypes): {"base": the sheet being edited, "mode": "prompt" (with
+    /// "prompt", or "batch" for another take) or "picture" (an upload, with "picture"), the look fields
+    /// (LookFields), "reference"?: a picture of the same kind a Use a reference drawing starts from}. The
+    /// sheet comes back whole, only the rows picked changed. A prompt is paid for and counts as one; an
+    /// upload or another take counts as Random does.
+    /// </summary>
+    private async Task<Reply> RestyleAsync(HttpListenerRequest req, string promptKey, string randomKey, string kind, string who, JsonElement? body)
+    {
+        var mode = Str(body, "mode");
+        if (Str(body, "base") is not { Length: > 0 } sheet) return Bad("Send the picture being edited.");
+        var request = LookFields(body);
+        request["kind"] = kind;
+        request["mode"] = mode;
+        request["template"] = sheet;
+        if (mode == "picture")
+        {
+            if (Str(body, "picture") is not { Length: > 0 } picture) return Bad("Send the picture.");
+            if (!_m.ShipRandomPerAccount.TryTake(randomKey)) return Bad(TooMany, 429);
+            request["picture"] = picture;
+        }
+        else if (mode == "prompt")
+        {
+            if (Str(body, "batch") is { Length: > 0 and <= 64 } batch)
+            {
+                if (!_m.ShipRandomPerAccount.TryTake(randomKey)) return Bad(TooMany, 429);
+                request["batch"] = batch;
+            }
+            else
+            {
+                var prompt = (Str(body, "prompt") ?? "").Trim();
+                if (prompt.Length == 0) return Bad("Describe what you want.");
+                if (prompt.Length > 500) return Bad("Keep the description under 501 characters.");
+                if (!_m.ShipPromptPerAccount.TryTake(promptKey)) return Bad("You've drawn a lot this hour. Come back later.", 429);
+                if (!_m.ShipPromptPerIp.TryTake("ship:prompt:ip:" + ClientIp(req))) return Bad(TooMany, 429);
+                request["prompt"] = prompt;
+            }
+            if (Str(body, "reference") is { Length: > 0 } reference) request["reference"] = reference;
+        }
+        else return Bad("Draw it from a description, or upload a picture.");
+        try
+        {
+            using var content = JsonContent(request);
+            using var res = await ShipService.PostAsync(ShipServiceUrl + "/graphic", content).ConfigureAwait(false);
+            var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            var status = (int)res.StatusCode;
+            _m.Log(status == 200 ? LogLevel.Info : LogLevel.Warn, $"Restyle {kind} {mode} {who}: {status}.");
+            return JsonBytes(status == 200 ? 200 : status is 400 or 410 or 429 or 503 ? status : 502, bytes);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _m.Log(LogLevel.Warn, $"Ship service unreachable at {ShipServiceUrl}: {ex.GetType().Name}.");
+            return Bad("The generator is offline right now. Try again later.", 503);
+        }
+    }
+
     private async Task<Reply> GraphicGenerateAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: true, out var player) is { } denied) return denied;
@@ -243,7 +338,10 @@ internal sealed partial class WebServer
             var current = await WithConfigAsync(arena, cfg => _m.GraphicImage(cfg, arena, slot.Name)).ConfigureAwait(false) ?? Stock(slot.Name);
             if (current is null) return Bad("There's no picture to start from.");
             endpoint = "/graphic";
-            request = new { kind = slot.Name, mode, prompt = prompted && batch is null ? prompt : null, batch, template = Convert.ToBase64String(current) };
+            var fields = LookFields(body);
+            fields["kind"] = slot.Name; fields["mode"] = mode; fields["prompt"] = prompted && batch is null ? prompt : null;
+            fields["batch"] = batch; fields["template"] = Convert.ToBase64String(current);
+            request = fields;
         }
 
         try

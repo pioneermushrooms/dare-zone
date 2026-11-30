@@ -237,12 +237,16 @@ window.ArmoryKit = (() => {
     ddlg.img = img;
     const show = (row, name) => { $o("akdbig").replaceChildren(zoom(img, opts.kind, row, name)); $o("akdcap").textContent = name; };
     if (hasTypes(opts.kind)) {
-      $o("akdpick").replaceChildren(el("p", { class: "dim small", text: "Pick one to see it bigger." }), types(img, opts.kind, opts.name, ({ row, name }) => show(row, name)));
+      $o("akdpick").replaceChildren(el("p", { class: "dim small", text: "Pick one to see it bigger. Watch it fly and Edit start from it." }),
+        types(img, opts.kind, opts.name, ({ row, name }) => { show(row, name); lastPick = { kind: opts.kind, row }; }));
     } else {
       show(null, opts.kind === "ship" ? "Turning through its 40 headings" : "As the game plays it");
     }
   }
   const detailKey = () => (ddlg?.open ? ddlg.key : null);
+  /** The sheet row picked in the opened card's type grid (null when no card of `kind` is open): where Watch it fly and Edit start. */
+  let lastPick = null;
+  const picked = (kind) => (ddlg?.open && lastPick?.kind === kind ? lastPick.row : null);
   const closeDetail = () => { if (ddlg?.open) ddlg.close(); };
 
   // ---- the prompt field: edits like any text box, and remembers what was drawn ----
@@ -402,12 +406,21 @@ window.ArmoryKit = (() => {
     $d("akspeed").title = v ? `${section ? "" : ship + "'s "}${key} in this arena` : `${key} isn't set here, so this starts at ${run.defaultSpeed}`;
   }
 
-  /** Opens Watch it fly. opts: { title, kind, sheetUrl, boomUrl(name), speedFor?(section, key) } */
+  /** The shot that plays sheet row `row` of `kind` (its first level when it's a row of levels), else 0. */
+  function shotFor(kind, row) {
+    const per = CELLS[kind]?.[2], i = row == null || !per ? -1 : shots(kind).findIndex((s) => s.first === row * per);
+    return Math.max(0, i);
+  }
+  /**
+   * Opens Watch it fly. opts: { title, kind, sheetUrl (or sheet: a picture already loaded), boomUrl(name), speedFor?(section, key),
+   * row? }. It opens on the shot of sheet row `row`, else the type picked in the opened card (picked()), else the first.
+   */
   async function watch(opts) {
     dialog();
     $d("akflytitle").textContent = `${opts.title}: watch it fly`;
     const list = shots(opts.kind);
     $d("akshot").replaceChildren(...list.map((s, i) => el("option", { value: String(i), text: s.label })));
+    $d("akshot").value = String(shotFor(opts.kind, opts.row ?? picked(opts.kind)));
     $d("akshotbox").hidden = list.length < 2;
     $d("akshipbox").hidden = !opts.speedFor || opts.kind === "rocket";
     run = { kind: opts.kind, speedFor: opts.speedFor, defaultSpeed: DEFAULT_SPEED[opts.kind] ?? 2000, sheet: null, booms: {}, shot: null, zoom: run?.zoom ?? 1, raf: 0 };
@@ -417,7 +430,7 @@ window.ArmoryKit = (() => {
     try {
       const mine = run;
       const names = [...new Set(list.map((s) => s.boom).filter(Boolean))];
-      const [sheet, ...booms] = await Promise.all([load(opts.sheetUrl), ...names.map((n) => load(opts.boomUrl(n)))]);
+      const [sheet, ...booms] = await Promise.all([opts.sheet ?? load(opts.sheetUrl), ...names.map((n) => load(opts.boomUrl(n)))]);
       if (run !== mine) return;
       mine.sheet = sheet; names.forEach((n, i) => { mine.booms[n] = booms[i]; });
       fire();
@@ -1051,6 +1064,311 @@ window.ArmoryKit = (() => {
     } catch (e) { cellNote(e.message, false); }
   }
 
+  // ---- how a prompt is used (graphics.Look on the ship service) ----
+  // Start clean: the pilot's subject drawn as described and kept whole in every row. Keep the game's
+  // look: drawn as the sheet's own thing, each row styled as the stock rows are (the old way). Use a
+  // reference: as Start clean, drawn over one of the pilot's own pictures (or the Default).
+  const LOOKS = [
+    ["clean", "Start clean", "Draws what you describe: the picture is the design"],
+    ["game", "Keep the game's look", "Drawn as the game's own, each row styled like the stock ones (EMP crackle, bounce halo, level colours)"],
+    ["reference", "Use a reference", "Drawn over one of your pictures, so it keeps that shape"],
+  ];
+  // Sheets a drawing is kept whole in (Start clean makes sense): the sprite sheets, not effects or rocks.
+  const LOOKABLE = new Set(["bullets", "bombs", "mines", "shrapnel", "prizes", "powerb", "flag", "shield", "super", "warppnt", "goal", "wall"]);
+  const takesLook = (kind) => LOOKABLE.has(kind);
+
+  /** One row of toggle buttons, exactly one pressed: [value, text, title]. */
+  function toggles(label, options, picked, pick) {
+    const row = el("div", { class: "turnrow", role: "group", "aria-label": label }, el("span", { class: "turnlabel", text: label }));
+    for (const [value, text, title] of options) {
+      const b = el("button", { type: "button", class: "turnbtn", "aria-pressed": String(value === picked), text });
+      if (title) b.title = title;
+      b.addEventListener("click", () => {
+        for (const o of row.querySelectorAll(".turnbtn")) o.setAttribute("aria-pressed", String(o === b));
+        pick(value);
+      });
+      row.append(b);
+    }
+    return row;
+  }
+
+  /**
+   * Fills `box` with the choice of how a whole-sheet prompt is used (Start clean, the default, or the
+   * game's look) for `kind`, hidden when the kind has no such choice. Returns () => the request fields ({ look }).
+   */
+  function lookChoice(box, kind) {
+    let look = "clean";
+    box.replaceChildren();
+    box.hidden = !takesLook(kind);
+    if (box.hidden) return () => ({});
+    box.append(toggles("Use the prompt", LOOKS.slice(0, 2), look, (v) => { look = v; }));
+    return () => ({ look });
+  }
+
+  // ---- the type editor: one type, a whole row of them (EMP, every level) or the whole sheet restyled ----
+  // A prompt or an upload goes through the ship service (/graphic with "rows"), which animates it as
+  // the rows it lands on; Colour, Shift and Reset are done here. Saved as a new picture, as the cell editor's.
+  let tdlg = null, ted = null;
+  function typeDialog() {
+    if (tdlg) return tdlg;
+    tdlg = el("dialog", { class: "akcells aktypedit", "aria-labelledby": "aktetitle" },
+      el("div", { class: "akcellhead" }, el("h3", { id: "aktetitle" }), el("span", { class: "dim small", id: "aktecount" })),
+      el("div", { class: "akcellbody" },
+        el("div", { class: "akcellleft" },
+          el("p", { class: "dim small", text: "Pick a type to change just it, a row's name to change every level of it, or the whole sheet." }),
+          el("div", { id: "aktegrid" })),
+        el("div", { class: "akcellright", id: "akteright" })),
+      el("div", { class: "akcellfoot" },
+        el("label", null, "Name ", el("input", { id: "aktename", maxlength: "40", autocomplete: "off" })),
+        el("span", { id: "akteacts", class: "akcellacts" }),
+        el("button", { type: "button", class: "ghost", id: "akteclose" }, "Cancel")),
+      el("p", { class: "msg", id: "aktemsg", role: "status" }),
+      el("input", { type: "file", id: "aktefile", accept: "image/png,image/bmp,image/gif,.png,.bmp,.gif", hidden: "" }));
+    document.body.append(tdlg);
+    const q = (id) => tdlg.querySelector("#" + id);
+    q("akteclose").addEventListener("click", () => tdlg.close());
+    q("aktefile").addEventListener("change", async () => {
+      const f = q("aktefile").files[0]; q("aktefile").value = "";
+      if (!f || !ted) return;
+      let img;
+      try { img = await createImageBitmap(f); } catch { typeNote("That file isn't a picture the browser can read.", false); return; }
+      await restyle({ mode: "picture", picture: await pngB64(placed(img, Math.min(128, img.width), Math.min(128, img.height), false)) }, `${f.name} put in.`);
+    });
+    tdlg.addEventListener("close", () => { if (!tdlg.open) ted = null; });
+    return tdlg;
+  }
+  const $t = (id) => tdlg.querySelector("#" + id);
+  function typeNote(text, ok = true) { $t("aktemsg").textContent = text; $t("aktemsg").className = "msg " + (ok ? "ok" : "bad"); }
+  async function pngB64(canvas) {
+    const blob = await new Promise((done) => canvas.toBlob(done, "image/png"));
+    return toB64(new Uint8Array(await blob.arrayBuffer()));
+  }
+
+  /** What is picked: { rows (sheet rows, null for the whole sheet), name, row (the one shown big and flown) }. */
+  function typeSel() {
+    const t = ted.t, [label, rows] = t.rows[ted.group], row = rows[Math.min(ted.at, rows.length - 1)];
+    const levels = t.cols.map((c) => (/^\d+$/.test(c) ? `level ${c}` : c));
+    if (ted.scope === "sheet") return { rows: null, row, name: "The whole sheet", all: t.rows.flatMap(([, r]) => r) };
+    if (ted.scope === "row") return { rows, row, name: `${label}: every level`, all: rows };
+    const name = label ? `${label} ${levels[ted.at]}` : t.cols[ted.at];
+    return { rows: [row], row, name, all: [row] };
+  }
+  /** The row kinds a pick covers (EMP, Bouncing...), to offer only the decorations that apply. */
+  const selLabels = (sel) => new Set(ted.t.rows.filter(([, r]) => r.some((x) => sel.all.includes(x))).map(([l]) => l));
+  /** The decorations a pick starts with: a row or type restyled on its own keeps its design (no ring, no
+   *  crackle, its own colours); the whole sheet is told apart the way the game's rows are. */
+  function decoDefaults() {
+    const whole = ted.scope === "sheet", game = ted.look === "game";
+    ted.deco = { halo: whole || game, crackle: whole || game, tints: ted.scope !== "type" };
+  }
+
+  function refreshTypes() { ted.keyed = keyBlack(ted.sheet); }
+
+  /** Changes the pixels of `rows` (null: the whole sheet) of the working sheet with op(ImageData). */
+  function typeOp(rows, op) {
+    const g = ted.sheet.getContext("2d"), W = ted.sheet.width, h = ted.t.h;
+    for (const [y, hh] of rows ? rows.map((r) => [r * h, h]) : [[0, ted.sheet.height]]) {
+      if (y + hh > ted.sheet.height) continue;
+      g.putImageData(op(g.getImageData(0, y, W, hh)), 0, y);
+    }
+  }
+  /** `rows` of `from` (a picture of the sheet's size) copied onto the working sheet; null copies all of it. */
+  function copyRows(from, rows) {
+    const g = ted.sheet.getContext("2d"), W = ted.sheet.width, h = ted.t.h;
+    if (!rows) { g.clearRect(0, 0, W, ted.sheet.height); g.drawImage(from, 0, 0); return; }
+    for (const r of rows) { g.clearRect(0, r * h, W, h); g.drawImage(from, 0, r * h, W, h, 0, r * h, W, h); }
+  }
+  function markChanged(sel, on = true) {
+    for (const r of sel.rows ?? sel.all) on ? ted.changed.add(r) : ted.changed.delete(r);
+  }
+
+  /** Sends the pick to the ship service: a prompt (body.prompt or a batch for another take) or an upload. */
+  async function restyle(body, label) {
+    const sel = typeSel();
+    if (!ted.restyleUrl) { typeNote("Restyling isn't available here.", false); return; }
+    const req = { ...ted.fields, ...body, base: await pngB64(ted.sheet), look: ted.look === "reference" ? "reference" : ted.look,
+      halo: ted.deco.halo, crackle: ted.deco.crackle, tints: ted.deco.tints };
+    if (sel.rows) req.rows = sel.rows;
+    if (body.mode === "prompt" && ted.look === "reference" && ted.ref) {
+      try { req.reference = await pngB64(await load(ted.ref)); } catch { typeNote("Couldn't load that reference.", false); return; }
+    }
+    const mine = ted, drawing = body.mode === "prompt";
+    typeNote("");
+    $t("akteright").classList.add("busy");
+    const pop = busy(drawing ? `Drawing ${sel.name.toLowerCase()}: ${body.prompt ?? "another take"}` : `Putting it in ${sel.name.toLowerCase()}…`, drawing ? "usually 10–40 s" : "");
+    try {
+      const r = await fetch(ted.restyleUrl, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Requested-With": "dare-arena" }, body: JSON.stringify(req), signal: pop.signal });
+      const reply = await r.json().catch(() => ({}));
+      if (!r.ok || !reply.ok || !reply.sheet) throw new Error(reply.message || "Couldn't do that.");
+      const img = await createImageBitmap(new Blob([Uint8Array.from(atob(reply.sheet), (ch) => ch.charCodeAt(0))]));
+      if (ted !== mine) return;
+      const c = canvasOf(img.width, img.height); c.getContext("2d").drawImage(img, 0, 0);
+      copyRows(c, sel.rows); // only the rows picked: what was changed elsewhere since stays
+      markChanged(sel);
+      ted.take = drawing ? { batch: reply.batch || null, key: JSON.stringify([ted.scope, ted.group, ted.at]) } : null;
+      refreshTypes(); renderTypes(); typeNote(label);
+    } catch (e) { if (ted === mine) typeNote(aborted(e) ? "Cancelled." : e.message, aborted(e)); }
+    finally { pop.done(); $t("akteright")?.classList.remove("busy"); }
+  }
+
+  function renderTypeGrid() {
+    const t = ted.t, sel = typeSel(), labelled = t.rows.some(([r]) => r);
+    const grid = el("div", { class: "aktypes big akteditgrid", role: "group", "aria-label": "Types" });
+    grid.style.gridTemplateColumns = `${labelled ? "auto " : ""}repeat(${t.cols.length}, minmax(26px, max-content))`;
+    if (labelled) grid.append(el("span", { class: "akcorner" }));
+    for (const c of t.cols) grid.append(el("span", { class: "akcol", text: c }));
+    t.rows.forEach(([name, rows], g) => {
+      if (labelled) {
+        const b = el("button", { type: "button", class: "akrow akrowpick", text: name, title: `Restyle every level of ${name}`, "aria-pressed": String(ted.scope === "row" && ted.group === g) });
+        b.addEventListener("click", () => { ted.group = g; ted.at = 0; ted.scope = rows.length > 1 ? "row" : "type"; decoDefaults(); renderTypes(); });
+        grid.append(b);
+      }
+      for (let i = 0; i < t.cols.length; i++) {
+        if (i >= rows.length) { grid.append(el("span")); continue; }
+        const what = name ? `${name} ${/^\d+$/.test(t.cols[i]) ? "level " : ""}${t.cols[i]}` : t.cols[i];
+        const c = el("canvas", { width: "96", height: "96", role: "img", "aria-label": what });
+        const a = { ...animOf(ted.keyed, ted.kind, rows[i]), always: true }; chips.set(c, a); drawChip(c, a);
+        const inSel = sel.all.includes(rows[i]);
+        const b = el("button", { type: "button", class: "akpick" + (inSel && ted.scope !== "type" ? " insel" : "") + (ted.changed.has(rows[i]) ? " changed" : ""),
+          title: `Restyle just ${what}`, "aria-pressed": String(ted.scope === "type" && ted.group === g && ted.at === i) }, c);
+        b.addEventListener("click", () => { ted.group = g; ted.at = i; ted.scope = "type"; decoDefaults(); renderTypes(); });
+        grid.append(b);
+      }
+    });
+    const whole = el("button", { type: "button", class: "small ghost", text: "Whole sheet", "aria-pressed": String(ted.scope === "sheet"), title: "Restyle every type at once" });
+    whole.addEventListener("click", () => { ted.scope = "sheet"; decoDefaults(); renderTypes(); });
+    $t("aktegrid").replaceChildren(grid, el("div", { class: "akcellops" }, whole));
+  }
+
+  function renderTypeDetail() {
+    const sel = typeSel(), labels = selLabels(sel), t = ted.t, box = $t("akteright");
+    const big = zoom(ted.keyed, ted.kind, sel.row, sel.name);
+    const parts = [big, el("h4", { text: sel.name })];
+    if (sel.rows === null || sel.all.length > 1) parts.push(el("p", { class: "dim small", text: "One drawing goes on every level of it, the levels told apart as the game's are." }));
+    const acts = el("div", { class: "akcellops" });
+    if (FLIES.has(ted.kind)) {
+      const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `${sel.name} at the game's own size and speed` });
+      fly.addEventListener("click", () => void watch({ title: ted.title, kind: ted.kind, sheet: ted.keyed, boomUrl: ted.boomUrl, speedFor: ted.speedFor, row: sel.row }));
+      acts.append(fly);
+    }
+    // the scope: this type, its row, or everything
+    const scopes = [["type", "This type"]];
+    if (t.rows[ted.group][1].length > 1 && t.rows[ted.group][0]) scopes.push(["row", `All of ${t.rows[ted.group][0]}`]);
+    scopes.push(["sheet", "Whole sheet"]);
+    const tabs = el("div", { class: "aklayers", role: "tablist", "aria-label": "What to change" }, ...scopes.map(([key, label]) => {
+      const b = el("button", { type: "button", role: "tab", "aria-selected": String(ted.scope === key), text: label });
+      b.addEventListener("click", () => { ted.scope = key; decoDefaults(); renderTypes(); });
+      return b;
+    }));
+    // Prompt, and how it is used
+    const prompt = el("input", { type: "text", maxlength: "300", placeholder: "e.g. a white cat, a spear", "aria-label": `Describe ${sel.name.toLowerCase()}` });
+    prompt.value = ted.draft ?? "";
+    prompt.addEventListener("input", () => { ted.draft = prompt.value; });
+    const draw = el("button", { type: "button", class: "small hot", text: "Draw" });
+    draw.addEventListener("click", () => {
+      const v = prompt.value.trim();
+      if (!v) { typeNote("Describe what to draw.", false); return; }
+      ted.prompts?.remember(v);
+      void restyle({ mode: "prompt", prompt: v }, `Drawn: ${v}`);
+    });
+    prompt.addEventListener("keydown", (e) => { if (e.key === "Enter") draw.click(); });
+    ted.prompts = promptBox(prompt);
+    const use = toggles("Use it", LOOKS, ted.look, (v) => { ted.look = v; decoDefaults(); renderTypes(); });
+    const lookRows = [use];
+    if (ted.look === "reference") {
+      const pick = el("select", { "data-dd": "", "aria-label": "The picture to start from" }, ...ted.refs.map((r) => el("option", { value: r.url, text: r.name })));
+      pick.value = ted.ref; pick.addEventListener("change", () => { ted.ref = pick.value; });
+      lookRows.push(el("label", { class: "akcellshow" }, "Start from ", pick));
+    }
+    // the decorations that apply to the pick, each optional
+    const deco = [];
+    const check = (key, text, title) => {
+      const input = el("input", { type: "checkbox" }); input.checked = ted.deco[key];
+      input.addEventListener("change", () => { ted.deco[key] = input.checked; });
+      deco.push(el("label", { class: "akdeco", title }, input, " " + text));
+    };
+    if (labels.has("Bouncing")) check("halo", "Bounce ring", ted.look === "game" ? "The game's halo around bouncing shots" : "A thin light ring around bouncing shots");
+    if (labels.has("EMP")) check("crackle", "EMP crackle", ted.look === "game" ? "The game's electric arcs" : "A few faint arcs at the edge, new every frame");
+    if (sel.all.length > 1) check("tints", "Level colours", "Each level coloured apart, as the game's are (the first as drawn)");
+    const another = el("button", { type: "button", class: "small ghost", text: "Another take", title: "Another version of the same description, for the same pick" });
+    another.hidden = !(ted.take?.batch && ted.take.key === JSON.stringify([ted.scope, ted.group, ted.at]));
+    another.addEventListener("click", () => void restyle({ mode: "prompt", batch: ted.take.batch }, "Another take."));
+    // Colour and Shift: done here, on the pick's rows only
+    const words = el("input", { type: "text", maxlength: "80", placeholder: "e.g. gold and purple", "aria-label": "Colours to use" });
+    const colour = el("button", { type: "button", class: "small", text: "Colour" });
+    colour.addEventListener("click", () => {
+      const spec = colourWords(words.value);
+      if (!spec) { typeNote("Name a colour or two, like gold, ice blue or toxic green.", false); return; }
+      typeOp(sel.rows, (d) => tint(d, spec)); markChanged(sel); refreshTypes(); renderTypes(); typeNote(`Coloured ${words.value.trim()}.`);
+    });
+    words.addEventListener("keydown", (e) => { if (e.key === "Enter") colour.click(); });
+    const hue = el("input", { type: "range", min: "0", max: "359", step: "1", value: "120", "aria-label": "Shift round the colour wheel" });
+    const shift = el("button", { type: "button", class: "small ghost", text: "Shift" });
+    shift.addEventListener("click", () => { typeOp(sel.rows, (d) => hueShift(d, Number(hue.value))); markChanged(sel); refreshTypes(); renderTypes(); typeNote("Colours shifted."); });
+    const up = el("button", { type: "button", class: "small", text: "Upload…", title: `A picture of yours for ${sel.name.toLowerCase()}, animated as the game plays it` });
+    up.addEventListener("click", () => $t("aktefile").click());
+    const reset = el("button", { type: "button", class: "small ghost", text: "Reset", title: `${sel.name} back as it was` });
+    reset.addEventListener("click", () => { copyRows(ted.original, sel.rows); markChanged(sel, false); ted.take = null; refreshTypes(); renderTypes(); typeNote("Put back as it was."); });
+    box.replaceChildren(...parts, acts, tabs,
+      el("div", { class: "akcellrow" }, el("span", { class: "dim small", text: "Prompt" }), prompt, draw),
+      el("div", { class: "turnpick" }, ...lookRows), ...(deco.length ? [el("div", { class: "akdecos" }, ...deco)] : []),
+      el("div", { class: "akcellrow" }, el("span", { class: "dim small", text: "Colour" }), words, colour),
+      el("div", { class: "akcellrow" }, el("span", { class: "dim small", text: "Shift" }), hue, shift),
+      el("div", { class: "akcellops" }, up, another, reset));
+  }
+
+  function renderTypes() {
+    renderTypeGrid(); renderTypeDetail();
+    $t("aktecount").textContent = ted.changed.size ? `${ted.changed.size} ${ted.changed.size === 1 ? "type" : "types"} changed` : "";
+    for (const b of $t("akteacts").querySelectorAll("button")) b.disabled = !ted.changed.size;
+  }
+
+  /**
+   * Opens the type editor on a sheet of types (TYPES). opts: { kind, title, sheetUrl, name, restyleUrl, fields (sent with
+   * every restyle: { kind } or { arena, name }), refs?: [{ name, url }] (Use a reference; the first is the default),
+   * row? (the sheet row to start on; else the one picked in an opened card), boomUrl(name), speedFor?, actions: [{ label,
+   * primary?, run(bytes, name) -> Promise<string> }], done?(note) }.
+   */
+  async function editTypes(opts) {
+    typeDialog();
+    const t = TYPES[opts.kind];
+    $t("aktetitle").textContent = opts.title;
+    $t("aktename").value = opts.name;
+    typeNote("Loading…");
+    $t("akteacts").replaceChildren(...opts.actions.map((a) => {
+      const b = el("button", { type: "button", class: a.primary ? "hot" : "", text: a.label });
+      b.addEventListener("click", async () => {
+        if (!ted) return;
+        for (const x of $t("akteacts").querySelectorAll("button")) x.disabled = true;
+        typeNote("Saving…");
+        try {
+          const blob = await new Promise((done) => ted.sheet.toBlob(done, "image/png"));
+          const note = await a.run(new Uint8Array(await blob.arrayBuffer()), $t("aktename").value.trim() || opts.name);
+          tdlg.close(); opts.done?.(note);
+        } catch (e) { typeNote(e.message || "Couldn't save it.", false); for (const x of $t("akteacts").querySelectorAll("button")) x.disabled = false; }
+      });
+      return b;
+    }));
+    $t("aktegrid").replaceChildren(); $t("akteright").replaceChildren();
+    const start = opts.row ?? picked(opts.kind);
+    tdlg.showModal();
+    try {
+      const r = await fetch(opts.sheetUrl, { credentials: "same-origin" });
+      if (!r.ok) throw new Error("Couldn't load the picture.");
+      const bmp = await createImageBitmap(await r.blob());
+      const sheet = canvasOf(bmp.width, bmp.height); sheet.getContext("2d").drawImage(bmp, 0, 0);
+      const original = canvasOf(bmp.width, bmp.height); original.getContext("2d").drawImage(bmp, 0, 0);
+      let group = 0, at = 0;
+      t.rows.forEach(([, rows], g) => { const i = rows.indexOf(start); if (i >= 0) { group = g; at = i; } });
+      const refs = opts.refs?.length ? opts.refs : [{ name: "This picture", url: opts.sheetUrl }];
+      ted = { kind: opts.kind, t, title: opts.title, sheet, original, keyed: keyBlack(sheet), group, at, scope: "type", look: "clean", ref: refs[0].url, refs,
+        changed: new Set(), restyleUrl: opts.restyleUrl, fields: opts.fields ?? { kind: opts.kind }, boomUrl: opts.boomUrl, speedFor: opts.speedFor, take: null, draft: "" };
+      decoDefaults();
+      typeNote("");
+      renderTypes();
+    } catch (e) { typeNote(e.message, false); }
+  }
+
   // ---- the drawing popup: a spinner, what's being made, the time so far, and Cancel ----
   /**
    * Shows the popup over everything (inside an open dialog it opens on top of it) and returns
@@ -1144,5 +1462,5 @@ window.ArmoryKit = (() => {
     return turned;
   }
 
-  return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
+  return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();

@@ -185,6 +185,32 @@
       done: async (note) => { say(note); await load(); render(); },
     });
   }
+  /**
+   * The type editor for sheets of types (bombs, bullets, the powerball...): one type, a row of them or the
+   * whole sheet restyled with a prompt, an upload or a colour, then kept as a new picture. It starts on the
+   * type picked in the opened card, if any.
+   */
+  function openTypes(kind, label, sheetUrl) {
+    const stock = `${ACCT}/graphics/image?slot=${kind}&stock=1`;
+    const refs = [{ name: "This picture", url: sheetUrl }, ...(sheetUrl === stock ? [] : [{ name: "Default", url: stock }]),
+      ...(armory?.items ?? []).filter((i) => i.kind === kind && !Icons?.isPatch(i) && `${ACCT}/armory/sheet?id=${i.id}` !== sheetUrl)
+        .map((i) => ({ name: i.name, url: `${ACCT}/armory/sheet?id=${i.id}` }))];
+    void Kit.editTypes({
+      kind, title: `${label}: types`, sheetUrl, name: `My ${label.toLowerCase()}`, restyleUrl: ACCT + "/armory/restyle", fields: { kind },
+      refs, boomUrl,
+      actions: [{ label: "Add to Armory", primary: true, run: async (bytes, name) => {
+        await post(ACCT + "/armory/add", { kind, name, source: "generated", sheet: b64(bytes) });
+        return `${name} is in your Armory. Wear it whenever you like.`;
+      } }],
+      done: async (note) => { say(note); await load(); render(); },
+    });
+  }
+  const restyles = (k) => Kit.hasTypes(k) && (kindOf(k)?.generate ?? []).includes("prompt");
+  function typesBtn(kind, label, sheetUrl) {
+    const b = el("button", { type: "button", class: "small ghost", text: "Edit…", title: "Restyle one type, a row (every level) or all of it: prompt, colour, upload" });
+    b.addEventListener("click", () => openTypes(kind, label, sheetUrl));
+    return b;
+  }
   function cellsBtn(kind, label, sheetUrl) {
     const b = el("button", { type: "button", class: "small ghost", text: "Edit…", title: "Change it cell by cell: prompt, colour, upload" });
     b.addEventListener("click", () => openCells(kind, label, sheetUrl));
@@ -213,6 +239,7 @@
     if (!wearing) { const w = el("button", { type: "button", class: "small", text: "Wear" }); w.addEventListener("click", () => void wearItem(it, it.id)); buttons.push(w); }
     if (Kit.flies(it.kind)) buttons.push(flyBtn({ title: it.name, kind: it.kind, sheetUrl: url }));
     if (Kit.hasCells(it.kind)) buttons.push(cellsBtn(it.kind, kindOf(it.kind)?.label ?? it.kind, url));
+    if (restyles(it.kind)) buttons.push(typesBtn(it.kind, kindOf(it.kind)?.label ?? it.kind, url));
     buttons.push(setBtn("item", it));
     if (it.kind !== "gradient") buttons.push(publishBtn("armory", it, it.kind)); // the gradient is a colour table: not shared
     buttons.push(dl(url, it.name), removeBtn(it.name, () => void removeItem(it)));
@@ -232,6 +259,7 @@
     if (!wearing) { const w = el("button", { type: "button", class: "small", text: "Wear" }); w.addEventListener("click", () => void wearItem({ kind: k.name, name: `The default ${k.label.toLowerCase()}` }, 0)); buttons.push(w); }
     if (Kit.flies(k.name)) buttons.push(flyBtn({ title: `Default ${k.label.toLowerCase()}`, kind: k.name, sheetUrl: url }));
     if (Kit.hasCells(k.name)) buttons.push(cellsBtn(k.name, k.label, url));
+    if (restyles(k.name)) buttons.push(typesBtn(k.name, k.label, url));
     buttons.push(dl(url, k.name));
     return buttons;
   }
@@ -438,8 +466,10 @@
   /** The new-picture window at its first step: what to draw. */
   // The prompt starts empty for each new picture; Up brings back earlier prompts (Kit.promptBox).
   const prompts = Kit.promptBox($("prompt"));
+  let lookOf = () => ({}); // how the prompt is used (Start clean or the game's look), for sheets that offer it
   function openPrompt(what) {
     pending = null;
+    lookOf = Kit.lookChoice($("lookbox"), kind);
     $("reviewtitle").textContent = `New ${what}: describe it`;
     $("promptlabel").textContent = `Describe your ${what}`;
     $("drawbtn").textContent = "Draw it";
@@ -481,7 +511,7 @@
     busy = true; say("");
     const pop = Kit.busy(mode === "prompt" ? `Drawing your ${what}…` : `Making ${what}…`, mode === "prompt" ? "usually 20–60 s" : ships ? "a fresh batch takes a few minutes" : "");
     try {
-      const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined } : { kind, mode, prompt: prompt || undefined, batch: batch || undefined };
+      const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined } : { kind, mode, prompt: prompt || undefined, batch: batch || undefined, ...(mode === "prompt" ? lookOf() : {}) };
       const body = await post(ACCT + (ships ? "/shipyard/generate" : "/armory/generate"), req, pop.signal);
       const forKind = kind;
       await showReview({ bytes: fromB64(body.sheet), kind: forKind, title: `New ${what}`, source: mode === "prompt" ? "generated" : "random", prompt,

@@ -124,6 +124,49 @@ BURSTS = {k: b.side for k, b in BURST_SHEETS.items()}
 TILT_DEGREES = 16  # the tumbling axis leans this far from upright
 
 
+LOOKS = ("clean", "game", "reference")
+
+
+@dataclass(frozen=True)
+class Look:
+    """How a drawing becomes the sheet (Armory: "How the prompt is used"), and which rows it goes on.
+
+    mode     clean      the drawing is the design: drawn as described (no bomb brief), kept whole
+                        in every row; row decorations only when asked for, and light
+             game       the game's look: drawn as the sheet's thing, every row restyled as the
+                        stock rows are (EMP crackle, bounce halo, thor orb, row colours)
+             reference  as clean, the picture drawn over one of the pilot's own pictures
+    halo     the bouncing rows' ring (game: the stock dark halo; clean: a thin light ring)
+    crackle  the EMP rows' electric arcs (game: the stock crackle; clean: a few faint arcs)
+    tints    levels told apart by colour (game: every row its stock colour; clean: the first level
+             of each kind as drawn, the next levels turned round the colour wheel as the stock ones are)
+    rows     the sheet rows drawn (None: every row); the others are kept from the template
+    """
+    mode: str = "game"
+    halo: bool = True
+    crackle: bool = True
+    tints: bool = True
+    rows: frozenset[int] | None = None
+
+    @property
+    def clean(self) -> bool:
+        return self.mode != "game"
+
+    @staticmethod
+    def of(mode: str | None = None, *, halo=None, crackle=None, tints=None, rows=None) -> "Look":
+        """A look from a request's fields: anything not given takes the mode's default (Start clean:
+        no halo, no crackle, level colours on)."""
+        mode = mode if mode in LOOKS else "game"
+        clean = mode != "game"
+        pick = lambda v, d: v if isinstance(v, bool) else d  # noqa: E731
+        if rows is not None:
+            rows = frozenset(int(r) for r in rows)
+        return Look(mode, pick(halo, not clean), pick(crackle, not clean), pick(tints, True), rows)
+
+
+GAME_LOOK = Look()
+
+
 def row_spec(kind: str, row: int) -> Row:
     rows = SHEETS[kind].rows
     return rows[row] if row < len(rows) else Row("regular", 0, rows[-1].anim)
@@ -159,9 +202,11 @@ def encode(img: Image.Image) -> bytes:
             if a < 40:
                 px[x, y] = (0, 0, 0, 0)
             else:
-                # premultiply against the black the game sees through, never pure black
+                # premultiply against the black the game sees through, never pure black (a drawn
+                # pixel's own zero channels are kept, so a sheet sent back again comes back the same)
                 k = a / 255
-                px[x, y] = (max(1, round(r * k)), max(1, round(g * k)), max(1, round(b * k)), 255)
+                rgb = (round(r * k), round(g * k), round(b * k))
+                px[x, y] = (*(rgb if any(rgb) else (1, 1, 1)), 255)
     out = io.BytesIO()
     img.save(out, "PNG", optimize=True)
     return out.getvalue()
@@ -498,14 +543,63 @@ STYLES = {"bomb": ["orb", "crystal", "star"], "mine": ["ring", "crystal", "orb"]
 
 # ---- what a row's role does to the body ------------------------------------------------------
 
-def _role(body: Image.Image, row: Row, hue: float, accent: float | None, frame: int, frames: int, seed: int) -> Image.Image:
+def _faint_arcs(S: int, hue: float, level: int, frame: int, seed: int) -> Image.Image:
+    """Start clean's EMP crackle: a few thin, half see-through arcs at the drawing's edge, new every
+    frame, so a designed EMP look still shows through them."""
+    out = _blank(S)
+    d = ImageDraw.Draw(out)
+    c = S / 2
+    rng = random.Random(seed * 131 + level * 17 + frame)
+    w = max(1, S // 22)
+    for _ in range(2 + level // 2):
+        _bolt(d, c, S * rng.uniform(0.3, 0.36), S * rng.uniform(0.44, 0.49), rng.uniform(0, 2 * math.pi), rng,
+              _rgb(hue, 0.2, 1.0, 210), w)
+    return out
+
+
+def _clean_role(body: Image.Image, row: Row, hue: float, frame: int, frames: int, seed: int, look: Look) -> Image.Image:
+    """Start clean: the drawing as this row's thing, kept whole. Its size grows a touch with the
+    level; the bounce ring and the EMP crackle only when the look asks for them, and light."""
+    S = body.width
+    c = S / 2
+    level = max(1, row.level)
+    size = 0.84 + 0.055 * (level - 1)
+    if row.role == "emp":
+        out = _scaled(body, size)
+        if look.crackle:
+            out.alpha_composite(_faint_arcs(S, hue, level, frame, seed))
+        return out
+    if row.role == "bounce":
+        out = _blank(S)
+        if look.halo:  # a thin light ring, nothing filled in: the drawing stays as it is
+            R = S * 0.47
+            ImageDraw.Draw(out).ellipse((c - R, c - R, c + R, c + R), outline=_rgb(hue, 0.3, 1.0, 200), width=max(1, S // 16))
+            out.alpha_composite(_scaled(body, size * 0.88))
+        else:
+            out.alpha_composite(_scaled(body, size))
+        return out
+    if row.role == "thor":  # the drawing itself, not the stock orb
+        return body
+    if row.role in ("burst", "armed", "phased"):
+        return _role(body, row, hue, None, frame, frames, seed)
+    return _scaled(body, size) if row.level else body
+
+
+def _role(body: Image.Image, row: Row, hue: float, accent: float | None, frame: int, frames: int, seed: int,
+          look: Look = GAME_LOOK) -> Image.Image:
     """The body as this row's thing: level size, EMP crackle, bounce halo, thor orb, burst..."""
+    if look.clean:
+        return _clean_role(body, row, hue, frame, frames, seed, look)
     S = body.width
     c = S / 2
     level = max(1, row.level)
     size = 0.84 + 0.055 * (level - 1)  # higher levels a touch bigger; colour carries the rest
     if row.role in ("regular", "item", "ball", "enemy", "own"):
         return _scaled(body, size) if row.level else body
+    if row.role == "emp" and not look.crackle:
+        return _shade(_scaled(body, size * 0.8), 0.9)
+    if row.role == "bounce" and not look.halo:
+        return _scaled(body, size)
     if row.role == "emp":  # a smaller, dimmer core inside crackling arcs that change every frame
         out = _shade(_scaled(body, size * 0.62), 0.8)
         d = ImageDraw.Draw(out)
@@ -664,13 +758,43 @@ def _row_colours(template: Image.Image, cw: int, ch: int, rng: random.Random) ->
     return out
 
 
-def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Image.Image | None = None) -> Image.Image:
-    """Every row drawn as what it means (SHEETS), from shapes of our own or from `sprite`."""
+def _clean_colour(drawn: Image.Image, base_hue: float | None, hue: float, origin: float | None, k: float = 0.4) -> Image.Image:
+    """Start clean's level colours: the drawing turned round the colour wheel as far as this row's
+    stock colour is from the first drawn row's (that one stays as drawn). A grey drawing (a white
+    cat) can't turn, so it takes a light wash (`k`) of the row's colour instead."""
+    if origin is None or _hue_gap(hue, origin) < 0.02:
+        return drawn
+    out = drawn if base_hue is None else _tint(drawn, base_hue + hue - origin, base_hue)
+    if base_hue is None or _colourful(drawn) < 0.2:  # mostly grey (a white cat with green eyes)
+        out = Image.blend(out, _tint(drawn, hue, None), k)
+    return out
+
+
+def _colourful(img: Image.Image) -> float:
+    """The mean saturation of a drawing's pixels: about 0 for a white cat, near 1 for a red gem."""
+    total = n = 0.0
+    for r, g, b, a in img.getdata():
+        if a:
+            total += colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)[1]
+            n += 1
+    return total / n if n else 0.0
+
+
+def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Image.Image | None = None,
+                look: Look = GAME_LOOK) -> Image.Image:
+    """Every row drawn as what it means (SHEETS), from shapes of our own or from `sprite`.
+
+    With `look.rows`, only those rows are drawn and every other pixel is the template's."""
     sheet = SHEETS[kind]
     cw, ch = sheet.cell
     side = max(cw, ch)
     S = side * 4
     out = Image.new("RGBA", template.size, (0, 0, 0, 0))
+    if look.rows is not None:
+        out = template.copy()
+        for r in look.rows:
+            if r * ch + ch <= template.height:
+                out.paste((0, 0, 0, 0), (0, r * ch, template.width, r * ch + ch))
     if sprite is None and not sheet.body:
         raise GraphicError("That graphic can be recoloured or drawn from a description.")
     style = rng.choice(STYLES.get(sheet.body, [""]))
@@ -689,30 +813,34 @@ def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Im
         for (c, r), frame in zip(cells, _turned(kind, _hard(still), len(cells), default_turn(kind))):
             out.alpha_composite(frame, (c * cw, r * ch))
         return out
-    for r, colours in enumerate(colour_rows):
-        if colours is None:
-            continue
-        hue, accent = colours
+    drawing = [r for r, colours in enumerate(colour_rows)
+               if colours is not None and (look.rows is None or r in look.rows)]
+    # Start clean: the first row drawn keeps the drawing's own colours; the rest move from it
+    origin = colour_rows[drawing[0]][0] if drawing else None
+    for r in drawing:
+        hue, accent = colour_rows[r]
         row = row_spec(kind, r)
         if drawn is None:
             body = _body(sheet.body, style, S, hue)
         elif sheet.keep_colour:
             body = drawn
+        elif look.clean:
+            body = _clean_colour(drawn, base_hue, hue, origin) if look.tints else drawn
         else:
             body = _tint(drawn, hue, base_hue)
-        if sheet.body == "bullet":
+        if sheet.body == "bullet" and not look.clean:
             body = _shade(body, 1.2)
         if row.anim == "tilt":  # tumbles as a solid on a tilted axis, as the stock items do, not squashed flat
             import relief  # numpy: only loaded for the rows that need it
 
-            still = _role(body, row, hue, accent, 0, cols, seed)
+            still = _role(body, row, hue, accent, 0, cols, seed, look)
             still = _fit(still.filter(ImageFilter.GaussianBlur(S / 96)).resize((side, side), Image.LANCZOS), cw, ch)
             for col, frame in enumerate(_turned(kind, _hard(still), cols, default_turn(kind))):
                 out.alpha_composite(frame, (col * cw, r * ch))
             continue
         for col in range(cols):
             t = (r * cols + col) / (len(colour_rows) * cols) if sheet.continuous else col / cols
-            frame = _animate(_role(body, row, hue, accent, col, cols, seed), row.anim, t, col, seed)
+            frame = _animate(_role(body, row, hue, accent, col, cols, seed, look), row.anim, t, col, seed)
             frame = frame.filter(ImageFilter.GaussianBlur(S / 96)).resize((side, side), Image.LANCZOS)
             out.alpha_composite(_fit(frame, cw, ch), (col * cw, r * ch))
     return out
@@ -1092,21 +1220,64 @@ def _side_px(kind: str) -> int:
     return max(SHEETS[kind].cell) if kind in SHEETS else BURST_SHEETS[kind].side
 
 
-def draw_picture(kind: str, description: str, seed: int | None = None) -> Image.Image:
-    """One PixelLab picture of `kind` for the pilot's description (one paid call)."""
+# Start clean: the pilot's subject as they described it, not as a bomb or a mine. Only what the game
+# needs of any sprite is asked for (one thing, from above, readable small).
+CLEAN_PROMPT = (
+    "Draw exactly one small game sprite centred on a transparent background: {description}. "
+    "Draw that subject itself, with its own true shape and silhouette, seen from above or the side "
+    "as suits it best. Bold readable shapes and strong colour, so it still reads at {px} pixels. "
+    "No text, no frame, no grid, no scenery, no shadow."
+)
+REFERENCE_STRENGTH = 300  # how closely a Use a reference drawing keeps to the picture it starts from (1-999)
+
+
+def reference_cell(kind: str, sheet: Image.Image, rows=None) -> Image.Image:
+    """The first frame of the first chosen row of `sheet` (or of its first drawn row): the picture a
+    Use a reference drawing starts from."""
+    cw, ch = SHEETS[kind].cell
+    order = sorted(rows) if rows else range(sheet.height // ch)
+    for r in order:
+        cell = sheet.crop((0, r * ch, cw, r * ch + ch))
+        if cell.getchannel("A").getbbox() is not None:
+            return cell
+    raise GraphicError("That picture has nothing to start from.")
+
+
+def _init_image(cell: Image.Image, size: int) -> dict:
+    """`cell` blown up (hard pixels) on a size x size canvas, as PixelLab takes an init image."""
+    s = max(1, size * 3 // (4 * max(cell.size)))
+    big = cell.resize((cell.width * s, cell.height * s), Image.NEAREST)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.alpha_composite(big, ((size - big.width) // 2, (size - big.height) // 2))
+    buf = io.BytesIO()
+    canvas.save(buf, "PNG")
+    return {"type": "base64", "base64": base64.b64encode(buf.getvalue()).decode()}
+
+
+def draw_picture(kind: str, description: str, seed: int | None = None, look: Look = GAME_LOOK,
+                 reference: Image.Image | None = None) -> Image.Image:
+    """One PixelLab picture of `kind` for the pilot's description (one paid call).
+
+    The game's look asks for the sheet's thing (BRIEFS: a round bomb...); Start clean for the subject
+    itself; Use a reference starts from `reference` (one cell of a picture of the pilot's)."""
     if not promptable(kind):
         raise GraphicError("That graphic can't be drawn from a description.")
     if kind == DIGITS:
         return _digits().draw(description, seed=seed)
     px = _side_px(kind)
+    size = 64 if px <= 48 else 128
+    effect = kind in BURST_SHEETS
+    clean = look.clean and not effect
+    init = _init_image(reference, size) if clean and look.mode == "reference" and reference is not None else None
     return pixel_lab_sprite(
-        sprite_description(kind, description), px=px,
-        prompt=EFFECT_PROMPT if kind in BURST_SHEETS else SPRITE_PROMPT,
-        size=64 if px <= 48 else 128, fill=kind in SHEETS and SHEETS[kind].full, seed=seed,
+        description if clean else sprite_description(kind, description), px=px,
+        prompt=EFFECT_PROMPT if effect else CLEAN_PROMPT if clean else SPRITE_PROMPT,
+        size=size, fill=kind in SHEETS and SHEETS[kind].full, seed=seed, init_image=init,
     )
 
 
-def from_picture(kind: str, template_bytes: bytes, picture: Image.Image, seed: int | None = None) -> bytes:
+def from_picture(kind: str, template_bytes: bytes, picture: Image.Image, seed: int | None = None,
+                 look: Look = GAME_LOOK) -> bytes:
     """The sheet for `kind` made from one drawing, the template's size and frame layout."""
     rng = random.Random(seed)
     template = load_template(template_bytes)
@@ -1117,7 +1288,7 @@ def from_picture(kind: str, template_bytes: bytes, picture: Image.Image, seed: i
         except d.DigitError as exc:
             raise GraphicError(str(exc)) from exc
     if kind in SHEETS:
-        return encode(new_sprites(kind, template, rng, sprite=picture))
+        return encode(new_sprites(kind, template, rng, sprite=picture, look=look))
     if kind in BURST_SHEETS:
         return encode(new_burst(kind, template, rng, sprite=picture))
     raise GraphicError("That graphic can't be drawn from a description.")
@@ -1171,13 +1342,17 @@ def draw_part(layer: str, description: str, width: int, height: int, seed: int |
 
 def pixel_lab_sprite(
     description: str, px: int = 16, *, prompt: str = SPRITE_PROMPT, size: int = 64,
-    fill: bool = False, seed: int | None = None,
+    fill: bool = False, seed: int | None = None, init_image: dict | None = None,
 ) -> Image.Image:
-    """One picture from PixelLab, cropped to what it drew and made square (stretched when `fill`)."""
+    """One picture from PixelLab, cropped to what it drew and made square (stretched when `fill`).
+    `init_image` (PixelLab's own field on the same call) is a picture it starts from."""
     body = {"description": prompt.format(description=description, px=px),
             "image_size": {"width": size, "height": size}, "no_background": True}
     if seed is not None:
         body["seed"] = seed
+    if init_image is not None:
+        body["init_image"] = init_image
+        body["init_image_strength"] = REFERENCE_STRENGTH
     response = requests.post(
         shipgen.API_URL,
         headers={"Authorization": f"Bearer {shipgen._api_key()}"},
@@ -1200,6 +1375,19 @@ def pixel_lab_sprite(
     side = max(img.size)
     if fill:
         return img.resize((side, side), Image.LANCZOS)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.alpha_composite(img, ((side - img.width) // 2, (side - img.height) // 2))
+    return square
+
+
+def read_picture(data: bytes) -> Image.Image:
+    """An uploaded picture (a type's or a row's new look), black see-through, cropped to what it shows."""
+    img = load_template(data)
+    box = img.getchannel("A").getbbox()
+    if box is None:
+        raise GraphicError("That picture is empty.")
+    img = img.crop(box)
+    side = max(img.size)
     square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     square.alpha_composite(img, ((side - img.width) // 2, (side - img.height) // 2))
     return square
