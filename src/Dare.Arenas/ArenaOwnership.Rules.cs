@@ -23,7 +23,7 @@ public sealed partial class ArenaOwnership
     private sealed class RulesState(RulesConfig config, int teams)
     {
         public readonly object Lock = new();
-        public RulesConfig Config { get; } = config;
+        public RulesConfig Config { get; set; } = config;
         public int Teams { get; } = teams;
         public IReadOnlyList<MapLabel> Labels = [];
         public bool LabelsLoaded;
@@ -93,7 +93,14 @@ public sealed partial class ArenaOwnership
             Int("HoldBaseSec", 30, 5, 3600), Int("HoldBaseReward", 500, 0, 1000000));
         var teams = config.Rule == GameRule.Ctf ? Math.Clamp(_configManager.GetInt(cfg, "Flag", "FlagCount", 2), 0, 4) : 0;
 
-        if (_rules.TryGetValue(arena, out var old) && old.Config == config && old.Teams == teams) { LoadRuleLabels(arena, old); return; }
+        // Only rewards changed (or nothing): the round goes on with the new numbers.
+        if (_rules.TryGetValue(arena, out var old) && old.Teams == teams
+            && old.Config with { RoundReward = config.RoundReward, CaptureReward = config.CaptureReward, HoldBaseReward = config.HoldBaseReward } == config)
+        {
+            old.Config = config;
+            LoadRuleLabels(arena, old);
+            return;
+        }
         ForgetRules(arena);
         if (!config.Any) return;
         var state = new RulesState(config, teams);
@@ -204,7 +211,7 @@ public sealed partial class ArenaOwnership
             PayTeam(arena, t, s.Config.RoundReward);
             HudEvent(arena, "round.won");
         }
-        RulesAnnounce(arena, message, force: true);
+        RulesAnnounce(arena, message, force: true, bannerText: team is { } w ? $"{MapLabels.TeamName(w)} wins the round!" : "Draw");
         if (endRound && _rounds.ContainsKey(arena))
         {
             s.Ending = true;
@@ -271,9 +278,10 @@ public sealed partial class ArenaOwnership
     }
 
     /// <summary>An arena message, at most one a second (a forced one always goes), and the same as a banner for our clients.</summary>
-    private void RulesAnnounce(Arena arena, string text, bool force = false, bool banner = true)
+    private void RulesAnnounce(Arena arena, string text, bool force = false, bool banner = true, string? bannerText = null)
     {
-        if (banner) HudBanner(arena, text.Length > 48 ? text[..48] : text);
+        if (banner) { var b = bannerText ?? text; HudBanner(arena, b.Length > 48 ? b[..48] : b); }
+        text = text.Replace(" · ", ", "); // arena messages are Latin-1 in Continuum; the HUD takes UTF-8
         if (!_rules.TryGetValue(arena, out var s)) { _chat.SendArenaMessage(arena, text); return; }
         var now = DateTime.UtcNow;
         if (!force && now - s.LastSaid < TimeSpan.FromSeconds(1)) return;
@@ -340,7 +348,7 @@ public sealed partial class ArenaOwnership
         // out of lives (or a team that's out): back to spectator for the round (queued: we may be inside a ship change)
         _mainloop.QueueMainWorkItem(x =>
         {
-            if (x.Arena != arena || x.Ship == ShipType.Spec) return;
+            if (x.Arena != arena || x.Ship == ShipType.Spec || !_rules.TryGetValue(arena, out var now) || now.Lives?.LivesOf(x.Id) != 0) return;
             _game.SetShipAndFreq(x, ShipType.Spec, arena.SpecFreq);
             _chat.SendMessage(x, "You're out of lives until the next round.");
         }, p);
@@ -356,7 +364,9 @@ public sealed partial class ArenaOwnership
         ClearTextTo(killed, LivesTextId);
         _mainloop.QueueMainWorkItem(p =>
         {
-            if (p.Arena == arena && p.Ship != ShipType.Spec) _game.SetShipAndFreq(p, ShipType.Spec, arena.SpecFreq);
+            // still out? (a round won meanwhile gives everyone fresh lives)
+            if (p.Arena == arena && p.Ship != ShipType.Spec && _rules.TryGetValue(arena, out var now) && now.Lives is { } l && l.Knows(p.Id) && l.LivesOf(p.Id) == 0)
+                _game.SetShipAndFreq(p, ShipType.Spec, arena.SpecFreq);
         }, killed);
         RulesAnnounce(arena, $"{killed.Name} is out of lives.", banner: false);
         if (_hudPlayers.Contains(killed)) Send(killed, DareHud.Banner(3000, 1, 0xFF6B6BFF, "You're out"));

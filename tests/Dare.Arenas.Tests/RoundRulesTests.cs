@@ -112,6 +112,16 @@ public sealed class RoundRulesTests
     }
 
     [Fact]
+    public void a_team_that_only_went_to_spectator_doesnt_lose()
+    {
+        var l = new LivesLedger(2);
+        l.Join(1, 0); l.Join(2, 1);
+        l.Leave(2); // Blue's only pilot spectates by choice
+        Assert.Null(l.LastTeam());
+        Assert.False(l.TeamOut(1));
+    }
+
+    [Fact]
     public void start_round_resets()
     {
         var l = new LivesLedger(1);

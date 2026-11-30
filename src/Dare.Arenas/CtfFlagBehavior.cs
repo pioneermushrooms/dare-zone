@@ -49,12 +49,16 @@ public sealed partial class ArenaOwnership
 
         short ICarryFlagBehavior.PlayerKill(Arena a, Player killed, Player killer, ReadOnlySpan<short> flagIds)
         {
+            owner.Log(LogLevel.Info, $"{{{a.Name}}} GameMode: CTF: {killed.Name} killed carrying {flagIds.Length} flag(s).");
             Drop(a, flagIds, killed);
             return 0;
         }
 
-        void ICarryFlagBehavior.AdjustFlags(Arena a, ReadOnlySpan<short> flagIds, AdjustFlagReason reason, Player oldCarrier, short oldFreq) =>
+        void ICarryFlagBehavior.AdjustFlags(Arena a, ReadOnlySpan<short> flagIds, AdjustFlagReason reason, Player oldCarrier, short oldFreq)
+        {
+            owner.Log(LogLevel.Info, $"{{{a.Name}}} GameMode: CTF: {oldCarrier.Name} lost {flagIds.Length} flag(s) ({reason}).");
             Drop(a, flagIds, oldCarrier);
+        }
 
         /// <summary>The carrier's flags lie where they were (home if we don't know where that is).</summary>
         private void Drop(Arena a, ReadOnlySpan<short> flagIds, Player carrier)
@@ -69,7 +73,9 @@ public sealed partial class ArenaOwnership
                     foreach (var f in ids)
                     {
                         if (f >= state.Teams) continue;
-                        if (tile.X > 0 && tile.Y > 0 && g.TrySetFlagOnMap(a, f, tile, -1)) { state.Ctf!.Dropped(f, now); dropped.Add(f); }
+                        var ok = tile.X > 0 && tile.Y > 0 && g.TrySetFlagOnMap(a, f, tile, -1);
+                        owner.Log(LogLevel.Info, $"{{{a.Name}}} GameMode: CTF: flag {f} dropped at ({tile.X},{tile.Y}): {(ok ? "on the map" : "sent home")}.");
+                        if (ok) { state.Ctf!.Dropped(f, now); dropped.Add(f); }
                         else SendHome(g, a, f);
                     }
                 return 0;
@@ -97,7 +103,9 @@ public sealed partial class ArenaOwnership
                 lock (state.Lock)
                 {
                     touch = state.Ctf!.Touch(flagId, player.Freq);
-                    if (touch == CtfTouch.PickUp && !g.TrySetFlagCarried(a, flagId, player, FlagPickupReason.Pickup))
+                    owner.Log(LogLevel.Info, $"{{{a.Name}}} GameMode: CTF: {player.Name} (freq {player.Freq}) touched flag {flagId}: {touch}.");
+                    // TrySetFlagCarried returns false even when it carries (SubspaceServer v4), so look at the flag after
+                    if (touch == CtfTouch.PickUp && !(g.TrySetFlagCarried(a, flagId, player, FlagPickupReason.Pickup) | CarriedBy(g, a, flagId, player)))
                     {
                         state.Ctf.Dropped(flagId, DateTime.UtcNow); // the server refused: it stays where it is
                         touch = CtfTouch.Ignore;
@@ -114,6 +122,9 @@ public sealed partial class ArenaOwnership
                 return 0;
             }, 0);
         }
+
+        private static bool CarriedBy(ICarryFlagGame g, Arena a, short flagId, Player p) =>
+            g.TryGetFlagInfo(a, flagId, out var info) && info.State == FlagState.Carried && info.Carrier == p;
 
         /// <summary>The flags <paramref name="p"/> carries.</summary>
         internal List<int> Carried(ICarryFlagGame g, Arena a, Player p)
@@ -176,7 +187,10 @@ public sealed partial class ArenaOwnership
                 for (short f = 0; f < game.GetFlagCount(arena); f++)
                     if (game.TryGetFlagInfo(arena, f, out var info) && info.State == FlagState.Carried && info.Carrier == p) carried.Add(f);
                 captured = s.Ctf.TryCapture(p.Freq, carried);
-                foreach (var f in captured) if (s.FlagSpots.TryGetValue((short)f, out var spot)) game.TrySetFlagOnMap(arena, (short)f, spot, (short)f);
+                // The flag game can't take a carried flag off its carrier (SubspaceServer v4 has no call for it), so a
+                // capture resets it: every flag goes home (StartGame puts them on their spots). With two teams and
+                // CtfNeedOwnFlag, the other flag is home already, so this is exactly a capture.
+                if (captured.Count > 0) game.ResetGame(arena, -1, 0, true);
             }
         }
         finally { arena.ReleaseInterface(ref game); }

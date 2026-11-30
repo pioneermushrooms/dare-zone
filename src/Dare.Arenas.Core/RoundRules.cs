@@ -79,12 +79,15 @@ public sealed class LivesLedger(int lives)
 
     public bool TeamOut(short team) => _out.Contains(team);
 
-    /// <summary>The one team with lives left once two or more teams have played this round; null otherwise.</summary>
+    /// <summary>
+    /// The one team with lives left once two or more teams have played this round and every other one is out of lives;
+    /// null otherwise (a team whose pilots only went to spectator or left hasn't lost).
+    /// </summary>
     public short? LastTeam()
     {
         if (_played.Count < 2) return null;
         var alive = _pilots.Values.Where(p => p.Here && p.Lives > 0).Select(p => p.Team).Distinct().ToList();
-        return alive.Count == 1 ? alive[0] : null;
+        return alive.Count == 1 && _played.All(t => t == alive[0] || _out.Contains(t)) ? alive[0] : null;
     }
 
     public void StartRound() { _pilots.Clear(); _out.Clear(); _played.Clear(); }
