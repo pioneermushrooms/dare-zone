@@ -1077,41 +1077,71 @@ window.ArmoryKit = (() => {
   const aborted = (e) => e?.name === "AbortError";
 
   // ---- how a new picture turns: a choice shown before it's kept ----
-  // A generated tumbling item can be remade from its first frame turning as a solid on a tilted
-  // axis (as the stock items do) or flat like a coin; a ship's headings can be relit, so the light stays put while
-  // the hull turns. Uploads and recolours keep their own frames, so callers pass no kind for them.
-  const ITEM_TURNS = new Set(["mines", "prizes", "flag", "shield"]);
-  function turns(kind) {
-    if (kind === "ship" || /^ship[1-8]$/.test(kind)) return [["", "As made"], ["relit", "Relit: the shine moves as it turns"]];
-    if (ITEM_TURNS.has(kind)) return [["", "As made"], ["full", "Full (3D)"], ["flat", "Flat, like a coin"]];
-    return null;
-  }
+  // Tumbling items and asteroids turn in 3D (a solid made from the first frame; asteroids a ball)
+  // one of four ways, or flat (an item's coin, an asteroid's spin in the picture). A ship's headings
+  // can shine: the light stays put while the hull turns. The picked buttons start at how the
+  // generator made it (TURN_MADE). Uploads and recolours keep their own frames: callers pass no kind.
+  const TURN_MADE = { mines: "right", prizes: "right", flag: "right", shield: "right", over1: "right", over2: "toward", over3: "right" };
+  const DIRECTIONS = [["right", "→ Right"], ["left", "← Left"], ["toward", "↓ Toward you"], ["away", "↑ Away"]];
+  const isShipKind = (kind) => kind === "ship" || /^ship[1-8]$/.test(kind);
   const toB64 = (bytes) => {
     let s = "";
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(s);
   };
   /**
-   * Shows `box` (holding `select`) when `kind` can turn another way, with "As made" picked. Returns
-   * async (how) => the picture's bytes turned `how` ("" = `original`), asked of `url` (POST
-   * { kind, name, sheet, turn }) once per choice; it throws with the server's message.
+   * Fills `box` with toggle buttons for how `kind` turns (hidden when it has no choice) and calls
+   * `onPick(how)` when one is picked. Returns async (how) => the picture's bytes turned `how` (the
+   * made choice = `original`), asked of `url` (POST { kind, name, sheet, turn }) once per choice; it
+   * throws with the server's message. Its `.busy(on)` disables the buttons; `.made` is the made choice.
    */
-  function turnChoice(box, select, kind, original, url, headers) {
-    const list = turns(kind);
-    box.hidden = !list;
-    select.replaceChildren(...(list || []).map(([value, text]) => el("option", { value, text })));
-    select.value = "";
-    const made = new Map([["", original]]);
-    return async (how) => {
-      if (!made.has(how)) {
+  function turnChoice(box, kind, original, url, headers, onPick = () => {}) {
+    const ship = isShipKind(kind), made = ship ? "plain" : TURN_MADE[kind];
+    box.replaceChildren();
+    box.hidden = !made;
+    const cache = new Map([[made, original]]);
+    const turned = async (how) => {
+      if (!cache.has(how)) {
         const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { ...headers, "Content-Type": "application/json" },
           body: JSON.stringify({ kind, name: kind, sheet: toB64(original), turn: how }) });
         const body = await r.json().catch(() => ({}));
         if (!r.ok || body.ok === false || !body.sheet) throw new Error(body.message || "Couldn't turn it that way.");
-        made.set(how, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
+        cache.set(how, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
       }
-      return made.get(how);
+      return cache.get(how);
     };
+    turned.made = made;
+    const buttons = [];
+    turned.busy = (on) => { for (const b of buttons) b.disabled = on; };
+    if (!made) return turned;
+    /** One row of toggles: a label and buttons, exactly one pressed. */
+    const group = (label, options, picked, pick) => {
+      const row = el("div", { class: "turnrow", role: "group", "aria-label": label }, el("span", { class: "turnlabel", text: label }));
+      for (const [value, text, title] of options) {
+        const b = el("button", { type: "button", class: "turnbtn", "aria-pressed": String(value === picked), text });
+        if (title) b.title = title;
+        b.addEventListener("click", () => {
+          if (b.getAttribute("aria-pressed") === "true") return;
+          for (const o of row.querySelectorAll(".turnbtn")) o.setAttribute("aria-pressed", String(o === b));
+          pick(value);
+        });
+        buttons.push(b); row.append(b);
+      }
+      return row;
+    };
+    if (ship) {
+      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "A small glint that slides across the hull as the ship turns"]], made, onPick));
+      return turned;
+    }
+    const rock = kind in { over1: 1, over2: 1, over3: 1 };
+    let look = made === "flat" ? "flat" : "3d", dir = made === "flat" ? "right" : made;
+    const dirs = group("Direction", DIRECTIONS, dir, (value) => { dir = value; onPick(dir); });
+    box.append(group("Turning", [["3d", "3D", rock ? "A solid rock rolling" : "A solid turning, thick and lit"],
+      ["flat", "Flat", rock ? "Spinning flat in the picture" : "Squashed like a coin, as before"]], look, (value) => {
+      look = value; dirs.hidden = look === "flat"; onPick(look === "flat" ? "flat" : dir);
+    }), dirs);
+    dirs.hidden = look === "flat";
+    return turned;
   }
 
   return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };

@@ -1091,7 +1091,19 @@ async function runGenerator() {
 }
 
 /** The dialog's Turn choice for a generated picture: a tumbling item's axis, or a ship relit (not for recolours). */
-const turnChoiceFor = (run) => window.ArmoryKit.turnChoice($("gfxturnbox"), $("gfxturn"), run.mode === "recolor" ? "" : run.slot.name, run.png, API + "/graphics/turn", HDR);
+const turnChoiceFor = (run) => window.ArmoryKit.turnChoice($("gfxturnbox"), run.mode === "recolor" ? "" : run.slot.name, run.png, API + "/graphics/turn", HDR, (how) => void turnGenerated(run, how));
+/** The dialog's picture turned another way (the Turn toggles). */
+async function turnGenerated(run, how) {
+  if (!run?.turned || gen !== run) return;
+  run.turned.busy(true); $("gfxuse").disabled = true; $("gfxkeep").disabled = true;
+  try {
+    if (!("madeType" in run)) run.madeType = run.type;
+    run.png = await run.turned(how);
+    run.type = how === run.turned.made ? run.madeType : "image/png";
+    if (gen === run) { await showGenerated(run.slot, run.png); msg($("gfxdlgmsg"), "", true); }
+  } catch (e) { if (gen === run) msg($("gfxdlgmsg"), e.message, false); }
+  finally { run.turned.busy(false); $("gfxuse").disabled = false; $("gfxkeep").disabled = false; }
+}
 
 /** Upload: shown first, like a generated one, then used on this arena or just kept. */
 async function openUpload(arena, slot, file) {
@@ -1136,18 +1148,6 @@ function wireGraphics() {
     runGenerator();
   });
   $("gfxagain").addEventListener("click", runGenerator);
-  $("gfxturn").addEventListener("change", async () => {
-    const run = gen, how = $("gfxturn").value;
-    if (!run?.turned) return;
-    $("gfxturn").disabled = true; $("gfxuse").disabled = true; $("gfxkeep").disabled = true;
-    try {
-      if (!("madeType" in run)) run.madeType = run.type;
-      run.png = await run.turned(how);
-      run.type = how ? "image/png" : run.madeType; // a turned upload comes back as PNG
-      if (gen === run) { await showGenerated(run.slot, run.png); msg($("gfxdlgmsg"), "", true); }
-    } catch (e) { if (gen === run) msg($("gfxdlgmsg"), e.message, false); }
-    finally { $("gfxturn").disabled = false; $("gfxuse").disabled = false; $("gfxkeep").disabled = false; }
-  });
   const keepInfo = () => gen.mode === "upload" ? { name: gen.name, source: "uploaded", prompt: "" }
     : { name: `New ${isShipSlot(gen.slot.name) ? "ship" : gen.slot.label.toLowerCase()}`, source: PROMPTED.has(gen.mode) ? "generated" : "random", prompt: PROMPTED.has(gen.mode) ? gen.prompt : "" };
   $("gfxuse").addEventListener("click", async () => {

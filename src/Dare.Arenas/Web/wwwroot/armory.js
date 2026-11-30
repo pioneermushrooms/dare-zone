@@ -467,7 +467,7 @@
     await paintReview(next.bytes, next.kind, next.name);
     $("reviewname").value = next.name;
     $("reviewtitle").textContent = next.title;
-    next.turned = Kit.turnChoice($("turnbox"), $("turn"), next.source === "uploaded" ? "" : next.kind, next.bytes, ACCT + "/armory/turn", HDR);
+    next.turned = Kit.turnChoice($("turnbox"), next.source === "uploaded" ? "" : next.kind, next.bytes, ACCT + "/armory/turn", HDR, (how) => void turnTo(next, how));
     $("again").hidden = !next.again;
     // A prompt's other takes come from the same drawing run (most are drawn already); Random makes a new one.
     $("again").textContent = prompted ? "Another take" : "Try again";
@@ -529,14 +529,14 @@
     prompts.remember(text);
     void generate("prompt", text);
   });
-  $("turn").addEventListener("change", async () => {
-    const p = pending, how = $("turn").value;
-    if (!p?.turned) return;
-    $("turn").disabled = true; $("keep").disabled = true;
+  /** The review's picture turned another way (the Turn toggles). */
+  async function turnTo(p, how) {
+    if (!p?.turned || pending !== p) return;
+    p.turned.busy(true); $("keep").disabled = true;
     try { p.bytes = await p.turned(how); if (pending === p) { await paintReview(p.bytes, p.kind, p.name); genNote(""); } }
     catch (e) { if (pending === p) genNote(e.message, false); }
-    finally { $("turn").disabled = false; $("keep").disabled = false; }
-  });
+    finally { p.turned.busy(false); $("keep").disabled = false; }
+  }
   $("keep").addEventListener("click", () => void keep());
   $("again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
   $("discard").addEventListener("click", () => { const had = !!pending; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
