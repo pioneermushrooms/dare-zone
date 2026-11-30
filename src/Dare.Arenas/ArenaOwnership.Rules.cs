@@ -18,7 +18,6 @@ namespace Dare.Arenas;
 public sealed partial class ArenaOwnership
 {
     private const byte ScoreTextId = 3, LivesTextId = 4, FirstHoldId = 5, MaxHolds = 4;
-    private const short ScoreDy = 40, LivesDy = 56, HoldDy = 74;
 
     private sealed class RulesState(RulesConfig config, int teams)
     {
@@ -203,7 +202,7 @@ public sealed partial class ArenaOwnership
         if (s.Config.Rule == GameRule.None && s.Config.WinScore == 0) return;
         var line = s.Score.Line();
         if (s.Config.WinScore > 0 && line.Length > 0) line += $"  (first to {s.Config.WinScore})";
-        if (line.Length == 0) ClearText(arena, ScoreTextId); else ShowText(arena, ScoreTextId, line, ScoreDy, style: 0);
+        if (line.Length == 0) ClearText(arena, ScoreTextId); else ShowText(arena, ScoreTextId, "score", ScorePlace, line);
     }
 
     private void RulesScore(Arena arena, short team, int n, string why)
@@ -375,7 +374,7 @@ public sealed partial class ArenaOwnership
         }, p);
     }
 
-    private void ShowLives(Player p, int left) => ShowTextTo(p, LivesTextId, left == 1 ? "Last life" : $"Lives {left}", LivesDy);
+    private void ShowLives(Player p, int left) => ShowTextTo(p, LivesTextId, "lives", LivesPlace, left == 1 ? "Last life" : $"Lives {left}");
 
     private void LivesDied(Arena arena, RulesState s, Player killed)
     {
@@ -390,7 +389,7 @@ public sealed partial class ArenaOwnership
                 _game.SetShipAndFreq(p, ShipType.Spec, arena.SpecFreq);
         }, killed);
         RulesAnnounce(arena, $"{killed.Name} is out of lives.", banner: false);
-        if (_hudPlayers.Contains(killed)) Send(killed, DareHud.Banner(3000, 1, 0xFF6B6BFF, "You're out"));
+        if (HudHello(killed) && BannerBytes(arena, "You're out", 0xFF6B6BFF, 3000) is { } outBanner) Send(killed, outBanner);
         HudEvent(arena, "pilot.out");
         if (!teamWasOut && s.Lives.TeamOut(killed.Freq))
         {
@@ -436,7 +435,7 @@ public sealed partial class ArenaOwnership
                 switch (e.Kind)
                 {
                     case HoldKind.Started:
-                        ShowBuiltIn(arena, id, $"{team} holding {b.Name}", e.Left, dy: (short)(HoldDy + 30 * (id - FirstHoldId)), style: 0, rgba: 0xFFD84AFF);
+                        ShowBuiltIn(arena, id, "bases", BasesPlace, $"{team} holding {b.Name}", e.Left, about: e.Team, stack: (short)(30 * (id - FirstHoldId)), baseName: b.Name);
                         HudEvent(arena, "base.started");
                         break;
                     case HoldKind.Contested:
