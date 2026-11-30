@@ -404,6 +404,40 @@ public class ScriptApiTests
     }
 
     [Fact]
+    public void Reload_clears_old_hud_the_new_script_does_not_own()
+    {
+        var s = Loaded("text('a', 'x') text('b', 'y') timer('t'):start(30) timer('u'):start(30)");
+        _host.Calls.Clear();
+        Assert.Null(s.Load("text('a', 'new')"));   // owns text id 64 only
+        Assert.Equal(["Text 64 new all", "Text 65 <clear> all", "TimerClear 66", "TimerClear 67"], _host.Calls.OrderBy(c => c.StartsWith("Text 64") ? 0 : 1).ThenBy(c => c).ToArray());
+        Assert.DoesNotContain("Text 64 <clear> all", _host.Calls);
+        _now = _now.AddSeconds(60);
+        s.Tick();
+        Assert.DoesNotContain(s.Log, l => l.Contains("ended"));   // the old timers are gone, no stray events
+    }
+
+    [Fact]
+    public void Failed_load_clears_what_its_top_level_code_drew()
+    {
+        var s = Loaded("text('a', 'x')");
+        _host.Calls.Clear();
+        var error = s.Load("text('p', 'q') timer('y'):start(5) error('no')");
+        Assert.StartsWith("game.lua line 1:", error);
+        Assert.Contains("TimerClear 65", _host.Calls);       // the failed script's timer
+        Assert.DoesNotContain("Text 64 <clear> all", _host.Calls);   // 64 still belongs to the running script
+        Assert.True(s.On);
+    }
+
+    [Fact]
+    public void Actions_do_nothing_after_the_host_unloads_the_script_mid_handler()
+    {
+        var s = Loaded("on('x', function() end_round() text('a', 'late') timer('t'):start(5) announce('late') end)");
+        _host.OnEndRound = s.Unload;
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(["EndRound"], _host.Calls);
+    }
+
+    [Fact]
     public void Reference_lists_every_global()
     {
         var standard = new HashSet<string>();

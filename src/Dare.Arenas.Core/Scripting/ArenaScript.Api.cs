@@ -87,19 +87,21 @@ public sealed partial class ArenaScript
 
     private static DynValue Fn(Func<CallbackArguments, DynValue> body) => DynValue.NewCallback((_, a) => body(a));
 
-    private static DynValue None(Action<CallbackArguments> body) => DynValue.NewCallback((_, a) => { body(a); return DynValue.Nil; });
+    /// <summary>An action: does nothing once its script was replaced or unloaded (the host may do that in the middle of a handler).</summary>
+    private static DynValue Act(State st, Action<CallbackArguments> body) =>
+        DynValue.NewCallback((_, a) => { if (!st.Dead) body(a); return DynValue.Nil; });
 
     private void InstallApi(State st)
     {
         var g = st.Script.Globals;
 
-        g["announce"] = None(a =>
+        g["announce"] = Act(st, a =>
         {
             var text = Text(a, 0, "announce", ScriptApi.MaxMessage);
             if (AllowMessage()) Host("Announce", () => _host.Announce(text));
         });
 
-        g["message"] = None(a =>
+        g["message"] = Act(st, a =>
         {
             if (a.Count >= 2 && a[0].Type == DataType.Table)
             {
@@ -121,7 +123,7 @@ public sealed partial class ArenaScript
             else throw new ScriptRuntimeException("message: expects text, like message(\"hello\"), message(pilot, \"hi\") or message(team, \"hi\")");
         });
 
-        g["banner"] = None(a =>
+        g["banner"] = Act(st, a =>
         {
             int? pilot = null;
             var at = 0;
@@ -134,7 +136,7 @@ public sealed partial class ArenaScript
             if (AllowMessage()) Host("Banner", () => _host.Banner(pilot, text, colour));
         });
 
-        g["text"] = None(a =>
+        g["text"] = Act(st, a =>
         {
             if (a.Count < 1 || a[0].Type != DataType.String) throw new ScriptRuntimeException("text: expects a name and a line, like text(\"jackpot\", \"Jackpot 50\")");
             var name = HudName(a[0].String, "text");
@@ -142,8 +144,8 @@ public sealed partial class ArenaScript
             var line = clear ? null : Text(a, 1, "text", ScriptApi.MaxShort);
             int? pilot = a.Count > 2 && !a[2].IsNil() ? PilotArg(a, 2, "text") : null;
             if (clear && !st.HudIds.ContainsKey("t:" + name)) return; // nothing was ever shown under this name
-            var id = HudId(st, "t:" + name);
             if (pilot is { } p && !Here(p)) return;
+            var id = HudId(st, "t:" + name);
             Host("Text", () => _host.Text(id, line, pilot));
         });
 
@@ -152,10 +154,10 @@ public sealed partial class ArenaScript
             if (a.Count < 1 || a[0].Type != DataType.String) throw new ScriptRuntimeException("timer: expects a name, like timer(\"bonus\"):start(30)");
             var name = HudName(a[0].String, "timer");
             var t = new Table(st.Script);
-            t["start"] = Fn(b => { StartTimer(st, name, b); return DynValue.Nil; });
+            t["start"] = Fn(b => { if (!st.Dead) StartTimer(st, name, b); return DynValue.Nil; });
             t["stop"] = Fn(b =>
             {
-                if (st.HudTimers.TryGetValue(name, out var ht) && ht.Running)
+                if (!st.Dead && st.HudTimers.TryGetValue(name, out var ht) && ht.Running)
                 {
                     ht.Running = false;
                     Host("TimerClear", () => _host.TimerClear(ht.Id));
@@ -164,6 +166,7 @@ public sealed partial class ArenaScript
             });
             t["restart"] = Fn(b =>
             {
+                if (st.Dead) return DynValue.Nil;
                 if (!st.HudTimers.TryGetValue(name, out var ht)) throw new ScriptRuntimeException($"restart: timer \"{name}\" was never started");
                 ShowTimer(ht, ht.Seconds, ht.Label);
                 return DynValue.Nil;
@@ -171,7 +174,7 @@ public sealed partial class ArenaScript
             return DynValue.NewTable(t);
         });
 
-        g["score"] = None(a =>
+        g["score"] = Act(st, a =>
         {
             var team = Team(a, 0, "score");
             var n = (int)Whole(a, 1, "score", "points", -ScriptApi.MaxScore, ScriptApi.MaxScore);
@@ -179,7 +182,7 @@ public sealed partial class ArenaScript
             Host("Score", () => _host.Score(team, n, why));
         });
 
-        g["win"] = None(a =>
+        g["win"] = Act(st, a =>
         {
             short? team = a.Count > 0 && !a[0].IsNil() ? Team(a, 0, "win") : null;
             if (a.Count < 2) throw new ScriptRuntimeException("win: expects a team (or nil) and text, like win(1, \"Blue wins!\")");
@@ -187,9 +190,9 @@ public sealed partial class ArenaScript
             Host("Win", () => _host.Win(team, text));
         });
 
-        g["end_round"] = None(_ => Host("EndRound", () => _host.EndRound()));
+        g["end_round"] = Act(st, _ => Host("EndRound", () => _host.EndRound()));
 
-        g["pay"] = None(a =>
+        g["pay"] = Act(st, a =>
         {
             if (a.Count < 2) throw new ScriptRuntimeException("pay: expects a team or pilot and points, like pay(1, 50)");
             if (a[0].Type == DataType.Table)
@@ -206,13 +209,13 @@ public sealed partial class ArenaScript
             }
         });
 
-        g["players"] = Fn(_ => ToLua(st.Script, Host("Players", () => _host.Players(), (IReadOnlyList<ScriptPilot>)[])));
+        g["players"] = Fn(_ => ToLua(st.Script, Host<IReadOnlyList<ScriptPilot>?>("Players", () => _host.Players(), null) ?? []));
 
         g["pilot_named"] = Fn(a =>
         {
             if (a.Count < 1 || a[0].Type != DataType.String) throw new ScriptRuntimeException("pilot_named: expects a name, like pilot_named(\"Ann\")");
             var name = a[0].String;
-            var found = Host("Players", () => _host.Players(), (IReadOnlyList<ScriptPilot>)[])
+            var found = (Host<IReadOnlyList<ScriptPilot>?>("Players", () => _host.Players(), null) ?? (IReadOnlyList<ScriptPilot>)[])
                 .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
             return found == null ? DynValue.Nil : Pilot(st.Script, found);
         });
@@ -224,7 +227,7 @@ public sealed partial class ArenaScript
         });
 
         g["labels"] = Fn(_ =>
-            List(st.Script, Host("Labels", () => _host.Labels(), (IReadOnlyList<string>)[]).Select(l => DynValue.NewString(l))));
+            List(st.Script, (Host<IReadOnlyList<string>?>("Labels", () => _host.Labels(), null) ?? []).Select(l => DynValue.NewString(l))));
 
         g["setting"] = Fn(a =>
         {

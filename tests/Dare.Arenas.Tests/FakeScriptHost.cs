@@ -8,6 +8,7 @@ internal sealed class FakeScriptHost : IScriptHost
     public List<string> Calls { get; } = [];
     public List<ScriptPilot> Pilots { get; } = [];
     public ArenaScript? Script { get; set; }
+    public Action? OnEndRound { get; set; }
     public Exception? Throw { get; set; }
     public int Score1 { get; set; }
     public List<string> LabelList { get; } = [];
@@ -32,6 +33,7 @@ internal sealed class FakeScriptHost : IScriptHost
     public void EndRound()
     {
         Rec("EndRound");
+        OnEndRound?.Invoke();
         Script?.Raise(GameEvent.Of("round.ended"));
     }
     public void PayTeam(short team, int points) => Rec($"PayTeam {team} {points}");

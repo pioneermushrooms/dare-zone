@@ -110,6 +110,30 @@ public class ScriptSandboxTests
     }
 
     [Fact]
+    public void A_call_after_a_too_deep_stop_runs_normally()
+    {
+        Exception? caught = null;
+        double? after = null;
+        var th = new Thread(() =>
+        {
+            var b = new ScriptBudget();
+            var s = ScriptSandbox.Create(b);
+            try
+            {
+                b.Begin();
+                s.DoString("local function f(n) local t={1,2} table.sort(t, function(a,b) f(n+1) return a<b end) end f(1)");
+            }
+            catch (Exception e) { caught = e; }
+            b.Begin();   // the next call starts clean
+            after = s.DoString("return 1 + 1").Number;
+        }, 1024 * 1024);
+        th.Start();
+        th.Join();
+        Assert.Contains("nested too deeply", Assert.IsType<ScriptBudgetException>(caught).Message);
+        Assert.Equal(2, after);
+    }
+
+    [Fact]
     public void Ordinary_deep_but_sane_recursion_is_not_tripped() =>
         Assert.Equal(50, Run("local function f(n) if n == 0 then return 0 end return 1 + f(n-1) end return f(50)").Number);
 }

@@ -40,6 +40,8 @@ public sealed partial class ArenaScript : IDisposable
         /// <summary>HUD ids by name ("t:" text line, "b:" timer): first come first served from 64, never given back.</summary>
         public Dictionary<string, byte> HudIds { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, HudTimer> HudTimers { get; } = new(StringComparer.Ordinal);
+        /// <summary>True once this script was replaced, unloaded or failed to load: its actions then do nothing.</summary>
+        public bool Dead { get; set; }
     }
 
     /// <summary>A script timer(name): the engine keeps the end time and raises timer.ended:name; the host only draws it.</summary>
@@ -132,10 +134,19 @@ public sealed partial class ArenaScript : IDisposable
             // A chunk that raised events before failing must not leave them for the old script.
             _queue.Clear();
             _queueDropped = false;
+            // Its top-level code may have drawn lines or started timers; take them off unless the still-running script owns the id.
+            st.Dead = true;
+            ClearHud(st, _state);
             return error;
         }
 
-        if (_state != null) Flush();
+        if (_state != null)
+        {
+            Flush();
+            // Old lines and timers the new script doesn't own would stay on screen with nobody to end them.
+            _state.Dead = true;
+            ClearHud(_state, st);
+        }
         _state = st;
         _offReason = null;
         _overruns.Clear();
@@ -325,16 +336,24 @@ public sealed partial class ArenaScript : IDisposable
         }
     }
 
+    /// <summary>Takes a script's text lines and timers off the screen, except the ids (of the same kind) that <paramref name="keep"/> uses.</summary>
+    private void ClearHud(State from, State? keep)
+    {
+        foreach (var (key, id) in from.HudIds)
+        {
+            if (keep != null && keep.HudIds.Any(k => k.Key[0] == key[0] && k.Value == id)) continue;
+            if (key[0] == 'b') Host("TimerClear", () => _host.TimerClear(id));
+            else Host("Text", () => _host.Text(id, null, null));
+        }
+    }
+
     /// <summary>Flushes saved data, takes the script's timers and text lines off the screen, and drops handlers and timers. Idempotent; later Raise/Tick do nothing.</summary>
     public void Unload()
     {
         if (_state == null) return;
         Flush();
-        foreach (var (key, id) in _state.HudIds)
-        {
-            if (key[0] == 'b') Host("TimerClear", () => _host.TimerClear(id));
-            else Host("Text", () => _host.Text(id, null, null));
-        }
+        _state.Dead = true;
+        ClearHud(_state, null);
         _state = null;
         _queue.Clear();
     }
