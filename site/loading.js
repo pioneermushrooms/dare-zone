@@ -237,6 +237,9 @@ function finish(flash = true) {
 // step's downloads (-1 when unknown); "playing" once the arena is on screen; "prompt" when the zone asks the
 // pilot something, which the game's own screen shows.
 globalThis.dareLoadingStage = (name, detail, percent) => {
+  // the game is on its way in with no loading screen up (it was closed under the sign-in box, or Enter was
+  // pressed some other way): open it, so the game's own connecting screen (the desktop's) never shows here
+  if (!active && name !== "playing" && name !== "prompt" && document.body.classList.contains("playing")) open();
   if (!active) return;
   heard = true;
   if (name === "playing") return finish(true);
