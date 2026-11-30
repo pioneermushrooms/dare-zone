@@ -22,6 +22,8 @@
 #   before AuthBan, which wraps whichever IAuth is registered when it loads); removes cmd_passwd
 #   from groupdef.dir/default (players change passwords on the site). --restore-authfile undoes
 #   exactly this (AuthFile line back, FoundationAuth line out, cmd_passwd back).
+# - adds the Dare.Arenas.MatchmakingStats line right after SS.Matchmaking.Modules.MatchmakingQueues (once), so
+#   queued matches are recorded and rated and the team balancer uses our ratings
 # - comments out the core SS.Core.Modules.Quickfix line in conf/Modules.config: Dare.Arenas
 #   answers ?quickfix / ?getsettings and the settings editor's changes itself
 # - if pluginDir is given (e.g. out/modules/Dare.Arenas), replaces <zone>/bin/modules/Dare.Arenas with it
@@ -200,6 +202,22 @@ else
   echo "Modules.config: AuthFile commented out, FoundationAuth line in its place"
 fi
 rm -f "$tmp"
+
+# matchmaking stats: Dare.Arenas.MatchmakingStats records and rates queued matches (?next) and gives the team
+# balancer our ratings. The stats modules look it up when they load, so it goes right after MatchmakingQueues.
+MM_TYPE='Dare.Arenas.MatchmakingStats'
+MM_LINE='	<module type="Dare.Arenas.MatchmakingStats" path="bin/modules/Dare.Arenas/Dare.Arenas.dll"/>'
+MM_AFTER_RE='^[[:space:]]*<module[[:space:]]+type="SS\.Matchmaking\.Modules\.MatchmakingQueues"'
+if grep -qF "$MM_TYPE" "$CONF/Modules.config"; then
+  echo "Modules.config already loads MatchmakingStats"
+elif grep -Eq "$MM_AFTER_RE" "$CONF/Modules.config"; then
+  tmp=$(mktemp)
+  RE="$MM_AFTER_RE" awk -v line="$MM_LINE" 'BEGIN { re = ENVIRON["RE"] } { print } $0 ~ re && !done { print line; done=1 }' "$CONF/Modules.config" > "$tmp"
+  cat "$tmp" > "$CONF/Modules.config"; rm -f "$tmp"
+  echo "Modules.config: MatchmakingStats line added after MatchmakingQueues"
+else
+  echo "Modules.config: no MatchmakingQueues module, so no MatchmakingStats line"
+fi
 
 # the in-game settings editor: Dare.Arenas answers ?quickfix/?getsettings and the editor's setting
 # changes itself (owner allow-list, arena's own file), so the core Quickfix module must not load too

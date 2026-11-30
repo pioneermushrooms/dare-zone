@@ -24,3 +24,4 @@ cmd_matches
 cmd_friend
 cmd_friends
 cmd_join
+cmd_play
