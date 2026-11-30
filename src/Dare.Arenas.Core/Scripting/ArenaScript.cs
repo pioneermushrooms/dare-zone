@@ -336,12 +336,12 @@ public sealed partial class ArenaScript : IDisposable
         }
     }
 
-    /// <summary>Takes a script's text lines and timers off the screen, except the ids (of the same kind) that <paramref name="keep"/> uses.</summary>
+    /// <summary>Takes a script's text lines and timers off the screen, except the ids that <paramref name="keep"/> uses.</summary>
     private void ClearHud(State from, State? keep)
     {
         foreach (var (key, id) in from.HudIds)
         {
-            if (keep != null && keep.HudIds.Any(k => k.Key[0] == key[0] && k.Value == id)) continue;
+            if (keep != null && keep.HudIds.ContainsValue(id)) continue; // one HUD id is one slot, whatever its kind
             if (key[0] == 'b') Host("TimerClear", () => _host.TimerClear(id));
             else Host("Text", () => _host.Text(id, null, null));
         }

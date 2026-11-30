@@ -429,6 +429,25 @@ public class ScriptApiTests
     }
 
     [Fact]
+    public void Reload_keeps_an_id_the_new_script_uses_for_a_different_kind()
+    {
+        var s = Loaded("text('a', 'x')");   // text at 64
+        _host.Calls.Clear();
+        Assert.Null(s.Load("timer('t'):start(9)"));   // timer at 64: one HUD id is one slot
+        Assert.Equal(["TimerShow 64 t 9"], _host.Calls);
+    }
+
+    [Fact]
+    public void Failed_load_keeps_an_id_the_running_script_uses_for_a_different_kind()
+    {
+        var s = Loaded("text('a', 'x')");   // text at 64
+        _host.Calls.Clear();
+        Assert.NotNull(s.Load("timer('t'):start(9) error('no')"));   // the failed chunk's timer is also id 64
+        Assert.DoesNotContain("TimerClear 64", _host.Calls);
+        Assert.DoesNotContain("Text 64 <clear> all", _host.Calls);
+    }
+
+    [Fact]
     public void Actions_do_nothing_after_the_host_unloads_the_script_mid_handler()
     {
         var s = Loaded("on('x', function() end_round() text('a', 'late') timer('t'):start(5) announce('late') end)");
