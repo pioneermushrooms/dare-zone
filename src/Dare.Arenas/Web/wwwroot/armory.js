@@ -287,7 +287,7 @@
     await paintReview(next.bytes);
     $("reviewname").value = next.name;
     $("reviewtitle").textContent = next.title;
-    next.turned = Kit.turnChoice($("turnbox"), $("turn"), next.kind, next.bytes, ACCT + "/armory/turn", HDR);
+    next.turned = Kit.turnChoice($("turnbox"), $("turn"), next.source === "uploaded" ? "" : next.kind, next.bytes, ACCT + "/armory/turn", HDR);
     $("again").hidden = !next.again;
     $("keep").focus();
   }

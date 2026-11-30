@@ -561,6 +561,14 @@ def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Im
             body = _tint(drawn, hue, base_hue)
         if sheet.body == "bullet":
             body = _shade(body, 1.2)
+        if row.anim == "tilt" and kind in FULL:  # tumbles full and round, as the stock mines do
+            import relief  # numpy: only loaded for the rows that need it
+
+            still = _role(body, row, hue, accent, 0, cols, seed)
+            still = _fit(still.filter(ImageFilter.GaussianBlur(S / 96)).resize((side, side), Image.LANCZOS), cw, ch)
+            for col, frame in enumerate(relief.globe(_hard(still), cols)):
+                out.alpha_composite(frame, (col * cw, r * ch))
+            continue
         for col in range(cols):
             t = (r * cols + col) / (len(colour_rows) * cols) if sheet.continuous else col / cols
             frame = _animate(_role(body, row, hue, accent, col, cols, seed), row.anim, t, col, seed)
@@ -936,30 +944,31 @@ def generate(kind: str, mode: str, template_bytes: bytes, prompt: str | None = N
     raise GraphicError("Choose Recolour, New look or From a description.")
 
 
-# ---- turned in 3D (a choice on a sheet already made) ---------------------------------------
+# ---- how a tumbling item turns, and ships relit (a choice on a picture just made) ------------
 
-# How a tumbling item may turn: the game's own frames, or the picture turned as a solid about an
-# axis (x right, y down) leaning TILT_DEGREES, so it reads like the stock items' tumble.
-_LEAN = math.radians(TILT_DEGREES)
-TURNS = {
-    "side": (math.sin(_LEAN), math.cos(_LEAN), 0.0),   # side to side, about a nearly upright axis
-    "end": (math.cos(_LEAN), -math.sin(_LEAN), 0.0),   # end over end, about a nearly level axis
-}
-ROUND = {"mines", "shield"}  # turned as a ball; other items as a slab
+FULL = {"mines", "prizes", "shield"}  # made turning full and round; the flag (on its pole) turns flat
 SHIP_SHEET = (shipgen.CELL * shipgen.SHEET_COLUMNS, shipgen.CELL * (shipgen.HEADINGS // shipgen.SHEET_COLUMNS))
 
 
+def _hard(img: Image.Image) -> Image.Image:
+    """A pixel is there or it isn't, as the game draws it."""
+    out = img.copy()
+    out.putalpha(out.getchannel("A").point(lambda a: 255 if a >= 128 else 0))
+    return out
+
+
 def turnable(kind: str) -> list[str]:
-    """The turns `kind` offers besides its frames as made: ships "relit", tumbling items TURNS."""
+    """The turns `kind` offers: ships "relit"; tumbling items "full" (round, as made) or "flat" (a coin)."""
     if kind == "ship" or (kind.startswith("ship") and kind[4:].isdigit()):
         return ["relit"]
     sheet = SHEETS.get(kind)
-    return list(TURNS) if sheet and any(r.anim == "tilt" for r in sheet.rows) else []
+    return ["full", "flat"] if sheet and any(r.anim == "tilt" for r in sheet.rows) else []
 
 
 def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
-    """The sheet with its tumbling rows turned `how` (each row made from its first frame), or a
-    ship's headings "relit" (every pixel kept, only its light changed). Raises GraphicError."""
+    """The sheet with its tumbling rows remade from their first frame, "full" (round, as the stock
+    mines turn) or "flat" (a coin-like squash), or a ship's headings "relit" (every pixel kept, only
+    its light changed). Raises GraphicError."""
     import relief  # numpy: only loaded when a turn is asked for
 
     if how not in turnable(kind):
@@ -986,6 +995,15 @@ def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
         first = img.crop((0, r * ch, cw, r * ch + ch))
         if first.getchannel("A").getbbox() is None:
             continue
-        for col, frame in enumerate(relief.turn(first, cols, TURNS[how], ball=kind in ROUND)):
-            out.paste(frame, (col * cw, r * ch))
+        if how == "full":
+            frames = relief.globe(first, cols)
+        else:  # the coin, as "new" used to make it: turned at 4x, then brought down to the game's size
+            side = max(cw, ch)
+            big = first.resize((side * 4, side * 4), Image.NEAREST)
+            frames = [_tilt(big, col / cols).filter(ImageFilter.GaussianBlur(side / 24)).resize((cw, ch), Image.LANCZOS)
+                      for col in range(cols)]
+        blank = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        for col, frame in enumerate(frames):
+            out.paste(blank, (col * cw, r * ch))
+            out.alpha_composite(frame, (col * cw, r * ch))
     return encode(out)

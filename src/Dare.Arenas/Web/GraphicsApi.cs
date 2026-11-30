@@ -176,15 +176,16 @@ internal sealed partial class WebServer
     }
 
     /// <summary>
-    /// A sheet turned by the ship service's /turn: a tumbling item's rows turned in 3D ("side",
-    /// "end") or a ship's headings "relit". Pure code (nothing paid for), but capped like Random.
+    /// A sheet turned by the ship service's /turn: a tumbling item's rows remade "full" (round, as
+    /// the stock mines turn) or "flat" (a coin), or a ship's headings "relit". Pure code (nothing
+    /// paid for), but capped like Random.
     /// </summary>
     private async Task<Reply> TurnSheetAsync(string limitKey, string? kind, JsonElement? body)
     {
         var turn = Str(body, "turn");
         var sheet = Str(body, "sheet");
         if (kind is not { Length: > 0 and <= 16 } || !kind.All(char.IsAsciiLetterOrDigit)) return Bad("Unknown graphic.");
-        if (turn is not ("side" or "end" or "relit")) return Bad("Choose how it turns.");
+        if (turn is not ("full" or "flat" or "relit")) return Bad("Choose how it turns.");
         if (string.IsNullOrEmpty(sheet)) return Bad("Send the picture to turn.");
         if (!_m.ShipRandomPerAccount.TryTake(limitKey)) return Bad(TooMany, 429);
         try

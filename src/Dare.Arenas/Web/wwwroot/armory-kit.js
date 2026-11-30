@@ -838,12 +838,13 @@ window.ArmoryKit = (() => {
   const aborted = (e) => e?.name === "AbortError";
 
   // ---- how a new picture turns: a choice shown before it's kept ----
-  // Tumbling items can turn in 3D (made from their first frame); a ship's headings can be relit, so
-  // the light stays put while the hull turns. "As made" is the picture the generator gave.
+  // A generated tumbling item can be remade from its first frame turning full and round (as the
+  // stock mines do) or flat like a coin; a ship's headings can be relit, so the light stays put while
+  // the hull turns. Uploads and recolours keep their own frames, so callers pass no kind for them.
   const ITEM_TURNS = new Set(["mines", "prizes", "flag", "shield"]);
   function turns(kind) {
     if (kind === "ship" || /^ship[1-8]$/.test(kind)) return [["", "As made"], ["relit", "Relit: the shine moves as it turns"]];
-    if (ITEM_TURNS.has(kind)) return [["", "As made"], ["side", "3D, side to side"], ["end", "3D, end over end"]];
+    if (ITEM_TURNS.has(kind)) return [["", "As made"], ["full", "Full, like the mines"], ["flat", "Flat, like a coin"]];
     return null;
   }
   const toB64 = (bytes) => {

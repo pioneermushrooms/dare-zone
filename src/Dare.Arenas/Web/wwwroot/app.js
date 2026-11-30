@@ -999,14 +999,14 @@ async function runGenerator() {
   }
 }
 
-/** The dialog's Turn choice for the picture `run` shows (tumbling items in 3D, ships relit). */
-const turnChoiceFor = (run) => window.ArmoryKit.turnChoice($("gfxturnbox"), $("gfxturn"), run.slot.name, run.png, API + "/graphics/turn", HDR);
+/** The dialog's Turn choice for a generated picture: a tumbling item's axis, or a ship relit (not for recolours). */
+const turnChoiceFor = (run) => window.ArmoryKit.turnChoice($("gfxturnbox"), $("gfxturn"), run.mode === "recolor" ? "" : run.slot.name, run.png, API + "/graphics/turn", HDR);
 
 /** Upload: shown first, like a generated one, then used on this arena or just kept. */
 async function openUpload(arena, slot, file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   gen = { arena, slot, mode: "upload", prompt: "", png: bytes, type: file.type || "image/png", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) };
-  gen.turned = turnChoiceFor(gen);
+  $("gfxturnbox").hidden = true; // an upload keeps its own frames
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `Upload a ship: ${file.name}` : `Upload ${slot.label.toLowerCase()}: ${file.name}`;
   $("gfxpromptform").hidden = true;
   $("gfxagain").hidden = true;
