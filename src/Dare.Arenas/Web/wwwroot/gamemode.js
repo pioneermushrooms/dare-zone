@@ -169,8 +169,9 @@ const GameModeTab = (() => {
     if (body?.ok && typeof loadSettingSets === "function") loadSettingSets(body.id);
   }
 
-  function apply() {
-    openDiff({ settings: computed() }, `Apply ${st.name}`, st.name, $("gmmsg"));
+  async function apply() {
+    await flush(); // the arena records the saved mode, so save first
+    openDiff({ settings: computed(), gameModeId: st.id }, `Apply ${st.name}`, st.name, $("gmmsg"));
   }
 
   const note = (text, ok) => msg($("gmmsg"), text || "", ok);
