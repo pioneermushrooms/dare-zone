@@ -112,8 +112,20 @@ const KIND_RENDER = {
     tilesetCanvas(it.file ?? it.image).then((ts) => c.getContext("2d").drawImage(ts, 0, 0)).catch(() => c.setAttribute("aria-label", `${it.name} (couldn't be drawn)`));
     return zoomable(c, it);
   },
+  gamemode: (it) => gameModeArt(it),
   banner: (it) => zoomable(el("img", { class: "sheet banner", src: it.image, alt: `Banner: ${it.name}`, loading: "lazy", width: "96", height: "64" }), it),
 };
+
+/** A game mode has no picture: its summary and what the map needs, read from the shared file. */
+function gameModeArt(it) {
+  const box = el("div", { class: "gmart" }, el("p", { class: "gmsum", text: "…" }));
+  fetch(it.file ?? it.image).then((r) => r.json()).then((s) => {
+    const d = s?.data || {};
+    box.replaceChildren(d.needs ? el("p", { class: "gmneeds", text: "Map needs: " + d.needs }) : "",
+      el("p", { class: "gmsum", text: d.summary || "A game mode made before summaries were kept: keep it to see its rules." }));
+  }).catch(() => box.replaceChildren(el("p", { class: "gmsum", text: "Couldn't read this game mode." })));
+  return box;
+}
 
 function zoomable(art, it) {
   const b = el("button", { type: "button", class: "zoomer", title: "Show it bigger", "aria-label": `Show ${it.name} bigger` }, art);
@@ -344,10 +356,10 @@ function card(it) {
   return li;
 }
 
-const KEEP = { shipyard: "Add to my Armory", armory: "Add to my Armory", maps: "Add to my maps", tilesets: "Add to my tilesets" };
+const KEEP = { shipyard: "Add to my Armory", armory: "Add to my Armory", maps: "Add to my maps", tilesets: "Add to my tilesets", gamemodes: "Add to my game modes" };
 const keepLabel = (k) => KEEP[k?.save] ?? `Use as my ${(k?.label ?? "graphic").toLowerCase()}`;
 /** What a card says instead of the add button once the viewer has the design. */
-const haveLabel = (k) => (k?.save === "graphics" ? `Your ${(k?.label ?? "graphic").toLowerCase()} now` : "In your Armory");
+const haveLabel = (k) => (k?.save === "graphics" ? `Your ${(k?.label ?? "graphic").toLowerCase()} now` : k?.save === "gamemodes" ? "In your game modes" : "In your Armory");
 const haveNote = (k) => el("span", { class: "have", text: "✓ " + haveLabel(k) });
 
 async function keepIt(it, k, button) {
@@ -356,6 +368,14 @@ async function keepIt(it, k, button) {
   button.disabled = true;
   try {
     const r = await call("/gallery/save", { id: it.id });
+    if (r.kept === "gamemodes") {
+      // Kept in the account's game modes: the Arena Editor's Game mode tab opens it.
+      const s = $("status");
+      s.className = "status good";
+      s.replaceChildren(`${r.message} `, el("a", { href: `/arena/me?gm=${r.keptId}#gamemode`, text: "Open it in the Arena Editor" }), " (nothing changes in your arenas until you Apply it).");
+      button.replaceWith(haveNote(k));
+      return;
+    }
     if (r.kept === "maps" || r.kept === "tilesets") {
       // Kept in the Arena Editor's library: the map editor opens a map as a draft, or puts a tileset into the map there.
       const href = r.kept === "maps" ? `/arena/map?lib=${r.keptId}` : `/arena/map?tileset=${r.keptId}`;

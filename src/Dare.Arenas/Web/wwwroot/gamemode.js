@@ -56,7 +56,9 @@ const GameModeTab = (() => {
 
   // ---- loading and saving -------------------------------------------------------------------
   async function show() {
-    if (!st.loaded) { st.loaded = true; await loadList(); }
+    // ?gm=<id>: open that game mode (the Foundry links here after a Keep)
+    const want = Number(new URLSearchParams(location.search).get("gm")) || null;
+    if (!st.loaded) { st.loaded = true; await loadList(want ?? undefined); }
     render();
   }
 
@@ -189,6 +191,17 @@ const GameModeTab = (() => {
     if (body?.ok) { await loadList(body.id); render(); }
   }
 
+  /** Shares a snapshot to the Foundry, where anyone can keep a copy. */
+  async function share() {
+    if (!await Dlg.confirm(`Share “${st.name}” to the Foundry? Anyone can keep a copy (yours stays yours), and it's credited to its maker.`, { ok: "Share" })) return;
+    await flush();
+    const { body } = await postJson("/gamemodes/share", { id: st.id });
+    const box = $("gmmsg");
+    if (!body?.ok) { note(body?.message || "Not shared.", false); return; }
+    msg(box, body.message, true);
+    box.append(" ", el("a", { href: `/foundry.html#d${body.id}`, text: "See it in the Foundry" }));
+  }
+
   async function remove() {
     await flush();
     if (!await Dlg.confirm(`Delete the game mode ${st.name}? This can't be undone.`, { title: "Delete game mode", ok: "Delete", danger: true })) return;
@@ -228,6 +241,7 @@ const GameModeTab = (() => {
     const btn = (text, fn, cls = "small ghost") => { const b = el("button", { type: "button", class: cls, text }); b.addEventListener("click", fn); return b; };
     const top = el("div", { class: "gmtop" }, pick,
       st.id != null ? btn("Rename", rename) : null, st.id != null ? btn("Duplicate", duplicate) : null, st.id != null ? btn("Delete", remove) : null,
+      st.id != null ? btn("Share to the Foundry…", share) : null,
       el("span", { class: "dim small", text: "Saved to your account: every pilot name on it sees these." }));
     if (st.id == null) {
       const start = btn("Make a game mode", create, "hot");
