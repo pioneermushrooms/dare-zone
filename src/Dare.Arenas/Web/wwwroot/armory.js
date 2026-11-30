@@ -360,6 +360,7 @@
         label: (k) => kindOf(k)?.label ?? k,
         usable: (k) => (kindOf(k) ? true : "the Armory doesn't keep this any more"),
         wornItem: (k) => { const id = armory.slots?.[k]?.[0] || 0; return id ? { id, name: itemName(id) } : null; },
+        wornPatches: (k) => Icons?.wornPatches(armory, k) ?? [],
         wornShip: (n) => { const id = yard?.slots?.[n - 1] || 0; return id ? { id, name: yard.ships.find((s) => s.id === id)?.name ?? "one of yours" } : null; },
       },
     });
@@ -369,7 +370,7 @@
         if (s.member.what === "ship") await post(ACCT + "/shipyard/slot", { slot: s.slot, id: s.member.id });
         else await post(ACCT + "/armory/slot", { kind: s.kind, ship: 0, id: s.member.id });
       }
-      return `You wear ${set.name} now: ${go.steps.map((s) => `${s.member.name} as ${s.member.what === "ship" ? `the ${s.where}` : s.where.toLowerCase()}`).join(", ")} (in the game while Use my own is on).`;
+      return `You wear ${set.name} now: ${go.steps.map((s) => `${s.member.name} ${s.over ? s.where.toLowerCase() : `as ${s.member.what === "ship" ? `the ${s.where}` : s.where.toLowerCase()}`}`).join(", ")} (in the game while Use my own is on).`;
     });
   }
 

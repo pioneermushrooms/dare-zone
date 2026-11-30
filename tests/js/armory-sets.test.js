@@ -85,3 +85,29 @@ test("on an arena, what it doesn't have is left out with why", () => {
   assert.ok(p.skipped.some((k) => k.member.name === "Dollar" && k.why === "arenas don't have this"));
   assert.equal(p.steps.find((s) => s.member.name === "Coins").replaces, "this arena's own bullets");
 });
+
+test("single icons go over the sheet: they don't take the kind's place, and replace only worn icons they share", () => {
+  const items = [
+    { id: 20, kind: "icons", name: "Gold set icons", set: 9, setPos: 1, cells: [] },
+    { id: 21, kind: "icons", name: "Gold gun", set: 9, setPos: 2, cells: [13] },
+    { id: 22, kind: "icons", name: "Gold bombs", set: 9, setPos: 3, cells: [23, 18] },
+    { id: 23, kind: "icons", name: "Other gun", set: 9, setPos: 4, cells: [13, 30] },
+  ];
+  const list = Sets.members(9, items, []);
+  assert.deepEqual(list.find((m) => m.id === 21).cells, [13]);
+  assert.equal(list.find((m) => m.id === 20).cells, undefined); // a whole sheet
+  const p = Sets.plan(list, new Map(), {
+    label: () => "Item icons", usable: () => true, wornShip: () => null,
+    wornItem: () => ({ id: 5, name: "Old icons" }),
+    wornPatches: () => [{ id: 6, name: "Silver gun", cells: [13] }, { id: 22, name: "Gold bombs", cells: [18, 23] }, { id: 7, name: "Key", cells: [45] }],
+  });
+  assert.equal(p.error, "");
+  assert.deepEqual(p.steps.map((s) => s.member.name), ["Gold set icons", "Gold gun", "Gold bombs"]); // the sheet first
+  const by = Object.fromEntries(p.steps.map((s) => [s.member.name, s]));
+  assert.equal(by["Gold set icons"].replaces, "Old icons");
+  assert.equal(by["Gold gun"].replaces, "Silver gun"); // not the whole sheet, nor the key
+  assert.equal(by["Gold gun"].over, true);
+  assert.equal(by["Gold gun"].where, "Over item icons");
+  assert.equal(by["Gold bombs"].same, true);
+  assert.deepEqual(p.skipped.map((k) => [k.member.name, k.why]), [["Other gun", "Gold gun is the set's icon there"]]);
+});

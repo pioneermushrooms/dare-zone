@@ -842,6 +842,9 @@ async function useSet(arena, set) {
       label: (k) => findSlot(k)?.label ?? k,
       usable: (k) => (findSlot(k) ? true : "arenas don't have this"),
       wornItem: (k) => (custom(k) ? { name: `this arena's own ${(findSlot(k)?.label ?? k).toLowerCase()}` } : null),
+      // single icons go over this arena's sheet: when it's the arena's own, those icons of it are lost
+      wornPatches: (k) => (custom(k) && window.ArmoryIcons?.holdsCells(k)
+        ? [{ id: 0, name: "those icons of this arena's own", cells: Array.from({ length: window.ArmoryIcons.gridOf(k).count }, (_, i) => i) }] : []),
       wornShip: (n) => (custom(`ship${n}`) ? { name: `this arena's own ${SHIPS[n - 1]}` } : null),
     },
   });
