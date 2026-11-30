@@ -265,24 +265,25 @@ LUMA = (0.3, 0.59, 0.11)
 
 
 def _cooling_ramp(img: Image.Image):
-    """The picture's own colours by brightness (a 256 x 3 array of colour per unit of luminance):
+    """The picture's own colours by brightness (a 256 x 3 array of colour per unit of luminance),
+    and its main hue (None when grey):
     what a pixel looks like as it cools to a darker brightness. Fire runs white, yellow, orange,
     red, dark red, as the stock explosions do; blue plasma runs white, cyan, blue."""
     import numpy as np
 
+    hue = _hue_of(img, (0, 0, img.width, img.height))
+    # the body only: a drawing's dark outline isn't what its embers look like
+    body = img.getchannel("A").point(lambda a: 255 if a else 0).filter(ImageFilter.MinFilter(max(3, img.width // 40) | 1))
     a = np.asarray(img.convert("RGBA"), dtype=np.float32)
-    on = a[..., 3] > 0
+    on = np.asarray(body) > 0
+    if on.sum() < 16:
+        on = a[..., 3] > 0
     rgb = a[..., :3][on]
-    ramp = np.zeros((256, 3), np.float32)
-    if not len(rgb):
-        ramp[:] = 1.0
-        return ramp
-    v = rgb @ LUMA
+    v = rgb @ LUMA if len(rgb) else np.zeros(0)
     keep = v > 8
     rgb, v = rgb[keep], v[keep]
     if not len(rgb):
-        ramp[:] = 1.0
-        return ramp
+        return np.ones((256, 3), np.float32), hue
     chroma = rgb / v[:, None]  # the colour, its brightness taken out (white and yellow stay apart)
     bins = np.clip((v / 8).astype(int), 0, 31)
     sums = np.zeros((32, 3), np.float32)
@@ -296,56 +297,101 @@ def _cooling_ramp(img: Image.Image):
     k = np.array([1, 2, 3, 2, 1], np.float32) / 9
     table = np.stack([np.convolve(np.pad(table[:, c], 2, mode="edge"), k, "valid") for c in range(3)], 1)
     ramp = np.stack([np.interp(np.arange(256) / 8, idx, table[:, c]) for c in range(3)], 1)
-    return ramp
+    return ramp, hue
+
+
+def _noise(size: int, cells: int, seed: int):
+    """A smooth random field over a size x size picture, 0..1, about `cells` blobs across."""
+    import numpy as np
+
+    n = max(3, cells)
+    r = random.Random(seed)
+    field = Image.new("L", (n, n))
+    field.putdata([r.randrange(256) for _ in range(n * n)])
+    field = np.asarray(field.resize((size, size), Image.BICUBIC).filter(ImageFilter.GaussianBlur(size / (4 * n))),
+                       dtype=np.float32)
+    return (field - field.min()) / max(1e-6, float(field.max() - field.min()))
+
+
+# 2x2 ordered dither, as the stock sheets thin out: a checkerboard first, then single pixels
+DITHER = ((0.2, 0.6), (0.8, 0.4))
 
 
 def _burn_out(img: Image.Image, heat: float, thin: float, seed: int, ramp=None, *,
-              deepen: float = 1.0, grain: int = 10) -> Image.Image:
+              deepen: float = 1.0, grain: int = 10, pixel: int = 4, radial: bool = False) -> Image.Image:
     """`img` cooled and burnt out the way the stock explosions fade (black is see-through in the
     game, so fading is darkening, not transparency):
 
-    heat  1 as drawn .. toward 0: every pixel darkens to `heat` of its brightness and takes the
-          colour the picture has at that darker brightness (its cooling ramp), so a fireball
-          goes yellow, orange, red, dark red, as the stock ones do. `deepen` 1: embers deepen
-          in colour as they cool (fire); below 0 they grey out instead (smoke, as the stock
-          rocket's does).
-    thin  0 whole .. 1 gone: the cloud breaks up in soft patches that grow from its dimmest
-          parts, about 1/`grain` of the picture across. The patches come from `seed` alone, so they grow steadily frame to frame
-          rather than jumping about."""
+    heat  1 as drawn .. toward 0: pixels darken and take the colour the picture has at that
+          darker brightness (its cooling ramp), so a fireball goes yellow, orange, red, dark
+          red, as the stock ones do. Each pixel keeps its own shade against its neighbours, and
+          the puffs cool at different rates (some still orange beside dark red ones), so the
+          cloud keeps its detail. `deepen` 1: embers deepen in colour as they cool (fire);
+          below 0 they grey out instead (smoke, as the stock rocket's does).
+    thin  0 whole .. 1 gone: the cloud breaks up from its dimmest parts in patches about
+          1/`grain` of the picture across, their edges dithered on the game's pixel grid
+          (`pixel` drawn pixels to one game pixel) as the stock sheets are; `radial`: in short
+          streaks pointing out from the middle instead (the EMP's sparks). The patches come
+          from `seed` alone, so they grow steadily frame to frame rather than jumping about."""
     import numpy as np
 
     if heat >= 1 and thin <= 0:
         return img
+    S = img.width
     a = np.asarray(img.convert("RGBA"), dtype=np.float32)
     rgb, alpha = a[..., :3], a[..., 3]
     v = rgb @ LUMA
     if ramp is None:
         ramp = _cooling_ramp(img)
-    # the dim parts cool faster than the bright ones, so the cloud gains contrast as it goes
-    rel = (v / max(1.0, float(v.max())))[..., None]
-    nv = np.clip(v * max(0.0, heat) ** (1.6 - 0.8 * rel[..., 0]), 0, 255)
-    chroma = ramp[nv.astype(int)]
-    cool = 1 - min(1.0, max(0.0, heat))
+    ramp, main_hue = ramp
+    rel = v / max(1.0, float(v.max()))
+    heat = min(1.0, max(0.0, heat))
+    if heat < 1:
+        # the puffs cool at their own rates, and the dim parts faster than the bright ones,
+        # so the cloud gains contrast as it goes
+        # which parts stay hot longest: the drawing's own bright masses, stirred with noise, in
+        # steps, so they read as puffs with edges rather than an airbrush
+        mass = Image.fromarray((rel * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(S / 28))
+        mass = np.asarray(mass, dtype=np.float32) / 255
+        mass = (mass - mass.min()) / max(1e-6, float(mass.max() - mass.min()))
+        puff = np.floor((0.55 * mass + 0.45 * _noise(S, 7, seed + 1)) * 4.999) / 4
+        local = np.clip(heat ** (0.8 + 0.9 * (1 - puff) + 0.6 * (1 - rel)), 0, 1)
+    else:
+        local = np.ones_like(v)
+    nv = np.clip(v * local, 0, 255)
+    # each pixel's own colour moved as far along the ramp as its brightness drops
+    own = rgb / np.maximum(v, 1)[..., None]
+    shift = ramp[nv.astype(int)] / np.maximum(ramp[np.clip(v, 0, 255).astype(int)], 1e-3)
+    chroma = own * shift
+    cool = (1 - local)[..., None]
     top = chroma.max(2, keepdims=True)
-    if cool and deepen > 0:
-        # embers are deeper in colour than the flame (fire reddens, blue plasma deepens); the
-        # brightest parts least, so the cloud keeps its texture
-        chroma = top * (chroma / np.maximum(top, 1e-6)) ** (1 + 7 * deepen * cool ** 1.4 * (1 - 0.5 * rel))
-    elif cool and deepen < 0:
-        chroma = top - (top - chroma) * max(0.0, 1 + deepen * cool)
+    if deepen > 0 and main_hue is not None:
+        # embers glow in a deep, full version of the effect's own colour: fire reddens, green
+        # plasma goes deep green, blue goes deep blue
+        warm = main_hue < 0.2 or main_hue > 0.95
+        ember = np.array(_rgb(max(0.0, main_hue - 0.07) if main_hue < 0.2 else main_hue, 1.0, 1.0)[:3], np.float32)
+        ember = ember / max(1.0, float(ember @ LUMA))
+        w = np.clip(1.15 * deepen * cool ** (1.0 if warm else 1.3), 0, 1) * (1 - 0.4 * rel[..., None])
+        chroma = chroma * (1 - w) + ember * w
+    elif deepen < 0:
+        chroma = top - (top - chroma) * np.maximum(0.0, 1 + deepen * cool)
     out = np.minimum(chroma * nv[..., None], 255)
     if thin > 0:
-        S = img.width
-        n = max(3, S * grain // 100)
-        r = random.Random(seed)
-        noise = Image.new("L", (n, n))
-        noise.putdata([r.randrange(256) for _ in range(n * n)])
-        noise = np.asarray(noise.resize(img.size, Image.BICUBIC).filter(ImageFilter.GaussianBlur(S / (4 * grain))),
-                           dtype=np.float32) / 255
-        noise = (noise - noise.min()) / max(1e-6, noise.max() - noise.min())
-        bright = v / max(1.0, float(v[alpha > 0].max()) if (alpha > 0).any() else 1.0)
-        score = 0.65 * noise + 0.35 * bright
-        alpha = alpha * np.clip((score - thin) / 0.12, 0, 1)
+        if radial:  # short streaks pointing out from the middle, as the stock EMP's sparks are
+            yy, xx = np.mgrid[0:S, 0:S].astype(np.float64) / S - 0.5
+            field = _value_noise((np.arctan2(yy, xx) + math.pi) * 24, np.hypot(xx, yy) * grain, 0.5, seed)
+        else:
+            field = _noise(S, S * grain // 100, seed)
+        score = 0.65 * field + 0.35 * rel
+        keep = np.clip((score - thin) / 0.12, 0, 1)
+        # on the game's pixel grid: each game pixel kept, dropped or dithered as a whole
+        n = S // pixel
+        grid = keep[:n * pixel, :n * pixel].reshape(n, pixel, n, pixel).mean((1, 3))
+        yy, xx = np.mgrid[0:n, 0:n]
+        grid = (grid > np.array(DITHER)[yy % 2, xx % 2]).astype(np.float32)
+        full = np.zeros_like(keep)
+        full[:n * pixel, :n * pixel] = np.repeat(np.repeat(grid, pixel, 0), pixel, 1)
+        alpha = alpha * full
     res = np.dstack([out, alpha]).clip(0, 255).astype(np.uint8)
     return Image.fromarray(res, "RGBA")
 
@@ -674,6 +720,88 @@ def new_sprites(kind: str, template: Image.Image, rng: random.Random, sprite: Im
 
 # ---- timed animations played once -------------------------------------------------------------
 
+def _value_noise(x, y, z, seed: int):
+    """Smooth 3D value noise at the points (x, y, z) (numpy arrays), about 0..1: the third axis
+    is time, so a pattern sampled at a later z has churned rather than slid."""
+    import numpy as np
+
+    def corner(ix, iy, iz):
+        h = np.sin(ix * 127.1 + iy * 311.7 + iz * 74.7 + seed * 13.17) * 43758.5453
+        return h - np.floor(h)
+
+    x0, y0, z0 = np.floor(x), np.floor(y), np.floor(z)
+    fx, fy, fz = x - x0, y - y0, z - z0
+    ux, uy, uz = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy), fz * fz * (3 - 2 * fz)
+    out = 0
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (ux if dx else 1 - ux) * (uy if dy else 1 - uy) * (uz if dz else 1 - uz)
+                out = out + w * corner(x0 + dx, y0 + dy, z0 + dz)
+    return out
+
+
+def _fireball(S: int, hue: float, seed: int, debris, t: float) -> Image.Image:
+    """The fireball at time t (0..1), at S x S, drawn the way the stock explosions look but
+    alive: a cluster of puffs, each a dome lit from the top left, white-hot where thickest,
+    through yellow and the row's colour to dark red at the thin edges. Puffs burst out of the
+    middle one after another, drift outward and swell, and their surfaces churn as they go,
+    so the shape keeps changing as it burns rather than just growing."""
+    import numpy as np
+
+    yy, xx = ((np.mgrid[0:S, 0:S].astype(np.float64) + 0.5) / S - 0.5) / 1.3
+    r = random.Random(seed + 7)
+    # (angle, how far out at the end, radius, when it bursts out)
+    puffs = [(0.0, 0.0, 0.15, 0.0)]
+    puffs += [(a, 0.2 * sp, 0.08 + sz, r.uniform(0.0, 0.2)) for a, sp, sz in debris]
+    puffs += [(r.uniform(0, 2 * math.pi), r.uniform(0.14, 0.29), r.uniform(0.045, 0.09), r.uniform(0.04, 0.45))
+              for _ in range(30)]
+    ox = sum(math.cos(a) * d for a, d, _, _ in puffs) / len(puffs)
+    oy = sum(math.sin(a) * d for a, d, _, _ in puffs) / len(puffs)
+    height = np.zeros((S, S))
+    for k, (a, dist, rb, born) in enumerate(puffs):
+        age = t - born
+        if age <= 0:
+            continue
+        out = 1 - (1 - min(1.0, age / 0.4)) ** 2  # rushes out, then drifts
+        reach = dist * (0.25 + 0.75 * out) * (1 + 0.25 * age)
+        a += 0.25 * age * (1 if k % 2 else -1)  # puffs roll round a little as they go
+        size = rb * min(1.0, 0.25 + age / 0.18) * (1 + 0.15 * age)  # pops into being, then swells
+        cx, cy = math.cos(a) * reach - ox, math.sin(a) * reach - oy
+        dd = ((xx - cx) ** 2 + (yy - cy) ** 2) / (size * size)
+        height = np.maximum(height, size * np.sqrt(np.clip(1 - dd, 0, None)))
+    # the surface churns: noise through time, its scale following the growing ball
+    g = 0.6 + 0.4 * min(1.0, t / 0.4)
+    churn = sum(w * _value_noise(xx / g * f, yy / g * f, t * 3.0 + 7 * f, seed + f)
+                for w, f in ((0.6, 5), (0.3, 11), (0.1, 23)))
+    height = height * (0.8 + 0.4 * churn)
+    inside = height > 0.004
+    # each dome lit from the top left; the seams between them fall into shade
+    gy, gx = np.gradient(height * S)
+    norm = np.sqrt(gx * gx + gy * gy + 1)
+    lambert = np.clip((gx + gy + 1.2) / (norm * math.sqrt(3.44)), 0, 1)  # light from (-1, -1, 1.2)
+    core = np.clip(1 - np.hypot(xx, yy) / (0.42 * g), 0, 1)
+    flicker = _value_noise(xx * 19, yy * 19, t * 5.0, seed + 99)
+    temp = np.clip(0.75 * core + 0.55 * lambert + 0.02 + 0.25 * (flicker - 0.5), 0, 1)
+    stops = [(0.0, (hue - 0.05, 0.9, 0.25)), (0.25, (hue - 0.035, 1.0, 0.55)), (0.45, (hue, 0.95, 0.88)),
+             (0.65, (hue + 0.04, 0.8, 1.0)), (0.85, (hue + 0.07, 0.45, 1.0)), (1.0, (hue + 0.1, 0.08, 1.0))]
+    xs = [k for k, _ in stops]
+    cols = np.array([_rgb(*c)[:3] for _, c in stops], np.float32)
+    rgb = np.stack([np.interp(temp, xs, cols[:, c]) for c in range(3)], -1)
+    out = np.dstack([rgb, np.where(inside, 255, 0)]).astype(np.uint8)
+    return Image.fromarray(out, "RGBA")
+
+
+def _explosion(S: int, hue: float, seed: int, debris, t: float, ramp) -> Image.Image:
+    """New look's explosion at time t: the living fireball, white-hot as it bursts out, then
+    cooling and burning out as the stock ones do."""
+    ball = _fireball(S, hue, seed, debris, t)
+    if t < 0.35:
+        return _whiten(ball, 0.7 * (1 - t / 0.35))
+    heat, thin = _fireball_fade(t)
+    return _burn_out(ball, heat, thin, seed, ramp)
+
+
 def _burst_frame(style: str, S: int, hue: float, t: float, debris, seed: int) -> Image.Image:
     """Frame at time t in [0, 1] of a one-shot animation, at 4x."""
     img = _blank(S)
@@ -713,18 +841,24 @@ def _burst_frame(style: str, S: int, hue: float, t: float, debris, seed: int) ->
             d.ellipse((x - k, y - k, x + k, y + k), fill=_rgb(hue + 0.05, 0.4, 1.0))
         heat, thin = _fireball_fade(t)
         img = _burn_out(img, 0.3 + 0.7 * heat, thin, seed)
-    elif style == "emp":  # an electric ring rushing outward, crackling, then gone
-        R = S * (0.1 + 0.38 * t)
-        for i in range(4, 0, -1):
-            disc(R * i / 4, _rgb(hue, 0.7, (0.12 + 0.06 * i) * fade))
-        disc(S * 0.16 * fade * fade, _rgb(hue, 0.15, 1.0))
-        ring(R, _rgb(hue, 0.45, 0.5 + 0.5 * fade), S * 0.025 + 1)
-        rng = random.Random(seed + int(t * 1000))
-        for _ in range(22):
+    elif style == "emp":  # a burst of electric sparks: short streaks rushing outward in a ring
+        R = S * (0.08 + 0.4 * (1 - (1 - t) ** 1.6))
+        rng = random.Random(seed)
+        for k in range(260):
             a = rng.uniform(0, 2 * math.pi)
-            _bolt(d, c, R * rng.uniform(0.1, 0.5), R * 1.05, a, rng, _rgb(hue, 0.25, 0.4 + 0.6 * fade), max(2, int(S * 0.025)))
-        if t > 0.5:
-            img = _burn_out(img, 1 - 0.6 * (t - 0.5) / 0.5, 0.72 * ((t - 0.5) / 0.5) ** 1.6, seed, grain=30)
+            u = rng.uniform(0.25, 1.0) ** 0.6  # more of them toward the rim
+            length = R * rng.uniform(0.08, 0.28)
+            r1 = R * u
+            r0 = max(0.0, r1 - length)
+            a += 0.04 * math.sin(k + t * 9)  # a crackle: each spark twitches as it goes
+            bright = rng.uniform(0.55, 1.0) * (1 - 0.35 * t)
+            w = max(1, round(S * rng.choice((0.008, 0.011, 0.016))))
+            d.line((c + math.cos(a) * r0, c + math.sin(a) * r0, c + math.cos(a) * r1, c + math.sin(a) * r1),
+                   fill=_rgb(hue, 0.25 + 0.4 * (1 - bright), bright), width=w)
+        disc(S * 0.07 * (1 - t) ** 3, _rgb(hue, 0.1, 1.0))  # the flash where it went off
+        if t > 0.45:
+            u = (t - 0.45) / 0.55
+            img = _burn_out(img, 1 - 0.55 * u, 0.8 * u ** 1.2, seed, grain=8, radial=True)
     elif style == "warp":  # arms swirl in, flash, and swirl out
         R = S * 0.46 * math.sin(math.pi * t)
         for k in range(3):
@@ -768,6 +902,19 @@ def _fireball_fade(t: float) -> tuple[float, float]:
     return 0.13 + 0.87 * (1 - w) ** 2, 0.6 * max(0.0, (w - 0.15) / 0.85) ** 0.8
 
 
+def _few_colours(frame: Image.Image, colours: int = 20) -> Image.Image:
+    """A frame in a small palette of its own, as the stock frames are drawn: shades in clear
+    steps, so detail reads crisply at the game's size instead of as a smear."""
+    alpha = frame.getchannel("A")
+    if alpha.getbbox() is None:
+        return frame
+    flat = Image.new("RGB", frame.size, (0, 0, 0))
+    flat.paste(frame.convert("RGB"), mask=alpha.point(lambda a: 255 if a >= 40 else 0))
+    out = flat.quantize(colors=colours, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).convert("RGBA")
+    out.putalpha(alpha)
+    return out
+
+
 def _whiten(img: Image.Image, k: float) -> Image.Image:
     """`img` blended toward white by k (0..1), outline kept: the white-hot start of a blast."""
     if k <= 0:
@@ -796,7 +943,7 @@ def _burst_from_drawing(style: str, img: Image.Image, t: float, seed: int) -> Im
         if t <= 0.4:
             return out
         u = (t - 0.4) / 0.6
-        return _burn_out(out, 1 - 0.35 * u, 0.7 * max(0.0, (u - 0.2) / 0.8) ** 0.9, seed, ramp, grain=30)
+        return _burn_out(out, 1 - 0.35 * u, 0.75 * max(0.0, (u - 0.2) / 0.8) ** 0.9, seed, ramp, grain=8, radial=True)
     if style == "warp":  # swirls in from a point, flashes, and swirls out
         k = math.sin(math.pi * t)
         return _whiten(_scaled(img, 0.1 + 0.9 * k).rotate(-t * 540, resample=Image.BICUBIC), 0.5 * (1 - k))
@@ -835,7 +982,7 @@ def new_burst(kind: str, template: Image.Image, rng: random.Random, sprite: Imag
             runs.append((frames, hue))
     else:
         runs = [(list(range(cols * rows)), _peak_hue(_hue_bins(template, (0, 0, template.width, template.height)))[0])]
-    shift = rng.uniform(-0.08, 0.08)
+    shift = rng.uniform(-0.08, 0.08) if spec.style != "explosion" else rng.uniform(-0.03, 0.03)  # fire stays fire
     S = side * 4
     drawn = _scaled(sprite.resize((S, S), Image.LANCZOS), 0.92) if sprite is not None else None
     base_hue = _hue_of(sprite, (0, 0, sprite.width, sprite.height)) if sprite is not None else None
@@ -848,13 +995,19 @@ def new_burst(kind: str, template: Image.Image, rng: random.Random, sprite: Imag
             look = _tint(drawn, base_hue + hue - first_hue, base_hue)
         hue = rng.random() if hue is None else hue + shift
         live = [f for f in frames if used(f)]  # keep unused frames empty; play over the used ones
+        fireball = look is None and spec.style == "explosion"
+        ramp = _cooling_ramp(_fireball(S, hue, seed, debris, 0.6)) if fireball else None
         for i, f in enumerate(live):
             t = i / max(1, len(live) - 1)
             if look is not None:
                 frame = _burst_from_drawing(spec.style, look, t, seed)
+            elif fireball:  # New look's own fireball, alive frame to frame
+                frame = _explosion(S, hue, seed, debris, t, ramp)
             else:
                 frame = _burst_frame(spec.style, S, hue, t, debris, seed)
-            frame = frame.filter(ImageFilter.GaussianBlur(S / 80)).resize((side, side), Image.LANCZOS)
+            if look is None and not fireball and spec.style != "emp":  # smooth procedural shapes (not sparks)
+                frame = frame.filter(ImageFilter.GaussianBlur(S / 80))
+            frame = _few_colours(frame.resize((side, side), Image.LANCZOS))
             out.alpha_composite(frame, (f % cols * side, f // cols * side))
     return out
 
@@ -910,8 +1063,17 @@ TAKES = [
 ]
 
 
+DIGITS = "engyfont"  # the energy readout's digits: a number style of their own (digits.py)
+
+
 def promptable(kind: str) -> bool:
-    return kind in SHEETS or kind in BURST_SHEETS
+    return kind in SHEETS or kind in BURST_SHEETS or kind == DIGITS
+
+
+def _digits():
+    import digits  # numpy: only loaded for the digits
+
+    return digits
 
 
 def sprite_description(kind: str, description: str) -> str:
@@ -934,6 +1096,8 @@ def draw_picture(kind: str, description: str, seed: int | None = None) -> Image.
     """One PixelLab picture of `kind` for the pilot's description (one paid call)."""
     if not promptable(kind):
         raise GraphicError("That graphic can't be drawn from a description.")
+    if kind == DIGITS:
+        return _digits().draw(description, seed=seed)
     px = _side_px(kind)
     return pixel_lab_sprite(
         sprite_description(kind, description), px=px,
@@ -946,6 +1110,12 @@ def from_picture(kind: str, template_bytes: bytes, picture: Image.Image, seed: i
     """The sheet for `kind` made from one drawing, the template's size and frame layout."""
     rng = random.Random(seed)
     template = load_template(template_bytes)
+    if kind == DIGITS:
+        d = _digits()
+        try:
+            return encode(d.from_drawing(picture, template)[0])
+        except d.DigitError as exc:
+            raise GraphicError(str(exc)) from exc
     if kind in SHEETS:
         return encode(new_sprites(kind, template, rng, sprite=picture))
     if kind in BURST_SHEETS:
@@ -1042,6 +1212,12 @@ def generate(kind: str, mode: str, template_bytes: bytes, prompt: str | None = N
     if mode == "recolor":
         return encode(recolor(template, rng))
     if mode == "new":
+        if kind == DIGITS:  # a number format drawn by code
+            d = _digits()
+            try:
+                return encode(d.new_digits(template, rng))
+            except d.DigitError as exc:
+                raise GraphicError(str(exc)) from exc
         if kind in SHEETS:
             return encode(new_sprites(kind, template, rng))
         if kind in BURST_SHEETS:

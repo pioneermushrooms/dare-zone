@@ -52,7 +52,7 @@ public static class GameGraphics
         new("gradient", "Gradient", "Screen", "Colour gradient.", RecolorOnly),
         // The HUD's own art (the browser game draws these; a pilot or an arena can replace them).
         new("hlthbar", "Energy bar", "HUD", "The frame over the middle of the energy bar: two halves, 116×28 each.", RecolorOnly),
-        new("engyfont", "Energy digits", "HUD", "The energy readout's digits 0–9, 16×24 each.", RecolorOnly),
+        new("engyfont", "Energy digits", "HUD", "The energy readout's digits 0–9, 16×24 each. Random: a new number style; Prompt: one in the style you describe.", SpriteModes),
         new("icons", "Item icons", "HUD", "The icons down the side for items you carry, 26×24 each, 9 to a row.", RecolorOnly),
         new("icondoor", "Item counts", "HUD", "The small numbers beside an item icon, 11×13 each.", RecolorOnly),
         new("tallfont", "Text font", "HUD", "The game's text: letters 8×12 from the space on, a row per text colour.", RecolorOnly),
