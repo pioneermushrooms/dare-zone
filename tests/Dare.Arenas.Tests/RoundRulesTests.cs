@@ -36,6 +36,8 @@ public sealed class RoundRulesTests
         Assert.Equal(0, l.Died(1));
         Assert.Equal(0, l.LivesOf(1));
         Assert.True(l.TeamOut(0));
+        Assert.True(l.Knows(1));
+        Assert.False(l.Knows(2));
     }
 
     [Fact]

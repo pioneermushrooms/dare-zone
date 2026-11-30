@@ -56,6 +56,9 @@ public sealed class LivesLedger(int lives)
         return p.Lives;
     }
 
+    /// <summary>Whether the pilot has played this round.</summary>
+    public bool Knows(int playerId) => _pilots.ContainsKey(playerId);
+
     public int LivesOf(int playerId) => _pilots.TryGetValue(playerId, out var p) ? p.Lives : 0;
 
     public void Moved(int playerId, short team)
