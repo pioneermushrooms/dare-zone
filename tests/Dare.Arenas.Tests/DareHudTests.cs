@@ -13,6 +13,14 @@ public sealed class DareHudTests
     }
 
     [Fact]
+    public void text_bytes()
+    {
+        // the same bytes oss-client's dare_hud tests read
+        Assert.Equal(new byte[] { 0x3F, 5, 3, 6, 0xFD, 0xFF, 20, 0, 1, 0x44, 0x33, 0x22, 0x11, 5, (byte)'R', (byte)'e', (byte)'d', (byte)' ', (byte)'2' },
+            DareHud.Text(3, 6, -3, 20, 1, 0x11223344, "Red 2"));
+    }
+
+    [Fact]
     public void flags_mark_paused_and_counting_up()
     {
         Assert.Equal(3, DareHud.TimerSet(1, paused: true, countsUp: true, 0, 0, 0, 0, 0, 0, "")[3]);
