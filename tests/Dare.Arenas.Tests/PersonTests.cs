@@ -210,6 +210,25 @@ public sealed class PersonTests : IDisposable
     }
 
     [Fact]
+    public void joining_two_accounts_moves_arena_script_data()
+    {
+        using var arenas = new ArenaStore(_db, () => _now);
+        var dare = SignUp("dare", "dare@example.com");
+        var nomad = Claim("nomad");
+        var dareP = _s.PersonOf(dare.Id)!.Value;
+        var nomadP = _s.PersonOf(nomad.Id)!.Value;
+        arenas.SaveScriptData("#a", nomadP, "nomad", "{\"wins\":1}");
+        arenas.SaveScriptData("#b", nomadP, "nomad", "{\"wins\":2}");
+        arenas.SaveScriptData("#b", dareP, "dare", "{\"wins\":9}");
+        Assert.True(_s.StartAddEmail(nomad.Id, "dare@example.com", out var code).Ok);
+        Assert.True(_s.VerifyAddEmail(nomad.Id, code).Ok);
+        Assert.Equal("{\"wins\":1}", arenas.ScriptData("#a", dareP)); // moved
+        Assert.Equal("{\"wins\":9}", arenas.ScriptData("#b", dareP)); // the survivor's row wins
+        Assert.Equal(new[] { dareP }, arenas.ScriptDataPersons("#a").ToArray());
+        Assert.Equal(new[] { dareP }, arenas.ScriptDataPersons("#b").ToArray());
+    }
+
+    [Fact]
     public void maps_tilesets_lvz_and_settings_sets_are_the_accounts()
     {
         using var arenas = new ArenaStore(_db, () => _now);
