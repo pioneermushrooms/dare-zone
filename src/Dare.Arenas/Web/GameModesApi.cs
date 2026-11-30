@@ -20,6 +20,7 @@ internal sealed partial class WebServer
         {
             case "/api/gamemodes": return method == "GET" ? GameModeList(req) : MethodNotAllowed();
             case "/api/gamemode/timers": return method == "GET" ? ArenaTimersGet(req) : method == "POST" ? await ArenaTimersSaveAsync(req).ConfigureAwait(false) : MethodNotAllowed();
+            case "/api/gamemode/hud": return method == "GET" ? await ArenaHudGetAsync(req).ConfigureAwait(false) : method == "POST" ? await ArenaHudSaveAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/gamemodes/get": return method == "GET" ? GameModeGet(req) : MethodNotAllowed();
             case "/api/gamemodes/save": return method == "POST" ? await GameModeSaveAsync(req).ConfigureAwait(false) : MethodNotAllowed();
             case "/api/gamemodes/rename":
@@ -102,6 +103,82 @@ internal sealed partial class WebServer
         }
         _m.ReloadHudTimers(pick.Arena);
         return JsonReply(200, new { ok = true, count = defs.Count, message = defs.Count == 0 ? "Timers removed." : $"{defs.Count} timer{(defs.Count == 1 ? "" : "s")} saved; they run now." });
+    }
+
+    // ---- the arena's HUD layout (hud.json; Phase 5 screen designer) --------------------------------------
+
+    private static string HudPath(string arena) => Path.Combine(ArenaOwnership.ArenasDir, arena, ArenaOwnership.HudFile);
+
+    /// <summary>The arena's map labels (from its current .lvl, as the zone reads them); none when it has no map.</summary>
+    private async Task<IReadOnlyList<MapLabel>> ArenaLabelsAsync(string arena)
+    {
+        var cfg = await _m.OpenArenaConfigAsync(arena).ConfigureAwait(false);
+        if (cfg is null) return [];
+        string? setting;
+        try { setting = await OnMain(() => _m.MapSetting(cfg)).ConfigureAwait(false); }
+        finally { _m.CloseArenaConfig(cfg); }
+        foreach (var path in MapFile.Candidates(ArenaOwnership.ArenasDir, arena, ArenaOwnership.MapsDir, setting))
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) continue;
+            if (info.Length > MapFile.MaxReadBytes || info.Length == 0) return [];
+            try { return MapLabels.Read(await File.ReadAllBytesAsync(path).ConfigureAwait(false)); }
+            catch (IOException) { return []; }
+        }
+        return [];
+    }
+
+    private static object LabelsJson(IReadOnlyList<MapLabel> labels) => labels.Select(l => new { name = l.Name, kind = l.Kind, team = l.Team, x = l.X, y = l.Y });
+
+    /// <summary>GET ?arena=: the arena's hud.json ({} when none) and its map labels, for the map editor's HUD panel.</summary>
+    private async Task<Reply> ArenaHudGetAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: false, out var player) is { } denied) return denied;
+        if (Pick(_m.WebRolesFor(player), req.QueryString["arena"]) is not { } pick)
+            return JsonReply(403, new { ok = false, message = "You are not an owner or co-mod of that arena." });
+        var labels = await ArenaLabelsAsync(pick.Arena).ConfigureAwait(false);
+        string json;
+        try { json = File.Exists(HudPath(pick.Arena)) ? await File.ReadAllTextAsync(HudPath(pick.Arena)).ConfigureAwait(false) : "{}"; }
+        catch (IOException) { json = "{}"; }
+        HudLayout.Parse(json, labels, _ => (0, 0), out var problems);
+        JsonElement hud;
+        try { using var doc = JsonDocument.Parse(json); hud = doc.RootElement.ValueKind == JsonValueKind.Object ? doc.RootElement.Clone() : JsonDocument.Parse("{}").RootElement.Clone(); }
+        catch (JsonException) { hud = JsonDocument.Parse("{}").RootElement.Clone(); }
+        return JsonReply(200, new { ok = true, arena = pick.Arena, hud, labels = LabelsJson(labels), problems });
+    }
+
+    /// <summary>POST {"arena", "hud": {...}}: replaces the arena's hud.json ({} removes it). Takes effect at once; what can't be used is named.</summary>
+    private async Task<Reply> ArenaHudSaveAsync(HttpListenerRequest req)
+    {
+        if (Gate(req, write: true, out var player) is { } denied) return denied;
+        var (body, error) = await ReadJsonAsync(req, MaxGameModeJsonBytes).ConfigureAwait(false);
+        if (body is null) return error!;
+        if (Pick(_m.WebRolesFor(player), Str(body, "arena")) is not { } pick)
+            return JsonReply(403, new { ok = false, message = "You are not an owner or co-mod of that arena." });
+        if (body.Value.ValueKind != JsonValueKind.Object || !body.Value.TryGetProperty("hud", out var hud) || hud.ValueKind != JsonValueKind.Object)
+            return JsonReply(400, new { ok = false, message = "Send {\"arena\", \"hud\": {...}}." });
+        var raw = hud.GetRawText();
+        var labels = await ArenaLabelsAsync(pick.Arena).ConfigureAwait(false);
+        HudLayout.Parse(raw, labels, _ => (0, 0), out var problems);
+        var path = HudPath(pick.Arena);
+        var empty = !hud.EnumerateObject().Any();
+        try
+        {
+            if (empty) File.Delete(path);
+            else
+            {
+                var tmp = path + ".tmp";
+                await File.WriteAllTextAsync(tmp, raw).ConfigureAwait(false);
+                File.Move(tmp, path, overwrite: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return JsonReply(500, new { ok = false, message = "Couldn't save the HUD layout." });
+        }
+        _m.ReloadHudLayout(pick.Arena);
+        var message = empty ? "HUD layout removed: the default layout is back." : problems.Count == 0 ? "Saved; live for pilots now." : $"Saved; left out: {string.Join(" ", problems)}";
+        return JsonReply(200, new { ok = true, message, problems });
     }
 
     private async Task<Reply> GameModeSaveAsync(HttpListenerRequest req)
