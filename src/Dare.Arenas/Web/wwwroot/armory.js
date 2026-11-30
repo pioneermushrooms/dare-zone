@@ -498,6 +498,7 @@
     $("reviewname").value = next.name;
     $("reviewtitle").textContent = next.title;
     next.turned = Kit.turnChoice($("turnbox"), next.source === "uploaded" ? "" : next.kind, next.bytes, ACCT + "/armory/turn", HDR, (how) => void turnTo(next, how));
+    showFront(next);
     $("again").hidden = !next.again;
     // A prompt's other takes come from the same drawing run (most are drawn already); Random makes a new one.
     $("again").textContent = prompted ? "Another take" : "Try again";
@@ -560,10 +561,23 @@
     void generate("prompt", text);
   });
   /** The review's picture turned another way (the Turn toggles). */
+  /**
+   * A new ship's front: click the frame that points up (Kit.frontChoice). The Shine toggles then start
+   * again from the turned ship.
+   */
+  function showFront(p) {
+    if (p.kind !== "ship") { $("frontbox").hidden = true; $("frontbox").replaceChildren(); return; }
+    void Kit.frontChoice($("frontbox"), p.bytes, async (bytes) => {
+      if (pending !== p) return;
+      p.bytes = bytes;
+      await paintReview(p.bytes, p.kind, p.name);
+      p.turned = Kit.turnChoice($("turnbox"), p.source === "uploaded" ? "" : p.kind, p.bytes, ACCT + "/armory/turn", HDR, (how) => void turnTo(p, how));
+    });
+  }
   async function turnTo(p, how) {
     if (!p?.turned || pending !== p) return;
     p.turned.busy(true); $("keep").disabled = true;
-    try { p.bytes = await p.turned(how); if (pending === p) { await paintReview(p.bytes, p.kind, p.name); genNote(""); } }
+    try { p.bytes = await p.turned(how); if (pending === p) { await paintReview(p.bytes, p.kind, p.name); showFront(p); genNote(""); } }
     catch (e) { if (pending === p) genNote(e.message, false); }
     finally { p.turned.busy(false); $("keep").disabled = false; }
   }

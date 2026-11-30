@@ -325,7 +325,7 @@ dialog label input, dialog label textarea { font:400 1rem Inter, system-ui, sans
   --text:var(--ink); --dim:var(--muted); --accent:var(--cyan); --accent2:var(--cyan-hi); --sans:Inter, system-ui, sans-serif;
   --panel:var(--bg); --panel2:var(--bg); --hot:#d9a04a; --bad:#e88a93; --red:#c8646e; --white:#eef3fa; color:var(--ink); }
 /* buttons in these windows, as the Armory page's: an outline whose colour says what it does */
-:is(.gfx, dialog.armgen, dialog.akdetail, dialog.akfly, dialog.akcells, dialog.aksetdlg, dialog.akbusy) button:where(:not(.akicon, .akpick, .akcell, .turnbtn, .dd-btn, .tab)) {
+:is(.gfx, dialog.armgen, dialog.akdetail, dialog.akfly, dialog.akcells, dialog.aksetdlg, dialog.akbusy) button:where(:not(.akicon, .akpick, .akcell, .akrowpick, .turnbtn, .dd-btn, .tab)) {
   min-height:40px; padding:8px 16px; }
 :is(.gfx, dialog.armgen, dialog.akdetail, dialog.akfly, dialog.akcells, dialog.aksetdlg) button.small {
   min-height:32px; padding:4px 11px; font-size:.88rem; letter-spacing:.1em; color:var(--ink); border-color:var(--line2); }
@@ -579,6 +579,26 @@ dialog.armgen .armname { display:grid; gap:2px; font-size:.78rem; color:var(--di
 .turnbtn:hover:not(:disabled) { border-color:var(--accent, #f0b43c); }
 .turnpick .turnbtn[aria-pressed="true"], .turnpick .turnbtn[aria-pressed="true"]:hover { background:var(--accent, #f0b43c); border-color:var(--accent, #f0b43c); color:#10151d; font-weight:600; }
 .turnbtn:disabled { opacity:.55; cursor:progress; }
+/* The type editor (armory-kit.js editTypes): a type, a row of them or the whole sheet picked to restyle. */
+.aktypedit .akteditgrid canvas { width:52px; height:52px; }
+.aktypedit .akpick.insel { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 12%, transparent); }
+.aktypedit .akpick.changed { box-shadow:inset 0 -2px 0 var(--hot); }
+.aktypedit .akrowpick { min-height:0; padding:4px 6px; background:none; border:1px solid transparent; border-radius:4px; box-shadow:none; cursor:pointer; }
+.aktypedit .akrowpick:hover, .aktypedit .akrowpick:focus-visible { border-color:var(--line2); color:var(--text); }
+.aktypedit .akrowpick[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+.aktypedit .akcellops button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
+.aktypedit .akzoom { width:200px; justify-self:start; }
+.aktypedit .akcellbody { grid-template-columns:minmax(0, 1fr) 320px; }
+@media (max-width:760px) { .aktypedit .akcellbody { grid-template-columns:1fr; } }
+.akdecos { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:.8rem; color:var(--dim); }
+.akdeco { display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
+.akdeco input { accent-color:var(--accent); }
+.aktypedit .turnrow { flex-wrap:wrap; }
+/* A new ship's front (armory-kit.js frontChoice): its 40 frames, the front outlined; click the one that points up. */
+.akfrontbox { display:grid; gap:6px; justify-items:center; }
+.akfrontbox p { margin:0; text-align:center; }
+canvas.akfront { justify-self:center; width:min(360px, 100%); image-rendering:pixelated; cursor:crosshair; background:#000; border:1px solid var(--line); border-radius:4px; }
+.akfrontrow { display:flex; align-items:center; gap:6px; }
 /* ---- end of copy ---- */
 
 /* the overlay: the header, the bar picking the ship, then the groups scrolling under them; it fits the game window */
@@ -615,9 +635,6 @@ dialog.gfx { width:min(1120px, calc(100% - 32px)); height:calc(100vh - 32px); ma
 .gfx .armgrid.wide { grid-template-columns:repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
 /* the new-picture window's extras: a ship's front, the name and where it's worn side by side, Any subject */
 dialog.armgen { max-height:calc(100vh - 32px); overflow:auto; }
-.gfxfront { display:grid; gap:6px; justify-items:center; }
-#gfx-frontsheet { justify-self:center; width:min(360px, 100%); cursor:crosshair; border:1px solid var(--line); border-radius:4px; }
-.frontrow { display:flex; align-items:center; gap:6px; margin:0; font-size:.8rem; }
 .gfxnamerow { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:end; }
 .gfxnamerow .armname { flex:1 1 200px; }
 .gfxnamerow #gfx-wearonbox { flex:0 1 200px; }

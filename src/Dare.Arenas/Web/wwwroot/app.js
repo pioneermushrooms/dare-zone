@@ -1082,6 +1082,7 @@ function openGenerator(arena, slot, mode) {
   $("gfxagain").title = PROMPTED.has(mode) ? "Another version of the same description" : "";
   targetFor(slot);
   $("gfxturnbox").hidden = true;
+  $("gfxfront").hidden = true; $("gfxfront").replaceChildren();
   $("gfxart").replaceChildren();
   $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true;
   msg($("gfxdlgmsg"), PROMPTED.has(mode) ? "Describe it, then Draw. It takes up to a minute." : "", true);
@@ -1108,6 +1109,7 @@ async function runGenerator() {
     run.png = Uint8Array.from(atob(body.sheet), (ch) => ch.charCodeAt(0));
     run.turned = turnChoiceFor(run);
     await showGenerated(run.slot, run.png);
+    frontFor(run);
     if (PROMPTED.has(run.mode)) $("gfxdraw").textContent = "Draw again";
     msg($("gfxdlgmsg"), PROMPTED.has(run.mode) ? "Use it on this arena, just add it to your Armory, change the words and Draw again, or get Another take." : "Use it on this arena, just add it to your Armory, or try Again.", true);
     $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
@@ -1123,6 +1125,17 @@ async function runGenerator() {
 
 /** The dialog's Turn choice for a generated picture: a tumbling item's axis, or a ship relit (not for recolours). */
 const turnChoiceFor = (run) => window.ArmoryKit.turnChoice($("gfxturnbox"), run.mode === "recolor" ? "" : run.slot.name, run.png, API + "/graphics/turn", HDR, (how) => void turnGenerated(run, how));
+/** A ship's front: click the frame that points up (armory-kit frontChoice); the Turn toggles then start from it. */
+function frontFor(run) {
+  const box = $("gfxfront");
+  if (!isShipSlot(run.slot.name)) { box.hidden = true; box.replaceChildren(); return; }
+  void window.ArmoryKit.frontChoice(box, run.png, async (bytes) => {
+    if (gen !== run) return;
+    run.png = bytes; run.type = "image/png";
+    if (run.mode !== "upload") run.turned = turnChoiceFor(run);
+    await showGenerated(run.slot, run.png);
+  });
+}
 /** The dialog's picture turned another way (the Turn toggles). */
 async function turnGenerated(run, how) {
   if (!run?.turned || gen !== run) return;
@@ -1131,7 +1144,7 @@ async function turnGenerated(run, how) {
     if (!("madeType" in run)) run.madeType = run.type;
     run.png = await run.turned(how);
     run.type = how === run.turned.made ? run.madeType : "image/png";
-    if (gen === run) { await showGenerated(run.slot, run.png); msg($("gfxdlgmsg"), "", true); }
+    if (gen === run) { await showGenerated(run.slot, run.png); frontFor(run); msg($("gfxdlgmsg"), "", true); }
   } catch (e) { if (gen === run) msg($("gfxdlgmsg"), e.message, false); }
   finally { run.turned.busy(false); $("gfxuse").disabled = false; $("gfxkeep").disabled = false; }
 }
@@ -1148,6 +1161,7 @@ async function openUpload(arena, slot, file) {
   $("gfxdlg").showModal();
   try {
     await showGenerated(slot, bytes);
+    frontFor(gen);
     msg($("gfxdlgmsg"), "Use it on this arena, or just add it to your Armory. It must keep the game's size and frame layout.", true);
     $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
   } catch {

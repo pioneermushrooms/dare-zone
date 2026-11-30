@@ -1300,3 +1300,9 @@ body[data-page="friends"] .page-head { width:min(720px, calc(100% - 32px)); marg
 .akdeco { display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
 .akdeco input { accent-color:var(--accent); }
 .aktypedit .turnrow { flex-wrap:wrap; }
+
+/* A new ship's front (armory-kit.js frontChoice): its 40 frames, the front outlined; click the one that points up. */
+.akfrontbox { display:grid; gap:6px; justify-items:center; }
+.akfrontbox p { margin:0; text-align:center; }
+canvas.akfront { justify-self:center; width:min(360px, 100%); image-rendering:pixelated; cursor:crosshair; background:#000; border:1px solid var(--line); border-radius:4px; }
+.akfrontrow { display:flex; align-items:center; gap:6px; }

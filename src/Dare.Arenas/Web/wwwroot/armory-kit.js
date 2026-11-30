@@ -1462,5 +1462,63 @@ window.ArmoryKit = (() => {
     return turned;
   }
 
-  return { busy, aborted, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
+  // ---- a new ship's front: which of its 40 frames points up ----
+  // Frame 0, top left, is the ship nose-up; each next frame (in row order) is turned 9° further clockwise.
+  // When a drawn or uploaded ship faces some other way, the pilot clicks the frame that points up and it
+  // becomes frame 0, the clockwise order kept (as the ship service's /front does).
+  /** The 10-by-4 ship sheet `sheet` (a canvas or image) with frame `front` as frame 0, still clockwise. */
+  function rebaseShip(sheet, front) {
+    const side = sheet.width / 10, c = el("canvas", { width: String(sheet.width), height: String(sheet.height) }), g = c.getContext("2d");
+    for (let i = 0; i < 40; i++) {
+      const f = (i + front) % 40;
+      g.drawImage(sheet, (f % 10) * side, Math.floor(f / 10) * side, side, side, (i % 10) * side, Math.floor(i / 10) * side, side, side);
+    }
+    return c;
+  }
+  /**
+   * Fills `box` with the ship sheet in `bytes`, its front (frame 0) outlined, to click the frame that points up,
+   * and ⟲ 9° / 9° ⟳ to nudge it. onChange(pngBytes) gets the sheet with that frame as frame 0 (the colours as
+   * they were: black stays black), and the box then shows it. Not a 10-by-4 sheet: the box stays hidden.
+   */
+  async function frontChoice(box, bytes, onChange) {
+    box.replaceChildren();
+    box.hidden = true;
+    let raw;
+    try {
+      const bmp = await createImageBitmap(new Blob([bytes]));
+      raw = el("canvas", { width: String(bmp.width), height: String(bmp.height) }); raw.getContext("2d").drawImage(bmp, 0, 0);
+    } catch { return; }
+    if (!(raw.width >= 80 && raw.width % 10 === 0 && raw.height === (raw.width / 10) * 4)) return;
+    const c = el("canvas", { class: "akfront", width: String(raw.width), height: String(raw.height), title: "Click the frame that points up",
+      role: "img", "aria-label": "The ship's 40 frames; the outlined one is its front" });
+    const draw = () => {
+      const g = c.getContext("2d"), side = raw.width / 10;
+      g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height); g.drawImage(keyBlack(raw), 0, 0);
+      g.strokeStyle = "#5cc4da"; g.lineWidth = 2; g.strokeRect(1, 1, side - 2, side - 2);
+    };
+    let busy = false;
+    const pick = async (front) => {
+      if (busy || !(front % 40)) return;
+      busy = true;
+      try {
+        raw = rebaseShip(raw, (front + 40) % 40);
+        draw();
+        const blob = await new Promise((done) => raw.toBlob(done, "image/png"));
+        await onChange(new Uint8Array(await blob.arrayBuffer()));
+      } finally { busy = false; }
+    };
+    c.addEventListener("click", (e) => {
+      const r = c.getBoundingClientRect();
+      const col = Math.floor(((e.clientX - r.left) / r.width) * 10), row = Math.floor(((e.clientY - r.top) / r.height) * 4);
+      if (col >= 0 && col < 10 && row >= 0 && row < 4) void pick(row * 10 + col);
+    });
+    const nudge = (text, label, by) => { const b = el("button", { type: "button", class: "small ghost", text, "aria-label": label }); b.addEventListener("click", () => void pick(by)); return b; };
+    draw();
+    box.append(el("p", { class: "dim small", text: "The outlined frame is the front and should point up. If another frame does, click it." }), c,
+      el("div", { class: "akfrontrow" }, el("span", { class: "dim small", text: "Front" }),
+        nudge("⟲ 9°", "Turn the front 9 degrees counter-clockwise", 39), nudge("9° ⟳", "Turn the front 9 degrees clockwise", 1)));
+    box.hidden = false;
+  }
+
+  return { busy, aborted, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();

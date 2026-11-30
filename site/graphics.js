@@ -111,6 +111,9 @@ function removeBtn(label, onClick) {
 const boomUrl = (name) => { const id = armory?.slots?.[name]?.[0]; return id ? itemUrl(id) : stockUrl(name); };
 const flyBtn = (opts) => button("Watch it fly", () => void Kit().watch({ boomUrl, ...opts }), "small ghost");
 const cellsBtn = (kind, sheetUrl, patch = null) => button("Edit…", () => openCells(kind, sheetUrl, patch), "small ghost", "Change it cell by cell: prompt, colour, upload");
+/** Sheets of types the type editor restyles (bombs, bullets, the powerball…): one type, a row of them or all of it. */
+const restyles = (k) => !!Kit().editTypes && Kit().hasTypes(k) && (kindOf(k)?.generate ?? []).includes("prompt");
+const typesBtn = (kind, sheetUrl) => button("Edit…", () => openTypes(kind, sheetUrl), "small ghost", "Restyle one type, a row (every level) or all of it: prompt, colour, upload");
 const artFor = (url, kind, label) => (Kit().hasTypes(kind) ? Kit().types(url, kind, label) : Kit().sprite(url, kind, label));
 
 // ---- ships -------------------------------------------------------------------------------------------
@@ -198,6 +201,7 @@ function itemButtons(it) {
   if (shownId(it.kind) !== it.id) out.push(button("Wear", () => void wearItem(it.kind, it.id, it.name), "small", it.kind === "banner" ? "Wear it as your banner" : `On ${shipLabel(targetOf(it.kind))}`));
   if (Kit().flies(it.kind)) out.push(flyBtn({ title: it.name, kind: it.kind, sheetUrl: url }));
   if (Kit().hasCells(it.kind)) out.push(cellsBtn(it.kind, url));
+  if (restyles(it.kind)) out.push(typesBtn(it.kind, url));
   out.push(dlBtn(url, it.name), removeBtn(it.name, () => void removeItem(it)));
   return out;
 }
@@ -216,6 +220,7 @@ function defaultButtons(k) {
   if (shownId(k.name) && !(s && row[0])) out.push(button("Wear", () => void wearItem(k.name, 0, `the default ${k.label.toLowerCase()}`)));
   if (Kit().flies(k.name)) out.push(flyBtn({ title: `Default ${k.label.toLowerCase()}`, kind: k.name, sheetUrl: url }));
   if (Kit().hasCells(k.name)) out.push(cellsBtn(k.name, url));
+  if (restyles(k.name)) out.push(typesBtn(k.name, url));
   out.push(dlBtn(url, k.name));
   return out;
 }
@@ -311,6 +316,28 @@ function openCells(kind, sheetUrl, patch = null) {
   });
 }
 
+// ---- the type editor (sheets of types: bombs level 1, Thor, a whole EMP row, or all of it) ---------------
+/** As the Armory page's: it starts on the type picked in an opened card; Use a reference offers the pilot's others. */
+function openTypes(kind, sheetUrl) {
+  const label = labelOf(kind), stock = stockUrl(kind);
+  const refs = [{ name: "This picture", url: sheetUrl }, ...(sheetUrl === stock ? [] : [{ name: "Default", url: stock }]),
+    ...(armory?.items ?? []).filter((i) => i.kind === kind && !Icons()?.isPatch(i) && itemUrl(i.id) !== sheetUrl).map((i) => ({ name: i.name, url: itemUrl(i.id) }))];
+  const add = (bytes, name) => postJson("/armory/add", { kind, name, source: "generated", sheet: b64(bytes) });
+  const s = targetOf(kind);
+  void Kit().editTypes({
+    kind, title: `${label}: types`, sheetUrl, name: `My ${label.toLowerCase()}`, restyleUrl: ACCT + "/armory/restyle", fields: { kind }, refs, boomUrl,
+    actions: [
+      { label: "Add and wear", primary: true, run: async (bytes, name) => {
+        const r = await add(bytes, name);
+        await postJson("/armory/slot", { kind, ship: s, id: r.id });
+        await load(); await wearKind(armory, kind, s);
+        return `${name} is in your Armory and on ${s ? `the ${SHIPS[s - 1]}` : "every ship"}.`;
+      } },
+      { label: "Add to Armory", run: async (bytes, name) => { await add(bytes, name); return `${name} is in your Armory. Wear it whenever you like.`; } }],
+    done: async (note) => { say(note); await load(); render(); },
+  });
+}
+
 // ---- the overlay -------------------------------------------------------------------------------------
 function groupHead(k, title, note = "") {
   const acts = el("div", { class: "armacts" });
@@ -327,7 +354,7 @@ function groupHead(k, title, note = "") {
       if (busy) return;
       pickKind = k;
       if (mode === "cells") openCells(k, wornSheetUrl(k));
-      else if (mode === "random") void generate(k, "random");
+      else if (mode === "random") { $("gfx-lookbox").hidden = true; lookOf = () => ({}); void generate(k, "random"); }
       else openPrompt(k);
     });
     acts.append(b);
@@ -420,6 +447,7 @@ async function act(text, fn) {
 // ---- new pictures: Upload, Generate (Random, Prompt); shown in a window before it's kept --------------
 let pickKind = "ship";
 let prompts = null; // Kit.promptBox on the prompt field
+let lookOf = () => ({}); // the prompt's look choice (Kit.lookChoice), for the kind being drawn
 /** The new-picture window's "Wear on": the ships for a ship, every ship or one for a per-ship weapon, else hidden. */
 function fillWearOn(kind) {
   const sel = $("gfx-wearon"), per = kind === "ship" || !!kindOf(kind)?.perShip;
@@ -435,6 +463,8 @@ function openPrompt(kind) {
   $("gfx-drawbtn").textContent = "Draw it";
   prompts.clear();
   $("gfx-creativebox").hidden = kind !== "ship";
+  // how the prompt is used: Start clean (the default) or the game's look, for sheets that offer it
+  lookOf = Kit().lookChoice ? Kit().lookChoice($("gfx-lookbox"), kind) : () => ({});
   $("gfx-promptform").hidden = false; $("gfx-review").hidden = true;
   for (const id of ["gfx-wear", "gfx-keep", "gfx-again"]) $(id).hidden = true;
   $("gfx-discard").textContent = "Cancel"; genNote("");
@@ -443,17 +473,24 @@ function openPrompt(kind) {
   $("gfx-prompt").focus();
 }
 async function paintReview(p) {
-  const img = p.sheet ?? await keyed(p.bytes);
-  Kit().preview($("gfx-reviewart"), img, p.kind, p.name);
-  // a ship: the frame that points up is the front; click another to make it the front
-  const front = $("gfx-frontbox");
-  front.hidden = p.kind !== "ship" || p.source !== "uploaded";
-  if (!front.hidden) {
-    const c = $("gfx-frontsheet"), side = img.width / 10;
-    c.width = img.width; c.height = img.height;
-    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0);
-    g.strokeStyle = "#5cc4da"; g.lineWidth = 2; g.strokeRect(1, 1, side - 2, side - 2);
-  }
+  Kit().preview($("gfx-reviewart"), p.sheet ?? await keyed(p.bytes), p.kind, p.name);
+}
+/** The Turn toggles for a drawn picture (an upload keeps its own frames). */
+function turnFor(p) {
+  p.turned = p.source === "uploaded" ? null
+    : Kit().turnChoice($("gfx-turnbox"), p.kind, p.bytes, ACCT + "/armory/turn", HEADERS, (how) => void turnTo(p, how));
+  if (!p.turned) $("gfx-turnbox").hidden = true;
+}
+/** A new ship's front: click the frame that points up (Kit.frontChoice); the Turn toggles then start from it. */
+function frontFor(p) {
+  const box = $("gfx-frontbox");
+  if (p.kind !== "ship" || !Kit().frontChoice) { box.hidden = true; box.replaceChildren(); return; }
+  void Kit().frontChoice(box, p.bytes, async (bytes) => {
+    if (pending !== p) return;
+    p.bytes = bytes; p.sheet = null;
+    await paintReview(p);
+    turnFor(p);
+  });
 }
 async function showReview(next) {
   pending = next;
@@ -470,9 +507,8 @@ async function showReview(next) {
   await paintReview(next);
   $("gfx-reviewname").value = next.name;
   $("gfx-gentitle").textContent = next.title;
-  next.turned = next.source === "uploaded" ? null
-    : Kit().turnChoice($("gfx-turnbox"), next.kind, next.bytes, ACCT + "/armory/turn", HEADERS, (how) => void turnTo(next, how));
-  if (!next.turned) $("gfx-turnbox").hidden = true;
+  turnFor(next);
+  frontFor(next);
   $("gfx-again").hidden = !next.again;
   $("gfx-again").textContent = prompted ? "Another take" : "Try again";
   $("gfx-again").title = prompted ? "Another version of the same description" : "";
@@ -481,7 +517,7 @@ async function showReview(next) {
 async function turnTo(p, how) {
   if (!p?.turned || pending !== p) return;
   p.turned.busy(true); $("gfx-wear").disabled = $("gfx-keep").disabled = true;
-  try { p.bytes = await p.turned(how); p.sheet = null; if (pending === p) { await paintReview(p); genNote(""); } }
+  try { p.bytes = await p.turned(how); p.sheet = null; if (pending === p) { await paintReview(p); frontFor(p); genNote(""); } }
   catch (e) { if (pending === p) genNote(e.message, false); }
   finally { p.turned.busy(false); $("gfx-wear").disabled = $("gfx-keep").disabled = false; }
 }
@@ -493,7 +529,7 @@ async function generate(kind, mode, prompt = "", batch = null) {
   const pop = Kit().busy(mode === "prompt" ? `Drawing your ${w}…` : batch ? "Finding a different one…" : `Making ${ship ? "a ship" : w}…`,
     mode === "prompt" ? (ship ? "can take a few minutes" : "usually 20–60 s") : ship ? "a fresh batch takes a few minutes" : "");
   try {
-    const req = { mode, prompt: prompt || undefined, batch: batch || undefined, ...(ship ? { creative: creative || undefined } : { kind }) };
+    const req = { mode, prompt: prompt || undefined, batch: batch || undefined, ...(ship ? { creative: creative || undefined } : { kind, ...(mode === "prompt" ? lookOf() : {}) }) };
     const body = await postJson(ship ? "/shipyard/generate" : "/armory/generate", req, pop.signal);
     await showReview({ bytes: fromB64(body.sheet), kind, title: `New ${w}`, source: mode === "prompt" ? "generated" : "random", prompt,
       name: mode === "random" ? `Random ${w}` : `New ${w}`, // named, never the prompt
@@ -535,23 +571,7 @@ async function upload(file) {
     }
   }
   await showReview({ bytes, sheet, kind, title: `Upload: ${what(kind)}`, source: "uploaded", prompt: "", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) || `My ${what(kind)}`,
-    again: null, note: kind === "ship" ? "The outlined frame is the front and should point up; if another frame does, click it." : "" });
-}
-/** The same ship sheet with frame `front` as frame 0, still clockwise. */
-function rebased(sheet, front) {
-  const side = sheet.width / 10, c = canvasOf(sheet.width, sheet.height), g = c.getContext("2d");
-  for (let i = 0; i < 40; i++) {
-    const f = (i + front) % 40;
-    g.drawImage(sheet, (f % 10) * side, Math.floor(f / 10) * side, side, side, (i % 10) * side, Math.floor(i / 10) * side, side, side);
-  }
-  return c;
-}
-async function setFront(front) {
-  const p = pending;
-  if (!p?.sheet || !(front % 40)) return;
-  p.sheet = rebased(p.sheet, (front + 40) % 40);
-  p.bytes = await pngOf(p.sheet);
-  await paintReview(p);
+    again: null, note: "" });
 }
 
 /** Keeps the new picture in the Armory; `wear` also puts it on (Wear on). */
@@ -590,13 +610,6 @@ $("gfx-promptform").addEventListener("submit", (e) => {
   prompts.remember(text);
   void generate(pending?.kind ?? pickKind, "prompt", text);
 });
-$("gfx-frontsheet").addEventListener("click", (e) => {
-  const c = $("gfx-frontsheet"), r = c.getBoundingClientRect();
-  const col = Math.floor(((e.clientX - r.left) / r.width) * 10), row = Math.floor(((e.clientY - r.top) / r.height) * 4);
-  if (col >= 0 && col < 10 && row >= 0 && row < 4) void setFront(row * 10 + col);
-});
-$("gfx-frontleft").addEventListener("click", () => void setFront(-1));
-$("gfx-frontright").addEventListener("click", () => void setFront(1));
 $("gfx-wear").addEventListener("click", () => void keep(true));
 $("gfx-keep").addEventListener("click", () => void keep(false));
 $("gfx-again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
