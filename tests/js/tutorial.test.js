@@ -497,3 +497,13 @@ test("the home page's enter=1 presses Enter only once tutorial.js can answer whe
   assert.equal(clicks, 1);
   assert.equal(tick, null);
 });
+
+test("?tutorial's reload: the loading screen says training at once, before the files are fetched", async () => {
+  let release;
+  const page = fakePage({ playing: false, fetch: (url) => (url.startsWith("/tutorial/") ? undefined : site(null)(url)) });
+  page.win.sessionStorage.setItem(Tutorial.TRAIN_KEY, "1");
+  page.win.fetch = () => new Promise((r) => { release = r; });
+  void page.win.foundationTrainingGate();
+  assert.equal(page.loaderArena.textContent, "training");
+  release?.({ ok: false, status: 500 });
+});

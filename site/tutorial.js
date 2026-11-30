@@ -456,6 +456,11 @@
     }
     const fly = () => leaveTraining(flyUrl(win.foundationArenaRows?.()));
 
+    // the loading screen opened on Enter names the arena picked on the page; this is the training
+    const loaderSaysTraining = () => {
+      const loaderArena = doc.getElementById?.("loader-arena");
+      if (loaderArena) loaderArena.textContent = "training";
+    };
     async function startTraining() {
       const files = await Promise.all(TRAINING_FILES.map(async (path) => {
         const r = await win.fetch(path, { cache: "no-cache" });
@@ -463,9 +468,7 @@
         return path.endsWith(".lvl") ? new Uint8Array(await r.arrayBuffer()) : r.text();
       }));
       if (typeof win.dareStartTraining !== "function") throw new Error("the game can't train offline");
-      // the loading screen opened on Enter names the arena picked on the page; this is the training
-      const loaderArena = doc.getElementById?.("loader-arena");
-      if (loaderArena) loaderArena.textContent = "training";
+      loaderSaysTraining();
       trainingHud(true);
       try { await win.dareStartTraining(...files); } catch (error) { trainingHud(false); throw error; }
     }
@@ -474,6 +477,7 @@
     win.foundationTrainingGate = async () => {
       const now = getItem("sessionStorage", TRAIN_KEY) === "1";
       removeItem("sessionStorage", TRAIN_KEY);
+      if (now) loaderSaysTraining(); // before anything is fetched: the warp is already fading in
       if (!now && getItem("localStorage", DONE_KEY)) return "play";
       const me = await profile();
       signedIn = !!me?.name;
