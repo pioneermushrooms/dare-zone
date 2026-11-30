@@ -5,7 +5,7 @@ namespace Dare.Arenas.Core;
 /// <summary>
 /// A game-mode timer (GameMode:Timers, a JSON list). Events start, stop or restart it; when it runs out, its end
 /// actions run: "message:&lt;text&gt;", "banner:&lt;text&gt;", "start:&lt;id&gt;", "endround". Ending also raises
-/// "timer.ended:&lt;id&gt;". Anchor is one of the 12 HUD anchors (Lvz.REFS order; 6 = top centre), style 0 small / 1 large,
+/// "timer.ended:&lt;id&gt;". Anchor is one of the 12 HUD anchors (Lvz.REFS order; 6 = top centre), style = look × 2 + large (DareHud.Style; 0-9),
 /// team null for everyone. Spec: docs/superpowers/specs/2026-11-28-live-hud-timers-design.md.
 /// </summary>
 public sealed record TimerDef(string Id, string Label, int Seconds, byte Anchor, short Dx, short Dy, byte Style, uint Rgba, short? Team,
@@ -40,7 +40,7 @@ public static class HudTimers
                     Math.Clamp(Int(e, "seconds", 60), 1, MaxSeconds),
                     (byte)Math.Clamp(Int(e, "anchor", 6), 0, 11),
                     (short)Math.Clamp(Int(e, "dx", 0), -2048, 2047), (short)Math.Clamp(Int(e, "dy", 0), -2048, 2047),
-                    (byte)Math.Clamp(Int(e, "style", 1), 0, 1),
+                    (byte)Math.Clamp(Int(e, "style", 1), 0, 9),
                     Colour(Str(e, "colour") ?? Str(e, "color")),
                     e.TryGetProperty("team", out var t) && t.ValueKind == JsonValueKind.Number ? (short)Math.Clamp(t.GetInt32(), 0, 9999) : null,
                     Strs(e, "start"), Strs(e, "stop"), Strs(e, "restart"), Strs(e, "end")));

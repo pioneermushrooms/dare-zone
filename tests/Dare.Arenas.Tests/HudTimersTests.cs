@@ -103,4 +103,13 @@ public sealed class HudTimersTests
         Assert.Empty(s.Running(T0));
         Assert.Empty(s.Tick(T0.AddSeconds(60)));
     }
+
+    [Fact]
+    public void Parse_KeepsLookStyles()
+    {
+        static byte StyleOf(string extra) => HudTimers.Parse($"[{{\"id\":\"a\",\"seconds\":10{extra}}}]", out _)[0].Style;
+        Assert.Equal(8, StyleOf(",\"style\":8"));
+        Assert.Equal(9, StyleOf(",\"style\":42"));
+        Assert.Equal(1, StyleOf(""));
+    }
 }
