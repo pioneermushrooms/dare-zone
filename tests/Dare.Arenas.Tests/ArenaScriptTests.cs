@@ -4,12 +4,6 @@ namespace Dare.Arenas.Tests;
 
 public class ArenaScriptTests
 {
-    /// <summary>Records host calls; Task 6 adds the actions and reads.</summary>
-    private sealed class FakeHost : IScriptHost
-    {
-        public List<string> Calls { get; } = [];
-    }
-
     private sealed class FakeData : IScriptDataStore
     {
         public Dictionary<(string, long?), string> Rows { get; } = [];
@@ -21,7 +15,7 @@ public class ArenaScriptTests
 
     private DateTime _now = new(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
 
-    private ArenaScript Make(Func<double>? callMs = null) => new("#test", new FakeHost(), new FakeData(), () => _now, callMs);
+    private ArenaScript Make(Func<double>? callMs = null) => new("#test", new FakeScriptHost(), new FakeData(), () => _now, callMs);
 
     private static ScriptPilot P(string name, int id = 1) => new(id, name, 1, 0, 100, 200, 5, 0, 3, 2, 42);
 

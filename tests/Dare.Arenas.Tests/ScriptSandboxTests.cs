@@ -88,6 +88,28 @@ public class ScriptSandboxTests
     }
 
     [Fact]
+    public void Stack_guard_alone_stops_sort_comparator_recursion()
+    {
+        // No step or allocation limit can fire here, so only the stack guard stands between this script and a process crash.
+        Exception? caught = null;
+        var th = new Thread(() =>
+        {
+            try
+            {
+                var b = new ScriptBudget(long.MaxValue, long.MaxValue);
+                var s = ScriptSandbox.Create(b);
+                b.Begin();
+                s.DoString("local function f(n) local t={1,2} table.sort(t, function(a,b) f(n+1) return a<b end) end f(1)");
+            }
+            catch (Exception e) { caught = e; }
+        }, 1024 * 1024);
+        th.Start();
+        th.Join();
+        var ex = Assert.IsType<ScriptBudgetException>(caught);
+        Assert.Contains("nested too deeply", ex.Message);
+    }
+
+    [Fact]
     public void Ordinary_deep_but_sane_recursion_is_not_tripped() =>
         Assert.Equal(50, Run("local function f(n) if n == 0 then return 0 end return 1 + f(n-1) end return f(50)").Number);
 }

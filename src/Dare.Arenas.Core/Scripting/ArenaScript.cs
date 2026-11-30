@@ -37,6 +37,20 @@ public sealed partial class ArenaScript : IDisposable
         public List<Timer> Timers { get; } = [];
         public int HandlerCount { get; set; }
         public int EveryCount { get; set; }
+        /// <summary>HUD ids by name ("t:" text line, "b:" timer): first come first served from 64, never given back.</summary>
+        public Dictionary<string, byte> HudIds { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, HudTimer> HudTimers { get; } = new(StringComparer.Ordinal);
+    }
+
+    /// <summary>A script timer(name): the engine keeps the end time and raises timer.ended:name; the host only draws it.</summary>
+    private sealed class HudTimer(string name, byte id)
+    {
+        public string Name { get; } = name;
+        public byte Id { get; } = id;
+        public string Label { get; set; } = name;
+        public int Seconds { get; set; }
+        public DateTime End { get; set; }
+        public bool Running { get; set; }
     }
 
     private readonly string _arena;
@@ -51,6 +65,9 @@ public sealed partial class ArenaScript : IDisposable
     private readonly Queue<GameEvent> _queue = new();
     private bool _queueDropped, _busy, _yielded;
     private int _chain;
+    private long _messageSecond = long.MinValue;
+    private int _messageCount;
+    private bool _messageDropLogged;
 
     private long _windowSecond = long.MinValue;
     private double _windowMs;
@@ -236,7 +253,7 @@ public sealed partial class ArenaScript : IDisposable
             else if (!_queueDropped)
             {
                 _queueDropped = true;
-                AddLog($"too many events at once: dropped {e.Name} and any more until the queue empties");
+                AddLog($"events dropped: the queue is full ({MaxQueue}); {e.Name} and any more are lost until it empties");
             }
             return;
         }
@@ -278,6 +295,7 @@ public sealed partial class ArenaScript : IDisposable
                 Drain();
                 if (_yielded) break;
             }
+            if (_state == st && !_yielded) RunHudTimers(st, now);
         }
         finally { _busy = false; }
         if (_state == st && now - _lastFlush >= FlushEvery)
@@ -288,11 +306,35 @@ public sealed partial class ArenaScript : IDisposable
         MaybeCheckMemory();
     }
 
-    /// <summary>Flushes saved data and drops handlers and timers. Idempotent; later Raise/Tick do nothing.</summary>
+    /// <summary>Ends script timers that are due: the host clears the HUD timer, then timer.ended:name is raised.</summary>
+    private void RunHudTimers(State st, DateTime now)
+    {
+        foreach (var t in st.HudTimers.Values.Where(t => t.Running && t.End <= now).OrderBy(t => t.End).ToList())
+        {
+            if (_state != st) return;
+            if (!t.Running || t.End > now) continue; // stopped or started again by an earlier handler
+            t.Running = false;
+            Host("TimerClear", () => _host.TimerClear(t.Id));
+            if (!Dispatch(GameEvent.Of("timer.ended:" + t.Name, ("timer", t.Name))))
+            {
+                DropQueue();
+                return; // the timers not run yet stay due and go on at the next Tick
+            }
+            Drain();
+            if (_yielded) return;
+        }
+    }
+
+    /// <summary>Flushes saved data, takes the script's timers and text lines off the screen, and drops handlers and timers. Idempotent; later Raise/Tick do nothing.</summary>
     public void Unload()
     {
         if (_state == null) return;
         Flush();
+        foreach (var (key, id) in _state.HudIds)
+        {
+            if (key[0] == 'b') Host("TimerClear", () => _host.TimerClear(id));
+            else Host("Text", () => _host.Text(id, null, null));
+        }
         _state = null;
         _queue.Clear();
     }
@@ -514,6 +556,7 @@ public sealed partial class ArenaScript : IDisposable
             AddLog(sb.ToString());
             return DynValue.Nil;
         });
+        InstallApi(st);
         foreach (var (name, cb) in _testNatives)
             g[name] = DynValue.NewCallback((_, _) => { cb(); return DynValue.Nil; });
         g["now"] = DynValue.NewCallback((_, _) =>

@@ -1,0 +1,277 @@
+using MoonSharp.Interpreter;
+
+namespace Dare.Arenas.Core.Scripting;
+
+/// <summary>The actions and reads a script can call. Each one checks its arguments, applies the per-arena limits, then asks the host.</summary>
+public sealed partial class ArenaScript
+{
+    /// <summary>Calls the host. A host exception is logged and swallowed: it must not escape into the main loop or damage the script's state.</summary>
+    private void Host(string what, Action call)
+    {
+        try { call(); }
+        catch (Exception e) when (e is not ScriptBudgetException) { AddLog($"{what} failed ({e.GetType().Name})"); }
+    }
+
+    private T Host<T>(string what, Func<T> call, T fallback)
+    {
+        try { return call(); }
+        catch (Exception e) when (e is not ScriptBudgetException)
+        {
+            AddLog($"{what} failed ({e.GetType().Name})");
+            return fallback;
+        }
+    }
+
+    /// <summary>At most 10 announces, messages and banners a second per arena; the rest are dropped with one log line a second.</summary>
+    private bool AllowMessage()
+    {
+        var sec = Second(_clock());
+        if (sec != _messageSecond)
+        {
+            _messageSecond = sec;
+            _messageCount = 0;
+            _messageDropLogged = false;
+        }
+        if (_messageCount < ScriptApi.MaxMessagesPerSecond)
+        {
+            _messageCount++;
+            return true;
+        }
+        if (!_messageDropLogged)
+        {
+            _messageDropLogged = true;
+            AddLog($"too many messages: only {ScriptApi.MaxMessagesPerSecond} a second are sent, the rest are dropped");
+        }
+        return false;
+    }
+
+    // ---- argument checks (errors are Lua errors, so the script's pcall can catch them) ----
+
+    private static string Text(CallbackArguments a, int i, string fn, int max)
+    {
+        var v = a[i];
+        if (v.Type is not (DataType.String or DataType.Number))
+            throw new ScriptRuntimeException($"{fn}: expects text for argument {i + 1}");
+        var text = v.CastToString() ?? "";
+        return text.Length > max ? text[..max] : text;
+    }
+
+    private static string OptText(CallbackArguments a, int i, string fn, int max) => i < a.Count && !a[i].IsNil() ? Text(a, i, fn, max) : "";
+
+    private static long Whole(CallbackArguments a, int i, string fn, string what, long min, long max)
+    {
+        var v = a[i];
+        if (v.Type != DataType.Number || double.IsNaN(v.Number))
+            throw new ScriptRuntimeException($"{fn}: {what} must be a number");
+        var n = Math.Truncate(v.Number);
+        if (n < min || n > max) throw new ScriptRuntimeException($"{fn}: {what} must be from {min} to {max}");
+        return (long)n;
+    }
+
+    private static short Team(CallbackArguments a, int i, string fn) => (short)Whole(a, i, fn, "team", 0, ScriptApi.MaxTeam);
+
+    /// <summary>The id of a pilot view (or any table with an id).</summary>
+    private static int? PilotId(DynValue v)
+    {
+        if (v.Type != DataType.Table) return null;
+        var id = v.Table.Get("id");
+        if (id.IsNil() && v.Table.MetaTable?.Get("__index") is { Type: DataType.Table } index) id = index.Table.Get("id");
+        return id.Type == DataType.Number && id.Number is >= int.MinValue and <= int.MaxValue ? (int)id.Number : null;
+    }
+
+    private static int PilotArg(CallbackArguments a, int i, string fn) =>
+        PilotId(a[i]) ?? throw new ScriptRuntimeException($"{fn}: argument {i + 1} should be a pilot (a table with an id)");
+
+    /// <summary>True when the pilot is still in the arena. A pilot who left is not an error: the action does nothing.</summary>
+    private bool Here(int pilotId) => Host("Pilot", () => _host.Pilot(pilotId) != null, false);
+
+    private static DynValue Fn(Func<CallbackArguments, DynValue> body) => DynValue.NewCallback((_, a) => body(a));
+
+    private static DynValue None(Action<CallbackArguments> body) => DynValue.NewCallback((_, a) => { body(a); return DynValue.Nil; });
+
+    private void InstallApi(State st)
+    {
+        var g = st.Script.Globals;
+
+        g["announce"] = None(a =>
+        {
+            var text = Text(a, 0, "announce", ScriptApi.MaxMessage);
+            if (AllowMessage()) Host("Announce", () => _host.Announce(text));
+        });
+
+        g["message"] = None(a =>
+        {
+            if (a.Count >= 2 && a[0].Type == DataType.Table)
+            {
+                var id = PilotArg(a, 0, "message");
+                var text = Text(a, 1, "message", ScriptApi.MaxMessage);
+                if (Here(id) && AllowMessage()) Host("MessageTo", () => _host.MessageTo(id, text));
+            }
+            else if (a.Count >= 2 && a[0].Type == DataType.Number)
+            {
+                var team = Team(a, 0, "message");
+                var text = Text(a, 1, "message", ScriptApi.MaxMessage);
+                if (AllowMessage()) Host("MessageTeam", () => _host.MessageTeam(team, text));
+            }
+            else if (a.Count >= 1)
+            {
+                var text = Text(a, 0, "message", ScriptApi.MaxMessage);
+                if (AllowMessage()) Host("Message", () => _host.Message(text));
+            }
+            else throw new ScriptRuntimeException("message: expects text, like message(\"hello\"), message(pilot, \"hi\") or message(team, \"hi\")");
+        });
+
+        g["banner"] = None(a =>
+        {
+            int? pilot = null;
+            var at = 0;
+            if (a.Count >= 1 && a[0].Type == DataType.Table) { pilot = PilotArg(a, 0, "banner"); at = 1; }
+            if (a.Count <= at) throw new ScriptRuntimeException("banner: expects text, like banner(\"hello\")");
+            var text = Text(a, at, "banner", ScriptApi.MaxShort);
+            var colour = ScriptApi.DefaultBannerColour;
+            if (a.Count > at + 1 && !a[at + 1].IsNil()) colour = (uint)Whole(a, at + 1, "banner", "colour", 0, uint.MaxValue);
+            if (pilot is { } id && !Here(id)) return;
+            if (AllowMessage()) Host("Banner", () => _host.Banner(pilot, text, colour));
+        });
+
+        g["text"] = None(a =>
+        {
+            if (a.Count < 1 || a[0].Type != DataType.String) throw new ScriptRuntimeException("text: expects a name and a line, like text(\"jackpot\", \"Jackpot 50\")");
+            var name = HudName(a[0].String, "text");
+            var clear = a.Count < 2 || a[1].IsNil();
+            var line = clear ? null : Text(a, 1, "text", ScriptApi.MaxShort);
+            int? pilot = a.Count > 2 && !a[2].IsNil() ? PilotArg(a, 2, "text") : null;
+            if (clear && !st.HudIds.ContainsKey("t:" + name)) return; // nothing was ever shown under this name
+            var id = HudId(st, "t:" + name);
+            if (pilot is { } p && !Here(p)) return;
+            Host("Text", () => _host.Text(id, line, pilot));
+        });
+
+        g["timer"] = Fn(a =>
+        {
+            if (a.Count < 1 || a[0].Type != DataType.String) throw new ScriptRuntimeException("timer: expects a name, like timer(\"bonus\"):start(30)");
+            var name = HudName(a[0].String, "timer");
+            var t = new Table(st.Script);
+            t["start"] = Fn(b => { StartTimer(st, name, b); return DynValue.Nil; });
+            t["stop"] = Fn(b =>
+            {
+                if (st.HudTimers.TryGetValue(name, out var ht) && ht.Running)
+                {
+                    ht.Running = false;
+                    Host("TimerClear", () => _host.TimerClear(ht.Id));
+                }
+                return DynValue.Nil;
+            });
+            t["restart"] = Fn(b =>
+            {
+                if (!st.HudTimers.TryGetValue(name, out var ht)) throw new ScriptRuntimeException($"restart: timer \"{name}\" was never started");
+                ShowTimer(ht, ht.Seconds, ht.Label);
+                return DynValue.Nil;
+            });
+            return DynValue.NewTable(t);
+        });
+
+        g["score"] = None(a =>
+        {
+            var team = Team(a, 0, "score");
+            var n = (int)Whole(a, 1, "score", "points", -ScriptApi.MaxScore, ScriptApi.MaxScore);
+            var why = OptText(a, 2, "score", ScriptApi.MaxMessage);
+            Host("Score", () => _host.Score(team, n, why));
+        });
+
+        g["win"] = None(a =>
+        {
+            short? team = a.Count > 0 && !a[0].IsNil() ? Team(a, 0, "win") : null;
+            if (a.Count < 2) throw new ScriptRuntimeException("win: expects a team (or nil) and text, like win(1, \"Blue wins!\")");
+            var text = Text(a, 1, "win", ScriptApi.MaxMessage);
+            Host("Win", () => _host.Win(team, text));
+        });
+
+        g["end_round"] = None(_ => Host("EndRound", () => _host.EndRound()));
+
+        g["pay"] = None(a =>
+        {
+            if (a.Count < 2) throw new ScriptRuntimeException("pay: expects a team or pilot and points, like pay(1, 50)");
+            if (a[0].Type == DataType.Table)
+            {
+                var id = PilotArg(a, 0, "pay");
+                var points = (int)Whole(a, 1, "pay", "points", 1, ScriptApi.MaxPay);
+                if (Here(id)) Host("PayPilot", () => _host.PayPilot(id, points));
+            }
+            else
+            {
+                var team = Team(a, 0, "pay");
+                var points = (int)Whole(a, 1, "pay", "points", 1, ScriptApi.MaxPay);
+                Host("PayTeam", () => _host.PayTeam(team, points));
+            }
+        });
+
+        g["players"] = Fn(_ => ToLua(st.Script, Host("Players", () => _host.Players(), (IReadOnlyList<ScriptPilot>)[])));
+
+        g["pilot_named"] = Fn(a =>
+        {
+            if (a.Count < 1 || a[0].Type != DataType.String) throw new ScriptRuntimeException("pilot_named: expects a name, like pilot_named(\"Ann\")");
+            var name = a[0].String;
+            var found = Host("Players", () => _host.Players(), (IReadOnlyList<ScriptPilot>)[])
+                .FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            return found == null ? DynValue.Nil : Pilot(st.Script, found);
+        });
+
+        g["team_score"] = Fn(a =>
+        {
+            var team = Team(a, 0, "team_score");
+            return DynValue.NewNumber(Host("TeamScore", () => _host.TeamScore(team), 0));
+        });
+
+        g["labels"] = Fn(_ =>
+            List(st.Script, Host("Labels", () => _host.Labels(), (IReadOnlyList<string>)[]).Select(l => DynValue.NewString(l))));
+
+        g["setting"] = Fn(a =>
+        {
+            if (a.Count < 2 || a[0].Type != DataType.String || a[1].Type != DataType.String)
+                throw new ScriptRuntimeException("setting: expects a section and a key, like setting(\"GameMode\", \"Lives\")");
+            var section = a[0].String;
+            var key = a[1].String;
+            var value = Host("Setting", () => _host.Setting(section, key), null);
+            return value == null ? DynValue.Nil : DynValue.NewString(value);
+        });
+    }
+
+    private static string HudName(string name, string fn)
+    {
+        if (name.Length is 0 or > ScriptApi.MaxHudName)
+            throw new ScriptRuntimeException($"{fn}: the name must be 1 to {ScriptApi.MaxHudName} characters");
+        return name;
+    }
+
+    /// <summary>The HUD id for a name, from 64 up in order of first use; at most 64 names (texts and timers together).</summary>
+    private static byte HudId(State st, string key)
+    {
+        if (st.HudIds.TryGetValue(key, out var id)) return id;
+        if (st.HudIds.Count >= ScriptApi.HudLast - ScriptApi.HudFirst + 1) throw new ScriptRuntimeException("too many HUD lines (at most 64 names for texts and timers)");
+        id = (byte)(ScriptApi.HudFirst + st.HudIds.Count);
+        st.HudIds[key] = id;
+        return id;
+    }
+
+    private void StartTimer(State st, string name, CallbackArguments b)
+    {
+        // timer("x"):start(5) passes the timer table first; timer("x").start(5) does not.
+        var at = b.Count > 0 && b[0].Type == DataType.Table ? 1 : 0;
+        if (b.Count <= at) throw new ScriptRuntimeException("start: expects seconds, like timer(\"bonus\"):start(30)");
+        var seconds = (int)Whole(b, at, "start", "seconds", ScriptApi.MinTimerSeconds, ScriptApi.MaxTimerSeconds);
+        var label = b.Count > at + 1 && !b[at + 1].IsNil() ? Text(b, at + 1, "start", ScriptApi.MaxShort) : name;
+        if (label.Length > ScriptApi.MaxShort) label = label[..ScriptApi.MaxShort];
+        if (!st.HudTimers.TryGetValue(name, out var t)) st.HudTimers[name] = t = new HudTimer(name, HudId(st, "b:" + name));
+        ShowTimer(t, seconds, label);
+    }
+
+    private void ShowTimer(HudTimer t, int seconds, string label)
+    {
+        t.Seconds = seconds;
+        t.Label = label;
+        t.End = _clock().AddSeconds(seconds);
+        t.Running = true;
+        Host("TimerShow", () => _host.TimerShow(t.Id, label, seconds));
+    }
+}

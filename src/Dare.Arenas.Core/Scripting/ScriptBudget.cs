@@ -13,6 +13,7 @@ public sealed class ScriptBudgetException(string reason) : Exception(reason);
 public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8L << 20) : IDebugger
 {
     private long _allocStart;
+    private bool _tooDeep;
 
     public long Steps { get; private set; }
     public long Allocated => GC.GetAllocatedBytesForCurrentThread() - _allocStart;
@@ -20,6 +21,7 @@ public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8
     public void Begin()
     {
         Steps = 0;
+        _tooDeep = false;
         _allocStart = GC.GetAllocatedBytesForCurrentThread();
     }
 
@@ -34,8 +36,12 @@ public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8
         CheckAlloc();
         // Lua code that re-enters the CLR (sort comparators, pcall, gsub callbacks, metamethods) nests real stack frames;
         // an overflow cannot be caught, so stop while there is still room.
-        if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        // Sticky: a host callback such as table.sort may swallow one exception and carry on, so every later instruction throws again.
+        if (_tooDeep || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            _tooDeep = true;
             throw new ScriptBudgetException("script nested too deeply");
+        }
         return false;
     }
 
