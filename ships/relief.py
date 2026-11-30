@@ -60,14 +60,14 @@ def _lights():
     return L, (L + V) / np.linalg.norm(L + V), V
 
 
-def _shade(n: np.ndarray, metal: float) -> np.ndarray:
+def _shade(n: np.ndarray, metal: float, shine: float = 0.6) -> np.ndarray:
     """How brightly a surface facing `n` (..., 3) is lit: diffuse, a highlight and a sky band."""
     L, Hv, V = _lights()
     diffuse = np.clip(n @ L, 0, 1)
     spec = np.clip(n @ Hv, 0, 1) ** 24
     refl = 2 * (n @ V)[..., None] * n - V
     sky = np.clip(1 - np.abs(refl[..., 1] + 0.35 + 0.25 * refl[..., 0]) * 2.2, 0, 1) ** 2
-    return 0.75 * diffuse + 0.6 * spec + metal * sky
+    return 0.75 * diffuse + shine * spec + metal * sky
 
 
 def ramps(src: np.ndarray, palette: np.ndarray | None = None) -> np.ndarray:
@@ -91,21 +91,27 @@ def _step(level: np.ndarray) -> np.ndarray:
 class Relief:
     """A drawing as a lit solid. `depth` is its thickness as a share of its size."""
 
-    def __init__(self, img: Image.Image, scale: int = 4, depth: float = 0.3, sphere: bool = False):
+    def __init__(self, img: Image.Image, scale: int = 4, depth: float = 0.3, sphere: bool = False,
+                 back: str | None = None):
+        """`back` "x" or "y": the back shows the drawing flipped about that axis, so after half a turn
+        about it the picture reads upright and lit as drawn (else the back is the drawing seen through)."""
         src = np.asarray(img.convert("RGBA"))
         h, w = src.shape[:2]
         self.h, self.w, self.s = h, w, scale
         mask = _mask(src)
         s = scale
-        if sphere:
-            ys, xs = np.nonzero(mask)
-            cy, cx = (ys.mean(), xs.mean()) if len(ys) else ((h - 1) / 2, (w - 1) / 2)
-            rad = math.sqrt(mask.sum() / math.pi) + 0.5
-            yy, xx = np.mgrid[0:h, 0:w]
-            height = depth * np.sqrt(np.clip(rad * rad - (yy - cy) ** 2 - (xx - cx) ** 2, 0, None))
+        self.src, self.rim = src, None
+        if sphere:  # a rock's dark outline belongs to its silhouette: turn the inside, redraw the outline
+            rim = mask & (_layers(mask) <= 1)
+            if (mask & ~rim).sum() >= 4:
+                self.rim, self.rim_colour = rim, np.median(src[rim][:, :3], axis=0).astype(np.uint8)
+                mask = mask & ~rim
+        d = _layers(mask)
+        u = d / max(1.0, d.max())
+        if sphere:  # round in profile, but following the drawing's own outline (a lumpy rock stays lumpy)
+            height = depth * max(h, w) / 2 * np.clip(1 - (1 - u) ** 2, 0, 1) ** 0.75
         else:
-            d = _layers(mask)
-            height = depth * max(h, w) / 2 * np.sqrt(d / max(1.0, d.max()))
+            height = depth * max(h, w) / 2 * np.sqrt(u)
         height = np.maximum(_blur(height * mask, 2), 0.5) * mask
         M = np.kron(mask, np.ones((s, s), bool))
         H = np.maximum(_up(height, s) * s, 0.5) * M
@@ -118,8 +124,14 @@ class Relief:
         nb = nf * np.array([1, 1, -1], np.float32)
         nf /= np.linalg.norm(nf, axis=1, keepdims=True)
         nb /= np.linalg.norm(nb, axis=1, keepdims=True)
-        pts, nrm, ids = [np.stack([px, py, hz], 1), np.stack([px, py, -hz], 1)], [nf, nb], [sid, sid]
-        rest, bias = [nf, nf], [np.zeros(len(sid)), np.zeros(len(sid))]
+        bid, brest = sid, nf
+        if back in ("x", "y") and len(sid):
+            fy, fx = (h - 1 - sy // s, sx // s) if back == "x" else (sy // s, w - 1 - sx // s)
+            ok = mask[fy, fx]
+            bid = np.where(ok, fy * w + fx, sid)
+            brest = nf * (np.array([1, -1, 1], np.float32) if back == "x" else np.array([-1, 1, 1], np.float32))
+        pts, nrm, ids = [np.stack([px, py, hz], 1), np.stack([px, py, -hz], 1)], [nf, nb], [sid, bid]
+        rest, bias = [nf, brest], [np.zeros(len(sid)), np.zeros(len(sid))]
         if not sphere and len(sid):  # a wall from back to front along the outline
             rim = (_layers(mask) <= 1)[sy // s, sx // s]
             k = np.maximum(1, np.ceil(2 * hz[rim] / 0.75).astype(int))
@@ -131,6 +143,24 @@ class Relief:
             sn = np.where(ln > 1e-6, sn / np.maximum(ln, 1e-6), [0, 0, 1])
             pts.append(np.stack([px[rep], py[rep], z], 1)); nrm.append(sn); ids.append(sid[rep])
             rest.append(nf[rep]); bias.append(np.full(len(rep), -0.12))
+        if len(sid):  # walls where the surface drops steeply, so a turned view never sees through it
+            P = np.pad(H, 1)
+            low = np.minimum.reduce([P[:-2, 1:-1], P[2:, 1:-1], P[1:-1, :-2], P[1:-1, 2:]])[sy, sx]
+            steep = (hz - low > 1.0) & (sphere | ~(_layers(mask) <= 1)[sy // s, sx // s])  # a slab's rim has its wall
+            k = np.ceil((hz[steep] - low[steep]) / 0.75).astype(int)
+            rep = np.repeat(np.nonzero(steep)[0], k)
+            off = np.arange(len(rep)) - np.repeat(np.cumsum(k) - k, k)
+            z = low[rep] + (off + 0.5) * ((hz[rep] - low[rep]) / np.repeat(k, k))
+            # down the wall the texture carries on outward (as a rock's side would), not one pixel smeared
+            out_x, out_y = nf[rep, 0], nf[rep, 1]
+            ln = np.maximum(np.hypot(out_x, out_y), 1e-6)
+            step = (hz[rep] - z) / s                                   # how far down, in source pixels
+            qx = np.clip(np.round(sx[rep] / s + out_x / ln * step).astype(int), 0, w - 1)
+            qy = np.clip(np.round(sy[rep] / s + out_y / ln * step).astype(int), 0, h - 1)
+            wid = np.where(mask[qy, qx], qy * w + qx, sid[rep])
+            for sign, n in ((1, nf), (-1, nb)):
+                pts.append(np.stack([px[rep], py[rep], sign * z], 1)); nrm.append(n[rep]); ids.append(wid)
+                rest.append(nf[rep]); bias.append(np.zeros(len(rep)))
         self.pts = np.concatenate(pts).astype(np.float32)
         self.nrm = np.concatenate(nrm).astype(np.float32)
         self.ids = np.concatenate(ids)
@@ -138,12 +168,13 @@ class Relief:
         self.bias = np.concatenate(bias).astype(np.float32)
         self.ramps = ramps(src)
 
-    def render(self, rot: np.ndarray, metal: float = 0.35, gain: float = 0.6) -> Image.Image:
+    def render(self, rot: np.ndarray, metal: float = 0.35, gain: float = 0.6, shine: float = 0.6,
+               brightest: float = 9.0) -> Image.Image:
         """The solid turned by `rot` (3x3), lit, as an RGBA picture the drawing's size."""
         s, w, h = self.s, self.w, self.h
         W, H = w * s, h * s
         p, n = self.pts @ rot.T, self.nrm @ rot.T
-        level = 1 + gain * (_shade(n, metal) - _shade(self.rest, metal)) + self.bias
+        level = np.minimum(1 + gain * (_shade(n, metal, shine) - _shade(self.rest, metal, shine)), brightest) + self.bias
         x = np.round(p[:, 0] + (W - 1) / 2).astype(int)
         y = np.round(p[:, 1] + (H - 1) / 2).astype(int)
         order = np.argsort(p[:, 2], kind="stable")  # far first: the near one is written last and wins
@@ -170,6 +201,30 @@ class Relief:
         out = np.zeros((h, w, 4), np.uint8)
         out[show, :3] = self.ramps[win[show], _step(lv)[show]]
         out[show, 3] = 255
+        # pinholes (a steep part of the surface turned toward the viewer gets few samples): a gap
+        # with opaque pixels on most sides takes the colour of one of them
+        if np.allclose(rot, np.eye(3), atol=1e-6):  # unturned is the source
+            return Image.fromarray(self.src.copy(), "RGBA") if self.rim is not None else Image.fromarray(out, "RGBA")
+        for _ in range(2):
+            a = out[..., 3] > 0
+            p = np.pad(out, ((1, 1), (1, 1), (0, 0)))
+            nb = [p[1 + dy:1 + dy + h, 1 + dx:1 + dx + w] for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx]
+            n = sum((q[..., 3] > 0).astype(int) for q in nb)
+            hole = ~a & (n >= 6)
+            if not hole.any():
+                break
+            for q in nb:
+                take = hole & (q[..., 3] > 0)
+                out[take] = q[take]
+                hole &= ~take
+        if self.rim is not None:  # the outline around this frame's silhouette, in the drawing's rim colours
+            a = out[..., 3] > 0
+            p = np.pad(a, 1)
+            ring = ~a & (p[:-2, 1:-1] | p[2:, 1:-1] | p[1:-1, :-2] | p[1:-1, 2:] | p[:-2, :-2] | p[:-2, 2:] | p[2:, :-2] | p[2:, 2:])
+            own = ring & self.rim                                     # where the drawing had outline here, its own pixel
+            out[own] = self.src[own]
+            out[ring & ~own, :3] = self.rim_colour
+            out[ring & ~own, 3] = 255
         return Image.fromarray(out, "RGBA")
 
 
@@ -183,40 +238,38 @@ def rot_axis(axis, angle) -> np.ndarray:
 
 
 def turn(img: Image.Image, frames: int, axis: tuple[float, float, float], depth: float = 0.3,
-         metal: float = 0.5) -> list[Image.Image]:
+         metal: float = 0.5, gain: float = 0.6, sphere: bool = False, shine: float = 0.6,
+         brightest: float = 9.0) -> list[Image.Image]:
     """`frames` pictures of `img` making one full turn about `axis` (x right, y down, z out), as a
-    solid `depth` of its size thick in the middle and rounded toward its outline."""
-    rel = Relief(img, depth=depth)
-    return [rel.render(rot_axis(axis, 2 * math.pi * f / frames), metal=metal) for f in range(frames)]
+    solid `depth` of its size thick in the middle and rounded toward its outline (or a ball)."""
+    back = ("y" if abs(axis[1]) >= abs(axis[0]) else "x") if sphere else None  # rocks: the far side reads upright
+    rel = Relief(img, depth=depth, sphere=sphere, back=back)
+    return [rel.render(rot_axis(axis, 2 * math.pi * f / frames), metal=metal, gain=gain, shine=shine, brightest=brightest) for f in range(frames)]
 
 
-def relight(frames: list[Image.Image], gain: float = 0.5, metal: float = 0.3, depth: float = 0.25) -> list[Image.Image]:
-    """A ship's headings (frame i turned i/len clockwise) relit as a solid under a light that stays
-    put, so the highlight slides across the hull as it turns. Every pixel stays where it is, in its
-    own colour or a step of it; heading 0 is unchanged."""
-    arrs = [np.asarray(f.convert("RGBA")) for f in frames]
-    vis = [a[_mask(a)][:, :3] for a in arrs]
-    palette = np.unique(np.concatenate(vis), axis=0) if any(len(v) for v in vis) else None
+def relight(frames: list[Image.Image], power: float = 110, depth: float = 0.3) -> list[Image.Image]:
+    """A ship's headings (frame i turned i/len clockwise) with a shine: a small, bright highlight from
+    a light that stays put, so it slides across the hull as the ship turns. Only the pixels the
+    highlight falls on change, to brighter steps of their own colour; everything else is as drawn."""
+    L, Hv, V = _lights()
     out = []
-    for i, a in enumerate(arrs):
+    for a in (np.asarray(f.convert("RGBA")) for f in frames):
         mask = _mask(a)
-        if not mask.any():
-            out.append(Image.fromarray(a.copy(), "RGBA"))
-            continue
-        d = _layers(mask)
-        height = _blur(depth * max(a.shape[:2]) / 2 * np.sqrt(d / d.max()) * mask, 3) * mask
-        gy, gx = np.gradient(height)
-        n = np.dstack([-gx, -gy, np.ones_like(gx)])
-        n /= np.linalg.norm(n, axis=2, keepdims=True)
-        # the same surface at heading 0: turned back by this frame's heading
-        t = -2 * math.pi * i / len(arrs)
-        c, s = math.cos(t), math.sin(t)
-        n0 = np.dstack([n[..., 0] * c - n[..., 1] * s, n[..., 0] * s + n[..., 1] * c, n[..., 2]])
-        level = 1 + gain * (_shade(n, metal) - _shade(n0, metal))
         res = a.copy()
-        r = ramps(a, palette)
-        steps = _step(level).reshape(-1)
-        flat = mask.reshape(-1)
-        res.reshape(-1, 4)[flat, :3] = r[flat, steps[flat]]
+        if mask.any():
+            d = _layers(mask)
+            lum = a[..., :3].mean(axis=2) / 255.0
+            # the hull: thick along its middle, plus a little from the drawing's own light and dark
+            # panels so raised plates catch the light first
+            height = depth * max(a.shape[:2]) / 2 * np.sqrt(d / d.max()) + 0.8 * (lum - lum[mask].mean())
+            height = _blur(height * mask, 2) * mask
+            gy, gx = np.gradient(height)
+            n = np.dstack([-gx, -gy, np.ones_like(gx)])
+            n /= np.linalg.norm(n, axis=2, keepdims=True)
+            spec = np.clip(n @ Hv, 0, 1) ** power
+            c = a[..., :3].astype(np.float32)
+            for t, k in ((0.3, 0.4), (0.7, 0.75)):  # brighter steps toward white: a glint, not a wash
+                hit = mask & (spec >= t)
+                res[hit, :3] = np.round(c[hit] + (255 - c[hit]) * k).astype(np.uint8)
         out.append(Image.fromarray(res, "RGBA"))
     return out
