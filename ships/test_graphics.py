@@ -108,6 +108,19 @@ def ink(img: Image.Image) -> int:
     return sum(1 for a in img.getchannel("A").getdata() if a)
 
 
+def light(img: Image.Image) -> int:
+    """All the light in a frame (black is see-through in the game: fading is darkening)."""
+    return round(sum(0.3 * px[0] + 0.59 * px[1] + 0.11 * px[2] for px in img.getdata() if px[3]))
+
+
+def specks(img: Image.Image) -> int:
+    """Lit pixels with no lit neighbour above, below or beside: the fizzle of pixel noise."""
+    a = img.getchannel("A").load()
+    on = lambda x, y: 0 <= x < img.width and 0 <= y < img.height and a[x, y]
+    return sum(1 for y in range(img.height) for x in range(img.width)
+               if on(x, y) and not (on(x - 1, y) or on(x + 1, y) or on(x, y - 1) or on(x, y + 1)))
+
+
 def difference(a: Image.Image, b: Image.Image) -> float:
     pa, pb = list(a.getdata()), list(b.getdata())
     return sum(abs(x - y) for p, q in zip(pa, pb) for x, y in zip(p, q)) / len(pa)
@@ -276,11 +289,37 @@ class Prompts(unittest.TestCase):
         for i in range(36):  # the stock's unused frames stay empty, so the animation's length holds
             self.assertEqual(frame(out, 48, i).getchannel("A").getbbox() is not None, i in live, i)
         sizes = [width(frame(out, 48, i)) for i in live]
-        peak = max(range(len(sizes)), key=lambda k: ink(frame(out, 48, live[k])))
+        peak = max(range(len(sizes)), key=lambda k: light(frame(out, 48, live[k])))
         self.assertLess(sizes[0], sizes[peak] / 2, "starts small and blooms")
-        self.assertLess(ink(frame(out, 48, live[-1])), ink(frame(out, 48, live[peak])) / 3, "breaks up at the end")
+        last, top = frame(out, 48, live[-1]), frame(out, 48, live[peak])
+        self.assertLess(light(last), light(top) / 5, "darkens toward the see-through black at the end")
+        self.assertLess(ink(last), ink(top), "and thins")
         hue = graphics._hue_of(frame(out, 48, live[peak]), (0, 0, 48, 48))
         self.assertLess(gap(hue, graphics._hue_of(coins(), (0, 0, 64, 64))), 0.05, "gold coins stay gold")
+
+    def test_explosions_fade_smoothly_as_the_stock_ones_do(self):
+        """They cool and darken while they still hold together, then break up in soft patches
+        that grow steadily: no salt of lone pixels, no patch jumping about frame to frame."""
+        for kind, side in (("explode1", 48), ("explode2", 80), ("empburst", 80), ("rocket", 24)):
+            for how in ("drawing", "new"):
+                with self.subTest(kind=kind, how=how):
+                    if how == "drawing":
+                        out = sheet(kind, "prompt", seed=3, sprite=coins())
+                    else:
+                        out = sheet(kind, "new")
+                    cols = out.width // side
+                    frames = [out.crop((i % cols * side, i // cols * side, i % cols * side + side, i // cols * side + side))
+                              for i in range(cols * (out.height // side))]
+                    frames = [f for f in frames if f.getchannel("A").getbbox()]
+                    peak = max(range(len(frames)), key=lambda k: light(frames[k]))
+                    tail = frames[peak:]
+                    fading = next(i for i, f in enumerate(tail) if light(f) < light(tail[0]) * 0.9)
+                    if kind != "empburst":  # (the EMP crackles: new sparks every frame)
+                        for a, b in zip(tail[fading:], tail[fading + 1:]):
+                            self.assertLessEqual(light(b), light(a) * 1.05, "once it fades it only fades")
+                    self.assertLess(light(tail[-1]), light(tail[0]) / 2, "and ends dark")
+                    worst = max(specks(f) / max(1, ink(f)) for f in tail)
+                    self.assertLess(worst, 0.06, "no fizzle of lone pixels")
 
     def test_asteroids_turn_once_through_every_frame_in_their_own_colours(self):
         out = sheet("over1", "prompt", sprite=coins())
