@@ -74,6 +74,20 @@ public sealed partial class AccountStore
         return r;
     }
 
+    /// <summary>Renames a ship (cleaned as when it was added); the slots it flies on keep it.</summary>
+    public Result RenameShipyardShip(long accountId, long shipId, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return Fail("Give it a name.");
+        var clean = CleanShipName(name);
+        return Tx(() =>
+        {
+            if (Scalar("SELECT COUNT(*) FROM shipyard_ships WHERE id = $id AND person_id = $p", ("$id", shipId), ("$p", PersonKey(accountId))) == 0)
+                return Fail("That ship isn't in your Armory.");
+            Run("UPDATE shipyard_ships SET name = $n WHERE id = $id", ("$n", clean), ("$id", shipId));
+            return Ok($"Renamed to {clean}.");
+        });
+    }
+
     /// <summary>Removes a ship; any slot it was on goes back to the game's own ship.</summary>
     public Result RemoveShipyardShip(long accountId, long shipId) => Tx(() =>
     {

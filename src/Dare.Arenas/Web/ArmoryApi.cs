@@ -36,6 +36,7 @@ internal sealed partial class WebServer
             "/armory/add" => AddWeapon(id, body),
             "/armory/turn" => await TurnSheetAsync("armory:turn:" + id, Str(body, "kind"), body).ConfigureAwait(false),
             "/armory/remove" => ResultReply(_m.Accounts.RemoveArmoryItem(id, Num(body, "id"))),
+            "/armory/rename" => ResultReply(_m.Accounts.RenameArmoryItem(id, Num(body, "id"), Str(body, "name"))),
             "/armory/slot" => await ArmorySlotAsync(cur.Account, body).ConfigureAwait(false),
             "/armory/sets/new" => NewArmorySet(id, body),
             "/armory/sets/rename" => ResultReply(_m.Accounts.RenameArmorySet(id, Num(body, "id"), Str(body, "name"))),
