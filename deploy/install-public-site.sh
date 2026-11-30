@@ -13,6 +13,7 @@ files=(
   style.css home.css play.css header.css chat.css chat.js arena-list.js header.js graphics.js graphics-other.js graphics-armory.js busy.js loading.js jump.webp sector.png
   arena-owner-reference.html arena-owners.html pilot.html
   arenas.html index.html build.html foundry.html foundry.css foundry.js foundry-banners.js
+  features.html features.css features.js
   tutorial.js tutorial.css tutorial-vex.svg
   # the offline training's (deploy/stage-tutorial.sh puts them in the staged site)
   tutorial/script.json tutorial/training.lvl tutorial/settings.json

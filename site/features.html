@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Features: where the Foundation client and zone are headed, what's planned, in progress and shipped. Suggest a feature and vote on others.">
+<title>Features — SubSpace Foundation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/features.css?v=1">
+<link rel="stylesheet" href="/header.css?v=10">
+<script type="module" src="/features.js?v=1"></script>
+</head>
+<body>
+<header class="bar"><a class="brand" href="/" aria-label="SubSpace Foundation home"><span class="logo" aria-hidden="true">◈</span><span class="word">SubSpace <em>Foundation</em></span></a>
+  <nav class="toplinks" aria-label="Site"><a href="/" title="The home page: pick an arena, chat, and fly">Home</a><a href="/foundry.html" title="The Foundry: ships and graphics pilots designed, for everyone">Foundry</a><a href="/features.html" aria-current="page" title="Features: the roadmap, and suggestions you can vote on">Features</a><a href="/account/armory" title="Your Armory: the ships, weapons, items and effects you made or kept">Armory</a><a href="/arena/me#overview" title="Make an arena; draw its map, set its rules, graphics and crew">Arena Editor</a></nav></header>
+<script src="/header.js?v=4"></script>
+
+<main>
+  <section class="hero">
+    <h1>Features</h1>
+    <p class="intro">One capable client everyone shares, and zones that shape it: their own HUD, menus, voices, skins and content, with no client fork needed. Here's how far along that is, what's planned, and what pilots and client developers have asked for. Suggest a feature, or vote on the ones you want.</p>
+  </section>
+
+  <section class="path" aria-labelledby="path-title">
+    <header class="pathhead">
+      <h2 id="path-title">The path: a capable client, customized by zones</h2>
+      <button type="button" class="btn small" id="editpath" hidden>Edit path</button>
+    </header>
+    <ol class="steps" id="steps"></ol>
+  </section>
+
+  <section class="tools" aria-label="Suggest and find">
+    <div class="filters">
+      <label class="field grow"><span>Find</span><input type="search" id="q" placeholder="e.g. HUD, voice, skins" autocomplete="off" maxlength="80"></label>
+      <button type="button" class="btn primary" id="suggest">Suggest a feature</button>
+    </div>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="board" id="board" aria-label="The board"></section>
+  <p class="howto">Votes: one per pilot (all your names share it), up or down, and you can change it any time. The board sorts by score: up votes minus down votes. Voting closes once a feature ships. Zone staff move cards between columns and merge duplicates.</p>
+</main>
+
+<dialog class="box" id="suggestbox" aria-labelledby="suggest-title">
+  <form method="dialog" id="suggestform">
+    <h2 id="suggest-title">Suggest a feature</h2>
+    <label class="field"><span>Title <small id="tcount"></small></span><input id="stitle" required maxlength="100" autocomplete="off" placeholder="A few words: what should the client or zone do?"></label>
+    <label class="field"><span>Details <small id="bcount"></small></span><textarea id="sbody" rows="6" maxlength="1000" placeholder="Why it matters, who it's for, how it could work. Plain text."></textarea></label>
+    <label class="field" id="scolfield" hidden><span>Column (staff)</span><select id="scol"></select></label>
+    <p class="status" id="sstatus" role="status" aria-live="polite"></p>
+    <div class="row"><button type="button" class="btn" value="cancel" data-close>Cancel</button><button type="submit" class="btn primary" id="ssend">Add it</button></div>
+  </form>
+</dialog>
+
+<dialog class="box" id="managebox" aria-labelledby="manage-title">
+  <form method="dialog" id="manageform">
+    <h2 id="manage-title">Edit card</h2>
+    <label class="field"><span>Title</span><input id="mtitle" required maxlength="100" autocomplete="off"></label>
+    <label class="field"><span>Details</span><textarea id="mbody" rows="5" maxlength="1000"></textarea></label>
+    <fieldset class="staffonly" id="mstaff">
+      <legend>Staff</legend>
+      <label class="field"><span>Column</span><select id="mcol"></select></label>
+      <label class="field"><span>Status note <small>(shown on the card, e.g. "Shipped in client 0.9")</small></span><input id="mnote" maxlength="140" autocomplete="off"></label>
+      <div class="merge">
+        <label class="field"><span>Duplicate of card #</span><input id="minto" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="id"></label>
+        <button type="button" class="btn small" id="mmerge">Merge into it</button>
+        <button type="button" class="btn small danger" id="mremove">Remove (spam)</button>
+      </div>
+    </fieldset>
+    <p class="status" id="mstatus" role="status" aria-live="polite"></p>
+    <div class="row"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog class="box" id="pathbox" aria-labelledby="pathbox-title">
+  <form method="dialog" id="pathform">
+    <h2 id="pathbox-title">Edit the path</h2>
+    <p class="hint">In order. Each step is done, now (being worked on) or next. Leave a title empty to drop that step.</p>
+    <ol class="pathrows" id="pathrows"></ol>
+    <p><button type="button" class="btn small" id="addstep">Add a step</button></p>
+    <p class="status" id="pstatus" role="status" aria-live="polite"></p>
+    <div class="row"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">Save path</button></div>
+  </form>
+</dialog>
+</body>
+</html>
