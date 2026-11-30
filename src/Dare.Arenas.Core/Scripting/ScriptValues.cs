@@ -102,7 +102,7 @@ public static class ScriptValues
             using var doc = JsonDocument.Parse(json);
             return Read(s, doc.RootElement);
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or FormatException)
         {
             return DynValue.NewTable(s);
         }

@@ -10,19 +10,19 @@ public sealed record ScriptState(bool On, string? OffReason, DateTimeOffset? Cha
 // Keyed by the arena name as written, so a draft (#name) and the live arena keep separate data.
 public sealed partial class ArenaStore
 {
-    private static readonly Regex ScriptKey = new("^[A-Za-z_][A-Za-z0-9_]{0,31}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex ScriptKey = new("^[A-Za-z_][A-Za-z0-9_]{0,31}\\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private void EnsureScriptTables() => Exec("""
         CREATE TABLE IF NOT EXISTS arena_script_data (
-          arena TEXT NOT NULL,
+          arena TEXT NOT NULL COLLATE NOCASE,
           person_id INTEGER NULL,
           name TEXT NULL,
           value TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
-        CREATE UNIQUE INDEX IF NOT EXISTS ux_arena_script_data ON arena_script_data(arena, IFNULL(person_id, 0));
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_arena_script_data ON arena_script_data(arena COLLATE NOCASE, IFNULL(person_id, 0));
         CREATE TABLE IF NOT EXISTS arena_script_state (
-          arena TEXT PRIMARY KEY,
+          arena TEXT PRIMARY KEY COLLATE NOCASE,
           enabled INTEGER NOT NULL,
           off_reason TEXT NULL,
           changed TEXT NOT NULL

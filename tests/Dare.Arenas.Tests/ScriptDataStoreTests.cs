@@ -89,4 +89,26 @@ public sealed class ScriptDataStoreTests : IDisposable
         Assert.Empty(_s.ScriptDataPersons("#a"));
         Assert.NotNull(_s.ScriptData("b", 1));
     }
+
+    [Fact]
+    public void Arena_names_compare_ignoring_case()
+    {
+        _s.SaveScriptData("#Foo", 1, "p1", "{\"k\":1}");
+        _s.SaveScriptData("#foo", 1, "p1", "{\"k\":2}");
+        Assert.Equal("{\"k\":2}", _s.ScriptData("#FOO", 1));
+        Assert.Single(_s.ScriptDataPersons("#Foo"));
+        _s.SetScriptState("#Foo", false, "slow");
+        Assert.False(_s.ScriptStateOf("#foo").On);
+        _s.SetScriptState("#foo", true, null);
+        Assert.True(_s.ScriptStateOf("#FOO").On);
+        _s.WipeScriptData("#fOO");
+        Assert.Null(_s.ScriptData("#Foo", 1));
+    }
+
+    [Fact]
+    public void Top_refuses_key_with_trailing_newline()
+    {
+        _s.SaveScriptData("#a", 1, "p1", "{\"wins\":5}");
+        Assert.Empty(_s.TopScriptData("#a", "wins\n", 10));
+    }
 }
