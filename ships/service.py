@@ -267,6 +267,24 @@ def graphic(body: dict) -> dict:
         raise Refused(502, str(exc)) from exc
 
 
+def turn(body: dict) -> dict:
+    """A sheet just made, turned another way: a tumbling item's rows remade "full" (a solid) or
+    "flat" (a coin), or a ship's headings "relit". Pure code, nothing paid for."""
+    kind, how = body.get("kind"), body.get("turn")
+    if not isinstance(kind, str) or not kind.isalnum() or len(kind) > 16 or not isinstance(how, str):
+        raise Refused(400, "Unknown graphic.")
+    try:
+        sheet = base64.b64decode(body.get("sheet") or "", validate=True)
+    except binascii.Error:
+        sheet = b""
+    if not sheet or len(sheet) > 2 * 1024 * 1024:
+        raise Refused(400, "Send the picture to turn.")
+    try:
+        return {"ok": True, "sheet": _b64(graphics.turn_sheet(kind, sheet, how))}
+    except graphics.GraphicError as exc:
+        raise Refused(400, str(exc)) from exc
+
+
 def picture(body: dict) -> dict:
     """POST /picture {"prompt", "width", "height", "layer": contents|background|frame}: one part of a
     HUD icon drawn to size from a description (the cell editor's Prompt). One paid call."""
@@ -327,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(404, {"ok": False, "message": "Not found."})
 
     def do_POST(self) -> None:  # noqa: N802
-        routes = {"/generate": generate, "/front": front, "/graphic": graphic, "/picture": picture}
+        routes = {"/generate": generate, "/front": front, "/graphic": graphic, "/picture": picture, "/turn": turn}
         handler = routes.get(self.path)
         if handler is None:
             self._reply(404, {"ok": False, "message": "Not found."})

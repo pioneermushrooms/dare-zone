@@ -271,6 +271,12 @@
     if (!$("gendlg").open) $("gendlg").showModal();
     $("prompt").focus();
   }
+  async function paintReview(bytes) {
+    const img = Kit.keyBlack(await createImageBitmap(new Blob([bytes])));
+    const c = $("reviewcanvas"), k = Math.max(1, Math.min(4, Math.floor(Math.min(640 / img.width, 360 / img.height)) || 1));
+    c.width = img.width * k; c.height = img.height * k;
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, c.width, c.height);
+  }
   /** The new-picture window showing the picture, to keep or not; null closes it. */
   async function showReview(next) {
     pending = next;
@@ -278,12 +284,10 @@
     $("promptform").hidden = true; $("review").hidden = false; $("keep").hidden = false;
     $("discard").textContent = "Discard"; genNote(next.note || "");
     if (!$("gendlg").open) $("gendlg").showModal();
-    const img = Kit.keyBlack(await createImageBitmap(new Blob([next.bytes])));
-    const c = $("reviewcanvas"), k = Math.max(1, Math.min(4, Math.floor(Math.min(640 / img.width, 360 / img.height)) || 1));
-    c.width = img.width * k; c.height = img.height * k;
-    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, c.width, c.height);
+    await paintReview(next.bytes);
     $("reviewname").value = next.name;
     $("reviewtitle").textContent = next.title;
+    next.turned = Kit.turnChoice($("turnbox"), $("turn"), next.source === "uploaded" ? "" : next.kind, next.bytes, ACCT + "/armory/turn", HDR);
     $("again").hidden = !next.again;
     $("keep").focus();
   }
@@ -340,6 +344,14 @@
     const text = $("prompt").value.trim();
     if (!text) { genNote("Describe what to draw.", false); return; }
     void generate("prompt", text);
+  });
+  $("turn").addEventListener("change", async () => {
+    const p = pending, how = $("turn").value;
+    if (!p?.turned) return;
+    $("turn").disabled = true; $("keep").disabled = true;
+    try { p.bytes = await p.turned(how); if (pending === p) { await paintReview(p.bytes); genNote(""); } }
+    catch (e) { if (pending === p) genNote(e.message, false); }
+    finally { $("turn").disabled = false; $("keep").disabled = false; }
   });
   $("keep").addEventListener("click", () => void keep());
   $("again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
