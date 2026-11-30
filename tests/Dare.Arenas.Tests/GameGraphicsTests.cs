@@ -16,10 +16,12 @@ public class GameGraphicsTests
         Assert.Contains("prompt", GameGraphics.Find("bombs")!.Generate);
         Assert.Contains("new", GameGraphics.Find("rocket")!.Generate);
         // Every picture takes a description; the colour tables and the HUD's art (fonts, icons, the
-        // energy bar) are recolour-only, since a drawing must keep their exact glyphs and cells.
+        // energy bar) are recolour-only, since a drawing must keep their exact glyphs and cells. The
+        // energy digits are the exception: a new number style is made for them and checked to read.
         foreach (var s in GameGraphics.Slots.Where(s => s.Name != "gradient" && s.Group != "HUD" && GameGraphics.ShipIndex(s.Name) == 0))
             Assert.Contains("prompt", s.Generate);
-        foreach (var n in new[] { "hlthbar", "engyfont", "icons", "icondoor", "tallfont", "colors" })
+        Assert.Equal(["recolor", "new", "prompt"], GameGraphics.Find("engyfont")!.Generate);
+        foreach (var n in new[] { "hlthbar", "icons", "icondoor", "tallfont", "colors" })
         {
             Assert.Equal("HUD", GameGraphics.Find(n)!.Group);
             Assert.Equal(["recolor"], GameGraphics.Find(n)!.Generate);

@@ -1057,8 +1057,17 @@ TAKES = [
 ]
 
 
+DIGITS = "engyfont"  # the energy readout's digits: a number style of their own (digits.py)
+
+
 def promptable(kind: str) -> bool:
-    return kind in SHEETS or kind in BURST_SHEETS
+    return kind in SHEETS or kind in BURST_SHEETS or kind == DIGITS
+
+
+def _digits():
+    import digits  # numpy: only loaded for the digits
+
+    return digits
 
 
 def sprite_description(kind: str, description: str) -> str:
@@ -1081,6 +1090,8 @@ def draw_picture(kind: str, description: str, seed: int | None = None) -> Image.
     """One PixelLab picture of `kind` for the pilot's description (one paid call)."""
     if not promptable(kind):
         raise GraphicError("That graphic can't be drawn from a description.")
+    if kind == DIGITS:
+        return _digits().draw(description, seed=seed)
     px = _side_px(kind)
     return pixel_lab_sprite(
         sprite_description(kind, description), px=px,
@@ -1093,6 +1104,12 @@ def from_picture(kind: str, template_bytes: bytes, picture: Image.Image, seed: i
     """The sheet for `kind` made from one drawing, the template's size and frame layout."""
     rng = random.Random(seed)
     template = load_template(template_bytes)
+    if kind == DIGITS:
+        d = _digits()
+        try:
+            return encode(d.from_drawing(picture, template)[0])
+        except d.DigitError as exc:
+            raise GraphicError(str(exc)) from exc
     if kind in SHEETS:
         return encode(new_sprites(kind, template, rng, sprite=picture))
     if kind in BURST_SHEETS:
@@ -1189,6 +1206,12 @@ def generate(kind: str, mode: str, template_bytes: bytes, prompt: str | None = N
     if mode == "recolor":
         return encode(recolor(template, rng))
     if mode == "new":
+        if kind == DIGITS:  # a number format drawn by code
+            d = _digits()
+            try:
+                return encode(d.new_digits(template, rng))
+            except d.DigitError as exc:
+                raise GraphicError(str(exc)) from exc
         if kind in SHEETS:
             return encode(new_sprites(kind, template, rng))
         if kind in BURST_SHEETS:
