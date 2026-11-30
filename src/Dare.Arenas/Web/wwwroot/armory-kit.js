@@ -601,6 +601,8 @@ window.ArmoryKit = (() => {
           el("div", { class: "akcellgrid", id: "akcellgrid", role: "group", "aria-label": "Cells" }),
           el("div", { class: "akhud", id: "akhud", hidden: "", "aria-label": "How the icons look in the game" })),
         el("div", { class: "akcellright", id: "akcellright" })),
+      // Add to Armory keeps: the entire sheet, or just the icons changed (armory-icons.js)
+      el("fieldset", { class: "akkeep", id: "akcellkeep", hidden: "" }),
       el("div", { class: "akcellfoot" },
         el("label", null, "Name ", el("input", { id: "akcellname", maxlength: "40", autocomplete: "off" })),
         el("span", { id: "akcellacts", class: "akcellacts" }),
@@ -766,16 +768,67 @@ window.ArmoryKit = (() => {
     host.replaceChildren(c);
   }
 
+  // ---- what Add to Armory keeps: the entire sheet, or just the icons changed ----
+  /** The icons a single-icon save keeps: the ones changed here, and those of the item being edited. */
+  const keptCells = () => [...new Set([...ced.keep, ...ced.changed])].sort((a, b) => a - b);
+  const offersKeep = () => !!(ced?.keepsChoice && window.ArmoryIcons?.holdsCells(ced.kind));
+  /** The sheet as it will be saved for `save` ("sheet" or "icons"), as PNG bytes. */
+  async function savedBytes(save) {
+    if (save === "icons") {
+      const Icons = window.ArmoryIcons, g = ced.sheet.getContext("2d"), w = ced.sheet.width, h = ced.sheet.height;
+      return Icons.pngOf(Icons.keepCells(g.getImageData(0, 0, w, h).data, w, Icons.gridOf(ced.kind), keptCells()), w, h);
+    }
+    const blob = await new Promise((done) => ced.sheet.toBlob(done, "image/png"));
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  function keepArt(save) {
+    const m = ced.map;
+    if (save === "sheet") {
+      const c = canvasOf(Math.round(ced.sheet.width / 2), Math.round(ced.sheet.height / 2)), g = c.getContext("2d");
+      g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height); g.drawImage(ced.keyed, 0, 0, c.width, c.height);
+      return c;
+    }
+    const cells = keptCells(), shown = cells.slice(0, 8), k = shown.length <= 3 ? 2 : 1, gap = 3;
+    const c = canvasOf(Math.max(1, shown.length * (m.w * k + gap) - gap), m.h * k), g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+    shown.forEach((i, n) => g.drawImage(ced.keyed, (i % m.cols) * m.w, Math.floor(i / m.cols) * m.h, m.w, m.h, n * (m.w * k + gap), 0, m.w * k, m.h * k));
+    return c;
+  }
+  function renderKeep() {
+    const box = $c("akcellkeep");
+    box.hidden = !offersKeep();
+    if (box.hidden) return;
+    const cells = keptCells(), names = ced.map.cells.map((c) => c.name), Icons = window.ArmoryIcons;
+    // just the icons changed, until the pilot picks (and only once there are some)
+    if (!ced.saveChosen) ced.save = cells.length ? "icons" : "sheet";
+    const what = Icons.describe(cells, names);
+    const opt = (save, title, line, off) => {
+      const input = el("input", { type: "radio", name: "akkeep", value: save });
+      input.checked = ced.save === save; input.disabled = off;
+      input.addEventListener("change", () => { ced.save = save; ced.saveChosen = true; renderKeep(); });
+      return el("label", { class: "akkeepopt" + (ced.save === save ? " on" : "") + (off ? " off" : "") },
+        input, el("span", { class: "akkeepart" }, keepArt(save)),
+        el("span", { class: "akkeepwords" }, el("b", { text: title }), el("span", { class: "dim small", text: line })));
+    };
+    box.replaceChildren(el("legend", { class: "small", text: "Add to Armory keeps" }),
+      opt("icons", cells.length ? (cells.length === 1 ? `Just this icon: ${what}` : `Just these ${what}`) : "Just the icons you change",
+        cells.length ? "Worn over whatever icons you use: only these change in the game." : "Change an icon first.", !cells.length),
+      opt("sheet", `The entire sheet (${ced.map.cells.length} icons)`, "All of them as shown here. Wearing it replaces your whole icons sheet.", false));
+  }
+
   function renderCells() {
-    renderCellGrid(); renderCellDetail(); renderHud();
+    renderCellGrid(); renderCellDetail(); renderHud(); renderKeep();
     $c("akcellcount").textContent = ced.changed.size ? `${ced.changed.size} changed` : "";
     for (const b of $c("akcellacts").querySelectorAll("button")) b.disabled = !ced.changed.size;
   }
 
   /**
    * Opens the cell editor. opts: { kind, title, sheetUrl, name, doorUrl?, pictureUrl?, actions: [{ label,
-   * primary?, run(bytes, name) -> Promise<string> }], done?(note) }. Each action gets the edited sheet
-   * as PNG bytes. pictureUrl draws a part from a description ({prompt, width, height, layer}).
+   * primary?, keeps?, run(bytes, name, { cells }) -> Promise<string> }], done?(note) }. Each action gets the
+   * edited sheet as PNG bytes. An action with `keeps` (Add to Armory) follows the pilot's choice for an
+   * icons sheet: the entire sheet (cells undefined), or just the icons changed (only those cells kept in
+   * the picture, and `cells` lists them). patch: { url, cells } opens a single-icon item over the sheet
+   * at sheetUrl, so saving its icons again keeps them. pictureUrl draws a part from a description
+   * ({prompt, width, height, layer}).
    */
   async function editCells(opts) {
     cellDialog();
@@ -792,8 +845,10 @@ window.ArmoryKit = (() => {
         for (const x of $c("akcellacts").querySelectorAll("button")) x.disabled = true;
         cellNote("Saving…");
         try {
-          const blob = await new Promise((done) => ced.sheet.toBlob(done, "image/png"));
-          const note = await a.run(new Uint8Array(await blob.arrayBuffer()), $c("akcellname").value.trim() || opts.name);
+          const icons = a.keeps && offersKeep() && ced.save === "icons", cells = icons ? keptCells() : undefined;
+          let name = $c("akcellname").value.trim() || opts.name;
+          if (icons && !opts.patch && name === opts.name) name = window.ArmoryIcons.suggestName(cells, ced.map.cells.map((c) => c.name));
+          const note = await a.run(await savedBytes(icons ? "icons" : "sheet"), name, { cells });
           cdlg.close(); opts.done?.(note);
         } catch (e) { cellNote(e.message || "Couldn't save it.", false); for (const x of $c("akcellacts").querySelectorAll("button")) x.disabled = false; }
       });
@@ -807,7 +862,17 @@ window.ArmoryKit = (() => {
       const sheet = canvasOf(bmp.width, bmp.height); sheet.getContext("2d").drawImage(bmp, 0, 0);
       const original = canvasOf(bmp.width, bmp.height); original.getContext("2d").drawImage(bmp, 0, 0);
       const door = opts.doorUrl ? await load(opts.doorUrl).catch(() => null) : null;
-      ced = { map: m, sheet, original, keyed: keyBlack(sheet), door, pick: m.cells.findIndex((c) => !c.unused), changed: new Set(), layer: "contents", scope: "all", pictureUrl: opts.pictureUrl };
+      // a single-icon item being edited: its icons over the sheet, kept again when saved as icons
+      const keep = opts.patch?.cells ?? [];
+      if (keep.length) {
+        const Icons = window.ArmoryIcons, grid = Icons.gridOf(opts.kind), p = await Icons.rgbaOf(opts.patch.url);
+        for (const c of [sheet, original]) {
+          const g = c.getContext("2d"), d = g.getImageData(0, 0, c.width, c.height);
+          Icons.copyCells(d.data, p.rgba, c.width, grid, keep); g.putImageData(d, 0, 0);
+        }
+      }
+      ced = { map: m, kind: opts.kind, sheet, original, keyed: keyBlack(sheet), door, pick: keep.length ? keep[0] : m.cells.findIndex((c) => !c.unused), changed: new Set(), layer: "contents", scope: "all", pictureUrl: opts.pictureUrl,
+        keep: new Set(keep), keepsChoice: opts.actions.some((a) => a.keeps), save: "icons" };
       if (opts.kind === "icons" && bmp.width === 234 && bmp.height === 144) buildLayers();
       cellNote("");
       renderCells();

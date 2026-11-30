@@ -100,7 +100,9 @@ async function wearSet(set) {
         done.push(`${s.member.name} as the ${s.where}`);
       } else {
         await postJson("/armory/slot", { kind: s.kind, ship: 0, id: s.member.id });
-        if (s.kind !== "banner") globalThis.dareGraphics?.set(s.kind, await bytesOf(`${ACCT}/armory/sheet?id=${s.member.id}`));
+        // single icons go over the sheet in use, so graphics-armory.js composes that kind afresh
+        if (globalThis.ArmoryIcons?.holdsCells(s.kind) && globalThis.dareArmoryCells) await globalThis.dareArmoryCells(s.kind);
+        else if (s.kind !== "banner") globalThis.dareGraphics?.set(s.kind, await bytesOf(`${ACCT}/armory/sheet?id=${s.member.id}`));
         done.push(`${s.member.name} as ${s.where.toLowerCase()}`);
       }
     }

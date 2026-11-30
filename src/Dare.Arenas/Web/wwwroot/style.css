@@ -1189,6 +1189,18 @@ dialog.akcells::backdrop { background:#000a; }
 .akcellrow input[type="text"] { min-width:0; font-size:.85rem; }
 .akcellrow input[type="range"] { accent-color:var(--accent); min-width:0; }
 .akcellright.busy { opacity:.6; pointer-events:none; }
+/* what Add to Armory keeps: the entire sheet, or just the icons changed (each with a preview of exactly that) */
+.akkeep { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px; margin:14px 0 0; padding:0; border:0; }
+.akkeep legend { padding:0 0 6px; color:var(--dim); font:700 .7rem/1 var(--label); letter-spacing:.16em; text-transform:uppercase; }
+.akkeepopt { display:grid; grid-template-columns:auto auto 1fr; align-items:center; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+.akkeepopt.on { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 8%, transparent); }
+.akkeepopt.off { opacity:.55; cursor:default; }
+.akkeepopt input { accent-color:var(--accent); margin:0; }
+.akkeepart { display:grid; place-items:center; min-width:56px; min-height:48px; padding:3px; background:#000; border-radius:4px; }
+.akkeepart canvas { display:block; max-width:140px; image-rendering:pixelated; }
+.akkeepwords { display:grid; gap:2px; min-width:0; }
+/* a single-icon item's card: just its icons (armory-icons.js cellsArt) */
+canvas.akicons { display:block; margin:auto; max-width:100%; image-rendering:pixelated; }
 /* the drawing popup (armory-kit busy / site busy.js): a spinner, what's being made, the time, Cancel */
 dialog.akbusy { display:grid; justify-items:center; gap:10px; min-width:min(320px, calc(100vw - 32px)); padding:24px 28px 20px; background:var(--panel, var(--bg, #0b1119)); color:var(--text, #eef3fa); border:1px solid var(--line2, #4a6179); border-radius:12px; text-align:center; }
 dialog.akbusy::backdrop { background:#0009; }

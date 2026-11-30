@@ -1,7 +1,8 @@
 namespace Dare.Arenas.Core;
 
 /// <summary>One sheet in a pilot's armory: a weapon, item, effect, map art or banner (its image is fetched separately).</summary>
-public sealed record ArmoryItem(long Id, string Kind, string Name, string Source, string Created, string Prompt = "");
+/// <summary><see cref="Cells"/>: "" for a whole sheet, else the cells it holds ("13,23"), worn over the sheet in use (AccountStore.ArmoryPatches.cs).</summary>
+public sealed record ArmoryItem(long Id, string Kind, string Name, string Source, string Created, string Prompt = "", string Cells = "");
 
 /// <summary>
 /// A weapon graphic the armory holds: the game's sheet of that name, its exact size (the game
@@ -68,9 +69,9 @@ public sealed partial class AccountStore
         lock (_gate)
         {
             var items = new List<ArmoryItem>();
-            using (var c = Cmd("SELECT id, kind, name, source, created, prompt FROM armory_items WHERE person_id = $p ORDER BY id", ("$p", PersonKey(accountId))))
+            using (var c = Cmd("SELECT id, kind, name, source, created, prompt, cells FROM armory_items WHERE person_id = $p ORDER BY id", ("$p", PersonKey(accountId))))
             using (var r = c.ExecuteReader())
-                while (r.Read()) items.Add(new ArmoryItem(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5)));
+                while (r.Read()) items.Add(new ArmoryItem(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6)));
             var slots = ArmoryKinds.ToDictionary(k => k.Name, _ => new long[ShipSlots + 1]);
             using (var c = Cmd("SELECT kind, ship, item_id FROM armory_slots WHERE account_id = $a", ("$a", accountId)))
             using (var r = c.ExecuteReader())
@@ -93,13 +94,18 @@ public sealed partial class AccountStore
         }
     }
 
-    /// <summary>Adds a weapon sheet to the armory; <paramref name="itemId"/> is its id. <paramref name="prompt"/> is what it was drawn from, if anything.</summary>
-    public Result AddArmoryItem(long accountId, string? kind, string? name, string source, byte[] image, out long itemId, string? prompt = null)
+    /// <summary>
+    /// Adds a weapon sheet to the armory; <paramref name="itemId"/> is its id. <paramref name="prompt"/> is what it was drawn from, if anything.
+    /// <paramref name="cells"/> keeps just those cells of a sheet of icons (the image is still the whole sheet's size); null keeps it whole.
+    /// </summary>
+    public Result AddArmoryItem(long accountId, string? kind, string? name, string source, byte[] image, out long itemId, string? prompt = null,
+        IReadOnlyCollection<int>? cells = null)
     {
         itemId = 0;
         if (FindArmoryKind(kind) is not { } k) return Fail("That isn't something the armory keeps.");
         if (!ShipSources.Contains(source)) return Fail("Unknown source.");
         if (!IsArmorySheet(k, image, out var why)) return Fail(why);
+        if (CleanCells(k, cells, out why) is not { } kept) return Fail(why);
         if (k.Name == "banner") image = BannerFile.Normalise(image); // the game's own 8-bit file, whatever it came as
         var clean = CleanShipName(string.IsNullOrWhiteSpace(name) ? k.Label : name);
         long id = 0;
@@ -109,8 +115,8 @@ public sealed partial class AccountStore
                 return Fail("Sign in again first.");
             if (Scalar("SELECT COUNT(*) FROM armory_items WHERE person_id = $p", ("$p", PersonKey(accountId))) >= MaxArmoryItems)
                 return Fail($"Your Armory is full ({MaxArmoryItems}). Remove one first.");
-            Run("INSERT INTO armory_items(account_id, person_id, kind, name, source, png, created, prompt) VALUES($a, $who, $k, $n, $s, $p, $c, $pr)", ("$who", PersonKey(accountId)),
-                ("$a", accountId), ("$k", k.Name), ("$n", clean), ("$s", source), ("$p", image), ("$c", Now()), ("$pr", CleanPrompt(prompt)));
+            Run("INSERT INTO armory_items(account_id, person_id, kind, name, source, png, created, prompt, cells) VALUES($a, $who, $k, $n, $s, $p, $c, $pr, $cl)", ("$who", PersonKey(accountId)),
+                ("$a", accountId), ("$k", k.Name), ("$n", clean), ("$s", source), ("$p", image), ("$c", Now()), ("$pr", CleanPrompt(prompt)), ("$cl", kept));
             id = Scalar("SELECT last_insert_rowid()");
             return Ok("Added to your Armory.");
         });
@@ -124,6 +130,7 @@ public sealed partial class AccountStore
         if (Scalar("SELECT COUNT(*) FROM armory_items WHERE id = $id AND person_id = $p", ("$id", itemId), ("$p", PersonKey(accountId))) == 0)
             return Fail("That isn't in your Armory.");
         Run("DELETE FROM armory_slots WHERE item_id = $id", ("$id", itemId)); // every name of the account that had it equipped
+        Run("DELETE FROM armory_patches WHERE item_id = $id", ("$id", itemId));
         Run("DELETE FROM armory_items WHERE id = $id", ("$id", itemId));
         return Ok("Removed from your Armory.");
     });
@@ -145,9 +152,15 @@ public sealed partial class AccountStore
                 Run("DELETE FROM armory_slots WHERE account_id = $a AND kind = $k AND ship = $s", ("$a", accountId), ("$k", k.Name), ("$s", ship));
                 return Ok($"{k.Label} on {where}: back to the default.");
             }
-            if (Scalar("SELECT COUNT(*) FROM armory_items WHERE id = $id AND person_id = $p AND kind = $k",
-                    ("$id", itemId), ("$p", PersonKey(accountId)), ("$k", k.Name)) == 0)
-                return Fail($"That isn't {k.Label.ToLowerInvariant()} in your Armory.");
+            string? cells = null, name = "";
+            using (var c = Cmd("SELECT cells, name FROM armory_items WHERE id = $id AND person_id = $p AND kind = $k",
+                       ("$id", itemId), ("$p", PersonKey(accountId)), ("$k", k.Name)))
+            using (var r = c.ExecuteReader())
+                if (r.Read()) (cells, name) = (r.GetString(0), r.GetString(1));
+            if (cells is null) return Fail($"That isn't {k.Label.ToLowerInvariant()} in your Armory.");
+            // single icons go over the sheet in use instead of taking its place
+            if (cells.Length > 0)
+                return ship == 0 ? WearArmoryPatch(accountId, k, itemId, name, ParseCells(cells)) : Fail($"{name} goes over every ship's {k.Label.ToLowerInvariant()}.");
             Run("INSERT OR REPLACE INTO armory_slots(account_id, kind, ship, item_id) VALUES($a, $k, $s, $id)",
                 ("$a", accountId), ("$k", k.Name), ("$s", ship), ("$id", itemId));
             return Ok($"{k.Label} on {where}.");

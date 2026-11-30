@@ -605,12 +605,13 @@ function toBase64(bytes) {
 }
 
 /** Adds a picture to the pilot's Armory (ships through the shipyard API); returns a note for the message. */
-async function keepOnAccount(slot, bytes, name, source, prompt = "") {
+async function keepOnAccount(slot, bytes, name, source, prompt = "", cells = undefined) {
   const ship = isShipSlot(slot.name);
   const api = ship ? "shipyard" : "armory", where = "Armory";
   const payload = { name: (name || slot.label).slice(0, 40), source, sheet: toBase64(bytes) };
   if (prompt) payload.prompt = prompt; // kept, so shared ones can be found by it
   if (!ship) payload.kind = slot.name;
+  if (cells) payload.cells = cells; // just those icons (armory-icons.js)
   try {
     const { status, body } = await post(`${ACCT}/${api}/add`, JSON.stringify(payload), "application/json");
     if (status === 401) return ` Sign in to the site to keep it in your ${where} as well.`;
@@ -690,6 +691,14 @@ function dlButton(label, extra = "") {
 /** Puts one of the pilot's saved items on the arena's `slot`. */
 async function useSaved(arena, slot, item) {
   msg($("gfxmsg"), `Putting ${item.name} on ${slot.label}…`, true);
+  // single icons (armory-icons.js) go over the arena's own sheet: only their icons change
+  if (window.ArmoryIcons?.isPatch(item)) {
+    try {
+      const bytes = await window.ArmoryIcons.compose(slot.name, imageUrl(arena, slot.name), [{ url: item.url, cells: item.cells }]);
+      await setGraphic(arena, slot, new Blob([bytes], { type: "image/png" }));
+    } catch (e) { msg($("gfxmsg"), e.message || `Couldn't put ${item.name} on.`, false); }
+    return;
+  }
   const r = await fetch(item.url, { credentials: "same-origin" });
   if (!r.ok) return msg($("gfxmsg"), `Couldn't load ${item.name}.`, false);
   await setGraphic(arena, slot, await r.blob());
@@ -784,12 +793,16 @@ function savedShelf(arena, slots, pick) {
   box.append(el("span", { class: "savedtag", text: "Yours" }), list);
   for (const it of mine) {
     const slot = it.slot ?? pick;
-    const art = iconCanvas(40, it.name);
-    const img = new Image();
-    img.addEventListener("load", () => showIcon(art, img, slot.name));
-    img.src = it.url;
+    let art;
+    if (window.ArmoryIcons?.isPatch(it)) art = window.ArmoryIcons.cellsArt(it.url, it.kind, it.cells, 1); // just its icons
+    else {
+      art = iconCanvas(40, it.name);
+      const img = new Image();
+      img.addEventListener("load", () => showIcon(art, img, slot.name));
+      img.src = it.url;
+    }
     const partOf = window.ArmorySets?.partOf(saved?.sets, it.set) ?? "";
-    const b = el("button", { type: "button", class: "savedthumb", title: `${it.name}: put it on ${slot.label}${partOf ? ` (${partOf})` : ""}` }, art, el("span", { class: "name", text: it.name }),
+    const b = el("button", { type: "button", class: "savedthumb", title: `${it.name}: put it on ${slot.label}${window.ArmoryIcons?.isPatch(it) ? ", over this arena's icons" : ""}${partOf ? ` (${partOf})` : ""}` }, art, el("span", { class: "name", text: it.name }),
       partOf ? el("span", { class: "set", text: partOf }) : null);
     b.addEventListener("click", () => void useSaved(arena, slot, it));
     const dl = dlButton(`Download ${it.name}`, "savedget");
@@ -839,9 +852,15 @@ async function useSet(arena, set) {
     msg($("gfxmsg"), `Putting ${s.member.name} on ${slot.label}…`, true);
     try {
       const url = s.member.what === "ship" ? `${ACCT}/shipyard/sheet?id=${s.member.id}` : `${ACCT}/armory/sheet?id=${s.member.id}`;
-      const r = await fetch(url, { credentials: "same-origin" });
-      if (!r.ok) throw new Error(`Couldn't load ${s.member.name}.`);
-      const { body } = await post(`${API}/graphics/set?arena=${encodeURIComponent(arena)}&name=${slot.name}`, await r.blob(), "application/octet-stream");
+      const item = s.member.what === "ship" ? null : saved?.armory.find((i) => i.id === s.member.id);
+      let blob;
+      if (window.ArmoryIcons?.isPatch(item)) blob = new Blob([await window.ArmoryIcons.compose(slot.name, imageUrl(arena, slot.name), [{ url, cells: item.cells }])]); // over the arena's own icons
+      else {
+        const r = await fetch(url, { credentials: "same-origin" });
+        if (!r.ok) throw new Error(`Couldn't load ${s.member.name}.`);
+        blob = await r.blob();
+      }
+      const { body } = await post(`${API}/graphics/set?arena=${encodeURIComponent(arena)}&name=${slot.name}`, blob, "application/octet-stream");
       if (!body?.ok) throw new Error(webMessage(body?.message) || "It wasn't saved.");
       done.push(`${s.member.name} as ${slot.label}`);
     } catch (e) { failed.push(`${s.member.name}: ${e.message}`); }
@@ -862,8 +881,8 @@ function openArenaCells(arena, slot) {
         if (!await setGraphic(arena, slot, new Blob([bytes], { type: "image/png" }), { name, source: "uploaded" })) throw new Error($("gfxmsg").textContent || "Couldn't save it.");
         return $("gfxmsg").textContent;
       } },
-      { label: "Add to Armory", run: async (bytes, name) => {
-        const note = (await keepOnAccount(slot, bytes, name, "uploaded")).trim();
+      { label: "Add to Armory", keeps: true, run: async (bytes, name, { cells } = {}) => {
+        const note = (await keepOnAccount(slot, bytes, name, "uploaded", "", cells)).trim();
         if (!note.startsWith("Added")) throw new Error(note || "It wasn't added to your Armory.");
         return `${name} is in your Armory; this arena is unchanged.`;
       } },

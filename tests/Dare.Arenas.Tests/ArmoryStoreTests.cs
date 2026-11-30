@@ -149,4 +149,65 @@ public sealed class ArmoryStoreTests : IDisposable
         _s = Open();
         Assert.Equal(2, _s.Armory(_dare.Id).Items.Count); // once
     }
+
+    // Single icons: an item holding just some cells of the icons sheet, worn over the sheet in use.
+    [Fact]
+    public void single_icons_are_kept_apart_and_worn_over_the_sheet()
+    {
+        Assert.True(_s.AddArmoryItem(_dare.Id, "icons", "Whole", "uploaded", Png(234, 144, 1), out var whole).Ok);
+        Assert.True(_s.AddArmoryItem(_dare.Id, "icons", "Gun", "uploaded", Png(234, 144, 2), out var gun, cells: [13]).Ok);
+        Assert.True(_s.AddArmoryItem(_dare.Id, "icons", "Bombs", "uploaded", Png(234, 144, 3), out var bombs, cells: [23, 18, 23]).Ok);
+        Assert.True(_s.AddArmoryItem(_dare.Id, "icons", "Every cell", "uploaded", Png(234, 144, 4), out var every, cells: Enumerable.Range(0, 54).ToArray()).Ok);
+        var items = _s.Armory(_dare.Id).Items.ToDictionary(i => i.Id);
+        Assert.Equal("", items[whole].Cells);
+        Assert.Equal("13", items[gun].Cells);
+        Assert.Equal("18,23", items[bombs].Cells); // sorted, once each
+        Assert.Equal("", items[every].Cells); // every cell is just the whole sheet
+
+        Assert.False(_s.AddArmoryItem(_dare.Id, "icons", "None", "uploaded", Png(234, 144), out _, cells: []).Ok);
+        Assert.False(_s.AddArmoryItem(_dare.Id, "icons", "Off the sheet", "uploaded", Png(234, 144), out _, cells: [54]).Ok);
+        Assert.False(_s.AddArmoryItem(_dare.Id, "bombs", "A bomb", "uploaded", Png(160, 208), out _, cells: [1]).Ok); // kept whole
+
+        // the whole sheet and the single icons are worn together: icons go over, not in its place
+        Assert.True(_s.SetArmorySlot(_dare.Id, "icons", 0, whole).Ok);
+        Assert.True(_s.SetArmorySlot(_dare.Id, "icons", 0, gun).Ok);
+        Assert.True(_s.SetArmorySlot(_dare.Id, "icons", 0, bombs).Ok);
+        Assert.Equal(whole, _s.Armory(_dare.Id).Slots["icons"][0]);
+        Assert.Equal([gun, bombs], _s.ArmoryPatches(_dare.Id));
+        Assert.False(_s.SetArmorySlot(_other.Id, "icons", 0, gun).Ok); // not theirs
+
+        // the whole sheet back to the default leaves the icons on
+        Assert.True(_s.SetArmorySlot(_dare.Id, "icons", 0, 0).Ok);
+        Assert.Equal([gun, bombs], _s.ArmoryPatches(_dare.Id));
+
+        // one for the same icon takes the other off, so each cell has one answer
+        Assert.True(_s.AddArmoryItem(_dare.Id, "icons", "Gun 2", "uploaded", Png(234, 144, 5), out var gun2, cells: [13, 30]).Ok);
+        var r = _s.SetArmorySlot(_dare.Id, "icons", 0, gun2);
+        Assert.True(r.Ok);
+        Assert.Contains("replaces", r.Message);
+        Assert.Equal([bombs, gun2], _s.ArmoryPatches(_dare.Id));
+
+        Assert.True(_s.TakeOffArmoryPatch(_dare.Id, bombs).Ok);
+        Assert.False(_s.TakeOffArmoryPatch(_dare.Id, bombs).Ok);
+        Assert.True(_s.RemoveArmoryItem(_dare.Id, gun2).Ok);
+        Assert.Empty(_s.ArmoryPatches(_dare.Id)); // taken off with it
+
+        // a single icon isn't a sheet others can keep
+        Assert.False(_s.AddGalleryFromSaved(_dare.Id, "armory", gun, null, 0, null, null).Ok);
+    }
+
+    [Fact]
+    public void worn_single_icons_load_onto_another_name_and_survive_a_restart()
+    {
+        Assert.True(_s.AddArmoryItem(_dare.Id, "icons", "Gun", "uploaded", Png(234, 144, 2), out var gun, cells: [13]).Ok);
+        Assert.True(_s.SetArmorySlot(_dare.Id, "icons", 0, gun).Ok);
+        Assert.True(_s.AddPilot(_dare.Id, "dare two", out var two).Ok);
+        Assert.True(_s.CopyLoadout(_dare.Id, "dare", "dare two", LoadoutParts.Armory).Ok);
+        Assert.Equal([gun], _s.ArmoryPatches(two!.Id));
+        _s.Dispose();
+        SqliteConnection.ClearAllPools();
+        _s = Open();
+        Assert.Equal("13", _s.Armory(_dare.Id).Items.Single().Cells);
+        Assert.Equal([gun], _s.ArmoryPatches(_dare.Id));
+    }
 }

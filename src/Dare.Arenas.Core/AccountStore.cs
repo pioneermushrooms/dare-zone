@@ -175,6 +175,7 @@ public sealed partial class AccountStore : IDisposable
         CreateFeatureTables();
         CreateInboxTables();
         MoveWeaponGraphicsToArmory();
+        CreateArmoryPatchTables();
         EnsurePeople(backup);
         CreateTutorialTable();
         AddLibraryPersons();
