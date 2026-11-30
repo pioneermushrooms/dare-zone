@@ -5,8 +5,16 @@ public enum GameRule { None, Ctf, HoldBase }
 
 /// <summary>An arena's rules settings (GameMode:*). Spec: docs/superpowers/specs/2026-11-29-game-mode-phase4-rules-design.md.</summary>
 public sealed record RulesConfig(GameRule Rule, int Lives, int WinScore, int RoundReward, int CaptureReward,
-    bool CtfNeedOwnFlag, int CtfReturnSec, int HoldBaseSec, int HoldBaseReward)
+    bool CtfNeedOwnFlag, int CtfReturnSec, int HoldBaseSec, int HoldBaseReward, bool Goals = false)
 {
+    /// <summary>What the round score counts: captures (CTF), base holds, goals (a ball game with no rule: Goals), or kills.</summary>
+    public string ScoreWord => Rule switch
+    {
+        GameRule.Ctf => "captures",
+        GameRule.HoldBase => "base holds",
+        _ => Goals ? "goals" : "kills",
+    };
+
     /// <summary>Whether the arena uses any of the rules; when false it behaves as before Phase 4.</summary>
     public bool Any => Rule != GameRule.None || Lives > 0 || WinScore > 0;
 
