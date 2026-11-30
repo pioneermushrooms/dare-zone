@@ -1,519 +1,626 @@
-// The in-game Graphics overlay (in the game: Esc then G, or F8). Ships: each of the eight ships
-// can wear a sheet of the pilot's own, from an upload or the ship generator, kept in their
-// shipyard on their account and put back on whenever they fly.
-//
-// A sheet is the layout the game reads ship1..ship8 in: 40 square frames in 10 columns and 4 rows
-// (360x144 for stock 36-pixel ships). Frame 0, top left, is the ship nose-up; each next frame, in
-// row order, is turned 9 degrees further clockwise. When a new ship's art faces some other way, the
-// pilot clicks the frame that points up and it becomes frame 0 (clockwise order kept). The game itself is reached through globalThis.dareShips (play/start.mjs).
-import { busy as drawingPopup, aborted } from "./busy.js?v=1";
-import { partOf } from "./graphics-sets.js?v=2";
-const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
-const FRAMES = 40, COLS = 10, ROWS = 4;
-const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
-const API = "/account/api/shipyard";
+// The in-game Armory overlay (in the game: Esc then G, or F8), laid out as the Armory page
+// (/account/armory): a group per kind, each with its own Upload and Generate, then its cards: the
+// game's own picture (Default) first, then the pilot's; the one worn says so. Tabs (graphics-other.js):
+//   Ships: the shipyard, worn on the ship picked in the bar above (1 Warbird … 8 Shark).
+//   Weapons: bullets, bombs, mines, shrapnel, repel, rocket; the bar picks Every ship or one ship
+//     (bullets, bombs, mines and shrapnel can wear one just for that ship's shots).
+//   Items & effects: everything else the Armory keeps, by section (Items, Effects, Map art, Screen, HUD, Banners).
+// Cards, type grids, Watch it fly, the opened card, the cell editor, the drawing popup and the new
+// picture's preview come from /account/armory-kit.js (window.ArmoryKit), the same as the Armory page.
+// Wearing reaches the game at once through graphics-armory.js. Text goes in with textContent only.
+import { SHIPS, ACCT, HEADERS, shipUrl, itemUrl, stockUrl, holdsCells, getJson, postJson, bytesOf, wearKind, wearShip } from "./graphics-armory.js?v=31";
+import { noteSets, partOf } from "./graphics-sets.js?v=3";
 
+const Kit = () => window.ArmoryKit, Icons = () => window.ArmoryIcons, Sets = () => window.ArmorySets;
 const $ = (id) => document.getElementById(id);
 const dialog = $("graphics");
-const shipList = $("gfx-shiplist");
-const current = $("gfx-current");
-const currentSheet = $("gfx-current-sheet");
-const currentLabel = $("gfx-current-label");
-const actions = $("gfx-actions");
-const genChoice = $("gfx-genchoice");
-const promptForm = $("gfx-prompt");
-const review = $("gfx-review");
-const reviewSpin = $("gfx-review-spin");
-const reviewSheet = $("gfx-review-sheet");
-const reviewNote = $("gfx-review-note");
-const applyTo = $("gfx-applyto");
-const statusLine = $("gfx-status");
-const yardBox = $("gfx-yard");
-const yardList = $("gfx-yardlist");
-const yardNote = $("gfx-yardnote");
-const fileInput = $("gfx-file");
+const gen = $("gfx-gen");
+const el = (tag, props, ...kids) => {
+  const e = document.createElement(tag);
+  if (props) for (const [k, v] of Object.entries(props)) { if (k === "text") e.textContent = v; else if (k === "class") e.className = v; else e.setAttribute(k, v); }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+};
+// Items & effects, by section (the Armory page's order).
+const SECTIONS = [["Items", "Items"], ["Effects", "Effects"], ["Map", "Map art"], ["Screen", "Screen"], ["HUD", "HUD"], ["Banners", "Banners"]];
 
-let selected = 1; // the ship (1..8) being looked at
-let yard = null; // { ships, slots, max } when signed in, else null
-let pending = null; // { sheet (canvas), name, source, again, front } awaiting Approve
+let tab = "ships"; // "ships", "Weapons" or "other" (Items & effects)
+let section = "Items"; // the Items & effects section shown
+let shipPick = 1; // Ships: the ship (1..8) that Wear puts a ship on
+let weaponPick = 0; // Weapons: 0 = every ship, else the ship (1..8) whose shots wear it
+let armory = null, yard = null, signedIn = true;
+let pending = null; // the new picture in the window: { bytes, kind, title, source, prompt, name, again, note, sheet? }
 let busy = false;
-let currentShown = null; // { sheet, stem } of the ship shown as current, for Download
+const stockShips = new Map(); // ship slot -> the game's own sheet (a canvas), learnt while it shows
 
-// ---- sheets: canvases holding a 10x4 sheet -------------------------------------------------
-const isSheet = (w, h) => w >= 80 && w % COLS === 0 && h === (w / COLS) * ROWS;
-
-function canvasOf(w, h) {
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  return c;
-}
-
-function sheetFromRgba({ width, height, rgba }) {
-  const c = canvasOf(width, height);
-  c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
-  return c;
-}
-
-/** Decodes an image file with pure black keyed out (see-through in SubSpace art), as the game does. */
-async function sheetFromBlob(blob) {
-  const bitmap = await createImageBitmap(blob);
-  if (!isSheet(bitmap.width, bitmap.height)) {
-    const size = `${bitmap.width}×${bitmap.height}`;
-    bitmap.close();
-    throw new Error(`A ship sheet is 40 square frames in 10 columns and 4 rows (360×144 for stock ships). That one is ${size}.`);
-  }
-  const c = canvasOf(bitmap.width, bitmap.height);
-  const g = c.getContext("2d");
-  g.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  const data = g.getImageData(0, 0, c.width, c.height);
-  const px = data.data;
-  for (let i = 0; i < px.length; i += 4) if (!px[i] && !px[i + 1] && !px[i + 2]) px[i + 3] = 0;
-  g.putImageData(data, 0, 0);
-  return c;
-}
-
-const sheetFromBase64 = (b64) => sheetFromBlob(new Blob([Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))], { type: "image/png" }));
-
-/** The same sheet with frame `front` as frame 0, still clockwise (Maigent's rebase_ship_heading). */
-function rebased(sheet, front) {
-  const side = sheet.width / COLS;
-  const c = canvasOf(sheet.width, sheet.height);
-  const g = c.getContext("2d");
-  for (let i = 0; i < FRAMES; i++) {
-    const from = (i + front) % FRAMES;
-    g.drawImage(sheet, (from % COLS) * side, Math.floor(from / COLS) * side, side, side, (i % COLS) * side, Math.floor(i / COLS) * side, side, side);
-  }
-  return c;
-}
-
-async function pngBytes(sheet) {
-  const blob = await new Promise((resolve) => sheet.toBlob(resolve, "image/png"));
-  return new Uint8Array(await blob.arrayBuffer());
-}
-
-/** A file name from a ship's name: "Bronze Gunship" -> "bronze-gunship". */
-const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-
-/** Saves bytes as a file in the browser's downloads (PNG or BMP, by what they are). */
-function saveFile(bytes, stem) {
-  const png = bytes[0] === 0x89 && bytes[1] === 0x50;
-  const url = URL.createObjectURL(new Blob([bytes], { type: png ? "image/png" : "image/bmp" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${stem}.${png ? "png" : "bmp"}`;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
-
-function base64(bytes) {
+// ---- small things ----------------------------------------------------------------------------------
+function say(text, ok = true) { $("gfx-msg").textContent = text || ""; $("gfx-msg").className = "msg " + (ok ? "ok" : "bad"); }
+const genNote = (text, ok = true) => { $("gfx-genmsg").textContent = text || ""; $("gfx-genmsg").className = "msg " + (ok ? "ok" : "bad"); };
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+const kindOf = (name) => armory?.kinds.find((k) => k.name === name);
+const groupOf = (k) => k.group ?? "Weapons";
+const labelOf = (name) => (name === "ship" ? "Ship" : kindOf(name)?.label ?? name);
+const what = (name) => labelOf(name).toLowerCase();
+const shipLabel = (s) => (s ? SHIPS[s - 1] : "every ship");
+/** The ship a kind's Wear is for: the Weapons bar's pick for per-ship weapons, else every ship (0). */
+const targetOf = (name) => (kindOf(name)?.perShip ? weaponPick : 0);
+function b64(bytes) {
   let s = "";
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
-
-// ---- drawing: spinning previews and whole sheets -------------------------------------------
-const spinners = new Map(); // display canvas -> sheet canvas
-let spinTimer = 0;
-
-function spin(display, sheet) {
-  if (sheet) spinners.set(display, sheet); else { spinners.delete(display); display.getContext("2d").clearRect(0, 0, display.width, display.height); }
-  if (!spinTimer && spinners.size) {
-    let frame = 0;
-    spinTimer = setInterval(() => {
-      frame = (frame + 1) % FRAMES;
-      for (const [d, s] of spinners) drawFrame(d, s, frame);
-    }, 65); // the generator's own spin preview speed
-  }
-  if (sheet) drawFrame(display, sheet, 0);
+const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+const slug = (text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "picture";
+function saveFile(bytes, stem) {
+  const png = bytes[0] === 0x89 && bytes[1] === 0x50;
+  const a = el("a", { href: URL.createObjectURL(new Blob([bytes], { type: png ? "image/png" : "image/bmp" })), download: `${slug(stem)}.${png ? "png" : "bmp"}` });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }
-
-function drawFrame(display, sheet, frame) {
-  const side = sheet.width / COLS;
-  const g = display.getContext("2d");
-  g.imageSmoothingEnabled = false;
-  g.clearRect(0, 0, display.width, display.height);
-  g.drawImage(sheet, (frame % COLS) * side, Math.floor(frame / COLS) * side, side, side, 0, 0, display.width, display.height);
+async function download(url, stem) {
+  try { saveFile(url instanceof HTMLCanvasElement ? await pngOf(url) : await bytesOf(url), stem); }
+  catch { say(`Couldn't download ${stem}.`, false); }
 }
-
-function showSheet(display, sheet) {
-  display.width = sheet ? sheet.width : 360;
-  display.height = sheet ? sheet.height : 144;
-  const g = display.getContext("2d");
-  g.clearRect(0, 0, display.width, display.height);
-  if (sheet) g.drawImage(sheet, 0, 0);
+async function pngOf(canvas) {
+  const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+  return new Uint8Array(await blob.arrayBuffer());
 }
+function canvasOf(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+/** Pure black see-through, as the game draws it. */
+async function keyed(bytes) { return Kit().keyBlack(await createImageBitmap(new Blob([bytes]))); }
 
-function stopSpinning() {
-  clearInterval(spinTimer);
-  spinTimer = 0;
-  spinners.clear();
-}
-
-// ---- the server's shipyard -------------------------------------------------------------------
-async function call(path, body, signal) {
-  const response = await fetch(API + path, {
-    signal,
-    method: body ? "POST" : "GET",
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: body ? HEADERS : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (response.status === 401) { yard = null; throw new Error("Sign in to keep ships in your Armory."); }
-  if (!response.ok || data.ok === false) throw new Error(data.message || "That didn't work. Try again.");
-  return data;
-}
-
-async function loadYard() {
+// ---- loading -----------------------------------------------------------------------------------------
+async function load() {
   try {
-    yard = await call("");
-  } catch {
-    yard = null;
+    [armory, yard] = await Promise.all([getJson("/armory"), getJson("/shipyard")]);
+    signedIn = true;
+    noteSets(armory.sets);
+  } catch (e) {
+    armory = null; yard = null;
+    signedIn = e.status !== 401;
+    if (signedIn) say(e.message, false);
   }
-  return yard;
 }
 
-async function sheetBytes(id) {
-  const response = await fetch(`${API}/sheet?id=${encodeURIComponent(id)}`, { credentials: "same-origin" });
-  if (!response.ok) throw new Error("Couldn't load that ship.");
-  return new Uint8Array(await response.arrayBuffer());
+/** The game's own sheet for ship `n` (a canvas), as the game draws it while none of the pilot's is on it. */
+function stockShip(n) {
+  if (!(yard?.slots?.[n - 1])) {
+    const drawn = globalThis.dareShips?.sheet(n);
+    if (drawn) {
+      const c = canvasOf(drawn.width, drawn.height);
+      c.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(drawn.rgba), drawn.width, drawn.height), 0, 0);
+      stockShips.set(n, Kit().keyBlack(c));
+    }
+  }
+  return stockShips.get(n) ?? null;
 }
 
-/** Puts the pilot's saved ships on, as the game starts (and again whenever asked). */
-async function applyYard() {
-  const ships = globalThis.dareShips;
-  if (!ships || !(await loadYard())) return;
-  await Promise.all(yard.slots.map(async (id, i) => {
-    if (!id) return;
-    try { ships.set(i + 1, await sheetBytes(id)); } catch (error) { console.warn(`ship ${i + 1}:`, error); }
+// ---- buttons ---------------------------------------------------------------------------------------
+function button(text, onClick, cls = "small", title = "") {
+  const b = el("button", { type: "button", class: cls, text });
+  if (title) b.title = title;
+  b.addEventListener("click", onClick);
+  return b;
+}
+const dlBtn = (url, stem) => Kit().downloadButton(`Download ${stem}`, () => void download(url, stem));
+function removeBtn(label, onClick) {
+  const b = el("button", { type: "button", class: "akicon akdel", title: `Remove ${label}`, "aria-label": `Remove ${label}`, text: "✕" });
+  b.addEventListener("click", onClick);
+  return b;
+}
+const boomUrl = (name) => { const id = armory?.slots?.[name]?.[0]; return id ? itemUrl(id) : stockUrl(name); };
+const flyBtn = (opts) => button("Watch it fly", () => void Kit().watch({ boomUrl, ...opts }), "small ghost");
+const cellsBtn = (kind, sheetUrl, patch = null) => button("Edit…", () => openCells(kind, sheetUrl, patch), "small ghost", "Change it cell by cell: prompt, colour, upload");
+const artFor = (url, kind, label) => (Kit().hasTypes(kind) ? Kit().types(url, kind, label) : Kit().sprite(url, kind, label));
+
+// ---- ships -------------------------------------------------------------------------------------------
+const shipsOn = (id) => (yard?.slots ?? []).map((x, i) => (x === id ? SHIPS[i] : "")).filter(Boolean);
+function shipBadge(id) {
+  if ((yard?.slots?.[shipPick - 1] || 0) === id) return "Wearing";
+  if (!id) return "";
+  const on = shipsOn(id);
+  return on.length ? `On ${on.join(", ")}` : "";
+}
+function shipButtons(s) {
+  const out = [];
+  if ((yard.slots[shipPick - 1] || 0) !== s.id) out.push(button("Wear", () => void act(`Putting ${s.name} on the ${SHIPS[shipPick - 1]}…`, () => putShip(s, shipPick)), "small", `Fly it as the ${SHIPS[shipPick - 1]}`));
+  out.push(dlBtn(shipUrl(s.id), `${s.name} rotations`), removeBtn(s.name, () => void removeShip(s)));
+  return out;
+}
+function shipCard(s) {
+  return Kit().card({ name: s.name, badge: shipBadge(s.id), badgeKind: "on", art: Kit().sprite(shipUrl(s.id), "ship", s.name),
+    set: partOf(s.set), buttons: shipButtons(s), open: () => openCard(`ship:${s.id}`) });
+}
+function defaultShipButtons() {
+  const out = [];
+  if (yard.slots[shipPick - 1]) out.push(button("Wear", () => void act(`Back to the game's own ${SHIPS[shipPick - 1]}…`, () => putShip(null, shipPick))));
+  const sheet = stockShip(shipPick);
+  if (sheet) out.push(dlBtn(sheet, `${SHIPS[shipPick - 1]} rotations`));
+  return out;
+}
+function defaultShipCard() {
+  const sheet = stockShip(shipPick);
+  const art = sheet ? Kit().sprite(sheet, "ship", SHIPS[shipPick - 1]) : el("span", { class: "dim small gfxnoart", text: "Shows once the game has drawn it" });
+  return Kit().card({ name: "Default", badge: shipBadge(0), badgeKind: "on", art, cls: "default", buttons: defaultShipButtons(),
+    open: sheet ? () => openCard("default:ship") : null });
+}
+async function putShip(s, slot) {
+  await postJson("/shipyard/slot", { slot, id: s?.id ?? 0 });
+  await wearShip(slot, s?.id ?? 0);
+  await nextFrame();
+  return s ? `${s.name} flies as the ${SHIPS[slot - 1]} now.` : `The ${SHIPS[slot - 1]} is the game's own again.`;
+}
+async function removeShip(s) {
+  if (busy || !confirm(`Remove ${s.name} from your Armory?`)) return;
+  const slots = yard.slots.map((id, i) => (id === s.id ? i + 1 : 0)).filter(Boolean);
+  await act(`Removing ${s.name}…`, async () => {
+    const r = await postJson("/shipyard/remove", { id: s.id });
+    for (const n of slots) await wearShip(n, 0);
+    return r.message || `Removed ${s.name}.`;
+  });
+}
+
+// ---- weapons, items, effects -------------------------------------------------------------------------
+/** What kind `k` shows on the bar's ship: that ship's own, else the every-ship one, else the default (0). */
+function shownId(k) { const row = armory.slots?.[k] ?? [], s = targetOf(k); return (s && row[s]) || row[0] || 0; }
+function wornBadge(k, id) {
+  if (shownId(k) === id) return k === "banner" ? (id ? "Your banner" : "") : "Wearing";
+  if (!id) return "";
+  const row = armory.slots?.[k] ?? [];
+  const on = [row[0] === id ? "Every ship" : "", ...row.map((x, s) => (s && x === id ? SHIPS[s - 1] : ""))].filter(Boolean);
+  return on.length ? (on[0] === "Every ship" ? on.join(", ") : `On ${on.join(", ")}`) : "";
+}
+/** Wear item `id` of kind `k` (0: the default) on the bar's ship. On one ship, the every-ship one is worn by clearing that ship's own. */
+function wearItem(k, id, name) {
+  const row = armory.slots?.[k] ?? [], s = targetOf(k);
+  const put = s && id && id === row[0] ? 0 : id;
+  return act(`Wearing ${name}…`, async () => {
+    const r = await postJson("/armory/slot", { kind: k, ship: s, id: put });
+    await load();
+    await wearKind(armory, k, s);
+    await nextFrame();
+    if (Icons()?.isPatch({ cells: armory.items.find((i) => i.id === id)?.cells })) return r.message || `${name} is on.`;
+    if (k === "banner") return id ? `${name} is your banner now.` : "No banner now.";
+    return `You wear ${name}${s ? ` on the ${SHIPS[s - 1]}` : ""} now.`;
+  });
+}
+function itemButtons(it) {
+  const url = itemUrl(it.id);
+  if (Icons()?.isPatch(it)) {
+    const on = Icons().wearing(armory, it);
+    return [
+      on ? button("Take off", () => void act(`Taking off ${it.name}…`, async () => {
+        const r = await postJson("/armory/patch/off", { id: it.id }); await load(); await wearKind(armory, it.kind); return r.message;
+      })) : button("Wear", () => void wearItem(it.kind, it.id, it.name), "small", "Over the icons you wear"),
+      cellsBtn(it.kind, wornSheetUrl(it.kind), it), dlBtn(url, it.name), removeBtn(it.name, () => void removeItem(it))];
+  }
+  const out = [];
+  if (shownId(it.kind) !== it.id) out.push(button("Wear", () => void wearItem(it.kind, it.id, it.name), "small", it.kind === "banner" ? "Wear it as your banner" : `On ${shipLabel(targetOf(it.kind))}`));
+  if (Kit().flies(it.kind)) out.push(flyBtn({ title: it.name, kind: it.kind, sheetUrl: url }));
+  if (Kit().hasCells(it.kind)) out.push(cellsBtn(it.kind, url));
+  out.push(dlBtn(url, it.name), removeBtn(it.name, () => void removeItem(it)));
+  return out;
+}
+const patchBadge = (it) => (Icons().wearing(armory, it) ? "Wearing over" : Icons().describe(it.cells, Kit().CELLMAPS[it.kind]?.cells.map((c) => c.name)));
+const wornSheetUrl = (k) => { const id = armory?.slots?.[k]?.[0]; return id ? itemUrl(id) : stockUrl(k); };
+function itemCard(it) {
+  const url = itemUrl(it.id), patch = !!Icons()?.isPatch(it);
+  return Kit().card({ name: it.name, badge: patch ? patchBadge(it) : wornBadge(it.kind, it.id), badgeKind: patch && !Icons().wearing(armory, it) ? "" : "on",
+    art: patch ? Icons().cellsArt(url, it.kind, it.cells) : artFor(url, it.kind, it.name), buttons: itemButtons(it),
+    set: partOf(it.set), open: () => openCard(`item:${it.id}`) });
+}
+function defaultButtons(k) {
+  const url = stockUrl(k.name), row = armory.slots?.[k.name] ?? [], s = targetOf(k.name);
+  const out = [];
+  // On one ship with an every-ship picture worn, the game's own can't show on that ship alone.
+  if (shownId(k.name) && !(s && row[0])) out.push(button("Wear", () => void wearItem(k.name, 0, `the default ${k.label.toLowerCase()}`)));
+  if (Kit().flies(k.name)) out.push(flyBtn({ title: `Default ${k.label.toLowerCase()}`, kind: k.name, sheetUrl: url }));
+  if (Kit().hasCells(k.name)) out.push(cellsBtn(k.name, url));
+  out.push(dlBtn(url, k.name));
+  return out;
+}
+function defaultCard(k) {
+  return Kit().card({ name: "Default", badge: wornBadge(k.name, 0), badgeKind: "on", art: artFor(stockUrl(k.name), k.name, "Default"),
+    buttons: defaultButtons(k), cls: "default", open: () => openCard(`default:${k.name}`) });
+}
+async function removeItem(it) {
+  if (busy || !confirm(`Remove ${it.name} from your Armory?`)) return;
+  const on = (armory.slots[it.kind] ?? []).map((id, s) => (id === it.id ? s : -1)).filter((s) => s >= 0);
+  await act(`Removing ${it.name}…`, async () => {
+    const r = await postJson("/armory/remove", { id: it.id });
+    await load();
+    if (holdsCells(it.kind)) await wearKind(armory, it.kind);
+    else for (const s of on) await wearKind(armory, it.kind, s);
+    return r.message || `Removed ${it.name}.`;
+  });
+}
+
+// ---- an opened card: big, each of its pictures to enlarge, every action, and Rename -------------------
+function openCard(key) {
+  const i = key.indexOf(":"), kind = key.slice(0, i), ref = key.slice(i + 1);
+  const setBtns = (what, p) => (Sets() ? [setBtn(what, p)] : []);
+  if (kind === "item") {
+    const it = armory?.items.find((x) => x.id === Number(ref));
+    if (!it) return false;
+    const patch = !!Icons()?.isPatch(it);
+    void Kit().detail({ key, name: it.name, badge: patch ? patchBadge(it) : wornBadge(it.kind, it.id), set: partOf(it.set), prompt: it.prompt,
+      url: itemUrl(it.id), kind: it.kind, buttons: [...itemButtons(it), ...setBtns("item", it)], rename: () => void rename("item", it),
+      art: patch ? Icons().cellsArt(itemUrl(it.id), it.kind, it.cells, 6) : null });
+  } else if (kind === "ship") {
+    const s = yard?.ships.find((x) => x.id === Number(ref));
+    if (!s) return false;
+    void Kit().detail({ key, name: s.name, badge: shipBadge(s.id), set: partOf(s.set), prompt: s.prompt, url: shipUrl(s.id), kind: "ship",
+      buttons: [...shipButtons(s), ...setBtns("ship", s)], rename: () => void rename("ship", s) });
+  } else if (ref === "ship") {
+    const sheet = stockShip(shipPick);
+    if (!sheet) return false;
+    void Kit().detail({ key, name: `The game's ${SHIPS[shipPick - 1]}`, badge: shipBadge(0), url: sheet, kind: "ship", buttons: defaultShipButtons() });
+  } else {
+    const k = kindOf(ref);
+    if (!k) return false;
+    void Kit().detail({ key, name: `Default ${k.label.toLowerCase()}`, badge: wornBadge(k.name, 0), url: stockUrl(k.name), kind: k.name, buttons: defaultButtons(k) });
+  }
+  return true;
+}
+async function rename(kind, p) {
+  if (busy || !Sets()) return;
+  const name = await Sets().askName(`Rename ${p.name}`, p.name, "Rename");
+  if (name && name !== p.name) await act("Renaming…", async () => (await postJson(kind === "ship" ? "/shipyard/rename" : "/armory/rename", { id: p.id, name })).message);
+}
+/** An opened card's Set menu: put it in one of the pilot's sets (or a new one), or take it out of its own. */
+function setBtn(kind, p) {
+  const b = el("button", { type: "button", class: "small ghost", text: "Set", title: p.set ? partOf(p.set) : "Put it in a set, to wear with others" });
+  window.Dropdown?.menu(b, () => [
+    ...(armory?.sets ?? []).filter((x) => x.id !== p.set).map((x) => ({ value: `put:${x.id}`, text: `Put in ${x.name}` })),
+    { value: "new", text: "New set…", title: "Make a set and put this in it" },
+    ...(p.set ? [{ value: "out", text: `Take out of ${Sets().nameOf(armory?.sets, p.set)}` }] : []),
+  ], async (v) => {
+    if (v === "new") {
+      const name = await Sets().askName(`New set with ${p.name}`, "", "Make set");
+      if (name) await act(`Making ${name}…`, async () => { const r = await postJson("/armory/sets/new", { name }); await postJson("/armory/sets/put", { what: kind, id: p.id, set: r.id }); return `Made ${name} with ${p.name} in it.`; });
+    } else {
+      const set = v === "out" ? 0 : Number(v.slice(4));
+      await act(set ? `Putting ${p.name} in a set…` : `Taking ${p.name} out…`, async () => {
+        const r = await postJson("/armory/sets/put", { what: kind, id: p.id, set });
+        return set ? `${p.name}: ${r.message}` : `${p.name} is in no set now (it's still in your Armory).`;
+      });
+    }
+  });
+  return b;
+}
+
+// ---- the cell editor (item icons, digits, counts, the energy bar) -------------------------------------
+function openCells(kind, sheetUrl, patch = null) {
+  const label = labelOf(kind);
+  const add = async (bytes, name, cells) => postJson("/armory/add", { kind, name, source: "uploaded", sheet: b64(bytes), cells });
+  void Kit().editCells({
+    kind, title: `${label}: cells`, sheetUrl, name: patch?.name ?? `My ${label.toLowerCase()}`, doorUrl: boomUrl("icondoor"), pictureUrl: ACCT + "/armory/picture",
+    patch: patch && { url: itemUrl(patch.id), cells: patch.cells },
+    actions: [
+      { label: "Add and wear", primary: true, keeps: true, run: async (bytes, name, { cells } = {}) => {
+        const r = await add(bytes, name, cells);
+        await postJson("/armory/slot", { kind, ship: 0, id: r.id });
+        await load(); await wearKind(armory, kind);
+        return cells ? `${name} is in your Armory and on, over the icons you use.` : `${name} is in your Armory and on.`;
+      } },
+      { label: "Add to Armory", keeps: true, run: async (bytes, name, { cells } = {}) => {
+        await add(bytes, name, cells);
+        return `${name} is in your Armory. Wear it whenever you like.`;
+      } }],
+    done: async (note) => { say(note); await load(); render(); },
+  });
+}
+
+// ---- the overlay -------------------------------------------------------------------------------------
+function groupHead(k, title, note = "") {
+  const acts = el("div", { class: "armacts" });
+  acts.append(button("Upload…", () => { if (busy) return; pickKind = k; $("gfx-file").click(); }));
+  const g = k === "ship" ? ["random", "prompt"] : kindOf(k)?.generate ?? [];
+  const items = [
+    ...(Kit().hasCells(k) ? [{ value: "cells", text: "Cell by cell…", title: "Prompt, colour or upload each cell (digits keep their shapes)" }] : []),
+    ...(g.includes("random") ? [{ value: "random", text: "Random", title: "Made for you" }] : []),
+    ...(g.includes("prompt") ? [{ value: "prompt", text: "Prompt", title: "Describe it and it's painted for you" }] : []),
+  ];
+  if (items.length) {
+    const b = el("button", { type: "button", class: "small", text: "Generate" });
+    window.Dropdown?.menu(b, items, (mode) => {
+      if (busy) return;
+      pickKind = k;
+      if (mode === "cells") openCells(k, wornSheetUrl(k));
+      else if (mode === "random") void generate(k, "random");
+      else openPrompt(k);
+    });
+    acts.append(b);
+  }
+  if (k === "banner" && armory?.slots?.banner?.[0]) acts.append(button("No banner", () => void wearItem("banner", 0, "no banner"), "small ghost"));
+  return el("div", { class: "grouphead" }, el("div", { class: "gtitle" }, el("h3", { text: title }), note ? el("span", { class: "dim small", text: note }) : null), acts);
+}
+const group = (k, title, cards, wide, note) => el("section", { class: "armgroup", "aria-label": title }, groupHead(k, title, note),
+  el("ul", { class: "armgrid" + (wide ? " wide" : "") }, ...cards));
+const empty = (text) => el("li", { class: "empty", text });
+
+function renderBar() {
+  const bar = $("gfx-bar"), list = $("gfx-for");
+  bar.hidden = !armory || tab === "other";
+  if (bar.hidden) return;
+  if (tab === "ships") {
+    $("gfx-forlabel").textContent = "Wear on";
+    list.replaceChildren(...SHIPS.map((n, i) => {
+      const b = el("button", { type: "button", "aria-pressed": String(shipPick === i + 1), title: yard?.slots?.[i] ? `The ${n} wears one of yours` : `The ${n}` }, el("b", { text: String(i + 1) }), ` ${n}`);
+      if (yard?.slots?.[i]) b.classList.add("has");
+      b.addEventListener("click", () => { shipPick = i + 1; say(""); render(); });
+      return b;
+    }));
+  } else {
+    $("gfx-forlabel").textContent = "For";
+    const perShip = (armory?.kinds ?? []).filter((k) => k.perShip);
+    list.replaceChildren(...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((s) => {
+      const b = el("button", { type: "button", "aria-pressed": String(weaponPick === s) }, ...(s ? [el("b", { text: String(s) }), ` ${SHIPS[s - 1]}`] : ["Every ship"]));
+      if (s && perShip.some((k) => armory.slots?.[k.name]?.[s])) { b.classList.add("has"); b.title = `The ${SHIPS[s - 1]} has weapons of its own`; }
+      b.addEventListener("click", () => { weaponPick = s; say(""); render(); });
+      return b;
+    }));
+  }
+}
+
+function renderNav() {
+  const nav = $("gfx-sections");
+  nav.hidden = !armory || tab !== "other";
+  if (nav.hidden) return;
+  const shown = SECTIONS.filter(([key]) => armory.kinds.some((k) => groupOf(k) === key));
+  if (!shown.some(([key]) => key === section) && shown.length) section = shown[0][0];
+  nav.replaceChildren(...shown.map(([key, label]) => {
+    const names = new Set(armory.kinds.filter((k) => groupOf(k) === key).map((k) => k.name));
+    const b = el("button", { type: "button", "aria-pressed": String(key === section) }, el("span", { text: label }), el("i", { text: String(armory.items.filter((i) => names.has(i.kind)).length) }));
+    b.addEventListener("click", () => { if (busy) return; section = key; say(""); render(); $("gfx-main").scrollTop = 0; });
+    return b;
   }));
 }
-globalThis.addEventListener("dare-ships-ready", () => void applyYard());
-// A set was put on (graphics-sets.js): show the ships worn now.
-dialog.addEventListener("gfx-armory-changed", () => { if (!$("gfx-ships").hidden) void refresh(); });
-dialog.addEventListener("gfx-sets-known", () => { if (yard) renderYard(); });
 
-// ---- the overlay -----------------------------------------------------------------------------
-function say(text, bad = false) {
-  statusLine.textContent = text;
-  statusLine.className = bad ? "bad" : "";
-}
-
-function setBusy(on, text = "") {
-  busy = on;
-  for (const b of dialog.querySelectorAll("button, textarea, input, select")) if (b.dataset.always === undefined) b.disabled = on;
-  if (text) say(text);
-  dialog.classList.toggle("busy", on);
-}
-
-const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-
-/** The ship being looked at, as the game draws it now. */
-async function showCurrent() {
-  for (const b of shipList.children) b.setAttribute("aria-pressed", String(Number(b.dataset.ship) === selected));
-  applyTo.value = String(selected);
-  const id = yard?.slots?.[selected - 1] ?? 0;
-  const own = id ? yard.ships.find((s) => s.id === id) : null;
-  currentLabel.textContent = own ? `${SHIPS[selected - 1]}: ${own.name} (from your Armory)` : `${SHIPS[selected - 1]}: the game's own ship`;
-  $("gfx-restore").disabled = !own;
-  const drawn = globalThis.dareShips?.sheet(selected);
-  let sheet = drawn ? sheetFromRgba(drawn) : null;
-  // Off the game (or before it has drawn), a saved ship is shown from the shipyard.
-  if (!sheet && own) try { sheet = await sheetFromBlob(new Blob([await sheetBytes(own.id)])); } catch { /* none */ }
-  currentShown = sheet ? { sheet, stem: `${slug(own?.name ?? SHIPS[selected - 1]) || "ship"}-rotations` } : null;
-  $("gfx-download").disabled = busy || !currentShown;
-  spin(current, sheet);
-  showSheet(currentSheet, sheet);
-  if (!sheet) currentLabel.textContent += " (it appears once the game has drawn)";
-  yardNote.textContent = yard ? `Click a ship to put it on ship ${selected} (${SHIPS[selected - 1]}).` : "";
-}
-
-function renderYard() {
-  yardBox.classList.toggle("signedout", !yard);
-  $("gfx-signin").hidden = !!yard;
-  $("gfx-yardcount").textContent = yard ? `${yard.ships.length} / ${yard.max}` : "";
-  yardList.replaceChildren(...(yard?.ships ?? []).map((ship) => {
-    const item = document.createElement("li");
-    const pick = document.createElement("button");
-    pick.type = "button";
-    pick.className = "thumb";
-    const set = partOf(ship.set);
-    pick.title = `${ship.name}: put it on ship ${selected}${set ? ` (${set})` : ""}`;
-    // nose-up, turning while the pointer is over it (/arena/sprites.js)
-    const art = window.DareSprites.iconCanvas(54, ship.name);
-    art.classList.add("art");
-    void window.DareSprites.iconFrom(art, `${API}/sheet?id=${ship.id}`, "ship");
-    const on = yard.slots.map((id, i) => (id === ship.id ? i + 1 : 0)).filter(Boolean);
-    const label = document.createElement("span");
-    label.className = "name";
-    label.textContent = ship.name;
-    pick.append(art, label);
-    if (set) {
-      const line = document.createElement("span");
-      line.className = "set";
-      line.textContent = set;
-      pick.append(line);
+function render() {
+  $("gfx-signedout").hidden = !!armory || signedIn;
+  $("gfx-capacity").textContent = armory ? `${armory.items.length} of ${armory.max} pictures, ${yard?.ships.length ?? 0} of ${yard?.max ?? 24} ships` : "";
+  renderBar();
+  renderNav();
+  const out = [];
+  if (armory) {
+    if (tab === "ships") {
+      const cards = [defaultShipCard(), ...(yard?.ships ?? []).map(shipCard)];
+      out.push(group("ship", "Ships", cards, false, `Wear puts one on the ${SHIPS[shipPick - 1]}.`));
+      if (!yard?.ships.length) out[0].querySelector("ul").append(empty("Ships you make or keep land here."));
+    } else {
+      const kinds = armory.kinds.filter((k) => (tab === "Weapons" ? groupOf(k) === "Weapons" : groupOf(k) === section));
+      for (const k of kinds) {
+        const mine = armory.items.filter((i) => i.kind === k.name).map(itemCard);
+        const cards = k.name === "banner" ? mine : [defaultCard(k), ...mine];
+        const note = tab === "Weapons" ? (k.perShip ? (weaponPick ? `On the ${SHIPS[weaponPick - 1]}` : "On every ship") : "Every ship") : "";
+        out.push(group(k.name, k.label, cards.length ? cards : [empty("Banners you upload or keep from the Foundry land here.")], Kit().hasTypes(k.name), note));
+      }
     }
-    if (on.length) {
-      const badge = document.createElement("span");
-      badge.className = "on";
-      badge.textContent = on.join(" ");
-      badge.title = `On ship ${on.join(", ")}`;
-      pick.append(badge);
-    }
-    pick.addEventListener("click", () => void useShip(ship, selected));
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "remove";
-    remove.setAttribute("aria-label", `Remove ${ship.name}`);
-    remove.textContent = "✕";
-    remove.addEventListener("click", () => void removeShip(ship));
-    const save = document.createElement("button");
-    save.type = "button";
-    save.className = "download";
-    save.title = `Download ${ship.name}`;
-    save.setAttribute("aria-label", `Download ${ship.name}`);
-    save.textContent = "⤓";
-    save.addEventListener("click", () => void downloadShip(ship));
-    item.append(pick, remove, save);
-    return item;
-  }));
-  if (yard && !yard.ships.length) {
-    const empty = document.createElement("li");
-    empty.className = "empty";
-    empty.textContent = "Ships you approve land here.";
-    yardList.append(empty);
   }
+  $("gfx-groups").replaceChildren(...out);
+  const open = Kit().detailKey(); // an opened card shows what changed, or closes when it's gone
+  if (open && !openCard(open)) Kit().closeDetail();
 }
 
 async function refresh() {
-  await loadYard();
-  renderYard();
-  await showCurrent();
+  await load();
+  render();
 }
 
-/** Puts a saved ship on ship `slot` (1..8): on the account, then in the game. */
-async function useShip(ship, slot) {
+/** Runs one change: busy until done, then the overlay shows what's worn now. */
+async function act(text, fn) {
   if (busy) return;
-  setBusy(true, `Putting ${ship.name} on ship ${slot}…`);
-  try {
-    await call("/slot", { slot, id: ship.id });
-    globalThis.dareShips?.set(slot, await sheetBytes(ship.id));
-    selected = slot;
-    await nextFrame();
-    say(`${ship.name} is on ship ${slot} (${SHIPS[slot - 1]}).`);
-  } catch (error) {
-    say(error.message, true);
-  } finally {
-    setBusy(false);
-    await refresh();
+  busy = true; dialog.classList.add("busy"); say(text);
+  try { say((await fn()) || "Done."); }
+  catch (e) { if (gen.open) { genNote(e.message, false); say(""); } else say(e.message, false); }
+  finally { busy = false; dialog.classList.remove("busy"); await refresh(); }
+}
+
+// ---- new pictures: Upload, Generate (Random, Prompt); shown in a window before it's kept --------------
+let pickKind = "ship";
+let prompts = null; // Kit.promptBox on the prompt field
+/** The new-picture window's "Wear on": the ships for a ship, every ship or one for a per-ship weapon, else hidden. */
+function fillWearOn(kind) {
+  const sel = $("gfx-wearon"), per = kind === "ship" || !!kindOf(kind)?.perShip;
+  $("gfx-wearonbox").hidden = !per;
+  const opts = kind === "ship" ? SHIPS.map((n, i) => [i + 1, n]) : [[0, "Every ship"], ...SHIPS.map((n, i) => [i + 1, n])];
+  sel.replaceChildren(...opts.map(([v, t]) => el("option", { value: String(v), text: t })));
+  sel.value = String(kind === "ship" ? shipPick : targetOf(kind));
+}
+function openPrompt(kind) {
+  pending = null;
+  $("gfx-gentitle").textContent = `New ${what(kind)}: describe it`;
+  $("gfx-promptlabel").textContent = `Describe your ${what(kind)}`;
+  $("gfx-drawbtn").textContent = "Draw it";
+  prompts.clear();
+  $("gfx-creativebox").hidden = kind !== "ship";
+  $("gfx-promptform").hidden = false; $("gfx-review").hidden = true;
+  for (const id of ["gfx-wear", "gfx-keep", "gfx-again"]) $(id).hidden = true;
+  $("gfx-discard").textContent = "Cancel"; genNote("");
+  pending = { kind, prompting: true };
+  if (!gen.open) gen.showModal();
+  $("gfx-prompt").focus();
+}
+async function paintReview(p) {
+  const img = p.sheet ?? await keyed(p.bytes);
+  Kit().preview($("gfx-reviewart"), img, p.kind, p.name);
+  // a ship: the frame that points up is the front; click another to make it the front
+  const front = $("gfx-frontbox");
+  front.hidden = p.kind !== "ship" || p.source !== "uploaded";
+  if (!front.hidden) {
+    const c = $("gfx-frontsheet"), side = img.width / 10;
+    c.width = img.width; c.height = img.height;
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0);
+    g.strokeStyle = "#5cc4da"; g.lineWidth = 2; g.strokeRect(1, 1, side - 2, side - 2);
   }
 }
-
-async function downloadShip(ship) {
-  try {
-    saveFile(await sheetBytes(ship.id), `${slug(ship.name) || "ship"}-rotations`);
-  } catch (error) {
-    say(error.message, true);
-  }
-}
-
-async function removeShip(ship) {
-  if (busy || !confirm(`Remove ${ship.name} from your Armory?`)) return;
-  setBusy(true, `Removing ${ship.name}…`);
-  try {
-    const slots = yard.slots.map((id, i) => (id === ship.id ? i + 1 : 0)).filter(Boolean);
-    await call("/remove", { id: ship.id });
-    for (const slot of slots) globalThis.dareShips?.clear(slot);
-    await nextFrame();
-    say(`Removed ${ship.name}.`);
-  } catch (error) {
-    say(error.message, true);
-  } finally {
-    setBusy(false);
-    await refresh();
-  }
-}
-
-async function restoreDefault() {
-  if (busy) return;
-  setBusy(true, "Back to the default…");
-  try {
-    if (yard) await call("/slot", { slot: selected, id: 0 });
-    globalThis.dareShips?.clear(selected);
-    await nextFrame();
-    say(`Ship ${selected} is back to the default.`);
-  } catch (error) {
-    say(error.message, true);
-  } finally {
-    setBusy(false);
-    await refresh();
-  }
-}
-
-// ---- new ships: upload or generate, then approve -------------------------------------------
-function needYard() {
-  if (yard) return true;
-  say("Sign in to make and keep custom ships.", true);
-  return false;
-}
-
-function showReview(next) {
+async function showReview(next) {
   pending = next;
-  review.hidden = !next;
-  actions.hidden = !!next;
-  genChoice.hidden = true;
-  promptForm.hidden = true;
-  if (!next) { spin(reviewSpin, null); return; }
-  spin(reviewSpin, next.sheet);
-  showSheet(reviewSheet, next.sheet);
-  // Outline frame 0, the front.
-  const side = next.sheet.width / COLS, g = reviewSheet.getContext("2d");
-  g.strokeStyle = "#71e4fa";
-  g.lineWidth = 2;
-  g.strokeRect(1, 1, side - 2, side - 2);
-  reviewNote.textContent = `${next.name}. The outlined frame is the front and should point up; if another frame does, click it.`;
+  if (!next) { if (gen.open) gen.close(); return; }
+  const prompted = next.source === "generated";
+  $("gfx-promptform").hidden = !prompted; $("gfx-review").hidden = false;
+  $("gfx-creativebox").hidden = next.kind !== "ship";
+  if (prompted) { $("gfx-prompt").value = next.prompt; $("gfx-promptlabel").textContent = "Change the description to draw it again"; $("gfx-drawbtn").textContent = "Draw again"; }
+  $("gfx-wear").hidden = false; $("gfx-keep").hidden = false;
+  $("gfx-wear").textContent = next.kind === "banner" ? "Add and wear as banner" : "Add and wear";
+  $("gfx-discard").textContent = "Discard"; genNote(next.note || "");
+  fillWearOn(next.kind);
+  if (!gen.open) gen.showModal();
+  await paintReview(next);
+  $("gfx-reviewname").value = next.name;
+  $("gfx-gentitle").textContent = next.title;
+  next.turned = next.source === "uploaded" ? null
+    : Kit().turnChoice($("gfx-turnbox"), next.kind, next.bytes, ACCT + "/armory/turn", HEADERS, (how) => void turnTo(next, how));
+  if (!next.turned) $("gfx-turnbox").hidden = true;
   $("gfx-again").hidden = !next.again;
-  $("gfx-approve").focus();
+  $("gfx-again").textContent = prompted ? "Another take" : "Try again";
+  $("gfx-again").title = prompted ? "Another version of the same description" : "";
+  $("gfx-wear").focus();
+}
+async function turnTo(p, how) {
+  if (!p?.turned || pending !== p) return;
+  p.turned.busy(true); $("gfx-wear").disabled = $("gfx-keep").disabled = true;
+  try { p.bytes = await p.turned(how); p.sheet = null; if (pending === p) { await paintReview(p); genNote(""); } }
+  catch (e) { if (pending === p) genNote(e.message, false); }
+  finally { p.turned.busy(false); $("gfx-wear").disabled = $("gfx-keep").disabled = false; }
 }
 
-async function generate(request, name) {
-  if (busy || !needYard()) return;
-  setBusy(true);
-  const pop = drawingPopup(request.batch ? "Finding a different ship…" : request.mode === "prompt" ? "Drawing your ship…" : "Drawing a ship…",
-    request.mode === "prompt" ? "can take a few minutes" : "a fresh batch takes a few minutes");
+async function generate(kind, mode, prompt = "", batch = null) {
+  if (busy) return;
+  const ship = kind === "ship", w = what(kind), creative = ship && $("gfx-creative").checked;
+  busy = true;
+  const pop = Kit().busy(mode === "prompt" ? `Drawing your ${w}…` : batch ? "Finding a different one…" : `Making ${ship ? "a ship" : w}…`,
+    mode === "prompt" ? (ship ? "can take a few minutes" : "usually 20–60 s") : ship ? "a fresh batch takes a few minutes" : "");
   try {
-    const data = await call("/generate", request, pop.signal);
-    const sheet = await sheetFromBase64(data.sheet);
-    // Try again continues this run (data.batch): the server picks a ship unlike the ones shown,
-    // from ships already drawn when it can (instant), or draws a fresh batch (1-3 minutes).
-    say(data.ready === false && data.batch
-      ? "Add and wear it, or just add it to your Armory. Try again may take a few minutes (a fresh batch)."
-      : "Add and wear it, just add it to your Armory, or Try again for a different one.");
-    const fresh = request.batch ? request.fresh : request;
-    showReview({
-      sheet,
-      name,
-      source: request.mode === "prompt" ? "generated" : "random",
-      prompt: fresh.mode === "prompt" ? fresh.prompt || "" : "",
-      again: () => generate(data.batch ? { ...fresh, batch: data.batch, fresh } : { ...fresh, variation: true }, name),
-    });
-  } catch (error) {
-    if (aborted(error)) { say("Cancelled."); return; }
-    say(error.message, true);
-  } finally {
-    pop.done();
-    setBusy(false);
+    const req = { mode, prompt: prompt || undefined, batch: batch || undefined, ...(ship ? { creative: creative || undefined } : { kind }) };
+    const body = await postJson(ship ? "/shipyard/generate" : "/armory/generate", req, pop.signal);
+    await showReview({ bytes: fromB64(body.sheet), kind, title: `New ${w}`, source: mode === "prompt" ? "generated" : "random", prompt,
+      name: mode === "random" ? `Random ${w}` : `New ${w}`, // named, never the prompt
+      again: () => generate(kind, mode, prompt, body.batch || null) });
+  } catch (e) {
+    const text = Kit().aborted(e) ? "Cancelled." : e.message;
+    if (gen.open) genNote(text, Kit().aborted(e)); else say(text, Kit().aborted(e));
+  } finally { pop.done(); busy = false; }
+}
+
+/** A banner as a 24-bit BMP (clear pixels black): the server turns it into the game's 8-bit file. */
+function bannerBmp(sheet) {
+  const px = sheet.getContext("2d").getImageData(0, 0, 12, 8).data;
+  const out = new Uint8Array(54 + 36 * 8), v = new DataView(out.buffer);
+  out[0] = 0x42; out[1] = 0x4d;
+  v.setUint32(2, out.length, true); v.setUint32(10, 54, true); v.setUint32(14, 40, true);
+  v.setInt32(18, 12, true); v.setInt32(22, 8, true); v.setUint16(26, 1, true); v.setUint16(28, 24, true);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 12; x++) {
+    const s = (y * 12 + x) * 4, d = 54 + (7 - y) * 36 + x * 3;
+    if (px[s + 3] < 128) continue;
+    out[d] = px[s + 2]; out[d + 1] = px[s + 1]; out[d + 2] = px[s];
   }
+  return out;
 }
 
 async function upload(file) {
-  if (!file || busy || !needYard()) return;
-  try {
-    const sheet = await sheetFromBlob(file);
-    say("Check it, then add it to your Armory (and wear it, if you like).");
-    showReview({ sheet, name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) || "Uploaded ship", source: "uploaded", again: null });
-  } catch (error) {
-    say(error.message || "That file isn't an image the browser can read.", true);
-  }
-}
-
-/** Keeps the reviewed ship in the Armory; `wear` also puts it on the ship chosen in Apply to. */
-async function approve(wear = true) {
-  if (!pending || busy) return;
-  const slot = Number(applyTo.value) || selected;
-  setBusy(true, "Adding it to your Armory…");
-  try {
-    const bytes = await pngBytes(pending.sheet);
-    const added = await call("/add", { name: pending.name, source: pending.source, prompt: pending.prompt || undefined, sheet: base64(bytes) });
-    if (wear) {
-      await call("/slot", { slot, id: added.id });
-      globalThis.dareShips?.set(slot, bytes);
-      selected = slot;
+  if (!file) return;
+  const kind = pickKind, bytes = new Uint8Array(await file.arrayBuffer());
+  let sheet;
+  try { sheet = await keyed(bytes); } catch { say("That file isn't a picture the browser can read.", false); return; }
+  if (kind === "ship") {
+    if (!(sheet.width >= 80 && sheet.width % 10 === 0 && sheet.height === (sheet.width / 10) * 4)) {
+      say(`A ship sheet is 40 square frames in 10 columns and 4 rows (360×144 for stock ships). That one is ${sheet.width}×${sheet.height}.`, false); return;
     }
-    showReview(null);
-    await nextFrame();
-    say(wear ? `Added to your Armory and put on ship ${slot} (${SHIPS[slot - 1]}).` : `${pending?.name ?? "It"} is in your Armory. Put it on a ship whenever you like.`);
-  } catch (error) {
-    say(error.message, true);
-  } finally {
-    setBusy(false);
-    await refresh();
+  } else {
+    const k = kindOf(kind);
+    if (k?.width && (sheet.width !== k.width || sheet.height !== k.height)) {
+      say(`A ${k.label.toLowerCase()} sheet is ${k.width}×${k.height}, laid out like the game's own (Download the Default to see it). That one is ${sheet.width}×${sheet.height}.`, false); return;
+    }
   }
+  await showReview({ bytes, sheet, kind, title: `Upload: ${what(kind)}`, source: "uploaded", prompt: "", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) || `My ${what(kind)}`,
+    again: null, note: kind === "ship" ? "The outlined frame is the front and should point up; if another frame does, click it." : "" });
+}
+/** The same ship sheet with frame `front` as frame 0, still clockwise. */
+function rebased(sheet, front) {
+  const side = sheet.width / 10, c = canvasOf(sheet.width, sheet.height), g = c.getContext("2d");
+  for (let i = 0; i < 40; i++) {
+    const f = (i + front) % 40;
+    g.drawImage(sheet, (f % 10) * side, Math.floor(f / 10) * side, side, side, (i % 10) * side, Math.floor(i / 10) * side, side, side);
+  }
+  return c;
+}
+async function setFront(front) {
+  const p = pending;
+  if (!p?.sheet || !(front % 40)) return;
+  p.sheet = rebased(p.sheet, (front + 40) % 40);
+  p.bytes = await pngOf(p.sheet);
+  await paintReview(p);
 }
 
-// ---- wiring ----------------------------------------------------------------------------------
-shipList.replaceChildren(...SHIPS.map((name, i) => {
-  const b = document.createElement("button");
-  b.type = "button";
-  b.dataset.ship = String(i + 1);
-  b.innerHTML = `<b>${i + 1}</b> ${name}`;
-  b.addEventListener("click", () => { selected = i + 1; void showCurrent(); renderYard(); });
-  return b;
-}));
-applyTo.replaceChildren(...SHIPS.map((name, i) => new Option(`${i + 1} · ${name}`, String(i + 1))));
-
-$("gfx-restore").addEventListener("click", () => void restoreDefault());
-$("gfx-download").addEventListener("click", async () => { if (currentShown) saveFile(await pngBytes(currentShown.sheet), currentShown.stem); });
-$("gfx-upload").addEventListener("click", () => { if (needYard()) fileInput.click(); });
-fileInput.addEventListener("change", () => { void upload(fileInput.files?.[0]); fileInput.value = ""; });
-$("gfx-generate").addEventListener("click", () => {
-  if (!needYard()) return;
-  genChoice.hidden = !genChoice.hidden;
-  promptForm.hidden = true;
-});
-$("gfx-random").addEventListener("click", () => void generate({ mode: "random" }, "Random ship"));
-$("gfx-prompted").addEventListener("click", () => {
-  genChoice.hidden = true;
-  promptForm.hidden = false;
-  $("gfx-prompt-text").focus();
-});
-promptForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const prompt = $("gfx-prompt-text").value.trim();
-  if (!prompt) { say("Describe the ship you want.", true); return; }
-  const creative = $("gfx-creative").checked;
-  void generate({ mode: "prompt", prompt, creative }, "New ship"); // named, never the prompt
-});
-$("gfx-prompt-cancel").addEventListener("click", () => { promptForm.hidden = true; });
-// Choosing the front: click the frame that points up (or nudge a frame at a time).
-function setFront(front) {
-  if (pending && front % FRAMES) showReview({ ...pending, sheet: rebased(pending.sheet, (front + FRAMES) % FRAMES) });
+/** Keeps the new picture in the Armory; `wear` also puts it on (Wear on). */
+async function keep(wear) {
+  if (!pending?.bytes || busy) return;
+  const p = pending, name = $("gfx-reviewname").value.trim() || p.name, on = Number($("gfx-wearon").value) || 0;
+  await act(wear ? "Adding it and putting it on…" : "Adding it to your Armory…", async () => {
+    const bytes = p.kind === "banner" ? bannerBmp(p.sheet ?? await keyed(p.bytes)) : p.bytes;
+    const data = { name, source: p.source, sheet: b64(bytes), ...(p.prompt ? { prompt: p.prompt } : {}) };
+    let msg;
+    if (p.kind === "ship") {
+      const added = await postJson("/shipyard/add", data);
+      if (wear) { const slot = on || shipPick; await postJson("/shipyard/slot", { slot, id: added.id }); await wearShip(slot, added.id); shipPick = slot; msg = `${name} is in your Armory and flies as the ${SHIPS[slot - 1]}.`; }
+    } else {
+      const added = await postJson("/armory/add", { ...data, kind: p.kind });
+      if (wear) {
+        const s = kindOf(p.kind)?.perShip ? on : 0;
+        await postJson("/armory/slot", { kind: p.kind, ship: s, id: added.id });
+        await load(); await wearKind(armory, p.kind, s);
+        if (kindOf(p.kind)?.perShip) weaponPick = s;
+        msg = p.kind === "banner" ? `${name} is in your Armory and is your banner now.` : `${name} is in your Armory and on ${s ? `the ${SHIPS[s - 1]}` : "every ship"}.`;
+      }
+    }
+    void showReview(null);
+    await nextFrame();
+    return msg || `${name} is in your Armory. Wear it whenever you like.`;
+  });
 }
-reviewSheet.addEventListener("click", (event) => {
-  const box = reviewSheet.getBoundingClientRect();
-  const col = Math.floor(((event.clientX - box.left) / box.width) * COLS);
-  const row = Math.floor(((event.clientY - box.top) / box.height) * ROWS);
-  if (col >= 0 && col < COLS && row >= 0 && row < ROWS) setFront(row * COLS + col);
+
+// ---- wiring ----------------------------------------------------------------------------------------
+$("gfx-file").addEventListener("change", () => { const f = $("gfx-file").files?.[0]; $("gfx-file").value = ""; void upload(f); });
+$("gfx-promptform").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("gfx-prompt").value.trim();
+  if (!text) { genNote("Describe what to draw.", false); return; }
+  prompts.remember(text);
+  void generate(pending?.kind ?? pickKind, "prompt", text);
 });
-$("gfx-front-left").addEventListener("click", () => setFront(-1));
-$("gfx-front-right").addEventListener("click", () => setFront(1));
-$("gfx-approve").addEventListener("click", () => void approve());
-$("gfx-keep").addEventListener("click", () => void approve(false));
-$("gfx-again").addEventListener("click", () => { const again = pending?.again; showReview(null); void again?.(); });
-$("gfx-decline").addEventListener("click", () => { showReview(null); say("Declined. Nothing was saved."); });
-$("gfx-signin").addEventListener("click", async () => {
-  await globalThis.foundationSignIn?.();
-  await refresh();
+$("gfx-frontsheet").addEventListener("click", (e) => {
+  const c = $("gfx-frontsheet"), r = c.getBoundingClientRect();
+  const col = Math.floor(((e.clientX - r.left) / r.width) * 10), row = Math.floor(((e.clientY - r.top) / r.height) * 4);
+  if (col >= 0 && col < 10 && row >= 0 && row < 4) void setFront(row * 10 + col);
 });
+$("gfx-frontleft").addEventListener("click", () => void setFront(-1));
+$("gfx-frontright").addEventListener("click", () => void setFront(1));
+$("gfx-wear").addEventListener("click", () => void keep(true));
+$("gfx-keep").addEventListener("click", () => void keep(false));
+$("gfx-again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
+$("gfx-discard").addEventListener("click", () => { const had = !!pending?.bytes; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
+gen.addEventListener("close", () => { pending = null; });
+$("gfx-signin").addEventListener("click", async () => { await globalThis.foundationSignIn?.(); await refresh(); });
 $("gfx-close").addEventListener("click", () => dialog.close());
-dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });
-dialog.addEventListener("close", () => {
-  stopSpinning();
-  showReview(null);
-  document.querySelector("body > canvas")?.focus(); // back to flying
-});
+dialog.addEventListener("cancel", (e) => { if (busy) e.preventDefault(); });
+dialog.addEventListener("close", () => { if (gen.open) gen.close(); document.querySelector("body > canvas")?.focus(); }); // back to flying
+// The tab bar (graphics-other.js) says which tab is showing.
+dialog.addEventListener("gfx-tab", (e) => { tab = e.detail; say(""); render(); $("gfx-main").scrollTop = 0; });
+// A set was put on (graphics-sets.js): show what's worn now.
+dialog.addEventListener("gfx-armory-changed", () => void refresh());
+dialog.addEventListener("gfx-sets-known", () => { if (armory) render(); });
+function start() {
+  prompts = Kit().promptBox($("gfx-prompt"));
+  window.Dropdown?.enhance($("gfx-wearon"));
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 
 /** Called by the game (Esc then G, or F8). */
 globalThis.foundationOpenGraphics = () => {
   if (!dialog.open) {
     say("");
-    showReview(null);
     dialog.showModal();
     $("gfx-close").focus();
     void refresh();

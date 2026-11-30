@@ -11,7 +11,6 @@ const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-
 const $ = (id) => document.getElementById(id);
 const dialog = $("graphics");
 const wearBtn = $("gfx-wearset");
-const menu = $("gfx-setmenu");
 
 let sets = []; // [{ id, name }] of the signed-in pilot
 
@@ -49,24 +48,9 @@ function renderButton() {
 }
 
 function say(text, bad = false) {
-  // the status line of whichever tab is showing
-  const line = [$("gfx-status"), $("gfx-a-status")].find((l) => l && !l.closest("[hidden]"));
-  if (!line) return;
+  const line = $("gfx-msg");
   line.textContent = text;
-  line.classList.toggle("bad", bad);
-}
-
-function openMenu() {
-  if (!menu.hidden) { menu.hidden = true; return; }
-  menu.replaceChildren(...sets.map((s) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = s.name;
-    b.addEventListener("click", () => { menu.hidden = true; void wearSet(s); });
-    return b;
-  }));
-  menu.hidden = false;
-  menu.querySelector("button")?.focus();
+  line.className = "msg " + (bad ? "bad" : "ok");
 }
 
 async function wearSet(set) {
@@ -115,10 +99,12 @@ async function wearSet(set) {
   }
 }
 
-wearBtn.addEventListener("click", openMenu);
-menu.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); menu.hidden = true; wearBtn.focus(); } });
-document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== wearBtn) menu.hidden = true; });
-dialog.addEventListener("close", () => { menu.hidden = true; });
+// the site's menu (/arena/dropdown.js): one line per set
+const startMenu = () => window.Dropdown?.menu(wearBtn, () => sets.map((s) => ({ value: String(s.id), text: s.name })), (id) => {
+  const s = sets.find((x) => String(x.id) === id);
+  if (s) void wearSet(s);
+});
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startMenu); else startMenu();
 // Opening the overlay learns the pilot's sets (signed out: none, and no button).
 new MutationObserver(() => {
   if (dialog.open) void getJson("/armory").then((a) => noteSets(a.sets), () => noteSets([]));

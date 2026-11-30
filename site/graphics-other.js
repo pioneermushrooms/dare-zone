@@ -1,9 +1,9 @@
 // The in-game Armory overlay's tab bar (Ships, Weapons, Items & effects) and its "Use my own" switch.
 //
-// Everything a pilot makes or keeps lives in their Armory: ships (graphics.js, the shipyard API)
-// and weapons, items, effects, map art and banners (graphics-armory.js, /account/api/armory).
-// Weapons and Items & effects are one panel showing different sections; the bar says which
-// (dialog.dataset.armoryGroup) and tells the panels with a "gfx-tab" event.
+// Everything a pilot makes or keeps lives in their Armory: ships (the shipyard API) and weapons,
+// items, effects, map art and banners (/account/api/armory). The three tabs are one panel
+// (graphics.js) showing different groups; the bar tells it which with a "gfx-tab" event
+// (detail: "ships", "Weapons" or "other").
 // "Use my own" off shows the arena's ships and graphics instead, without forgetting the pilot's,
 // so switching back is instant. The game is reached through globalThis.dareGraphics (play/start.mjs).
 const API = "/account/api/graphics";
@@ -44,13 +44,10 @@ async function setUseOwn(on) {
   } catch { /* the game already shows it; the account catches up next time */ }
 }
 
-/** Shows one tab's panel and tells the panels which (Weapons and Items & effects share one). */
+/** Marks one tab current and tells the panel (graphics.js) which. */
 function showTab(tab) {
-  const tabs = [...document.querySelectorAll("#graphics .gfxtabs .tab")];
-  for (const t of tabs) t.setAttribute("aria-current", t === tab ? "page" : "false");
-  for (const id of new Set(tabs.map((t) => t.dataset.panel))) $(id).hidden = id !== tab.dataset.panel;
-  dialog.dataset.armoryGroup = tab.dataset.group ?? "";
-  dialog.dispatchEvent(new CustomEvent("gfx-tab", { detail: tab.dataset.panel }));
+  for (const t of document.querySelectorAll("#graphics .gfxtabs .tab")) t.setAttribute("aria-current", t === tab ? "page" : "false");
+  dialog.dispatchEvent(new CustomEvent("gfx-tab", { detail: tab.dataset.tab }));
 }
 
 for (const tab of document.querySelectorAll("#graphics .gfxtabs .tab")) tab.addEventListener("click", () => showTab(tab));

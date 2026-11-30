@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=Press+Start+2P&family=VT323&display=swap">
 <link rel="stylesheet" href="/header.css?v=10">
 <link rel="stylesheet" href="/chat.css?v=7">
-<link rel="stylesheet" href="/play.css?v=37">
+<link rel="stylesheet" href="/play.css?v=38">
 <link rel="stylesheet" href="/tutorial.css?v=6">
 <!-- The game, its download and Play: /play/start.mjs (from the client's build). It uses the ids below.
      Raise ?v= with every client deploy: the script passes it on to every game file it loads. -->
@@ -17,14 +17,16 @@
 <script type="module" src="/chat.js?v=21"></script>
 <script type="module" src="/arena-list.js?v=2"></script>
 <script src="/arena/sprites.js?v=1" defer></script>
+<script src="/arena/dropdown.js?v=1" defer></script>
+<script src="/account/armory-kit.js?v=1" defer></script>
 <script src="/account/armory-sets.js?v=2" defer></script>
 <script src="/account/armory-icons.js?v=1" defer></script>
-<script type="module" src="/graphics-sets.js?v=2"></script>
-<script type="module" src="/graphics.js?v=26"></script>
+<script type="module" src="/graphics-sets.js?v=3"></script>
+<script type="module" src="/graphics.js?v=27"></script>
 <script type="module" src="/tutorial.js?v=5"></script>
 <script type="module" src="/loading.js?v=16"></script>
-<script type="module" src="/graphics-other.js?v=20"></script>
-<script type="module" src="/graphics-armory.js?v=30"></script>
+<script type="module" src="/graphics-other.js?v=21"></script>
+<script type="module" src="/graphics-armory.js?v=31"></script>
 <script>
 // If the page script never starts (an old cached copy, a blocked script), say so instead of a grey button.
 // Once it has started (it sets foundationSignIn first thing), a slow game download is not a failure.
@@ -50,7 +52,7 @@ setTimeout(function () {
 })();
 </script>
 </head>
-<body>
+<body data-dropdowns="opt-in">
 <div id="entry">
   <header class="bar">
     <a class="brand" href="/" aria-label="SubSpace Foundation home"><span class="logo" aria-hidden="true">◈</span>
@@ -167,120 +169,60 @@ setTimeout(function () {
   </form>
 </dialog>
 
-<!-- In the game: Esc then G, or F8 (graphics.js) -->
+<!-- In the game: Esc then G, or F8 (graphics.js). Laid out as the Armory page (/account/armory), with its cards
+     and windows from /account/armory-kit.js. -->
 <dialog id="graphics" class="gfx" aria-labelledby="gfx-title">
   <header class="gfxhead">
     <h2 id="gfx-title">Armory</h2>
-    <nav class="gfxtabs" aria-label="Armory"><button type="button" class="tab" id="gfx-tab-ships" data-panel="gfx-ships" aria-current="page">Ships</button><button type="button" class="tab" id="gfx-tab-armory" data-panel="gfx-armory" data-group="Weapons">Weapons</button><button type="button" class="tab" id="gfx-tab-other" data-panel="gfx-armory" data-group="other">Items &amp; effects</button></nav>
-    <div class="gfxsets"><button type="button" class="ghostbtn" id="gfx-wearset" data-always hidden aria-haspopup="true" aria-controls="gfx-setmenu" title="Put one of your sets on: every picture in it at once">Wear set ▾</button>
-      <div class="gfxsetmenu" id="gfx-setmenu" role="menu" hidden></div></div>
+    <nav class="gfxtabs" aria-label="Armory"><button type="button" class="tab" data-tab="ships" aria-current="page">Ships</button><button type="button" class="tab" data-tab="Weapons">Weapons</button><button type="button" class="tab" data-tab="other">Items &amp; effects</button></nav>
+    <button type="button" class="ghostbtn" id="gfx-wearset" data-always hidden title="Put one of your sets on: every picture in it at once">Wear set</button>
     <label class="useown" title="Off: you see the arena's ships and graphics; yours are kept for when you turn it back on"><input type="checkbox" id="gfx-useown" data-always checked> Use my own</label>
-    <button type="button" class="ghostbtn" id="gfx-close" data-always aria-label="Close graphics">✕</button>
+    <button type="button" class="ghostbtn" id="gfx-close" data-always aria-label="Close the Armory">✕</button>
   </header>
-  <div class="gfxbody" id="gfx-ships">
-    <section class="gfxmain" aria-label="Ships">
-      <div class="shiplist" id="gfx-shiplist" role="group" aria-label="Ship"></div>
-      <div class="shipview">
-        <canvas class="spin" id="gfx-current" width="144" height="144" aria-hidden="true"></canvas>
-        <div class="sheetbox">
-          <p class="label" id="gfx-current-label"></p>
-          <canvas class="sheet" id="gfx-current-sheet" width="360" height="144" aria-hidden="true"></canvas>
-        </div>
-      </div>
-      <div class="gfxactions" id="gfx-actions">
-        <button type="button" class="ghost" id="gfx-restore" disabled>Restore default</button>
-        <button type="button" class="ghost" id="gfx-download" disabled title="Save this ship's 40 rotations as a PNG">Download</button>
-        <button type="button" class="ghost" id="gfx-upload">Upload…</button>
-        <button type="button" id="gfx-generate" aria-controls="gfx-genchoice">Generate</button>
-        <input type="file" id="gfx-file" accept="image/png,image/bmp,image/gif,.png,.bmp,.bm2,.gif" hidden>
-        <div class="genchoice" id="gfx-genchoice" hidden>
-          <button type="button" id="gfx-random">Random</button>
-          <button type="button" id="gfx-prompted">Prompt</button>
-        </div>
-      </div>
-      <form class="gfxprompt" id="gfx-prompt" hidden>
-        <label>Describe your ship <textarea id="gfx-prompt-text" maxlength="500" rows="3" placeholder="A heavy bronze gunship with twin forward cannons"></textarea></label>
-        <label class="check"><input type="checkbox" id="gfx-creative"> Any subject (a creature, a car…), not only spacecraft</label>
-        <div class="row"><button type="submit">Draw it</button><button type="button" class="ghost" id="gfx-prompt-cancel">Cancel</button></div>
-      </form>
-      <div class="gfxreview" id="gfx-review" hidden>
-        <div class="shipview">
-          <canvas class="spin" id="gfx-review-spin" width="144" height="144" aria-hidden="true"></canvas>
-          <div class="sheetbox">
-            <p class="label" id="gfx-review-note"></p>
-            <canvas class="sheet pick" id="gfx-review-sheet" width="360" height="144" title="Click the frame that points up"></canvas>
-            <p class="frontrow"><span class="dim">Front</span>
-              <button type="button" class="ghostbtn" id="gfx-front-left" aria-label="Turn the front 9 degrees counter-clockwise">⟲ 9°</button>
-              <button type="button" class="ghostbtn" id="gfx-front-right" aria-label="Turn the front 9 degrees clockwise">9° ⟳</button></p>
-          </div>
-        </div>
-        <div class="row">
-          <label class="applyto">Apply to <select id="gfx-applyto"></select></label>
-          <button type="button" id="gfx-approve">Add and wear</button>
-          <button type="button" class="ghost" id="gfx-keep" title="Keep it in your Armory without wearing it">Add to Armory</button>
-          <button type="button" class="ghost" id="gfx-again">Try again</button>
-          <button type="button" class="ghost" id="gfx-decline">Decline</button>
-        </div>
-      </div>
-      <p class="gfxstatus" id="gfx-status" role="status"></p>
+  <!-- which ship Wear is for: Ships puts a ship on one; Weapons wears on every ship or one ship's shots -->
+  <div class="gfxbar" id="gfx-bar" hidden><span class="gfxbarlabel" id="gfx-forlabel">Wear on</span><div class="shiplist forship" id="gfx-for" role="group" aria-labelledby="gfx-forlabel"></div></div>
+  <div class="gfxarm">
+    <nav class="armnav" id="gfx-sections" aria-label="Items and effects" hidden></nav>
+    <section class="armmain" id="gfx-main" aria-live="polite">
+      <p class="msg" id="gfx-msg" role="status"></p>
+      <p class="gfxsignedout" id="gfx-signedout" hidden>Sign in to keep your own ships, weapons, items and effects, and wear them here.
+        <button type="button" class="small" id="gfx-signin">Sign in</button></p>
+      <div id="gfx-groups"></div>
+      <p class="dim small gfxcap" id="gfx-capacity"></p>
     </section>
-    <aside class="gfxyard" id="gfx-yard" aria-label="Your ships">
-      <h3>Your ships <span class="dim" id="gfx-yardcount"></span></h3>
-      <p class="small dim" id="gfx-yardnote"></p>
-      <ul class="yardlist" id="gfx-yardlist"></ul>
-      <button type="button" class="ghost" id="gfx-signin" hidden>Sign in to keep your ships</button>
-    </aside>
   </div>
-  <div class="gfxbody gfxarmory" id="gfx-armory" hidden>
-    <section class="gfxmain" aria-label="Armory">
-      <div class="shiplist" id="gfx-a-kinds" role="group" aria-label="Weapon"></div>
-      <div class="shiplist forship" id="gfx-a-ships" role="group" aria-label="For"></div>
-      <div class="shipview">
-        <canvas class="spin" id="gfx-a-current" width="144" height="144" aria-hidden="true"></canvas>
-        <div class="sheetbox">
-          <p class="label" id="gfx-a-label"></p>
-          <canvas class="sheet wide" id="gfx-a-sheet" width="160" height="208" aria-hidden="true"></canvas>
-        </div>
-      </div>
-      <div class="gfxactions" id="gfx-a-actions">
-        <button type="button" class="ghost" id="gfx-a-restore" disabled>Restore default</button>
-        <button type="button" class="ghost" id="gfx-a-download" disabled title="Save this sheet as a PNG">Download</button>
-        <button type="button" class="ghost" id="gfx-a-upload">Upload…</button>
-        <button type="button" id="gfx-a-generate" aria-controls="gfx-a-genchoice">Generate</button>
-        <input type="file" id="gfx-a-file" accept="image/png,image/bmp,image/gif,.png,.bmp,.bm2,.gif" hidden>
-        <div class="genchoice" id="gfx-a-genchoice" hidden>
-          <button type="button" id="gfx-a-random">Random</button>
-          <button type="button" id="gfx-a-prompted">Prompt</button>
-        </div>
-      </div>
-      <form class="gfxprompt" id="gfx-a-prompt" hidden>
-        <label><span id="gfx-a-prompt-label">Describe it</span> <textarea id="gfx-a-prompt-text" maxlength="500" rows="2" placeholder="Crackling green plasma"></textarea></label>
-        <div class="row"><button type="submit">Draw it</button><button type="button" class="ghost" id="gfx-a-prompt-cancel">Cancel</button></div>
-      </form>
-      <div class="gfxreview" id="gfx-a-review" hidden>
-        <div class="shipview">
-          <canvas class="spin" id="gfx-a-review-spin" width="144" height="144" aria-hidden="true"></canvas>
-          <div class="sheetbox">
-            <p class="label" id="gfx-a-review-note"></p>
-            <canvas class="sheet wide" id="gfx-a-review-sheet" width="160" height="208" aria-hidden="true"></canvas>
-          </div>
-        </div>
-        <div class="row">
-          <label class="applyto">Apply to <select id="gfx-a-applyto"></select></label>
-          <button type="button" id="gfx-a-approve">Add and wear</button>
-          <button type="button" class="ghost" id="gfx-a-keep" title="Keep it in your Armory without wearing it">Add to Armory</button>
-          <button type="button" class="ghost" id="gfx-a-again">Try again</button>
-          <button type="button" class="ghost" id="gfx-a-decline">Decline</button>
-        </div>
-      </div>
-      <p class="gfxstatus" id="gfx-a-status" role="status"></p>
-    </section>
-    <aside class="gfxyard" id="gfx-a-yard" aria-label="Your Armory">
-      <h3>Your Armory <span class="dim" id="gfx-a-count"></span></h3>
-      <p class="small dim" id="gfx-a-note"></p>
-      <ul class="yardlist" id="gfx-a-list"></ul>
-      <button type="button" class="ghost" id="gfx-a-signin" hidden>Sign in to keep an Armory</button>
-    </aside>
+  <input type="file" id="gfx-file" accept=".png,.bmp,.bm2,.gif,image/png,image/bmp,image/gif" hidden>
+</dialog>
+<!-- A new picture: describe it (Prompt), then see it before it's kept; Random and Upload start at the picture. -->
+<dialog id="gfx-gen" class="armgen" aria-labelledby="gfx-gentitle">
+  <h3 id="gfx-gentitle"></h3>
+  <form class="armprompt" id="gfx-promptform" hidden>
+    <label for="gfx-prompt" id="gfx-promptlabel">Describe it</label>
+    <div class="row"><input id="gfx-prompt" maxlength="500" placeholder="e.g. glowing green plasma" autocomplete="off">
+      <button type="submit" class="small hot" id="gfx-drawbtn">Draw it</button></div>
+    <label class="check" id="gfx-creativebox" hidden><input type="checkbox" id="gfx-creative"> Any subject (a creature, a car…), not only spacecraft</label>
+    <p class="dim small">Up and Down bring back what you described before.</p>
+  </form>
+  <div class="armreview" id="gfx-review" hidden>
+    <div class="armreviewart" id="gfx-reviewart" aria-label="The new picture"></div>
+    <div class="gfxfront" id="gfx-frontbox" hidden>
+      <canvas class="aksheet" id="gfx-frontsheet" title="Click the frame that points up"></canvas>
+      <p class="frontrow"><span class="dim">Front</span>
+        <button type="button" class="small ghost" id="gfx-frontleft" aria-label="Turn the front 9 degrees counter-clockwise">⟲ 9°</button>
+        <button type="button" class="small ghost" id="gfx-frontright" aria-label="Turn the front 9 degrees clockwise">9° ⟳</button></p>
+    </div>
+    <div class="gfxnamerow">
+      <label class="armname">Name <input id="gfx-reviewname" maxlength="40" autocomplete="off"></label>
+      <label class="armname" id="gfx-wearonbox" hidden>Wear on <select id="gfx-wearon" data-dd></select></label>
+    </div>
+    <div class="turnpick" id="gfx-turnbox" hidden></div>
+  </div>
+  <p class="msg" id="gfx-genmsg" role="status"></p>
+  <div class="row armgenacts">
+    <button type="button" class="small hot" id="gfx-wear" hidden>Add and wear</button>
+    <button type="button" class="small" id="gfx-keep" hidden title="Keep it in your Armory without wearing it">Add to Armory</button>
+    <button type="button" class="small ghost" id="gfx-again" hidden>Try again</button>
+    <button type="button" class="small ghost" id="gfx-discard">Cancel</button>
   </div>
 </dialog>
 </body>
