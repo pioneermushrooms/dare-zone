@@ -168,6 +168,9 @@
       case "powerball":
         Object.assign(v, noFlags, noPeriodic, {
           "Soccer:BallCount": +ball.count, "Soccer:Mode": ball.layout, "Soccer:Reward": s.goalScale === "players" ? +s.goalReward : -Math.abs(+s.goalReward), // negative: as written
+          // absolute scoring (1 point a goal): the default 1 is "steal" points, which ends the soccer game on the
+          // first goal of a two-goal map. First to N goals (GameMode:WinScore) ends at N; otherwise practically never.
+          "Soccer:CapturePoints": -(Math.round(+s.winScore || 0) || 1000),
           "Soccer:WinBy": +ball.winBy, "Soccer:BallBounce": b(ball.bounce), "Soccer:AllowGuns": b(ball.guns),
           "Soccer:AllowBombs": b(ball.bombs),
         });

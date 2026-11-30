@@ -20,6 +20,7 @@ function specs(extra = {}) {
   s["GameMode:Lives"].max = 999;
   s["GameMode:WinScore"].max = 1000;
   s["GameMode:Attach"] = { type: "flags" };
+  s["Soccer:CapturePoints"] = { type: "int" }; // no min/max in the server's help
   s["Soccer:Mode"] = { type: "enum", choices: R.GOAL_LAYOUTS.map((g) => g.id) };
   s["Flag:FlagMode"] = { type: "enum", choices: ["CarryAll", "OwnAllDropped", "None"] }; // as the server sends it
   return { ...s, ...extra };

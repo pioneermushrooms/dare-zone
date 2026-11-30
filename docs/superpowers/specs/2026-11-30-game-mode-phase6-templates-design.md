@@ -84,7 +84,7 @@ on the card. Values below are **my proposal** (Chris can change them while readi
   same wording as today, with a **Fix the map** button that opens `/arena/map` for that arena.
 - **Powerball's "first to 5 goals"** (Chris: count goals to win): in Powerball, `GameMode:WinScore` counts
   **goals** instead of kills. A goal adds 1 to the scoring team's round score (the score line shows it) and
-  reaching N wins the round through the existing round end. `Soccer:WinBy` stays as it is (a lead). This is a
+  reaching N wins the round through the existing round end. Powerball also sets `Soccer:CapturePoints` to −N (absolute scoring, 1 point a goal; −1000 with no target): the server's default 1 is "steal" scoring, which ended its soccer game on the first goal of a two-goal map (found in the final review). This is a
   small plugin change, shipped with the same zone restart as `?gamemode`. The wizard's Scoring panel says
   "First to N goals" for Powerball, and the summary does too.
 - The map check reads the arena the page has selected (`current.arena`), as today. It counts goal tiles but

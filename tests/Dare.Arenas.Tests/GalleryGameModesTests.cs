@@ -76,6 +76,15 @@ public sealed class GalleryGameModesTests : IDisposable
     }
 
     [Fact]
+    public void a_game_mode_comes_only_through_its_share_not_a_plain_upload()
+    {
+        // an upload could claim any maker; only the share endpoint (source "gamemode") writes the snapshot
+        var forged = GameModeSnapshot.Build("Staff picks", "Chris", Data, Settings);
+        Assert.False(_s.AddGalleryItem(_ann.Id, "gamemode", 0, "Staff picks", null, null, "uploaded", forged).Ok);
+        Assert.False(_s.AddGalleryItem(_ann.Id, null, 0, "Staff picks", null, null, "uploaded", forged).Ok);
+    }
+
+    [Fact]
     public void keep_makes_the_keepers_own_copy_credited_to_the_maker()
     {
         Assert.True(_w.KeepGameMode(42, Snap(), out var id).Ok);

@@ -51,6 +51,8 @@ test("powerball counts goals", () => {
   const t = byId("powerball"), out = R.settings(t.game, specs());
   assert.equal(out["GameMode:WinScore"], "5");
   assert.equal(out["Soccer:Mode"], "LeftRight");
+  // absolute scoring: the server's soccer game must not end on the first goal ("steal" points, the default 1)
+  assert.equal(out["Soccer:CapturePoints"], "-5");
   assert.ok(R.attach(t.game).includes("Balls"));
   assert.match(R.summary(t.game), /First to 5 goals/);
 });
@@ -61,6 +63,11 @@ test("duel", () => {
   assert.equal(out["Team:MaxPerTeam"], "4");
   assert.equal(out["Misc:ShipChangeInterval"], "1000");
   for (const s of G.SHIPS) assert.equal(t.ships.roles[s], "standard", s);
+});
+
+test("powerball without a goal target never ends the soccer game early", () => {
+  const out = R.settings(R.withDefaults({ objective: "powerball", scoring: { winScore: 0 } }), specs());
+  assert.equal(out["Soccer:CapturePoints"], "-1000");
 });
 
 test("needs", () => {

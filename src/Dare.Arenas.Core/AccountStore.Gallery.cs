@@ -196,6 +196,9 @@ public sealed partial class AccountStore
         else if (matches.Count == 1) chosen = matches[0];
         else return new(false, $"That size fits more than one kind: {string.Join(", ", matches.Select(LabelOf))}. Choose which it is.", 0, matches);
 
+        // A game mode's snapshot names its maker, so only the share endpoint (which writes it) may add one.
+        if ((chosen == "gamemode") != (source == "gamemode"))
+            return new(false, chosen == "gamemode" ? "Share a game mode from the Arena Editor's Game mode tab." : "Unknown source.", 0, []);
         if (FindGalleryFileKind(chosen) is { } file)
         {
             if (file.Stored is { } cut) image = cut(image);
