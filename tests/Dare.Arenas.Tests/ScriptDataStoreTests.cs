@@ -111,4 +111,22 @@ public sealed class ScriptDataStoreTests : IDisposable
         _s.SaveScriptData("#a", 1, "p1", "{\"wins\":5}");
         Assert.Empty(_s.TopScriptData("#a", "wins\n", 10));
     }
+
+    [Fact]
+    public void Save_many_writes_all_rows_and_people_lists_names()
+    {
+        _s.SaveScriptDataMany("#a", [(1L, "Ann", "{\"k\":1}"), (2L, "Bo", "{\"k\":2}"), (null, null, "{\"m\":1}")]);
+        Assert.Equal("{\"k\":2}", _s.ScriptData("#a", 2));
+        Assert.Equal("{\"m\":1}", _s.ScriptData("#a", null));
+        Assert.Equal([(1L, (string?)"Ann"), (2L, (string?)"Bo")], _s.ScriptDataPeople("#a"));
+    }
+
+    [Fact]
+    public void Save_many_is_all_or_nothing_and_leaves_the_store_usable()
+    {
+        Assert.ThrowsAny<Exception>(() => _s.SaveScriptDataMany("#a", [(1L, "Ann", "{}"), (2L, "Bo", null!)]));
+        Assert.Null(_s.ScriptData("#a", 1));
+        _s.SaveScriptData("#a", 3, "Cy", "{}");
+        Assert.Equal("{}", _s.ScriptData("#a", 3));
+    }
 }

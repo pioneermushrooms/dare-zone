@@ -49,6 +49,14 @@ public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8
         public void Dispose() => undo();
     }
 
+    /// <summary>Runs C# work (a store read) without charging what it allocates to the allocation limit.</summary>
+    public T Uncharged<T>(Func<T> work)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        try { return work(); }
+        finally { _allocStart += GC.GetAllocatedBytesForCurrentThread() - before; }
+    }
+
     public void CheckAlloc()
     {
         if (Allocated > _maxAlloc) throw new ScriptBudgetException("script allocated too much memory");

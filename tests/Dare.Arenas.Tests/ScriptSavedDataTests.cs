@@ -14,10 +14,14 @@ public sealed class ScriptSavedDataTests : IDisposable
         public Exception? FailLoad { get; set; }
         public Exception? FailSave { get; set; }
         public Exception? FailTop { get; set; }
+        public Exception? FailPeople { get; set; }
         public int Tops { get; set; }
+        public int Loads { get; set; }
+        public int Batches { get; set; }
 
         public string? Load(string arena, long? person)
         {
+            Loads++;
             if (FailLoad != null) throw FailLoad;
             return Rows.GetValueOrDefault((arena, person));
         }
@@ -48,7 +52,15 @@ public sealed class ScriptSavedDataTests : IDisposable
         public IReadOnlyList<long> Persons(string arena) =>
             Rows.Keys.Where(k => k.Item1 == arena && k.Item2 != null).Select(k => k.Item2!.Value).Order().ToList();
 
-        public string? PersonName(string arena, long person) => Names.GetValueOrDefault((arena, person));
+        public IReadOnlyList<(long Person, string? Name)> People(string arena) =>
+            FailPeople != null ? throw FailPeople : Persons(arena).Select(p => (p, Names.GetValueOrDefault((arena, (long?)p)))).ToList();
+
+        public void SaveMany(string arena, IReadOnlyList<(long? Person, string? Name, string Json)> rows)
+        {
+            Batches++;
+            if (FailSave != null) throw FailSave;
+            foreach (var (person, name, json) in rows) Save(arena, person, name, json);
+        }
     }
 
     private readonly MemData _data = new();
@@ -332,7 +344,7 @@ public sealed class ScriptSavedDataTests : IDisposable
             """);
         s.Raise(GameEvent.Of("big"));
         Assert.Contains(s.Log, l => l.Contains("too many steps"));
-        Assert.Equal("{\"wins\":5}", _data.Rows[("#test", 1)]);
+        Assert.Equal("{\"wins\":5}", _data.Rows[("#test", 1)]); // it stopped inside the first person, so none were finished
         Assert.Empty(_data.Saves);
         // the ordinary per-call limit is untouched
         s.Raise(GameEvent.Of("plain"));
@@ -340,13 +352,13 @@ public sealed class ScriptSavedDataTests : IDisposable
     }
 
     [Fact]
-    public void For_each_error_in_the_callback_saves_nothing_for_absent_pilots()
+    public void For_each_error_in_the_callback_keeps_the_pilots_done_so_far()
     {
         ThreeWinners();
         var s = Loaded("on('x', function() for_each_pilot_data(function(d, name) d.wins = 0 if name == 'Bo' then error('stop') end end) end)");
         s.Raise(GameEvent.Of("x"));
         Assert.Contains(s.Log, l => l.Contains("stop"));
-        Assert.Empty(_data.Saves);
+        Assert.Equal(["1 {\"wins\":0}"], _data.Saves); // Ann was finished; Bo (where it failed) and Cy were not
     }
 
     [Fact]
@@ -403,8 +415,163 @@ public sealed class ScriptSavedDataTests : IDisposable
         s.Unload();
         Assert.Null(_real.ScriptData("a", 7));
         Assert.Equal("{\"credits\":5}", _real.ScriptData("#a", 7));
-        Assert.Equal("Ann", _real.ScriptDataName("#a", 7));
         Assert.Equal([7L], new ArenaStoreScriptData(_real).Persons("#a"));
-        Assert.Equal("Ann", new ArenaStoreScriptData(_real).PersonName("#a", 7));
+        Assert.Equal([(7L, (string?)"Ann")], new ArenaStoreScriptData(_real).People("#a"));
+    }
+
+    // ---- round 1 fixes ----
+
+    [Fact]
+    public void Several_changed_stores_are_written_in_one_batch()
+    {
+        var s = Loaded("on('x', function(e) e.a.data.n = 1 e.b.data.n = 2 arena.data.m = 3 end)");
+        s.Raise(GameEvent.Of("x", ("a", P("Ann", 1, 7)), ("b", P("Bo", 2, 8))));
+        s.Unload();
+        Assert.Equal(1, _data.Batches);
+        Assert.Equal(3, _data.Saves.Count);
+    }
+
+    [Fact]
+    public void Season_reset_saves_in_one_batch()
+    {
+        ThreeWinners();
+        var s = Loaded("on('x', function() for_each_pilot_data(function(d) d.wins = 0 end) end)");
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(1, _data.Batches);
+        Assert.Equal(3, _data.Saves.Count);
+    }
+
+    [Fact]
+    public void Season_reset_over_a_big_arena_has_no_pilot_limit_and_skips_unchanged_rows()
+    {
+        for (var i = 1; i <= 2100; i++)
+        {
+            _data.Rows[("#test", i)] = i % 2 == 0 ? "{\"wins\":1}" : "{\"wins\":0}";
+            _data.Names[("#test", i)] = "P" + i;
+        }
+        var s = Loaded("on('x', function() for_each_pilot_data(function(d) d.wins = 0 end) end)");
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(1050, _data.Saves.Count);
+    }
+
+    [Fact]
+    public void Pilot_data_is_not_loaded_until_touched()
+    {
+        var s = Loaded("on('x', function(e) local n = e.pilot.name end) on('y', function(e) log(e.pilot.data.n) end)");
+        _host.Pilots.Add(P("Ann", 1, 7));
+        var loadsAfterLoad = _data.Loads; // arena row
+        s.Raise(GameEvent.Of("x", ("pilot", P("Ann", 1, 7))));
+        Assert.Equal(loadsAfterLoad, _data.Loads);
+        s.Raise(GameEvent.Of("y", ("pilot", P("Ann", 1, 7))));
+        Assert.Equal(loadsAfterLoad + 1, _data.Loads);
+    }
+
+    [Fact]
+    public void A_clean_pilot_who_left_is_dropped_after_the_flush_and_reloads_with_the_same_data()
+    {
+        var s = Loaded("on('x', function(e) e.pilot.data.n = (e.pilot.data.n or 0) + 1 log(e.pilot.data.n) end)");
+        _host.Pilots.Add(P("Ann", 1, 7));
+        s.Raise(GameEvent.Of("x", ("pilot", P("Ann", 1, 7))));
+        _now = _now.AddSeconds(5);
+        s.Tick(); // saved; Ann still here, so kept
+        var loads = _data.Loads;
+        s.Raise(GameEvent.Of("x", ("pilot", P("Ann", 1, 7))));
+        Assert.Equal(loads, _data.Loads);
+        _host.Pilots.Clear();
+        _now = _now.AddSeconds(5);
+        s.Tick();
+        s.Raise(GameEvent.Of("x", ("pilot", P("Ann", 1, 7))));
+        Assert.Equal(loads + 1, _data.Loads);
+        Assert.EndsWith(" 3", s.Log[^1]);
+    }
+
+    [Fact]
+    public void A_dirty_pilot_who_left_is_kept_until_it_is_saved()
+    {
+        var s = Loaded("on('x', function(e) e.pilot.data.n = 1 end)");
+        s.Raise(GameEvent.Of("x", ("pilot", P("Ann", 1, 7))));
+        _data.FailSave = new InvalidOperationException("disk full");
+        _now = _now.AddSeconds(5);
+        s.Tick();
+        _data.FailSave = null;
+        var loads = _data.Loads;
+        _now = _now.AddSeconds(5);
+        s.Tick();
+        Assert.Equal("{\"n\":1}", _data.Rows[("#test", 7)]);
+        Assert.Equal(loads, _data.Loads);
+    }
+
+    [Fact]
+    public void Discard_after_a_wipe_does_not_bring_the_rows_back()
+    {
+        var s = Loaded("on('x', function(e) e.pilot.data.n = 1 arena.data.m = 2 end) on('y', function(e) log('n', e.pilot.data.n, arena.data.m) end)");
+        s.Raise(GameEvent.Of("x", ("pilot", P("Ann", 1, 7))));
+        _data.Rows.Clear();
+        _data.Names.Clear();
+        s.DiscardSavedData();
+        _now = _now.AddSeconds(10);
+        s.Tick();
+        s.Unload();
+        Assert.Empty(_data.Rows);
+        Assert.Empty(_data.Saves);
+    }
+
+    [Fact]
+    public void After_a_discard_the_next_touch_is_empty()
+    {
+        var s = Loaded("on('x', function(e) e.pilot.data.n = 1 arena.data.m = 2 end) on('y', function(e) log('n', e.pilot.data.n, arena.data.m) end)");
+        s.Raise(GameEvent.Of("x", ("pilot", P("Ann", 1, 7))));
+        _data.Rows.Clear();
+        s.DiscardSavedData();
+        s.Raise(GameEvent.Of("y", ("pilot", P("Ann", 1, 7))));
+        Assert.EndsWith("n nil nil", s.Log[^1]);
+    }
+
+    [Fact]
+    public void A_lua_error_in_for_each_does_not_use_up_the_hour_but_a_budget_stop_does()
+    {
+        ThreeWinners();
+        var s = Loaded("""
+            on('err', function() for_each_pilot_data(function() error('bad') end) end)
+            on('ok', function() for_each_pilot_data(function(d) d.wins = 0 end) end)
+            on('big', function() for_each_pilot_data(function(d) while true do end end) end)
+            """);
+        s.Raise(GameEvent.Of("err"));
+        s.Raise(GameEvent.Of("ok"));
+        Assert.DoesNotContain(s.Log, l => l.Contains("once an hour"));
+        _now = _now.AddMinutes(61);
+        s.Raise(GameEvent.Of("big"));
+        s.Raise(GameEvent.Of("ok"));
+        Assert.Contains(s.Log, l => l.Contains("once an hour"));
+    }
+
+    [Fact]
+    public void A_failed_person_list_does_not_use_up_the_hour()
+    {
+        var s = Loaded("on('x', function() for_each_pilot_data(function() end) end)");
+        _data.FailPeople = new InvalidOperationException("locked");
+        s.Raise(GameEvent.Of("x"));
+        _data.FailPeople = null;
+        s.Raise(GameEvent.Of("x"));
+        Assert.DoesNotContain(s.Log, l => l.Contains("once an hour"));
+    }
+
+    [Fact]
+    public void Season_reset_of_2000_pilots_on_the_real_store()
+    {
+        _real = new ArenaStore(_db, () => new DateTimeOffset(_now));
+        var store = new ArenaStoreScriptData(_real);
+        var pad = new string('p', 3000);
+        var rows = Enumerable.Range(1, 2000).Select(i => ((long?)i, (string?)("Pilot" + i), "{\"wins\":" + i + ",\"pad\":\"" + pad + "\"}")).ToList();
+        store.SaveMany("#a", rows);
+        var s = Loaded("on('x', function() for_each_pilot_data(function(d, name) d.wins = 0 end) end)", store, "#a");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        s.Raise(GameEvent.Of("x"));
+        watch.Stop();
+        Console.WriteLine($"season reset of 2000 pilots: {watch.ElapsedMilliseconds} ms");
+        Assert.DoesNotContain(s.Log, l => l.Contains("stopped") || l.Contains("game.lua"));
+        Assert.StartsWith("{\"pad\":", _real.ScriptData("#a", 1234));
+        Assert.Contains("\"wins\":0", _real.ScriptData("#a", 2000));
+        Assert.True(watch.ElapsedMilliseconds < 5000, $"took {watch.ElapsedMilliseconds} ms");
     }
 }

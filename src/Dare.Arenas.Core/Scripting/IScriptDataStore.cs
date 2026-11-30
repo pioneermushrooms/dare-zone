@@ -7,6 +7,11 @@ public interface IScriptDataStore
     void Save(string arena, long? person, string? name, string json);
     IReadOnlyList<(string Name, double Value)> Top(string arena, string key, int n);
     IReadOnlyList<long> Persons(string arena);
-    /// <summary>The name last saved with the pilot's row, or null.</summary>
-    string? PersonName(string arena, long person) => null;
+    /// <summary>Every pilot with saved data and the name saved with it (one query, not one per pilot).</summary>
+    IReadOnlyList<(long Person, string? Name)> People(string arena) => Persons(arena).Select(p => (p, (string?)null)).ToList();
+    /// <summary>Several rows at once. A real store does it in one transaction; the default saves one by one.</summary>
+    void SaveMany(string arena, IReadOnlyList<(long? Person, string? Name, string Json)> rows)
+    {
+        foreach (var (person, name, json) in rows) Save(arena, person, name, json);
+    }
 }

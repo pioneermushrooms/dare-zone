@@ -29,7 +29,7 @@ public static class ScriptApi
         ("team_score", "team_score(team): a team's score"),
         ("labels", "labels(): a list of the map's label names"),
         ("top", "top(key, n): the n (1 to 50) pilots with the highest saved number data.key, as a list of {name=, value=}"),
-        ("for_each_pilot_data", "for_each_pilot_data(fn): once an hour, call fn(data, name) for every pilot with saved data, then save them (for a season reset)"),
+        ("for_each_pilot_data", "for_each_pilot_data(fn): once an hour, call fn(data, name) for every pilot with saved data, then save them (for a season reset); if it stops partway (error or out of budget) the pilots done so far stay changed"),
         ("setting", "setting(section, key): the arena setting's value as text, or nil"),
     ];
 }

@@ -39,16 +39,6 @@ public sealed partial class ArenaStore
         }
     }
 
-    /// <summary>The pilot name last saved with a pilot's row, or null.</summary>
-    public string? ScriptDataName(string arena, long person)
-    {
-        lock (_gate)
-        {
-            using var c = Cmd("SELECT name FROM arena_script_data WHERE arena = $a AND person_id = $p", ("$a", arena), ("$p", person));
-            return c.ExecuteScalar() as string;
-        }
-    }
-
     /// <summary>Insert or replace the row. <paramref name="name"/> is the pilot's last-seen name (null for the arena row).</summary>
     public void SaveScriptData(string arena, long? person, string? name, string json)
     {
@@ -57,6 +47,25 @@ public sealed partial class ArenaStore
                 INSERT INTO arena_script_data(arena, person_id, name, value, updated_at) VALUES($a, $p, $n, $v, $t)
                 ON CONFLICT(arena, IFNULL(person_id, 0)) DO UPDATE SET name = excluded.name, value = excluded.value, updated_at = excluded.updated_at
                 """, ("$a", arena), ("$p", person is { } p ? p : DBNull.Value), ("$n", (object?)name ?? DBNull.Value), ("$v", json), ("$t", Now()));
+    }
+
+    /// <summary>Several rows in ONE transaction (one disk sync, all or nothing): a season reset would otherwise be a write per pilot.</summary>
+    public void SaveScriptDataMany(string arena, IReadOnlyList<(long? Person, string? Name, string Json)> rows)
+    {
+        lock (_gate)
+        {
+            Run("BEGIN IMMEDIATE");
+            try
+            {
+                foreach (var (person, name, json) in rows) SaveScriptData(arena, person, name, json);
+                Run("COMMIT");
+            }
+            catch
+            {
+                try { Run("ROLLBACK"); } catch (Exception) { /* the original error is the one to report */ }
+                throw;
+            }
+        }
     }
 
     /// <summary>The pilots' rows for a numeric key, highest first (n clamped to 1..50). A key that isn't a plain identifier gives nothing.</summary>
@@ -87,6 +96,19 @@ public sealed partial class ArenaStore
             using var c = Cmd("SELECT person_id FROM arena_script_data WHERE arena = $a AND person_id IS NOT NULL ORDER BY person_id", ("$a", arena));
             using var r = c.ExecuteReader();
             while (r.Read()) list.Add(r.GetInt64(0));
+        }
+        return list;
+    }
+
+    /// <summary>Every pilot with a row and the name saved with it, in one query.</summary>
+    public IReadOnlyList<(long Person, string? Name)> ScriptDataPeople(string arena)
+    {
+        var list = new List<(long, string?)>();
+        lock (_gate)
+        {
+            using var c = Cmd("SELECT person_id, name FROM arena_script_data WHERE arena = $a AND person_id IS NOT NULL ORDER BY person_id", ("$a", arena));
+            using var r = c.ExecuteReader();
+            while (r.Read()) list.Add((r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1)));
         }
         return list;
     }

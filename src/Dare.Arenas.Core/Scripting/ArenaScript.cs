@@ -44,6 +44,7 @@ public sealed partial class ArenaScript : IDisposable
         public bool Dead { get; set; }
         /// <summary>Saved data this script loaded: the arena's, and one per account (PersonId), each the same table for the life of the script.</summary>
         public SavedData? ArenaData { get; set; }
+        public Table? ArenaRoot { get; set; }
         public Dictionary<long, SavedData> People { get; } = [];
         /// <summary>Tables for pilots with no account: kept per pilot id, never saved.</summary>
         public Dictionary<int, DynValue> Unsaved { get; } = [];
@@ -318,6 +319,7 @@ public sealed partial class ArenaScript : IDisposable
         if (_state == st && now - _lastFlush >= FlushEvery)
         {
             Flush();
+            Evict(st);
             _lastFlush = now;
         }
         MaybeCheckMemory();
@@ -632,7 +634,12 @@ public sealed partial class ArenaScript : IDisposable
         {
             ["id"] = p.Id, ["name"] = p.Name, ["ship"] = p.Ship, ["team"] = (int)p.Team, ["x"] = p.X, ["y"] = p.Y,
             ["bounty"] = p.Bounty, ["flags"] = p.Flags, ["kills"] = p.Kills, ["deaths"] = p.Deaths,
-            ["data"] = PilotData(st, p),
+        };
+        // pilot.data is resolved on first use: a script that never reads it never touches the store.
+        t.MetaTable = new Table(s)
+        {
+            ["__index"] = DynValue.NewCallback((_, a) =>
+                a.Count > 1 && a[1].Type == DataType.String && a[1].String == "data" ? PilotData(st, p) : DynValue.Nil),
         };
         return ReadOnly(s, t);
     }

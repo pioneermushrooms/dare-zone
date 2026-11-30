@@ -11,7 +11,7 @@ namespace Dare.Arenas.Core.Scripting;
 public sealed partial class ArenaScript
 {
     public const long ForEachSteps = 1_000_000, ForEachAllocBytes = 64L << 20;
-    public const int MaxForEachPilots = 2000, MaxTopPerSecond = 10;
+    public const int MaxTopPerSecond = 10;
     private static readonly TimeSpan ForEachEvery = TimeSpan.FromHours(1);
 
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]{0,31}$")]
@@ -28,11 +28,14 @@ public sealed partial class ArenaScript
         public string? LastName { get; set; }
         public bool HasRow { get; set; }
         public bool Refused { get; set; }
+        /// <summary>True when the store holds exactly what the table holds (as of the last flush).</summary>
+        public bool Clean { get; set; }
         public string? LastError { get; set; }
         public string What => Person == null ? "arena data" : $"data for {Name}";
     }
 
     private DateTime? _lastForEach;
+    private bool _inForEach;
     private long _topSecond = long.MinValue;
     private int _topCount;
 
@@ -52,7 +55,7 @@ public sealed partial class ArenaScript
         }
         var value = ScriptValues.FromJson(st.Script, json);
         if (value.Type != DataType.Table) value = DynValue.NewTable(st.Script);
-        var saved = new SavedData(person, name, value, s.Cap) { Refused = refused, HasRow = json != null };
+        var saved = new SavedData(person, name, value, s.Cap) { Refused = refused, HasRow = json != null, Clean = !refused };
         // What a table that was just read would save as: unchanged data is then not written back (and unreadable JSON is not "repaired" unasked).
         saved.LastJson = ScriptValues.TryToJson(value, int.MaxValue, out var again, out _) ? again : json;
         saved.LastName = name;
@@ -61,6 +64,7 @@ public sealed partial class ArenaScript
 
     private DynValue PilotData(State st, ScriptPilot p)
     {
+        if (st.Dead) return DynValue.NewTable(st.Script);
         if (p.PersonId is { } person)
         {
             if (!st.People.TryGetValue(person, out var s)) st.People[person] = s = LoadSaved(st, person, p.Name);
@@ -74,7 +78,8 @@ public sealed partial class ArenaScript
     private void InstallData(State st)
     {
         st.ArenaData = LoadSaved(st, null, null);
-        st.Script.Globals["arena"] = ReadOnly(st.Script, new Table(st.Script) { ["data"] = st.ArenaData.Table });
+        st.ArenaRoot = new Table(st.Script) { ["data"] = st.ArenaData.Table };
+        st.Script.Globals["arena"] = ReadOnly(st.Script, st.ArenaRoot);
 
         st.Script.Globals["top"] = Fn(a =>
         {
@@ -86,7 +91,7 @@ public sealed partial class ArenaScript
             var sec = Second(_clock());
             if (sec != _topSecond) (_topSecond, _topCount) = (sec, 0);
             if (++_topCount > MaxTopPerSecond) throw new ScriptRuntimeException($"top: at most {MaxTopPerSecond} a second");
-            FlushState(st); // so the ladder includes what happened this session
+            st.Budget.Uncharged(() => { FlushState(st); return 0; }); // so the ladder includes what happened this session
             var rows = Host<IReadOnlyList<(string Name, double Value)>?>("Top", () => _data.Top(_arena, key, n), null) ?? [];
             return List(st.Script, rows.Take(n).Select(r =>
                 ReadOnly(st.Script, new Table(st.Script) { ["name"] = r.Name, ["value"] = r.Value })));
@@ -101,49 +106,60 @@ public sealed partial class ArenaScript
     }
 
     /// <summary>
-    /// Runs fn(data, name) for every saved person (not just those present), then saves them. The loop has its own budget
-    /// (1,000,000 steps, 64 MB) lent to it through ScriptBudget.Extend, so the surrounding handler's 100,000 is not used up and
-    /// not widened for the rest of the call. If fn errors or runs out of budget, nothing is saved for people who weren't loaded
-    /// already (present pilots' tables are the live ones and are saved by the normal flush).
+    /// Runs fn(data, name) for every saved person (not just those present), then saves them all in one transaction. The loop has
+    /// its own budget (1,000,000 steps, 64 MB of Lua allocation; store reads are not charged) lent through ScriptBudget.Extend, so
+    /// the surrounding handler's 100,000 is not used up and not widened. If fn errors or runs out of budget, the people it had finished
+    /// are saved and the one it stopped in is not (a present pilot's live table keeps its partial change and flushes normally). The once-an-hour stamp is set when the
+    /// call completes or is stopped by the budget, not by a Lua error or a failed Persons list.
     /// </summary>
     private void ForEachPilotData(State st, DynValue fn)
     {
         var now = _clock();
-        if (_lastForEach is { } last && now - last < ForEachEvery)
+        if (_inForEach || (_lastForEach is { } last && now - last < ForEachEvery))
             throw new ScriptRuntimeException("for_each_pilot_data: once an hour only");
-        _lastForEach = now;
 
-        IReadOnlyList<long> persons;
-        try { persons = _data.Persons(_arena); }
+        IReadOnlyList<(long Person, string? Name)> people;
+        try { people = _data.People(_arena); }
         catch (Exception e)
         {
             AddLog($"for_each_pilot_data: couldn't list the saved pilots: store error ({Brief(e)})");
             return;
         }
-        if (persons.Count > MaxForEachPilots)
-            throw new ScriptRuntimeException($"for_each_pilot_data: more than {MaxForEachPilots} saved pilots");
 
-        var done = new List<SavedData>();
+        var rows = new List<(SavedData? Live, long? Person, string? Name, string Json)>();
         var skipped = 0;
-        using (st.Budget.Extend(ForEachSteps, ForEachAllocBytes))
+        _inForEach = true;
+        try
         {
-            foreach (var person in persons)
+            using (st.Budget.Extend(ForEachSteps, ForEachAllocBytes))
             {
-                if (!st.People.TryGetValue(person, out var s))
+                foreach (var (person, savedName) in people)
                 {
-                    string? name = null;
-                    try { name = _data.PersonName(_arena, person); }
-                    catch (Exception) { /* the name is only a label */ }
-                    s = LoadSaved(st, person, name);
+                    var live = st.People.TryGetValue(person, out var cached);
+                    var s = live ? cached! : st.Budget.Uncharged(() => LoadSaved(st, person, savedName));
+                    if (s.Refused) { skipped++; continue; }
+                    st.Script.Call(fn, s.Table, DynValue.NewString(s.Name ?? ""));
+                    if (st.Dead) return;
+                    // Serialized now so a person who wasn't loaded before can be let go (only the JSON is kept).
+                    // Store and serializer work is C#, not script: not charged to the script's allocation limit.
+                    var (ok, json) = st.Budget.Uncharged(() => (Prepare(s, out var j), j));
+                    if (ok && json != null) rows.Add((live ? s : null, person, s.Name, json));
                 }
-                if (s.Refused) { skipped++; continue; }
-                st.Script.Call(fn, s.Table, DynValue.NewString(s.Name ?? ""));
-                if (st.Dead) return;
-                done.Add(s);
             }
+            _lastForEach = now;
         }
-        if (skipped > 0) AddLog($"for_each_pilot_data: skipped {skipped} pilots whose data couldn't be loaded");
-        foreach (var s in done) SaveOne(s);
+        catch (ScriptBudgetException)
+        {
+            _lastForEach = now;
+            throw;
+        }
+        finally
+        {
+            _inForEach = false;
+            // Also when fn failed or ran out of budget: the people it finished are saved, the one it stopped in is not.
+            if (skipped > 0) AddLog($"for_each_pilot_data: skipped {skipped} pilots whose data couldn't be loaded");
+            st.Budget.Uncharged(() => { Write(rows); return 0; }); // store work, not script work
+        }
     }
 
     /// <summary>Saves changed saved data now: arena data and every loaded pilot. No-op without a script. Never throws.</summary>
@@ -154,40 +170,102 @@ public sealed partial class ArenaScript
 
     private void FlushState(State st)
     {
-        if (st.ArenaData != null) SaveOne(st.ArenaData);
-        foreach (var s in st.People.Values) SaveOne(s);
+        var rows = new List<(SavedData? Live, long? Person, string? Name, string Json)>();
+        foreach (var s in st.People.Values.Prepend(st.ArenaData!))
+            if (s != null && Prepare(s, out var json) && json != null) rows.Add((s, s.Person, s.Name, json));
+        Write(rows);
+    }
+
+    /// <summary>After a flush: forget clean stores of people no longer in the arena (they reload on next touch), and guests' unsaved tables.</summary>
+    private void Evict(State st)
+    {
+        if (st.People.Count == 0 && st.Unsaved.Count == 0) return;
+        var players = Host<IReadOnlyList<ScriptPilot>?>("Players", () => _host.Players(), null);
+        if (players == null) return;
+        var persons = players.Where(p => p.PersonId != null).Select(p => p.PersonId!.Value).ToHashSet();
+        var ids = players.Select(p => p.Id).ToHashSet();
+        foreach (var k in st.People.Where(kv => !persons.Contains(kv.Key) && (kv.Value.Clean || kv.Value.Refused)).Select(kv => kv.Key).ToList())
+            st.People.Remove(k);
+        foreach (var k in st.Unsaved.Keys.Where(k => !ids.Contains(k)).ToList()) st.Unsaved.Remove(k);
     }
 
     /// <summary>
-    /// Writes one row if its JSON (or its pilot name) changed since it was loaded or last saved. A value that can't be saved
-    /// (function, over the cap, ...) logs "couldn't save …" once and leaves the last saved row alone; a store error does the same and is retried.
+    /// For a wipe of the arena's saved data: forgets every loaded table WITHOUT saving it (or the wiped rows would come back),
+    /// and loads arena.data again from the store. Pilot data reloads on the next touch. Call after the store's wipe, on the main loop.
     /// </summary>
-    private void SaveOne(SavedData s)
+    public void DiscardSavedData()
     {
-        if (s.Refused) return;
+        var st = _state;
+        if (st == null) return;
+        st.People.Clear();
+        st.Unsaved.Clear();
+        st.ArenaData = LoadSaved(st, null, null);
+        st.ArenaRoot!["data"] = st.ArenaData.Table;
+    }
+
+    /// <summary>
+    /// Decides whether a row needs writing: its JSON (or, for a pilot with a row, its name) changed since it was loaded or last saved.
+    /// Returns false when it can't be saved (function, over the cap, ...): logs "couldn't save …" once and leaves the last saved row alone.
+    /// <paramref name="json"/> is null when there is nothing to write.
+    /// </summary>
+    private bool Prepare(SavedData s, out string? json)
+    {
+        json = null;
+        if (s.Refused) return false;
         try
         {
-            if (!ScriptValues.TryToJson(s.Table, s.Cap, out var json, out var error))
+            if (!ScriptValues.TryToJson(s.Table, s.Cap, out var j, out var error))
             {
+                s.Clean = false;
                 Fail(s, error);
-                return;
+                return false;
             }
-            if (json == s.LastJson && (s.Person == null || !s.HasRow || s.Name == s.LastName)) { s.LastError = null; return; }
-            try { _data.Save(_arena, s.Person, s.Name, json); }
-            catch (Exception e)
+            if (j == s.LastJson && (s.Person == null || !s.HasRow || s.Name == s.LastName))
             {
-                Fail(s, $"store error ({Brief(e)}), will try again");
-                return;
+                s.Clean = true;
+                s.LastError = null;
+                return true;
             }
-            s.LastJson = json;
-            s.LastName = s.Name;
-            s.HasRow = true;
-            s.LastError = null;
+            json = j;
+            return true;
         }
         catch (Exception e)
         {
+            s.Clean = false;
             Fail(s, $"unexpected error ({Brief(e)})");
+            return false;
         }
+    }
+
+    /// <summary>Writes the prepared rows: one Save for one, one transaction for several. A store error leaves every row as it was and is retried at the next flush.</summary>
+    private void Write(List<(SavedData? Live, long? Person, string? Name, string Json)> rows)
+    {
+        if (rows.Count == 0) return;
+        try
+        {
+            if (rows.Count == 1) _data.Save(_arena, rows[0].Person, rows[0].Name, rows[0].Json);
+            else _data.SaveMany(_arena, rows.Select(r => (r.Person, r.Name, r.Json)).ToList());
+        }
+        catch (Exception e)
+        {
+            foreach (var (live, _, _, _) in rows)
+                if (live != null)
+                {
+                    live.Clean = false;
+                    Fail(live, $"store error ({Brief(e)}), will try again");
+                }
+            if (rows.Any(r => r.Live == null)) AddLog($"couldn't save pilot data: store error ({Brief(e)})");
+            return;
+        }
+        foreach (var (live, _, name, json) in rows)
+            if (live != null)
+            {
+                live.LastJson = json;
+                live.LastName = name;
+                live.HasRow = true;
+                live.Clean = true;
+                live.LastError = null;
+            }
     }
 
     /// <summary>One log line per problem, not one per flush.</summary>
