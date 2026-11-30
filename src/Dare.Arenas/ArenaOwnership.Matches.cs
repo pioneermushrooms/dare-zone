@@ -108,9 +108,11 @@ public sealed partial class ArenaOwnership
     private void MatchFinish(Arena arena)
     {
         if (!_matches.Remove(arena, out var m)) return;
+        m.Tracker.Mode = MatchMode(arena); // as it is now: a new arena's first round starts before its rules are read
         var record = m.Tracker.Finish(DateTimeOffset.UtcNow, m.Winner, m.Scores);
         MatchBegin(arena);
-        if (record is null || _accounts is not { } accounts) return;
+        if (record is null) { Log(LogLevel.Info, $"{{{arena.Name}}} Match not kept: under {MatchTracker.MinLength.TotalSeconds:0} s, or fewer than two teams played."); return; }
+        if (_accounts is not { } accounts) return;
         var baseName = arena.BaseName;
         _ = Task.Run(() =>
         {
@@ -157,6 +159,9 @@ public sealed partial class ArenaOwnership
     private void Callback_MatchPlayerAction(Player player, PlayerAction action, Arena? arena)
     {
         if (action is PlayerAction.LeaveArena or PlayerAction.Disconnect) _tablePlayers.Remove(player);
+        // entering straight into a ship (no ship change follows)
+        if (action == PlayerAction.EnterGame && arena is not null && player.Ship != ShipType.Spec && CurrentMatch(arena) is { } now)
+            FlyIn(now, player, DateTimeOffset.UtcNow);
         if (action == PlayerAction.LeaveArena && arena is not null && player.Name is { } name && _matches.TryGetValue(arena, out var m))
             m.Tracker.Out(name, DateTimeOffset.UtcNow);
     }
