@@ -18,6 +18,8 @@ public class ScriptSandboxTests
     [InlineData("load")] [InlineData("loadstring")] [InlineData("dofile")] [InlineData("coroutine")] [InlineData("dynamic")]
     [InlineData("json")] [InlineData("collectgarbage")] [InlineData("getmetatable")] [InlineData("rawset")] [InlineData("print")]
     [InlineData("_MOONSHARP")] [InlineData("string.dump")]
+    [InlineData("loadsafe")] [InlineData("loadfile")] [InlineData("loadfilesafe")]
+    [InlineData("rawget")] [InlineData("rawequal")] [InlineData("rawlen")]
     public void Sandbox_hides(string name) => Assert.True(Run($"return {name} == nil").Boolean);
 
     [Theory]
@@ -54,6 +56,15 @@ public class ScriptSandboxTests
     }
 
     [Fact]
-    public void Setmetatable_cannot_replace_a_protected_metatable() =>
-        Assert.False(Run("local t = setmetatable({}, {__metatable='locked'}) return pcall(setmetatable, t, {})").Tuple[0].Boolean);
+    public void Setmetatable_cannot_replace_a_protected_metatable()
+    {
+        var r = Run("local t = setmetatable({}, {__metatable='locked', __index=function() return 'orig' end}) " +
+                    "local ok = pcall(setmetatable, t, {__index=function() return 'new' end}) return ok, t.x").Tuple;
+        Assert.False(r[0].Boolean);
+        Assert.Equal("orig", r[1].String);
+    }
+
+    [Fact]
+    public void Setmetatable_still_works_on_unprotected_tables() =>
+        Assert.Equal("hi", Run("local t = setmetatable({}, {__index=function() return 'hi' end}) setmetatable(t, {__index=function() return 'hi' end}) return t.x").String);
 }

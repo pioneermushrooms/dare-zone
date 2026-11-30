@@ -29,6 +29,7 @@ public static class ScriptSandbox
             return t;
         });
 
+        ScriptLibrary.Install(script, budget);
         script.AttachDebugger(budget);
         return script;
     }
