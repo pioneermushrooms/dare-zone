@@ -1,4 +1,4 @@
-# Game mode — Phase 6: starting points, sharing and `?gamemode` (draft for Chris's approval; questions settled 2026-11-30)
+# Game mode — Phase 6: starting points, sharing and `?gamemode` (approved by Chris, 2026-11-30)
 
 Date: 2026-11-30 · Branch `claude/gamemode-phase6-6cce68` · Parent: `2026-11-27-game-mode-wizard-design.md`
 (approved). Builds on Phase 2 (wizard, `2026-11-28-game-mode-phase2-wizard-design.md`) and Phase 4 (rules,
