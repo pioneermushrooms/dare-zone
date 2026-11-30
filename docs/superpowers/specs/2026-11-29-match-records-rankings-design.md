@@ -111,3 +111,15 @@ random. Now:
 Later: a fairer balancer than the snake order (try swaps until team totals are closest), parties from friends
 (`?group` exists; invite from the friends window), a widening rating window while waiting, visible tiers after
 placement games. The balancer lives in `TeamVersusStats`, so that is an upstream change.
+
+## Fairer teams (2026-11-30)
+
+- **`Dare.Arenas.TeamBalance`** (loaded right after `TeamVersusStats`, before `TeamVersusMatch`; `apply-local.sh`
+  places it) wraps the matchmaker's stats behaviour: `BalanceTeamsAsync` is ours, everything else goes on to
+  `TeamVersusStats` unchanged. `TeamBalancer` picks the split with the smallest gap between the teams' average
+  ratings (every split is tried for two teams of up to 16 pilots; beyond that a greedy split improved by swaps), at
+  random among equally fair ones. Each pilot is told "your team 1600, theirs 1550 (57% to win)". Premade groups are
+  kept together by the matchmaker, as before.
+- **Team rating changed:** pilots now win and lose as a team. The expected result uses the team averages, and each
+  member moves by the team's change scaled by their own RD. Before, each pilot was rated against the other team on
+  their own, so in a fair draw the strongest pilot lost points and the weakest gained.

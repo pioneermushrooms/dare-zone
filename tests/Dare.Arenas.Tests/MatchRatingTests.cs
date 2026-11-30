@@ -229,4 +229,22 @@ public sealed class MatchRatingTests : IDisposable
         var laterLoss = Math.Abs(later.Single(c => c.Name == "Kim").After - later.Single(c => c.Name == "Kim").Before);
         Assert.True(laterLoss > soonGain, $"{laterLoss} vs {soonGain}");
     }
+
+    [Fact]
+    public void teams_win_and_lose_together_so_an_even_draw_moves_nobody_much()
+    {
+        var r = new Dictionary<string, GlickoRating>
+        {
+            ["Kim"] = new(1900, 80, 0.06), ["Ned"] = new(1300, 80, 0.06),
+            ["Lee"] = new(1700, 80, 0.06), ["Max"] = new(1500, 80, 0.06),
+        };
+        List<(string, short)> pilots = [("Kim", 0), ("Ned", 0), ("Lee", 1), ("Max", 1)];
+        var draw = MatchRating.Rate([new MatchTeam(0, 1, 1), new MatchTeam(1, 1, 1)], pilots, r);
+        Assert.All(draw, kv => Assert.InRange(kv.Value.Rating - r[kv.Key].Rating, -0.5, 0.5));
+
+        var win = MatchRating.Rate([new MatchTeam(0, 2, 1), new MatchTeam(1, 1, 2)], pilots, r);
+        Assert.True(win["Kim"].Rating > 1900 && win["Ned"].Rating > 1300);
+        Assert.Equal(win["Kim"].Rating - 1900, win["Ned"].Rating - 1300, 6); // same RD: same change
+        Assert.True(win["Lee"].Rating < 1700 && win["Max"].Rating < 1500);
+    }
 }

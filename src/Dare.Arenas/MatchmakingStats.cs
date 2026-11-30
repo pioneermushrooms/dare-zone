@@ -88,19 +88,27 @@ public sealed class MatchmakingStats : IModule
     /// <summary>GameTypeId → playlist from the team-versus config: [Matchmaking] MatchN = section, the section's GameTypeId and Queue.</summary>
     private void ReadPlaylists()
     {
-        var ch = Task.Run(() => _configManager.OpenConfigFileAsync(null, TeamVersusConf)).GetAwaiter().GetResult();
-        if (ch is null) return;
+        foreach (var (type, playlist) in ReadPlaylists(_configManager)) _playlists[type] = playlist;
+    }
+
+    /// <summary>GameTypeId → playlist (the queue's name) from conf/TeamVersusMatch.conf, plus 1 → "1v1" for duels.</summary>
+    internal static Dictionary<long, string> ReadPlaylists(IConfigManager configManager)
+    {
+        var map = new Dictionary<long, string> { [DuelGameType] = "1v1" };
+        var ch = Task.Run(() => configManager.OpenConfigFileAsync(null, TeamVersusConf)).GetAwaiter().GetResult();
+        if (ch is null) return map;
         try
         {
             for (var i = 1; i <= 64; i++)
             {
-                if (_configManager.GetStr(ch, "Matchmaking", $"Match{i}") is not { Length: > 0 } section) break;
-                var type = _configManager.GetInt(ch, section, "GameTypeId", 0);
-                var queue = AccountStore.CleanPlaylist(_configManager.GetStr(ch, section, "Queue") ?? section);
-                if (type > 0 && queue is not null) _playlists[type] = queue;
+                if (configManager.GetStr(ch, "Matchmaking", $"Match{i}") is not { Length: > 0 } section) break;
+                var type = configManager.GetInt(ch, section, "GameTypeId", 0);
+                var queue = AccountStore.CleanPlaylist(configManager.GetStr(ch, section, "Queue") ?? section);
+                if (type > 0 && queue is not null) map[type] = queue;
             }
         }
-        finally { _configManager.CloseConfigFile(ch); }
+        finally { configManager.CloseConfigFile(ch); }
+        return map;
     }
 
     internal string? PlaylistOf(long gameType, string arena)

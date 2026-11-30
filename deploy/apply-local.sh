@@ -24,6 +24,7 @@
 #   exactly this (AuthFile line back, FoundationAuth line out, cmd_passwd back).
 # - adds the Dare.Arenas.MatchmakingStats line right after SS.Matchmaking.Modules.MatchmakingQueues (once), so
 #   queued matches are recorded and rated and the team balancer uses our ratings
+# - adds the Dare.Arenas.TeamBalance line right after SS.Matchmaking.Modules.TeamVersusStats (once): fairer teams
 # - comments out the core SS.Core.Modules.Quickfix line in conf/Modules.config: Dare.Arenas
 #   answers ?quickfix / ?getsettings and the settings editor's changes itself
 # - if pluginDir is given (e.g. out/modules/Dare.Arenas), replaces <zone>/bin/modules/Dare.Arenas with it
@@ -217,6 +218,22 @@ elif grep -Eq "$MM_AFTER_RE" "$CONF/Modules.config"; then
   echo "Modules.config: MatchmakingStats line added after MatchmakingQueues"
 else
   echo "Modules.config: no MatchmakingQueues module, so no MatchmakingStats line"
+fi
+
+# team balancing: Dare.Arenas.TeamBalance wraps TeamVersusStats so team-versus matches are split on our ratings
+# (smallest gap between team averages). It must load after TeamVersusStats and before TeamVersusMatch.
+TB_TYPE='Dare.Arenas.TeamBalance'
+TB_LINE='	<module type="Dare.Arenas.TeamBalance" path="bin/modules/Dare.Arenas/Dare.Arenas.dll"/>'
+TB_AFTER_RE='^[[:space:]]*<module[[:space:]]+type="SS\.Matchmaking\.Modules\.TeamVersusStats"'
+if grep -qF "$TB_TYPE" "$CONF/Modules.config"; then
+  echo "Modules.config already loads TeamBalance"
+elif grep -Eq "$TB_AFTER_RE" "$CONF/Modules.config"; then
+  tmp=$(mktemp)
+  RE="$TB_AFTER_RE" awk -v line="$TB_LINE" 'BEGIN { re = ENVIRON["RE"] } { print } $0 ~ re && !done { print line; done=1 }' "$CONF/Modules.config" > "$tmp"
+  cat "$tmp" > "$CONF/Modules.config"; rm -f "$tmp"
+  echo "Modules.config: TeamBalance line added after TeamVersusStats"
+else
+  echo "Modules.config: no TeamVersusStats module, so no TeamBalance line"
 fi
 
 # the in-game settings editor: Dare.Arenas answers ?quickfix/?getsettings and the editor's setting
