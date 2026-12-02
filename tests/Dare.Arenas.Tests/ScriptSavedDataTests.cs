@@ -613,7 +613,7 @@ public sealed class ScriptSavedDataTests : IDisposable
         Assert.DoesNotContain(s.Log, l => l.Contains("stopped") || l.Contains("game.lua"));
         Assert.StartsWith("{\"pad\":", _real.ScriptData("#a", 1234));
         Assert.Contains("\"wins\":0", _real.ScriptData("#a", 2000));
-        // Timing is only printed above; fail only if grossly over (30 s) so a loaded machine cannot flake this.
-        Assert.True(watch.ElapsedMilliseconds < 30000, $"took {watch.ElapsedMilliseconds} ms");
+        // Measured 0.3-0.5 s (2026-12-02); 5 s leaves 10x headroom for a loaded CI runner while still catching a real slowdown.
+        Assert.True(watch.ElapsedMilliseconds < 5000, $"took {watch.ElapsedMilliseconds} ms");
     }
 }
