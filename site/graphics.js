@@ -648,6 +648,8 @@ dialog.addEventListener("gfx-armory-changed", () => void refresh());
 dialog.addEventListener("gfx-sets-known", () => { if (armory) render(); });
 function start() {
   prompts = Kit().promptBox($("gfx-prompt"));
+  // A drawn picture not yet kept: closing the window (Esc, Cancel, leaving the page) asks first.
+  Kit().guardDraft?.(gen, { dirty: () => !!(pending?.bytes && pending.source !== "uploaded"), save: () => keep(false) });
   window.Dropdown?.enhance($("gfx-wearon"));
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();

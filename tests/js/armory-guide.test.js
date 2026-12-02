@@ -9,7 +9,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const root = path.join(__dirname, "..", "..");
-const ctx = { window: {}, document: {}, console, setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, matchMedia: () => ({ matches: false, addEventListener() {} }) };
+const ctx = { window: { addEventListener() {} }, document: { addEventListener() {} }, console, setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, matchMedia: () => ({ matches: false, addEventListener() {} }) };
 vm.runInNewContext(fs.readFileSync(path.join(root, "src/Dare.Arenas/Web/wwwroot/armory-kit.js"), "utf8"), ctx);
 const Kit = ctx.window.ArmoryKit;
 

@@ -871,6 +871,10 @@ window.ArmoryKit = (() => {
   }
 
   let cdlg = null, ced = null; // the cell editor and its state
+  // The editors' own buttons (Add to Armory, Use on this arena...): closing with changes runs the Armory one.
+  const armoryButton = (acts) => { const bs = [...acts.querySelectorAll("button")]; return bs.find((b) => /armory/i.test(b.textContent)) ?? bs.find((b) => b.classList.contains("hot")) ?? bs[0]; };
+  const saveAction = (acts) => { armoryButton(acts)?.click(); };
+  const saveLabelOf = (acts) => { const b = armoryButton(acts); return b && !/armory/i.test(b.textContent) ? b.textContent : "Save to Armory"; };
   function cellDialog() {
     if (cdlg) return cdlg;
     cdlg = el("dialog", { class: "akcells", "aria-labelledby": "akcelltitle" },
@@ -900,6 +904,9 @@ window.ArmoryKit = (() => {
       catch { cellNote("That file isn't a picture the browser can read.", false); }
     });
     cdlg.addEventListener("close", () => { if (!cdlg.open) ced = null; });
+    // changed cells not yet saved: closing asks (Save runs the window's Armory action, else its main one)
+    guardDraft(cdlg, { dirty: () => !!(ced && ced.changed.size && !ced.saved), save: () => saveAction(cdlg.querySelector("#akcellacts")),
+      get saveLabel() { return saveLabelOf(cdlg.querySelector("#akcellacts")); } });
     window.Dropdown?.enhance(q("akcellgroup"));
     return cdlg;
   }
@@ -1129,7 +1136,7 @@ window.ArmoryKit = (() => {
           let name = $c("akcellname").value.trim() || opts.name;
           if (icons && !opts.patch && name === opts.name) name = window.ArmoryIcons.suggestName(cells, ced.map.cells.map((c) => c.name));
           const note = await a.run(await savedBytes(icons ? "icons" : "sheet"), name, { cells });
-          cdlg.close(); opts.done?.(note);
+          ced.saved = true; cdlg.close(); opts.done?.(note);
         } catch (e) { cellNote(e.message || "Couldn't save it.", false); for (const x of $c("akcellacts").querySelectorAll("button")) x.disabled = false; }
       });
       return b;
@@ -1239,6 +1246,8 @@ window.ArmoryKit = (() => {
       await restyle({ mode: "picture", picture: await pngB64(placed(img, Math.min(128, img.width), Math.min(128, img.height), false)) }, `${f.name} put in.`);
     });
     tdlg.addEventListener("close", () => { if (!tdlg.open) ted = null; });
+    guardDraft(tdlg, { dirty: () => !!(ted && ted.changed.size && !ted.saved), save: () => saveAction(tdlg.querySelector("#akteacts")),
+      get saveLabel() { return saveLabelOf(tdlg.querySelector("#akteacts")); } });
     return tdlg;
   }
   const $t = (id) => tdlg.querySelector("#" + id);
@@ -1461,7 +1470,7 @@ window.ArmoryKit = (() => {
         try {
           const blob = await new Promise((done) => ted.sheet.toBlob(done, "image/png"));
           const note = await a.run(new Uint8Array(await blob.arrayBuffer()), $t("aktename").value.trim() || opts.name);
-          tdlg.close(); opts.done?.(note);
+          ted.saved = true; tdlg.close(); opts.done?.(note);
         } catch (e) { typeNote(e.message || "Couldn't save it.", false); for (const x of $t("akteacts").querySelectorAll("button")) x.disabled = false; }
       });
       return b;
@@ -1510,6 +1519,96 @@ window.ArmoryKit = (() => {
     return { signal: ctl.signal, done };
   }
   const aborted = (e) => e?.name === "AbortError";
+
+  // ---- unsaved drafts: closing a window that holds one asks first ----
+  // guardDraft(dlg, { dirty, save, saveLabel? }): while dirty() says the window holds a picture that isn't
+  // kept, every way of closing it (Esc, its ✕ or Cancel, a click outside: anything that calls dlg.close())
+  // asks Save to Armory, Discard or Keep editing; leaving the page warns too. save() keeps it and closes the
+  // window itself when that worked (dirty() is false by then, so that close goes through). Code that
+  // means to drop the draft (a Discard button, keeping it) clears its state first, so it isn't asked.
+  const guarded = new Set();
+  // The question is drawn inside the window being closed, not as a dialog of its own: browsers close a
+  // stack of dialogs opened without a click in between on one Esc, which would lose the picture.
+  function draftStyles() {
+    if (document.getElementById("akdraftcss")) return;
+    const st = document.createElement("style");
+    st.id = "akdraftcss";
+    st.textContent = `
+.akdraftask { position:fixed; inset:0; z-index:50; display:grid; place-items:center; padding:16px; background:#000b; }
+.akdraftask[hidden] { display:none; }
+.akdraftbox { max-width:420px; display:grid; gap:10px; padding:18px; background:var(--panel, var(--bg, #0b1119)); color:var(--text, #eef3fa); border:1px solid var(--line2, #4a6179); border-radius:10px; box-shadow:0 10px 40px #000a; }
+.akdraftbox h3 { margin:0; }
+.akdraftbox p { margin:0; color:var(--dim, #9fb0c3); }
+.akdraftacts { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; margin-top:4px; }`;
+    document.head.append(st);
+  }
+  /** Asks inside `dlg`: resolves "save", "discard" or "stay" (Esc, or Keep editing). */
+  function askDraft(dlg, saveLabel) {
+    draftStyles();
+    let pane = dlg.querySelector(":scope > .akdraftask");
+    if (!pane) {
+      pane = el("div", { class: "akdraftask", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "akdrafttitle", hidden: "" },
+        el("div", { class: "akdraftbox" },
+          el("h3", { id: "akdrafttitle", text: "Keep this picture?" }),
+          el("p", { text: "It isn't in your Armory yet. If you close now, it's gone." }),
+          el("div", { class: "akdraftacts" },
+            el("button", { type: "button", class: "small hot", value: "save" }),
+            el("button", { type: "button", class: "small", value: "discard", text: "Discard" }),
+            el("button", { type: "button", class: "small ghost", value: "stay", text: "Keep editing" }))));
+      dlg.append(pane);
+    }
+    pane.querySelector('[value="save"]').textContent = saveLabel || "Save to Armory";
+    const back = document.activeElement && dlg.contains(document.activeElement) ? document.activeElement : null;
+    return new Promise((done) => {
+      const answer = (v) => {
+        pane.onclick = null; pane._answer = null; pane.hidden = true;
+        // focus back inside the window, so the next Esc is still its own
+        (back?.isConnected && !back.closest("[hidden]") ? back : dlg.querySelector("input, button:not([disabled]), [tabindex]") ?? dlg).focus?.();
+        done(v);
+      };
+      pane.hidden = false;
+      pane.onclick = (e) => { const v = e.target.closest("button")?.value; if (v) answer(v); };
+      pane._answer = answer;
+      pane.querySelector('[value="save"]').focus();
+    });
+  }
+  function guardDraft(dlg, opts) {
+    const had = !!dlg._draftGuard;
+    dlg._draftGuard = opts;
+    if (had) return;
+    const close = HTMLDialogElement.prototype.close.bind(dlg);
+    let asking = false;
+    dlg.close = (v) => {
+      const g = dlg._draftGuard;
+      if (!dlg.open || asking || !g.dirty()) { close(v); return; }
+      asking = true;
+      void askDraft(dlg, g.saveLabel).then(async (choice) => {
+        asking = false;
+        if (choice === "discard") { g.discard?.(); close(v); }
+        else if (choice === "save") await g.save();
+      });
+    };
+    const pane = () => dlg.querySelector(":scope > .akdraftask:not([hidden])");
+    // Esc: stopped at the key (a browser may not let a page cancel the dialog's own cancel), and at cancel
+    // too; while the question shows, Esc means Keep editing.
+    const esc = (e) => {
+      const open = pane();
+      if (open) { e.preventDefault(); open._answer?.("stay"); return true; }
+      if (dlg._draftGuard.dirty()) { e.preventDefault(); dlg.close(); return true; }
+      return false;
+    };
+    dlg.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !e.target.closest?.(".dd-menu")) esc(e); });
+    // Focus can end up outside the window (on the page behind it): Esc there is still this window's.
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented || !dlg.open || e.target.closest?.("dialog, .dd-menu")) return;
+      esc(e);
+    }, true);
+    dlg.addEventListener("cancel", (e) => { esc(e); });
+    guarded.add(dlg);
+  }
+  window.addEventListener("beforeunload", (e) => {
+    for (const d of guarded) if (d.open && d._draftGuard.dirty()) { e.preventDefault(); e.returnValue = ""; return; }
+  });
 
   /**
    * Publish from a new-picture window: `from` "armory" | "shipyard" and the `id` just kept there, shared on the
@@ -1887,5 +1986,5 @@ window.ArmoryKit = (() => {
     box.hidden = false;
   }
 
-  return { busy, aborted, guideChoice, guidedBy, publishKept, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
+  return { busy, aborted, guardDraft, guideChoice, guidedBy, publishKept, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();

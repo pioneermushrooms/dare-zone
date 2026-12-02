@@ -643,6 +643,8 @@
   $("again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
   $("discard").addEventListener("click", () => { const had = !!pending; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
   $("gendlg").addEventListener("close", () => { pending = null; });
+  // A drawn or edited picture not yet kept: closing the window (Esc, Cancel, leaving the page) asks first.
+  Kit.guardDraft($("gendlg"), { dirty: () => !!(pending?.bytes && pending.source !== "uploaded"), save: () => keep() });
 
   (async () => {
     const want = location.hash.slice(1).toLowerCase();

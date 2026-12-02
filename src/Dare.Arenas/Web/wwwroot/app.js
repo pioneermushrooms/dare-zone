@@ -1217,7 +1217,7 @@ function wireGraphics() {
     if (!gen?.png) return;
     $("gfxuse").disabled = true;
     const slot = isShipSlot(gen.slot.name) ? (findSlot($("gfxtarget").value) ?? gen.slot) : gen.slot;
-    if (await setGraphic(gen.arena, slot, new Blob([gen.png], { type: gen.type || "image/png" }), keepInfo())) $("gfxdlg").close();
+    if (await setGraphic(gen.arena, slot, new Blob([gen.png], { type: gen.type || "image/png" }), keepInfo())) { gen.done = true; $("gfxdlg").close(); }
     else { msg($("gfxdlgmsg"), $("gfxmsg").textContent, false); $("gfxuse").disabled = false; }
   });
   // Add to Armory; Publish also shares that copy on the Foundry (ArmoryKit.publishKept). The arena is unchanged.
@@ -1233,7 +1233,7 @@ function wireGraphics() {
       try { await window.ArmoryKit.publishKept(ship ? "shipyard" : "armory", id, ship ? "ship" : gen.slot.name, k.name); text = `${k.name || "It"} is in your Armory and on the Foundry; this arena is unchanged.`; }
       catch (e) { text = `${k.name || "It"} is in your Armory, but it wasn't published: ${e.message}`; }
     }
-    msg($("gfxmsg"), text, !text.includes("wasn't")); $("gfxdlg").close(); loadGraphics();
+    gen.done = true; msg($("gfxmsg"), text, !text.includes("wasn't")); $("gfxdlg").close(); loadGraphics();
   };
   $("gfxkeep").addEventListener("click", () => void keepIt(false));
   $("gfxpublish").addEventListener("click", () => void keepIt(true));
@@ -1249,6 +1249,8 @@ function wireGraphics() {
     } catch { msg($("gfxdlgmsg"), "That picture can't be flown.", false); }
   });
   $("gfxdlg").addEventListener("close", () => { gen = null; });
+  // A drawn picture not yet used or kept: closing the window (Esc, Cancel, leaving the page) asks first.
+  window.ArmoryKit.guardDraft($("gfxdlg"), { dirty: () => !!(gen?.png && !gen.done && gen.mode !== "upload"), save: () => keepIt(false) });
 }
 
 function renderLvz(files, max, owner) {
