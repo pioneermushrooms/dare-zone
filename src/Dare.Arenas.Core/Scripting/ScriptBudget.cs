@@ -19,9 +19,13 @@ public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8
     public long Steps { get; private set; }
     public long Allocated => GC.GetAllocatedBytesForCurrentThread() - _allocStart;
 
+    /// <summary>Bytes the Lua code allocated inside Extend stretches since Begin (store and serializer work excluded). Not part of Allocated.</summary>
+    public long Lent { get; private set; }
+
     public void Begin()
     {
         Steps = 0;
+        Lent = 0;
         _tooDeep = false;
         _allocStart = GC.GetAllocatedBytesForCurrentThread();
     }
@@ -40,6 +44,7 @@ public sealed class ScriptBudget(long maxSteps = 100_000, long maxAllocBytes = 8
         return new Restore(() =>
         {
             var used = GC.GetAllocatedBytesForCurrentThread() - inner;
+            Lent += Math.Max(0, Allocated);
             (Steps, _allocStart, _maxSteps, _maxAlloc) = (saved.Steps, saved.Item2 + used, saved.Item3, saved.Item4);
         });
     }

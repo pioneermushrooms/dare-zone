@@ -178,7 +178,7 @@ public sealed partial class ArenaScript : IDisposable
         _queue.Clear();
         _queueDropped = false;
         _memoryEstimate = 0;
-        _allocatedSinceWalk = Math.Max(0, st.Budget.Allocated);
+        _allocatedSinceWalk = Math.Max(0, st.Budget.Allocated) + st.Budget.Lent;
         _memoryDirty = _allocatedSinceWalk > MemoryCheckAfterBytes;
         _lastMemoryCheck = DateTime.MinValue;
         _lastFlush = _clock();
@@ -477,7 +477,7 @@ public sealed partial class ArenaScript : IDisposable
 
     /// <summary>
     /// The one way into Lua: budget, time, errors, overruns and the memory trigger. Logs errors and returns null,
-    /// except while loading, when it returns the error and leaves overruns alone (the owner sees the error directly).
+    /// except while loading, when it returns the error and adds an overrun only if the top level was budget-stopped (the owner sees the error directly).
     /// </summary>
     private string? Invoke(State st, string where, DynValue fn, DynValue[] args, bool loading = false)
     {
@@ -511,7 +511,7 @@ public sealed partial class ArenaScript : IDisposable
         }
         if (!loading)
         {
-            _allocatedSinceWalk += Math.Max(0, st.Budget.Allocated);
+            _allocatedSinceWalk += Math.Max(0, st.Budget.Allocated) + st.Budget.Lent;
             if (_allocatedSinceWalk > MemoryCheckAfterBytes) _memoryDirty = true;
         }
         var ms = _callMs?.Invoke() ?? Stopwatch.GetElapsedTime(start).TotalMilliseconds;

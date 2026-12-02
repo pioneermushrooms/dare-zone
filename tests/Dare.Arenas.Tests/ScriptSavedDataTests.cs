@@ -376,6 +376,22 @@ public sealed class ScriptSavedDataTests : IDisposable
     }
 
     [Fact]
+    public void For_each_callback_keeping_memory_in_a_global_is_still_switched_off()
+    {
+        // The stretch lent to for_each_pilot_data is not charged to the call, but what the callback keeps must still reach the memory walk.
+        for (long p = 1; p <= 30; p++) { _data.Rows[("#test", p)] = "{}"; _data.Names[("#test", p)] = "p" + p; }
+        var s = Loaded("g = {} on('x', function() for_each_pilot_data(function(d) g[#g + 1] = string.rep('y', 330000) end) end) every(1, function() end)");
+        s.Raise(GameEvent.Of("x"));
+        for (var i = 0; i < 30 && s.On; i++)
+        {
+            _now = _now.AddSeconds(1);
+            s.Tick();
+        }
+        Assert.False(s.On);
+        Assert.Equal("uses too much memory", s.OffReason);
+    }
+
+    [Fact]
     public void For_each_error_in_the_callback_keeps_the_pilots_done_so_far()
     {
         ThreeWinners();
