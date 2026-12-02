@@ -90,7 +90,9 @@ internal sealed partial class WebServer
         }
         // editing the file doesn't change arena.conf, so nothing else would notice
         _m.ReloadScript(draft);
-        return JsonReply(200, new { ok = true, arena = draft, message = "game.lua saved; it loads now." });
+        // saving doesn't turn a switched-off script back on (a script that ran too long stays off until its owner says so)
+        var off = !_m.WebStore.ScriptStateOf(draft).On;
+        return JsonReply(200, new { ok = true, arena = draft, on = !off, message = off ? "game.lua saved. The script is switched off: switch it on to run it." : "game.lua saved; it loads now." });
     }
 
     /// <summary>POST {arena, on} (owner or co-mod): switches the script on or off.</summary>
