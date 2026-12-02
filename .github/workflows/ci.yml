@@ -35,3 +35,5 @@ jobs:
         run: bash deploy/test-live-guard.sh
       - name: Site checks
         run: bash tools/check-site.sh
+      - name: Tutorial vector sync guard
+        run: bash tools/test-sync-tutorial-vectors.sh

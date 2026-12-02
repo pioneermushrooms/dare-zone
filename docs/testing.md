@@ -8,6 +8,7 @@
 | `node --test tests/js/*.test.js` | Web tools (editor, tiles, LVZ, timers, tutorial page, ...) |
 | `bash deploy/test-live-guard.sh` | The deploy guard: no rollback of live commits, hand-changed files, lock |
 | `bash tools/check-site.sh` | Site install list, font links, client cache buster |
+| `bash tools/test-sync-tutorial-vectors.sh` | `tools/sync-tutorial-vectors.sh` only copies into a dare-client task worktree |
 
 Checkout needs the submodule: `git submodule update --init --recursive`. CI uses .NET 9 and Node 24.
 

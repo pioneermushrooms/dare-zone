@@ -5,7 +5,7 @@ automated test that guards it, or says "needs test". Product owner
 review of this list is pending. When you add or change required behaviour, update its line and its guard
 in the same pull request; never remove a line to make a change pass.
 
-Tests run in CI on every pull request and every push to `main`: `dotnet test Dare.sln`, `node --test tests/js/*.test.js`, `deploy/test-live-guard.sh`, `tools/check-site.sh`. Tests under `ships/` exist but are not yet run by CI; lines that rely on them say "(not in CI)".
+Tests run in CI on every pull request and every push to `main`: `dotnet test Dare.sln`, `node --test tests/js/*.test.js`, `deploy/test-live-guard.sh`, `tools/check-site.sh`, `tools/test-sync-tutorial-vectors.sh`. Tests under `ships/` exist but are not yet run by CI; lines that rely on them say "(not in CI)".
 
 ## Must not regress
 
