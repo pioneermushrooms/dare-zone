@@ -1080,9 +1080,9 @@ function openGenerator(arena, slot, mode) {
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `New ship: ${GEN_LABELS[mode]}` : `New ${slot.label.toLowerCase()}: ${GEN_LABELS[mode]}`;
   $("gfxpromptform").hidden = !PROMPTED.has(mode);
   // how the prompt is used: Start clean (the default) or the game's look, for sheets that offer it
-  gen.lookOf = PROMPTED.has(mode) ? window.ArmoryKit.lookChoice($("gfxlookbox"), slot.name) : () => ({});
-  // Use a reference (a default or Armory picture) and a palette
+  // Make: anything, a new one, or Restyle (which opens the picture picker: a default or Armory picture); Palette below
   gen.guideOf = PROMPTED.has(mode) ? window.ArmoryKit.guideChoice($("gfxguidebox"), slot.name) : async () => ({});
+  gen.lookOf = PROMPTED.has(mode) ? window.ArmoryKit.lookChoice($("gfxlookbox"), slot.name, gen.guideOf) : () => ({});
   if (!PROMPTED.has(mode)) { $("gfxlookbox").hidden = true; $("gfxguidebox").hidden = true; }
   $("gfxagain").hidden = false;
   // A prompt's Again is another take of the same description (most are drawn already); change the words and Draw for a new one.

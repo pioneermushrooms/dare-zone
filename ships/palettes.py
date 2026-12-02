@@ -151,15 +151,6 @@ def resolve(name, *, reference: Image.Image | None = None, template: Image.Image
     raise ValueError("Unknown palette.")
 
 
-def shape_only(img: Image.Image) -> Image.Image:
-    """A reference without its colours (its lightness kept): what a drawing starts from when the description,
-    not the reference, says the colours. With the reference's colours as the palette, it's sent as it is."""
-    rgba = img.convert("RGBA")
-    grey = rgba.convert("L").convert("RGBA")
-    grey.putalpha(rgba.getchannel("A"))
-    return grey
-
-
 def _luma(rgb: np.ndarray) -> np.ndarray:
     return rgb[..., 0] * 0.3 + rgb[..., 1] * 0.59 + rgb[..., 2] * 0.11
 

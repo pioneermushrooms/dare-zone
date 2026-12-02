@@ -449,7 +449,7 @@ async function act(text, fn) {
 let pickKind = "ship";
 let prompts = null; // Kit.promptBox on the prompt field
 let lookOf = () => ({}); // the prompt's look choice (Kit.lookChoice), for the kind being drawn
-let guideOf = async () => ({}); // Use a reference and a palette (Kit.guideChoice), for the kind being drawn
+let guideOf = async () => ({}); // the picture to restyle and the palette (Kit.guideChoice), for the kind being drawn
 /** The new-picture window's "Wear on": the ships for a ship, every ship or one for a per-ship weapon, else hidden. */
 function fillWearOn(kind) {
   const sel = $("gfx-wearon"), per = kind === "ship" || !!kindOf(kind)?.perShip;
@@ -465,8 +465,9 @@ function openPrompt(kind) {
   $("gfx-drawbtn").textContent = "Draw it";
   prompts.clear();
   // how the prompt is used: Start clean (the default) or the game's look, for sheets that offer it
-  lookOf = Kit().lookChoice ? Kit().lookChoice($("gfx-lookbox"), kind) : () => ({});
+  // Make: anything, a new one, or Restyle (which opens the picture picker); Palette below
   guideOf = Kit().guideChoice ? Kit().guideChoice($("gfx-guidebox"), kind) : async () => ({});
+  lookOf = Kit().lookChoice ? Kit().lookChoice($("gfx-lookbox"), kind, guideOf) : () => ({});
   $("gfx-promptform").hidden = false; $("gfx-review").hidden = true;
   for (const id of ["gfx-wear", "gfx-keep", "gfx-publish", "gfx-fly", "gfx-again"]) $(id).hidden = true;
   $("gfx-discard").textContent = "Cancel"; genNote("");

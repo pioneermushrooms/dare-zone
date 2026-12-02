@@ -504,11 +504,12 @@
   // The prompt starts empty for each new picture; Up brings back earlier prompts (Kit.promptBox).
   const prompts = Kit.promptBox($("prompt"));
   let lookOf = () => ({}); // how the prompt is used (Start clean or the game's look), for sheets that offer it
-  let guideOf = async () => ({}); // Use a reference and a palette (Kit.guideChoice)
+  let guideOf = async () => ({}); // the picture to restyle and the palette (Kit.guideChoice)
   function openPrompt(what) {
     pending = null;
-    lookOf = Kit.lookChoice($("lookbox"), kind);
+    // Make: anything, a new one, or Restyle (which opens the picture picker); Palette below
     guideOf = Kit.guideChoice($("guidebox"), kind);
+    lookOf = Kit.lookChoice($("lookbox"), kind, guideOf);
     $("reviewtitle").textContent = `New ${what}: describe it`;
     $("promptlabel").textContent = `Describe your ${what}`;
     $("drawbtn").textContent = "Draw it";

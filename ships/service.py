@@ -17,8 +17,9 @@ read from this process's environment (PIXEL_LAB_API_KEY), so it never leaves the
                     {..., "look": "clean"|"game"|"reference", "rows": [sheet rows], "halo", "crackle", "tints",
                      "reference": <base64 sheet>}   how a drawing becomes the sheet (graphics.Look)
                     {"kind", "mode": "picture", "picture": <base64>, "template": ..., look...}   an upload
-    Prompts (/generate and /graphic) also take "guide": <base64 picture> with "guideKind" (Use a reference:
-    one frame of a picture palettes.guided_by allows) and "palette" (palettes.NAMES) the drawing is kept to.
+    Prompts (/generate and /graphic) also take "guide": <base64 picture> with "guideKind" (Restyle: one frame
+    of a picture palettes.guided_by allows, redrawn in the description by PixelLab's edit-image) and
+    "palette" (palettes.NAMES) the drawing is kept to.
     POST /picture   {"prompt", "width", "height", "layer"}: one part of a HUD icon drawn to size
                     {"kind", "mode": "prompt", "prompt": "...", "template": ...}   drawn from a description
                     {"kind", "mode": "prompt", "batch": "<token>", "template": ...}  Try again: unlike those shown
@@ -204,18 +205,27 @@ def generate(body: dict) -> dict:
     guide = _guide(body, "ship")
     palette = _palette(body, guide)
 
-    if not creative and guide is None:
-        # A spacecraft: drawn in the stock ships' style, in batches.
-        if palette[0] is None:
-            tries = designer.Tries(prompt=prompt)
-        else:
-            tries = designer.Tries(prompt=prompt, files_fn=lambda sprite: _snap_ship(designer.sheet_files(sprite), palette))
+    files_fn = (lambda sprite: _snap_ship(designer.sheet_files(sprite), palette)) if palette[0] else None
+    if guide is not None:
+        # Restyle: the chosen ship redrawn in the description (PixelLab's edit-image), one take at a time;
+        # Another take is another drawing, unlike the ones shown.
+        def draw(brief: str) -> list:
+            if not _picture_slots.acquire(timeout=1):
+                raise designer.Busy("The painter is busy. Try again in a few seconds.")
+            try:
+                return [graphics.restyle_picture(guide, brief, "ship", seed=secrets.randbelow(2**31))]
+            finally:
+                _picture_slots.release()
+
+        tries = designer.Tries(prompt=prompt, draw_fn=draw, files_fn=files_fn, again_fn=graphics.again, recheck=True)
         return _next(tries, _keep(tries))
 
-    # Any subject (Maigent's PixelLab path: the stock ships are no style guide for a dragon), or a spacecraft
-    # over a reference: one drawing that starts from the reference. The reference gives the shape and
-    # shading; the description the colours (the reference's own only when they are the palette asked for).
-    drawn_from = guide if guide is None or body.get("palette") == "reference" else palettes.shape_only(guide)
+    if not creative:
+        # A spacecraft: drawn in the stock ships' style, in batches.
+        tries = designer.Tries(prompt=prompt, files_fn=files_fn)
+        return _next(tries, _keep(tries))
+
+    # Any subject: Maigent's PixelLab path (the stock ships are no style guide for a dragon).
     if not _paid.acquire(blocking=False):
         raise Refused(429, "Another ship is being drawn. Try again in a few seconds.")
     try:
@@ -225,7 +235,7 @@ def generate(body: dict) -> dict:
         _next_paid = time.monotonic() + PAID_GAP_SECONDS
         try:
             files, _ = shipgen.generate_ship(
-                prompt, variation=body.get("variation") is True, creative=creative, guide=drawn_from
+                prompt, variation=body.get("variation") is True, creative=creative
             )
             files = _snap_ship(files, palette)
         except (ValueError, RuntimeError) as exc:
@@ -366,8 +376,6 @@ def graphic(body: dict) -> dict:
             reference = graphics.reference_cell(kind, graphics.load_template(ref) if ref else tpl, look.rows)
         guide = _guide(body, kind)
         palette = _palette(body, guide, tpl)
-        if guide is not None and body.get("palette") != "reference":
-            guide = palettes.shape_only(guide)  # its shape and shading; the description says the colours
         tries = _graphic_tries(kind, prompt, template, look, reference, guide, palette)
         return _next_graphic(tries, _keep(tries))
     except graphics.GraphicError as exc:
