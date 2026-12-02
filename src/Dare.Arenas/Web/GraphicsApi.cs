@@ -191,7 +191,9 @@ internal sealed partial class WebServer
         if (!_m.ShipRandomPerAccount.TryTake(limitKey)) return Bad(TooMany, 429);
         try
         {
-            using var content = JsonContent(new { kind, turn, sheet });
+            // a ship's shine strength, 0..100 (the service's default when not given)
+            int? strength = long.TryParse(Str(body, "strength"), out var st) ? (int)Math.Clamp(st, 0, 100) : null;
+            using var content = JsonContent(new { kind, turn, sheet, strength });
             using var res = await ShipService.PostAsync(ShipServiceUrl + "/turn", content).ConfigureAwait(false);
             var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
             var status = (int)res.StatusCode;

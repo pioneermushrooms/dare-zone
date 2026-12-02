@@ -622,6 +622,20 @@ class Turns(unittest.TestCase):
                 self.assertGreaterEqual(sum(a[k][:3]), sum(b[k][:3]))
             spots.append(tuple(changed))
         self.assertGreater(len(set(spots)), 4, "the glint moves as the ship turns")
+        # the glint is in the pixel's own colour: a coloured pixel keeps its hue (not a grey wash)
+        import colorsys
+        for k in range(before.width * before.height):
+            b, a = before.getpixel((k % before.width, k // before.width)), after.getpixel((k % before.width, k // before.width))
+            if a != b and max(b[:3]) - min(b[:3]) > 40 and max(a[:3]) < 250:
+                hb = colorsys.rgb_to_hsv(*(v / 255 for v in b[:3]))[0]
+                ha = colorsys.rgb_to_hsv(*(v / 255 for v in a[:3]))[0]
+                self.assertLess(min(abs(ha - hb), 1 - abs(ha - hb)), 0.05)
+        # strength: none changes nothing, stronger shines on more pixels
+        changed = lambda st: sum(1 for p, q in zip(before.getdata(), rgba(graphics.turn_sheet("ship", sheet, "relit", st)).getdata()) if p != q)
+        self.assertEqual(changed(0.0), 0)
+        self.assertLess(changed(0.3), changed(1.0))
+        reply = service.turn({"kind": "ship", "turn": "relit", "strength": 0, "sheet": base64.b64encode(sheet).decode()})
+        self.assertEqual(rgba(base64.b64decode(reply["sheet"])).tobytes(), before.tobytes(), "the service passes strength through")
         with self.assertRaises(graphics.GraphicError):
             graphics.turn_sheet("ship", stock("mines"), "relit")
 

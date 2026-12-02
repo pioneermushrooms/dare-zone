@@ -387,7 +387,9 @@ def turn(body: dict) -> dict:
     if not sheet or len(sheet) > 2 * 1024 * 1024:
         raise Refused(400, "Send the picture to turn.")
     try:
-        return {"ok": True, "sheet": _b64(graphics.turn_sheet(kind, sheet, how))}
+        strength = body.get("strength")  # a ship's shine, 0..100
+        strength = None if not isinstance(strength, (int, float)) or isinstance(strength, bool) else min(100, max(0, strength)) / 100
+        return {"ok": True, "sheet": _b64(graphics.turn_sheet(kind, sheet, how, strength))}
     except graphics.GraphicError as exc:
         raise Refused(400, str(exc)) from exc
 

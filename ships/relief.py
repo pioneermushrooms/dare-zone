@@ -247,16 +247,22 @@ def turn(img: Image.Image, frames: int, axis: tuple[float, float, float], depth:
     return [rel.render(rot_axis(axis, 2 * math.pi * f / frames), metal=metal, gain=gain, shine=shine, brightest=brightest) for f in range(frames)]
 
 
-def relight(frames: list[Image.Image], power: float = 110, depth: float = 0.3) -> list[Image.Image]:
+SHINE = 0.6  # how strong a ship's shine is by default (0 none .. 1 strongest)
+
+
+def relight(frames: list[Image.Image], strength: float = SHINE, depth: float = 0.3) -> list[Image.Image]:
     """A ship's headings (frame i turned i/len clockwise) with a shine: a small, bright highlight from
     a light that stays put, so it slides across the hull as the ship turns. Only the pixels the
-    highlight falls on change, to brighter steps of their own colour; everything else is as drawn."""
+    highlight falls on change, in their own colour: brighter and more vivid in its hue, near white
+    only at the very brightest point. `strength` (0..1) sets how big and bright it is; 0 is none."""
+    strength = float(np.clip(strength, 0, 1))
     L, Hv, V = _lights()
+    power = 150 - 90 * strength  # a stronger shine spreads a little wider
     out = []
     for a in (np.asarray(f.convert("RGBA")) for f in frames):
         mask = _mask(a)
         res = a.copy()
-        if mask.any():
+        if mask.any() and strength > 0:
             d = _layers(mask)
             lum = a[..., :3].mean(axis=2) / 255.0
             # the hull: thick along its middle, plus a little from the drawing's own light and dark
@@ -268,8 +274,14 @@ def relight(frames: list[Image.Image], power: float = 110, depth: float = 0.3) -
             n /= np.linalg.norm(n, axis=2, keepdims=True)
             spec = np.clip(n @ Hv, 0, 1) ** power
             c = a[..., :3].astype(np.float32)
-            for t, k in ((0.3, 0.4), (0.7, 0.75)):  # brighter steps toward white: a glint, not a wash
-                hit = mask & (spec >= t)
-                res[hit, :3] = np.round(c[hit] + (255 - c[hit]) * k).astype(np.uint8)
+            # the pixel's own colour made brighter (a grey stays grey, a red metal shines red), but
+            # never more than so much: a near-black outline mustn't flare into a vivid colour
+            top = np.maximum(c.max(axis=2, keepdims=True), 1)
+            lit = c * np.minimum(255 / top, 1.25 + 0.5 * strength)          # brighter, in its colour
+            hot = lit + (255 - lit) * (0.15 + 0.45 * strength)              # the hot spot, toward white
+            metal = mask & (top[..., 0] >= 60)                               # dark outlines and gaps don't shine
+            for t, col in ((0.3, lit), (0.75, hot)):
+                hit = metal & (spec >= t)
+                res[hit, :3] = np.round(np.clip(col[hit], 0, 255)).astype(np.uint8)
         out.append(Image.fromarray(res, "RGBA"))
     return out

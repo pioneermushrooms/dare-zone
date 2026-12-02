@@ -156,7 +156,8 @@
       el("option", { value: "", text: "Fly as…" }), ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })));
     fly.addEventListener("change", () => { const n = Number(fly.value); if (n) void wearShip(s, n); });
     queueMicrotask(() => window.Dropdown?.enhance(fly));
-    return [fly, setBtn("ship", s), publishBtn("shipyard", s, "ship"), dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))];
+    return [fly, flyBtn({ title: s.name, kind: "ship", sheetUrl: `${ACCT}/shipyard/sheet?id=${s.id}` }), setBtn("ship", s), publishBtn("shipyard", s, "ship"),
+      dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))];
   }
   function shipCard(s) {
     const c = Kit.sprite(`${ACCT}/shipyard/sheet?id=${s.id}`, "ship", s.name);

@@ -71,7 +71,7 @@ window.ArmoryKit = (() => {
   // Single pictures: drawn at their game scale (scaleFor), on a canvas of twice the CSS size.
   function drawSprite(c, a) {
     const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height);
-    const k = c.width / BOX, s = scaleFor(a.w, a.h) * k, w = a.w * s, h = a.h * s, f = (a.t ?? 0) % a.n;
+    const k = c.width / BOX, s = Math.min(a.maxScale ?? Infinity, scaleFor(a.w, a.h)) * k, w = a.w * s, h = a.h * s, f = (a.t ?? 0) % a.n;
     g.drawImage(a.img, (f % a.cols) * a.w, Math.floor(f / a.cols) * a.h, a.w, a.h, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
   }
   // The site's rule for saved and shared pictures (as /arena/sprites.js): a still first frame (a ship
@@ -96,7 +96,9 @@ window.ArmoryKit = (() => {
   function animOf(img, kind, row = null) {
     const t = TYPES[kind];
     if (t && row != null) { const n = Math.max(1, Math.floor(img.width / t.w)); return { img, w: t.w, h: t.h, sy: row * t.h, n, cols: n }; }
-    if (kind === "ship") return { img, w: img.width / 10, h: img.height / 4, sy: 0, cols: 10, n: 40 };
+    // A ship is several times a bomb's size in the game: drawn at 3x like the shots it would fill the
+    // card and look bigger than it flies, so it stays at 2x (and 4x at most enlarged).
+    if (kind === "ship") return { img, w: img.width / 10, h: img.height / 4, sy: 0, cols: 10, n: 40, maxScale: 2, zoomMax: 4 };
     const [w, h, r] = CELLS[kind] ?? [img.width, img.height, 1];
     const cols = Math.max(1, Math.floor(img.width / w)), rows = Math.max(1, Math.floor(img.height / h));
     return { img, w, h, sy: 0, cols, n: r ? Math.min(r, cols) : cols * rows };
@@ -104,7 +106,7 @@ window.ArmoryKit = (() => {
   // An enlarged picture: the biggest whole-pixel scale that fits (shrunk only when it can't fit at 1x).
   function drawZoom(c, a) {
     const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height);
-    const fit = Math.min(c.width / a.w, c.height / a.h), s = fit >= 1 ? Math.max(1, Math.floor(fit * 0.92)) : fit;
+    const fit = Math.min(c.width / a.w, c.height / a.h), s = fit >= 1 ? Math.min(a.zoomMax ?? Infinity, Math.max(1, Math.floor(fit * 0.92))) : fit;
     const w = Math.round(a.w * s), h = Math.round(a.h * s), f = (a.t ?? 0) % a.n;
     g.drawImage(a.img, (f % a.cols) * a.w, a.sy + Math.floor(f / a.cols) * a.h, a.w, a.h, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
   }
@@ -118,7 +120,7 @@ window.ArmoryKit = (() => {
 
   /** A single picture (`url`), animated as the game plays it, at its game scale. kind "ship": 40 headings. */
   function sprite(url, kind, label = "") {
-    const c = el("canvas", { class: "aksprite", width: String(BOX * 2), height: String(BOX * 2), role: "img", "aria-label": label || kind });
+    const c = el("canvas", { class: "aksprite" + (kind === "ship" ? " akship" : ""), width: String(BOX * 2), height: String(BOX * 2), role: "img", "aria-label": label || kind });
     (async () => {
       try {
         const img = typeof url === "string" ? await load(url) : url;
@@ -340,17 +342,26 @@ window.ArmoryKit = (() => {
   // explode2 (80 px, 1.25 s); EMP bombs go off as empburst (80 px, 0.5 s). The rocket: the ship
   // flies at the rocket's speed and leaves its trail, each puff playing the sheet once in 0.3 s.
   // Speeds are pixels per 10 seconds, as arena settings give them.
-  const FLIES = new Set(["bullets", "bombs", "rocket", "powerb", "exhaust"]);
+  const FLIES = new Set(["bullets", "bombs", "rocket", "powerb", "exhaust", "ship"]);
   const BOOM = { explode0: [16, 16, 0.4], explode2: [80, 80, 1.25], empburst: [80, 80, 0.5] };
   const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
   const SPEED_KEY = { bullets: ["", "BulletSpeed"], bombs: ["", "BombSpeed"], rocket: ["Rocket", "RocketSpeed"], powerb: ["", "SoccerBallSpeed"], exhaust: ["", "MaximumSpeed"] };
   const DEFAULT_SPEED = { bullets: 2000, bombs: 2000, rocket: 3000, powerb: 2000, exhaust: 3000 };
+  // A ship, flown with the arrow keys or WASD, moving as the game moves it (oss-sim world.rs, fixed.rs):
+  // each second thrust t adds t*10 px/s to its speed, which tops out at InitialSpeed/10 px/s, and it
+  // turns InitialRotation/400 of a circle; it shows the nearest of its 40 headings (0 = up, clockwise).
+  // While thrusting it leaves exhaust, a puff every 1/12 s playing 19 frames in 0.3 s.
+  SPEED_KEY.ship = ["", "InitialSpeed"];
+  DEFAULT_SPEED.ship = 2010;
+  const SHIP_DEFAULTS = { InitialThrust: 15, InitialRotation: 200 };
+  const FLY_KEYS = { arrowleft: "left", a: "left", arrowright: "right", d: "right", arrowup: "fwd", w: "fwd", arrowdown: "back", s: "back" };
   function shots(kind) {
     if (kind === "bullets") return [
       ...[0, 1, 2, 3].map((l) => ({ label: `Level ${l + 1}`, first: l * 4, n: 4, dur: 0.15, w: 5, boom: "explode0" })),
       ...[0, 1, 2, 3].map((l) => ({ label: `Bouncing level ${l + 1}`, first: 20 + l * 4, n: 4, dur: 0.15, w: 5, boom: "explode0" }))];
     // The rocket's trail plays all 26 frames per puff; a ship's exhaust only the first row's 19.
     if (kind === "rocket") return [{ label: "Rocket", trail: true, w: 24, frames: 26, every: 1000 / 30 }];
+    if (kind === "ship") return [{ label: "Fly it", pilot: true }];
     if (kind === "exhaust") return [{ label: "Exhaust", trail: true, w: 16, frames: 19, every: 1000 / 12 }];
     // The ball rolls, playing its row 10 frames a second, and bounces off both ends.
     if (kind === "powerb") return [{ label: "Normal", roll: true, first: 0, n: 10, dur: 1, w: 16 }, { label: "Phased", roll: true, first: 10, n: 10, dur: 1, w: 16 }];
@@ -366,13 +377,13 @@ window.ArmoryKit = (() => {
     if (dlg) return dlg;
     dlg = el("dialog", { class: "akfly", "aria-labelledby": "akflytitle" },
       el("h3", { id: "akflytitle" }),
-      el("div", { class: "akstage" }, el("canvas", { id: "akstage", "aria-label": "The shot at the game's own size" })),
+      el("div", { class: "akstage" }, el("canvas", { id: "akstage", "aria-label": "The shot at the game's own size" }), el("p", { class: "akflyhint", id: "akflyhint", hidden: "" })),
       el("div", { class: "akctl" },
         el("label", { id: "akshotbox" }, "Shot ", el("select", { id: "akshot", "data-dd": "" })),
-        el("label", { id: "akshipbox", hidden: "" }, "Fired by ", el("select", { id: "akship", "data-dd": "" }, ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })))),
+        el("label", { id: "akshipbox", hidden: "" }, el("span", { id: "akshiplabel" }, "Fired by "), el("select", { id: "akship", "data-dd": "" }, ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })))),
         el("label", { class: "akspeedbox", title: "Pixels per 10 seconds, as the arena's setting gives it" },
-          el("span", null, "Speed ", el("b", { id: "akspeedval" })),
-          el("input", { id: "akspeed", type: "range", min: "200", max: "10000", step: "100" })),
+          el("span", null, el("span", { id: "akspeedname" }, "Speed"), " ", el("b", { id: "akspeedval" })),
+          el("input", { id: "akspeed", type: "range", min: "200", max: "10000", step: "10" })),
         el("button", { type: "button", class: "small ghost", id: "akz1", "aria-pressed": "true", title: "One game pixel to one screen pixel, as pilots see it" }, "1×"),
         el("button", { type: "button", class: "small ghost", id: "akz2", "aria-pressed": "false" }, "2×"),
         el("button", { type: "button", class: "small", id: "akagain" }, "Fire again")),
@@ -382,20 +393,52 @@ window.ArmoryKit = (() => {
     const q = (id) => dlg.querySelector("#" + id);
     q("akshot").addEventListener("change", fire);
     q("akspeed").addEventListener("input", () => { q("akspeedval").textContent = q("akspeed").value; });
-    q("akspeed").addEventListener("change", fire);
-    q("akship").addEventListener("change", () => { fillSpeed(); fire(); });
+    // A flown ship keeps flying when its speed or settings change; a shot fires again.
+    const retune = () => {
+      const p = run?.shot;
+      if (!p?.pilot) { fire(); return; }
+      p.pxs = Math.max(100, Math.min(20000, Number(q("akspeed").value) || run.defaultSpeed)) / 10;
+      p.thrust = shipSetting("InitialThrust"); p.turn = shipSetting("InitialRotation");
+    };
+    q("akspeed").addEventListener("change", retune);
+    q("akship").addEventListener("change", () => { fillSpeed(); retune(); });
     q("akagain").addEventListener("click", fire);
     for (const [id, z] of [["akz1", 1], ["akz2", 2]]) q(id).addEventListener("click", () => {
       if (run) run.zoom = z;
       q("akz1").setAttribute("aria-pressed", String(z === 1)); q("akz2").setAttribute("aria-pressed", String(z === 2));
     });
     q("akclose").addEventListener("click", () => dlg.close());
+    // Flying a ship: the keys steer while the space has focus (click it); in the controls they do their own jobs.
+    const stage = q("akstage");
+    stage.tabIndex = 0;
+    stage.addEventListener("pointerdown", () => stage.focus());
+    const key = (e, down) => {
+      const k = FLY_KEYS[e.key.toLowerCase()];
+      if (!k || run?.kind !== "ship" || e.target !== stage || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.preventDefault();
+      if (down) run.keys.add(k); else run.keys.delete(k);
+      showHint();
+    };
+    stage.addEventListener("keydown", (e) => key(e, true));
+    stage.addEventListener("keyup", (e) => key(e, false));
+    stage.addEventListener("blur", () => { run?.keys?.clear(); showHint(); });
+    stage.addEventListener("focus", showHint);
     // "close" arrives a moment later; if the window was opened again meanwhile, that run stays.
     dlg.addEventListener("close", () => { if (dlg.open) return; if (run) cancelAnimationFrame(run.raf); run = null; });
     window.Dropdown?.enhance(q("akshot")); window.Dropdown?.enhance(q("akship"));
     return dlg;
   }
   const $d = (id) => dlg.querySelector("#" + id);
+  function showHint() {
+    const h = $d("akflyhint"), on = run?.kind === "ship";
+    h.hidden = !on || document.activeElement === $d("akstage");
+    h.textContent = "Click here, then fly with the arrow keys or WASD";
+  }
+  /** A ship's setting from the arena (speedFor), else the game's default. */
+  function shipSetting(key) {
+    const v = run.speedFor?.(SHIPS[(Number($d("akship").value) || 1) - 1], key);
+    return v || SHIP_DEFAULTS[key];
+  }
 
   function fillSpeed() {
     const [section, key] = SPEED_KEY[run.kind];
@@ -422,14 +465,22 @@ window.ArmoryKit = (() => {
     $d("akshot").replaceChildren(...list.map((s, i) => el("option", { value: String(i), text: s.label })));
     $d("akshot").value = String(shotFor(opts.kind, opts.row ?? picked(opts.kind)));
     $d("akshotbox").hidden = list.length < 2;
+    const ship = opts.kind === "ship";
     $d("akshipbox").hidden = !opts.speedFor || opts.kind === "rocket";
-    run = { kind: opts.kind, speedFor: opts.speedFor, defaultSpeed: DEFAULT_SPEED[opts.kind] ?? 2000, sheet: null, booms: {}, shot: null, zoom: run?.zoom ?? 1, raf: 0 };
+    $d("akshiplabel").textContent = ship ? "Flies like the arena's " : "Fired by ";
+    $d("akspeedname").textContent = ship ? "Top speed" : "Speed";
+    $d("akagain").textContent = ship ? "Start over" : "Fire again";
+    if (opts.ship) $d("akship").value = String(opts.ship);
+    dlg.classList.toggle("akpilot", ship);
+    run = { kind: opts.kind, speedFor: opts.speedFor, defaultSpeed: DEFAULT_SPEED[opts.kind] ?? 2000, sheet: null, booms: {}, shot: null, zoom: run?.zoom ?? 1, raf: 0, keys: new Set() };
     fillSpeed();
     $d("akmsg").textContent = "";
     dlg.showModal();
+    showHint();
+    if (ship) $d("akstage").focus();
     try {
       const mine = run;
-      const names = [...new Set(list.map((s) => s.boom).filter(Boolean))];
+      const names = [...new Set(list.map((s) => s.boom ?? (s.pilot ? "exhaust" : null)).filter(Boolean))];
       const [sheet, ...booms] = await Promise.all([opts.sheet ?? load(opts.sheetUrl), ...names.map((n) => load(opts.boomUrl(n)))]);
       if (run !== mine) return;
       mine.sheet = sheet; names.forEach((n, i) => { mine.booms[n] = booms[i]; });
@@ -443,6 +494,47 @@ window.ArmoryKit = (() => {
     const s = shots(run.kind)[Number($d("akshot").value) || 0];
     const speed = Math.max(100, Math.min(20000, Number($d("akspeed").value) || run.defaultSpeed));
     run.shot = { ...s, pxs: speed / 10, t0: performance.now(), boomAt: 0, puffs: [], x: 12, dir: 1, last: performance.now() };
+    if (s.pilot) {
+      // starts in the middle, nose up, still
+      Object.assign(run.shot, { x: null, y: null, vx: 0, vy: 0, rot: 0, thrust: shipSetting("InitialThrust"), turn: shipSetting("InitialRotation") });
+      $d("akmsg").textContent = `Thrust ${run.shot.thrust}, rotation ${run.shot.turn} (${+(run.shot.turn / 400).toFixed(2)} of a turn a second)${run.speedFor ? "" : ", the game's defaults"}. 1× is one game pixel to one screen pixel, as pilots see it.`;
+    }
+  }
+
+  /** One frame of a flown ship: steer, thrust, cap the speed, move (wrapping round the space), exhaust, then the ship. */
+  function flyShip(g, s, now, W, H) {
+    const dt = Math.min(0.05, (now - s.last) / 1000); s.last = now;
+    const k = run.keys, sheet = run.sheet, fw = sheet.width / 10, fh = sheet.height / 4;
+    if (s.x == null) { s.x = W / 2; s.y = H / 2; }
+    const turn = s.turn / 400;
+    if (k.has("left")) s.rot -= turn * dt;
+    if (k.has("right")) s.rot += turn * dt;
+    s.rot = ((s.rot % 1) + 1) % 1;
+    const heading = Math.floor(s.rot * 40 + 1e-9) % 40, ang = (heading / 40) * Math.PI * 2;
+    const dx = Math.sin(ang), dy = -Math.cos(ang);
+    const thrusting = k.has("fwd") ? 1 : k.has("back") ? -1 : 0;
+    if (thrusting) { s.vx += dx * s.thrust * 10 * thrusting * dt; s.vy += dy * s.thrust * 10 * thrusting * dt; }
+    const v = Math.hypot(s.vx, s.vy);
+    if (v > s.pxs) { s.vx *= s.pxs / v; s.vy *= s.pxs / v; }
+    s.x = (((s.x + s.vx * dt) % W) + W) % W; s.y = (((s.y + s.vy * dt) % H) + H) % H;
+    const ex = run.booms.exhaust;
+    if (ex) {
+      if (thrusting && (!s.puffs.length || now - s.puffs[s.puffs.length - 1].at > 1000 / 12))
+        s.puffs.push({ x: s.x - dx * thrusting * fw * 0.45, y: s.y - dy * thrusting * fh * 0.45, at: now });
+      s.puffs = s.puffs.filter((p) => now - p.at < 300);
+      const cols = Math.max(1, Math.round(ex.width / 16)), n = Math.min(19, cols * Math.max(1, Math.round(ex.height / 16)));
+      for (const p of s.puffs) {
+        const f = Math.min(n - 1, Math.floor(((now - p.at) / 300) * n));
+        g.drawImage(ex, (f % cols) * 16, Math.floor(f / cols) * 16, 16, 16, Math.round(p.x) - 8, Math.round(p.y) - 8, 16, 16);
+      }
+    }
+    // the ship, and its copies across an edge it is crossing
+    for (const ox of [0, -W, W]) for (const oy of [0, -H, H]) {
+      const x = Math.round(s.x + ox - fw / 2), y = Math.round(s.y + oy - fh / 2);
+      if (x > W || y > H || x + fw < 0 || y + fh < 0) continue;
+      g.drawImage(sheet, (heading % 10) * fw, Math.floor(heading / 10) * fh, fw, fh, x, y, fw, fh);
+    }
+    $d("akspeedval").textContent = `${$d("akspeed").value} · now ${Math.round(Math.hypot(s.vx, s.vy) * 10)}`;
   }
 
   function frame(now) {
@@ -454,7 +546,8 @@ window.ArmoryKit = (() => {
     g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
     for (let i = 0; i < 90; i++) { g.fillStyle = i % 6 ? "#2b3850" : "#8193b3"; g.fillRect((i * 97) % W, (i * 53) % H, 1, 1); }
     const s = run.shot, cy = H >> 1;
-    if (s?.trail) {
+    if (s?.pilot) flyShip(g, s, now, W, H);
+    else if (s?.trail) {
       // A trail: a puff every `every` ms where the ship is; each plays its frames once in 0.3 s.
       const t = (now - s.t0) / 1000, x = 12 + t * s.pxs, w = s.w, cols = Math.round(run.sheet.width / w), n = Math.min(s.frames, cols * Math.round(run.sheet.height / w));
       if (x < W - 12 && (!s.puffs.length || now - s.puffs[s.puffs.length - 1].at > s.every)) s.puffs.push({ x, at: now });
@@ -1630,15 +1723,17 @@ window.ArmoryKit = (() => {
     box.replaceChildren();
     box.hidden = !made;
     const cache = new Map([[made, original]]);
+    let strength = 60; // a ship's shine, 0..100
     const turned = async (how) => {
-      if (!cache.has(how)) {
+      const key = how === "relit" ? `relit:${strength}` : how;
+      if (!cache.has(key)) {
         const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ kind, name: kind, sheet: toB64(original), turn: how }) });
+          body: JSON.stringify({ kind, name: kind, sheet: toB64(original), turn: how, ...(how === "relit" ? { strength } : {}) }) });
         const body = await r.json().catch(() => ({}));
         if (!r.ok || body.ok === false || !body.sheet) throw new Error(body.message || "Couldn't turn it that way.");
-        cache.set(how, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
+        cache.set(key, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
       }
-      return cache.get(how);
+      return cache.get(key);
     };
     turned.made = made;
     const buttons = [];
@@ -1660,7 +1755,15 @@ window.ArmoryKit = (() => {
       return row;
     };
     if (ship) {
-      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "A small glint that slides across the hull as the ship turns"]], made, onPick));
+      const slider = el("input", { type: "range", min: "0", max: "100", step: "5", value: String(strength), class: "turnslider", "aria-label": "Shine strength" });
+      const shown = el("span", { class: "turnvalue", text: `${strength}%` });
+      const strong = el("div", { class: "turnrow" }, el("span", { class: "turnlabel", text: "Strength" }), slider, shown);
+      strong.hidden = true;
+      slider.addEventListener("input", () => { shown.textContent = `${slider.value}%`; });
+      slider.addEventListener("change", () => { strength = +slider.value; onPick("relit"); });
+      buttons.push(slider);
+      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "A small glint in the hull's own colours that slides across it as the ship turns"]],
+        made, (value) => { strong.hidden = value !== "relit"; onPick(value); }), strong);
       return turned;
     }
     const rock = kind in { over1: 1, over2: 1, over3: 1 };
