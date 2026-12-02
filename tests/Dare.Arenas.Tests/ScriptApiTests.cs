@@ -20,7 +20,7 @@ public class ScriptApiTests
 
     private ArenaScript Loaded(string source)
     {
-        var s = new ArenaScript("#test", _host, new NoData(), () => _now);
+        var s = new ArenaScript("#test", _host, new NoData(), () => _now, () => 0);
         _host.Script = s;
         Assert.Null(s.Load(source));
         return s;
@@ -229,7 +229,7 @@ public class ScriptApiTests
     [InlineData("timer(5)")] [InlineData("timer('a'):restart()")] [InlineData("timer('a'):start(1/0)")]
     public void Bad_timer_calls_are_script_errors(string code)
     {
-        var s = new ArenaScript("#test", _host, new NoData(), () => _now);
+        var s = new ArenaScript("#test", _host, new NoData(), () => _now, () => 0);
         var error = s.Load(code);
         Assert.StartsWith("game.lua line 1: ", error);
         Assert.Empty(_host.Calls);
@@ -316,7 +316,7 @@ public class ScriptApiTests
     [InlineData("team_score('x')")] [InlineData("setting(1)")] [InlineData("pilot_named()")]
     public void Bad_arguments_are_script_errors_and_nothing_reaches_the_host(string code)
     {
-        var s = new ArenaScript("#test", _host, new NoData(), () => _now);
+        var s = new ArenaScript("#test", _host, new NoData(), () => _now, () => 0);
         Assert.StartsWith("game.lua line 1: ", s.Load(code));
         Assert.Empty(_host.Calls);
     }
@@ -423,7 +423,7 @@ public class ScriptApiTests
     public void A_host_read_that_throws_is_logged_too()
     {
         var host = new ThrowingReads();
-        var s = new ArenaScript("#test", host, new NoData(), () => _now);
+        var s = new ArenaScript("#test", host, new NoData(), () => _now, () => 0);
         Assert.Null(s.Load("on('x', function() local p = players() log(#p, setting('a', 'b'), team_score(1), #labels(), pilot_named('x')) end)"));
         s.Raise(GameEvent.Of("x"));
         Assert.True(s.On);

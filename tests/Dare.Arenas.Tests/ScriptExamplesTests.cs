@@ -32,7 +32,7 @@ public class ScriptExamplesTests
         var ann = P("Ann", 1);
         var bo = P("Bo", 2, 1);
         host.Pilots.AddRange([ann, bo]);
-        var script = new ArenaScript("#test", host, new MemData(), () => now);
+        var script = new ArenaScript("#test", host, new MemData(), () => now, () => 0);
         host.Script = script;
         Assert.Null(script.Load(File.ReadAllText(Path(file))));
 
@@ -68,7 +68,7 @@ public class ScriptExamplesTests
         var host = new FakeScriptHost();
         host.Pilots.AddRange(pilots);
         var data = new MemData();
-        var script = new ArenaScript("#test", host, data, () => now);
+        var script = new ArenaScript("#test", host, data, () => now, () => 0);
         host.Script = script;
         Assert.Null(script.Load(File.ReadAllText(Path(file))));
         return (script, host, data, () => now, d => now += d);
