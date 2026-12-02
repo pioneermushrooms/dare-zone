@@ -21,6 +21,9 @@ public static class DraftRules
     /// </summary>
     public const int MaxNameLength = 14;
 
+    /// <summary>The arena script an owner can put in the arena's folder.</summary>
+    public const string ScriptFile = "game.lua";
+
     public static bool IsDraft(string arena) => arena.Length > 0 && arena[0] == Prefix;
 
     public static string DraftOf(string name) => Prefix + PublicOf(name);
@@ -57,12 +60,12 @@ public static class DraftRules
         role is not null || invited || globalStaff ? EntryDecision.Allow : EntryDecision.SendToPublic;
 
     /// <summary>
-    /// The files a publish (or an approval) copies from a draft: arena.conf, the map named by
+    /// The files a publish (or an approval) copies from a draft: arena.conf, game.lua (when there is one), the map named by
     /// General:Map and the graphics named by General:LevelFiles. Unsafe names are left out.
     /// </summary>
     public static IReadOnlyList<string> PublishFiles(string? mapSetting, string? levelFilesSetting)
     {
-        var files = new List<string> { "arena.conf" };
+        var files = new List<string> { "arena.conf", ScriptFile };
         void AddFile(string name)
         {
             if (LevelFiles.IsSafeFileName(name) && !files.Contains(name, StringComparer.OrdinalIgnoreCase))

@@ -35,6 +35,7 @@ public sealed partial class ArenaOwnership
         public readonly Dictionary<short, TileCoordinates> FlagSpots = new();
         public DateTime LastSaid;
         public bool Warned, Ending;
+        public bool ScriptOnly; // made only so a running script has a ledger (no rule, no WinScore): goes when the script does
         public readonly List<string> HoldBases = new(); // the base each hold id (FirstHoldId + i) shows
     }
 
@@ -101,16 +102,17 @@ public sealed partial class ArenaOwnership
         var teams = config.Rule == GameRule.Ctf ? Math.Clamp(FlagCountMax(_configManager.GetStr(cfg, "Flag", "FlagCount")), 0, 4) : 0;
 
         // Only rewards changed (or nothing): the round goes on with the new numbers.
-        if (_rules.TryGetValue(arena, out var old) && old.Teams == teams
-            && old.Config with { RoundReward = config.RoundReward, CaptureReward = config.CaptureReward, HoldBaseReward = config.HoldBaseReward } == config)
+        var scripted = HasScript(arena); // a running script keeps a ledger for score() and team_score()
+        if (_rules.TryGetValue(arena, out var old) && old.Teams == teams && old.ScriptOnly == !config.Any
+            && (config.Any || scripted) && old.Config with { RoundReward = config.RoundReward, CaptureReward = config.CaptureReward, HoldBaseReward = config.HoldBaseReward } == config)
         {
             old.Config = config;
             LoadRuleLabels(arena, old);
             return;
         }
         var hadCtf = ForgetRules(arena, restartFlags: false);
-        if (!config.Any) { if (hadCtf) RestartFlagGame(arena); return; }
-        var state = new RulesState(config, teams);
+        if (!config.Any && !scripted) { if (hadCtf) RestartFlagGame(arena); return; }
+        var state = new RulesState(config, teams) { ScriptOnly = !config.Any };
         _rules[arena] = state;
         if (hadCtf) RestartFlagGame(arena); // our behaviour now waits for the map labels (no flags) or hands over
         for (short t = 0; t < teams; t++) state.Score.Add(t, 0);

@@ -15,7 +15,9 @@ namespace Dare.Arenas;
 // then ALWAYS queues delivery to the main loop, one FIFO queue for every event, so scripts hear causes before effects
 // (the callbacks raise their script event before running the rules code that raises score.reached, pilot.out, ...).
 // On the main loop the pilots' saved-person ids are filled in (cached while the pilot is in the arena) and the event
-// goes to the script (Task 9; a no-op until then). With no script in the arena nothing is captured or queued.
+// goes to the script. With no script in the arena nothing is captured or queued.
+//
+// Running scripts (Task 9, ArenaOwnership.ScriptRuns.cs): the lifecycle, the 250 ms tick and the host live there.
 public sealed partial class ArenaOwnership
 {
     /// <summary>Arenas with a running script (the script host adds and removes them on the main loop; any thread may read).</summary>
@@ -68,17 +70,18 @@ public sealed partial class ArenaOwnership
 
     private void DeliverScriptEvent(Arena arena, GameEvent ev)
     {
-        if (!HasScript(arena)) return; // stopped meanwhile
-        var resolved = ev.MapPilots(p => p with { PersonId = PersonOf(arena, p) });
-        _ = resolved; // Task 9 hands it to the script
+        if (!HasScript(arena) || !_scripts.TryGetValue(arena, out var run) || !run.Script.On) return; // stopped meanwhile
+        var here = PlayersIn(arena, ships: false);
+        var resolved = ev.MapPilots(p => p with { PersonId = PersonOf(here.FirstOrDefault(x => x.Id == p.Id && x.Name == p.Name), p.Name) });
+        try { run.Script.Raise(resolved); }
+        catch (Exception ex) { Log(LogLevel.Error, $"{{{arena.Name}}} Script: {ev.Name} failed ({ex.GetType().Name}): {ex.Message}"); }
     }
 
     /// <summary>The saved person of a pilot. Cached only while that pilot is still in the arena (not for one who has left).</summary>
-    private long? PersonOf(Arena arena, ScriptPilot p)
+    private long? PersonOf(Player? player, string? name)
     {
-        var player = PlayersIn(arena, ships: false).FirstOrDefault(x => x.Id == p.Id && x.Name == p.Name);
         if (player is not null && _scriptPersons.TryGetValue(player, out var cached)) return cached;
-        var person = Store.PersonOfName(p.Name);
+        var person = name is null ? null : Store.PersonOfName(name);
         if (player is not null) _scriptPersons[player] = person;
         return person;
     }

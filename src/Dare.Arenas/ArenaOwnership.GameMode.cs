@@ -26,12 +26,14 @@ public sealed partial class ArenaOwnership
         StartRules(broker);
         StartMatches(broker);
         StartFriends(broker);
+        StartScripting();
     }
 
     private void StopGameMode(IComponentBroker broker)
     {
         if (_moduleManager is null) return;
         ArenaActionCallback.Unregister(broker, Callback_ArenaActionGameMode);
+        StopScripting();
         StopFlagHold(broker);
         StopKingReward(broker);
         StopFriends(broker);
@@ -48,6 +50,7 @@ public sealed partial class ArenaOwnership
         if (action == ArenaAction.ConfChanged && _rulesRefiring.Contains(arena)) return; // our own nudge to the flag game (Rules.cs)
         if (action == ArenaAction.Destroy)
         {
+            ScriptStop(arena, reapply: false, forget: true); // saves its data and takes its lines off before the HUD is forgotten
             ForgetRules(arena, destroying: true);
             _gameModeAttached.Remove(arena);
             _gameModeWarned.Remove(arena);
@@ -65,6 +68,7 @@ public sealed partial class ArenaOwnership
         ApplyRound(arena, cfg, created: action == ArenaAction.Create);
         ApplyRules(arena, cfg);
         ReadKingReward(arena, cfg);
+        ScriptSync(arena, force: false); // last: the rules, the round and the layout it can use are in place
     }
 
     // The server reads a spawn point per ball (Balls.cs: SpawnX, SpawnX1..SpawnX7) but documents only the first,

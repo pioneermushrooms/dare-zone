@@ -58,11 +58,19 @@ public class DraftRulesTests
     [Fact]
     public void publish_files_are_the_allow_list()
     {
-        Assert.Equal(new[] { "arena.conf", "x.lvl", "a.lvz", "b.lvz" },
+        Assert.Equal(new[] { "arena.conf", "game.lua", "x.lvl", "a.lvz", "b.lvz" },
             DraftRules.PublishFiles("x.lvl", "a.lvz,b.lvz,../c.lvz"));
-        Assert.Equal(new[] { "arena.conf" }, DraftRules.PublishFiles(null, null));
-        Assert.Equal(new[] { "arena.conf" }, DraftRules.PublishFiles("../x.lvl", ""));
-        Assert.Equal(new[] { "arena.conf", "X.lvl", "a.lvz" }, DraftRules.PublishFiles("X.lvl", "a.lvz,A.LVZ,x.lvl")); // names keep their case: the server's disk is case-sensitive
+        Assert.Equal(new[] { "arena.conf", "game.lua" }, DraftRules.PublishFiles(null, null));
+        Assert.Equal(new[] { "arena.conf", "game.lua" }, DraftRules.PublishFiles("../x.lvl", ""));
+        Assert.Equal(new[] { "arena.conf", "game.lua", "X.lvl", "a.lvz" }, DraftRules.PublishFiles("X.lvl", "a.lvz,A.LVZ,x.lvl")); // names keep their case: the server's disk is case-sensitive
+    }
+
+    [Fact]
+    public void publish_files_include_the_game_script()
+    {
+        Assert.Contains("game.lua", DraftRules.PublishFiles("x.lvl", null));
+        Assert.Contains("game.lua", DraftRules.PublishFiles(null, null));
+        Assert.Contains("game.lua", DraftRules.PublishFilesFromConf(""));
     }
 
     [Fact]
@@ -84,13 +92,13 @@ public class DraftRulesTests
     public void publish_files_read_from_an_arena_conf()
     {
         var conf = "; comment\n#include conf/svs/svs.conf\n[Misc]\nMap = nope.lvl\n[General]\nMap = sky.lvl\nLevelFiles = a.lvz, b.lvz\n[Team]\nLevelFiles = c.lvz\n";
-        Assert.Equal(new[] { "arena.conf", "sky.lvl", "a.lvz", "b.lvz" }, DraftRules.PublishFilesFromConf(conf));
-        Assert.Equal(new[] { "arena.conf" }, DraftRules.PublishFilesFromConf(""));
-        Assert.Equal(new[] { "arena.conf", "x.lvl" }, DraftRules.PublishFilesFromConf("[general]\nmap=x.lvl"));
+        Assert.Equal(new[] { "arena.conf", "game.lua", "sky.lvl", "a.lvz", "b.lvz" }, DraftRules.PublishFilesFromConf(conf));
+        Assert.Equal(new[] { "arena.conf", "game.lua" }, DraftRules.PublishFilesFromConf(""));
+        Assert.Equal(new[] { "arena.conf", "game.lua", "x.lvl" }, DraftRules.PublishFilesFromConf("[general]\nmap=x.lvl"));
         // an upload appends "General:Map = <arena>.lvl" after the template's [General] Map line: the later one wins
-        Assert.Equal(new[] { "arena.conf", "sky.lvl" },
+        Assert.Equal(new[] { "arena.conf", "game.lua", "sky.lvl" },
             DraftRules.PublishFilesFromConf("[General]\nMap = smallmape.lvl\n[Misc]\nX = 1\n; uploaded\nGeneral:Map = sky.lvl\n"));
-        Assert.Equal(new[] { "arena.conf", "x.lvl", "g.lvz" },
+        Assert.Equal(new[] { "arena.conf", "game.lua", "x.lvl", "g.lvz" },
             DraftRules.PublishFilesFromConf("[Misc]\ngeneral:map = x.lvl\nGeneral:LevelFiles = g.lvz\nOther:Map = no.lvl"));
     }
 }
