@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=Press+Start+2P&family=VT323&display=swap">
 <link rel="stylesheet" href="/header.css?v=10">
 <link rel="stylesheet" href="/chat.css?v=7">
-<link rel="stylesheet" href="/play.css?v=39">
+<link rel="stylesheet" href="/play.css?v=40">
 <link rel="stylesheet" href="/tutorial.css?v=7">
 <!-- The game, its download and Play: /play/start.mjs (from the client's build). It uses the ids below.
      Raise ?v= with every client deploy: the script passes it on to every game file it loads. -->
@@ -18,11 +18,11 @@
 <script type="module" src="/arena-list.js?v=2"></script>
 <script src="/arena/sprites.js?v=1" defer></script>
 <script src="/arena/dropdown.js?v=1" defer></script>
-<script src="/account/armory-kit.js?v=2" defer></script>
+<script src="/account/armory-kit.js?v=3" defer></script>
 <script src="/account/armory-sets.js?v=2" defer></script>
 <script src="/account/armory-icons.js?v=1" defer></script>
 <script type="module" src="/graphics-sets.js?v=3"></script>
-<script type="module" src="/graphics.js?v=28"></script>
+<script type="module" src="/graphics.js?v=29"></script>
 <script type="module" src="/tutorial.js?v=7"></script>
 <script type="module" src="/loading.js?v=17"></script>
 <script type="module" src="/graphics-other.js?v=21"></script>
@@ -202,6 +202,7 @@ setTimeout(function () {
     <div class="row"><input id="gfx-prompt" maxlength="500" placeholder="e.g. glowing green plasma" autocomplete="off">
       <button type="submit" class="small hot" id="gfx-drawbtn">Draw it</button></div>
     <div class="turnpick" id="gfx-lookbox" hidden></div>
+    <div id="gfx-guidebox" hidden></div>
     <label class="check" id="gfx-creativebox" hidden><input type="checkbox" id="gfx-creative"> Any subject (a creature, a car…), not only spacecraft</label>
     <p class="dim small">Up and Down bring back what you described before.</p>
   </form>

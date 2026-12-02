@@ -1394,6 +1394,218 @@ window.ArmoryKit = (() => {
   }
   const aborted = (e) => e?.name === "AbortError";
 
+  // ---- Use a reference and a palette: what a new picture from a prompt is guided by ----
+  // The ship service (ships/palettes.py) checks the same rules: sprites (ships, weapons, items, map
+  // objects) guide one another; effects take effects and sprites; the goal and wall tiles take tiles and
+  // sprites. Fonts, digits, HUD sheets, palettes and tilesets take no reference. One frame of the chosen
+  // picture is sent ("guide", "guideKind"), never a whole sheet. The palette ("palette") keeps the drawing
+  // to the game's colours, the reference's, or a named scheme; "As drawn" sends none.
+  const GUIDE_SPRITES = ["ship", "bullets", "bombs", "mines", "shrapnel", "prizes", "powerb", "flag", "shield", "super", "warppnt", "over1", "over2", "over3", "over4", "over5"];
+  const GUIDE_EFFECTS = ["explode0", "explode1", "explode2", "empburst", "warp", "repel", "rocket", "exhaust"];
+  const GUIDE_TILES = ["goal", "wall"];
+  /** The kinds whose pictures may guide a new `kind` (its own first); [] when it takes no reference. */
+  function guidedBy(kind) {
+    kind = isShipKind(kind) ? "ship" : kind;
+    const pool = GUIDE_SPRITES.includes(kind) ? GUIDE_SPRITES : GUIDE_EFFECTS.includes(kind) ? [...GUIDE_EFFECTS, ...GUIDE_SPRITES]
+      : GUIDE_TILES.includes(kind) ? [...GUIDE_TILES, ...GUIDE_SPRITES] : [];
+    return pool.length ? [kind, ...pool.filter((k) => k !== kind)] : [];
+  }
+  // The named schemes' key colours (each is shaded dark to light on the server): shown as swatches.
+  const PALETTES = [
+    ["none", "As drawn", "No palette: the colours it comes back with"],
+    ["default", "Default: the game's palette", "Kept to the colours of the game's own art"],
+    ["reference", "The reference's colours", "Kept to the colours of the picture you chose"],
+    ["ember", "Ember", "", ["#c82818", "#f07818", "#fad250", "#5a4640"]],
+    ["ice", "Ice", "", ["#286ec8", "#78c8f0", "#dcf0ff", "#6e7896"]],
+    ["toxic", "Toxic", "", ["#3cb428", "#b4f03c", "#783ca0", "#465046"]],
+    ["royal", "Royal", "", ["#6e32aa", "#e6b43c", "#3c50b4", "#c8c8dc"]],
+    ["desert", "Desert", "", ["#be965a", "#8c5a32", "#e6d2a0", "#646e50"]],
+    ["steel", "Steel", "", ["#788291", "#b4bec8", "#3c4655", "#dc3c32"]],
+    ["neon", "Neon", "", ["#ff28c8", "#28e6ff", "#fafa5a", "#3c285a"]],
+  ];
+  const BURSTY = new Set(GUIDE_EFFECTS);
+  const DEFAULT_SHIPS = "/account/default-ships.png"; // the eight stock ships nose up, 36x36 each (ships.bm2's frame 0)
+  const guideMemory = { on: false, tab: "defaults", palette: "none" }; // kept between windows on one page
+  let guideLists = null; // { at, promise } of the pilot's Armory and ships, fetched once a minute at most
+
+  function guideStyles() {
+    if (document.getElementById("akguidecss")) return;
+    const st = document.createElement("style");
+    st.id = "akguidecss";
+    st.textContent = `
+.akguide { display:grid; gap:6px; margin:8px 0 2px; font-size:.9rem; }
+.akguide .akguiderow { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.akguide label.akguideon { display:inline-flex; align-items:center; gap:6px; cursor:pointer; white-space:nowrap; font-size:.9rem; color:inherit; }
+.akguide label.akguideon input { flex:0 0 auto; width:auto; min-width:0; margin:0; accent-color:var(--accent, #f0b43c); }
+.akguide .akguidetabs { display:flex; gap:4px; }
+.akguide .akguidetabs .turnbtn[aria-pressed="true"] { background:var(--accent, #f0b43c); border-color:var(--accent, #f0b43c); color:#10151d; font-weight:600; }
+.akguide .akguidegrid { display:flex; flex-wrap:wrap; gap:4px; max-height:132px; overflow:auto; padding:2px; }
+.akguide button.akguidepick { width:48px; height:48px; min-height:0; padding:2px; display:grid; place-items:center; background:#000; border:1px solid var(--line, #33465a); border-radius:4px; cursor:pointer; box-shadow:none; }
+.akguide button.akguidepick:hover, .akguide button.akguidepick:focus-visible { border-color:var(--line2, #4a6179); }
+.akguide button.akguidepick[aria-pressed="true"] { border-color:var(--accent, #f0b43c); box-shadow:0 0 0 1px var(--accent, #f0b43c); }
+.akguide button.akguidepick canvas { width:40px; height:40px; image-rendering:pixelated; }
+.akguide .akguidenote { margin:0; color:var(--dim, #9fb0c3); font-size:.8rem; }
+.akguide .akswatch { display:inline-flex; gap:2px; vertical-align:middle; }
+.akguide .akswatch i { width:12px; height:12px; border-radius:2px; border:1px solid #0006; }
+.akguide .akguidechosen { display:inline-flex; align-items:center; gap:6px; color:var(--dim, #9fb0c3); }
+.akguide .akguidechosen canvas { width:24px; height:24px; image-rendering:pixelated; background:#000; border-radius:3px; }`;
+    document.head.append(st);
+  }
+
+  /** The pilot's Armory and ships ({ armory, yard }, either null when signed out), fetched at most once a minute. */
+  function guideSources() {
+    if (!guideLists || Date.now() - guideLists.at > 60000) {
+      const get = (u) => fetch(u, { credentials: "same-origin", cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      guideLists = { at: Date.now(), promise: Promise.all([get("/account/api/armory"), get("/account/api/shipyard")]).then(([armory, yard]) => ({ armory, yard })) };
+    }
+    return guideLists.promise;
+  }
+
+  /** The frame of `img` (black see-through) a reference is: a ship's front, an effect at its fullest, else the first drawn frame. */
+  function guideFrame(img, kind, crop) {
+    const [x0, y0, w0, h0] = crop ?? (isShipKind(kind) ? [0, 0, 36, 36] : [0, 0, ...(CELLS[kind] ?? [img.width, img.height])]);
+    const cut = (x, y, w, h) => { const c = el("canvas", { width: String(w), height: String(h) }); c.getContext("2d").drawImage(img, x, y, w, h, 0, 0, w, h); return c; };
+    if (crop || isShipKind(kind) || !CELLS[kind]) return cut(x0, y0, Math.min(w0, img.width), Math.min(h0, img.height));
+    let best = null, most = 0;
+    const g = img.getContext ? img.getContext("2d", { willReadFrequently: true }) : null;
+    for (let y = 0; y + h0 <= img.height; y += h0) {
+      for (let x = 0; x + w0 <= img.width; x += w0) {
+        let n = 0;
+        if (g) { const p = g.getImageData(x, y, w0, h0).data; for (let i = 3; i < p.length; i += 4) if (p[i]) n++; }
+        else n = 1;
+        if (n > most) { best = [x, y]; most = n; }
+        if (n && !BURSTY.has(kind) && n >= (w0 * h0) / 12) return cut(x, y, w0, h0); // the first frame that shows the thing
+      }
+    }
+    return best ? cut(best[0], best[1], w0, h0) : cut(0, 0, w0, h0);
+  }
+
+  /** The ~8 colours a frame shows most, as CSS colours (the reference palette's swatch). */
+  function frameColours(c) {
+    const p = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, n = new Map();
+    for (let i = 0; i < p.length; i += 4) if (p[i + 3]) { const k = ((p[i] >> 4) << 8) | ((p[i + 1] >> 4) << 4) | (p[i + 2] >> 4); n.set(k, (n.get(k) ?? 0) + 1); }
+    return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
+      .map(([k]) => `rgb(${((k >> 8) & 15) * 17}, ${((k >> 4) & 15) * 17}, ${(k & 15) * 17})`);
+  }
+
+  /**
+   * Fills `box` with Use a reference (a toggle that opens a picker: Defaults, the game's own pictures, and
+   * Armory, the pilot's, of `kind` and the kinds that may guide it, one kind at a time) and Palette. Hidden
+   * when `kind` takes neither. Returns async () => the request fields ({ guide?, guideKind?, palette? });
+   * it throws with a message for the pilot when the choice can't be sent (no reference picked).
+   */
+  function guideChoice(box, kind) {
+    guideStyles();
+    kind = isShipKind(kind) ? "ship" : kind;
+    const kinds = guidedBy(kind);
+    box.replaceChildren();
+    box.classList.add("akguide");
+    box.hidden = false;
+    const state = { on: guideMemory.on && kinds.length > 0, tab: guideMemory.tab, show: kind, picked: null, palette: guideMemory.palette };
+    // ---- the palette ----
+    const pal = el("select", { "data-dd": "", "aria-label": "Palette" }, ...PALETTES.map(([v, t, title]) => {
+      const o = el("option", { value: v, text: t }); if (title) o.title = title; return o;
+    }));
+    const swatch = el("span", { class: "akswatch", "aria-hidden": "true" });
+    const paintSwatch = () => {
+      const p = PALETTES.find((x) => x[0] === state.palette);
+      const cols = p?.[3] ?? (state.palette === "reference" && state.picked ? frameColours(state.picked.frame) : []);
+      swatch.replaceChildren(...cols.map((c) => { const i = el("i"); i.style.background = c; return i; }));
+    };
+    const syncPalette = () => {
+      const ref = pal.querySelector('option[value="reference"]');
+      ref.disabled = !state.on;
+      if (!state.on && state.palette === "reference") state.palette = "default";
+      pal.value = state.palette; paintSwatch();
+      window.Dropdown?.enhance?.(pal);
+    };
+    pal.addEventListener("change", () => { state.palette = guideMemory.palette = pal.value; paintSwatch(); });
+    const palRow = el("div", { class: "akguiderow" }, el("span", { class: "turnlabel", text: "Palette" }), pal, swatch);
+    // ---- the reference ----
+    const on = el("input", { type: "checkbox" });
+    const chosen = el("span", { class: "akguidechosen" });
+    const refRow = el("div", { class: "akguiderow" }, el("label", { class: "akguideon", title: "Draw it from one of the game's pictures or one of yours: it keeps that one's layout and colours" }, on, " Use a reference"), chosen);
+    const picker = el("div", { class: "akguidepicker" });
+    if (kinds.length) box.append(refRow, picker);
+    box.append(palRow);
+    if (!kinds.length) box.append(el("p", { class: "akguidenote", text: "This one takes no reference picture, only a palette." }));
+    const label = (k, lists) => (k === "ship" ? "Ships" : lists?.armory?.kinds?.find((x) => x.name === k)?.label ?? k);
+    const showChosen = () => {
+      chosen.replaceChildren();
+      if (!state.on || !state.picked) return;
+      const c = el("canvas", { width: String(state.picked.frame.width), height: String(state.picked.frame.height) });
+      c.getContext("2d").drawImage(state.picked.frame, 0, 0);
+      chosen.append(c, state.picked.name);
+    };
+    async function renderPicker() {
+      picker.hidden = !state.on;
+      showChosen(); syncPalette();
+      if (!state.on) return;
+      const lists = await guideSources();
+      if (!state.on) return;
+      const known = new Set(["ship", ...(lists.armory?.kinds ?? []).map((k) => k.name)]);
+      const shown = kinds.filter((k) => known.has(k) || !lists.armory);
+      if (!shown.includes(state.show)) state.show = shown[0] ?? kind;
+      const tabs = el("div", { class: "akguidetabs", role: "tablist" });
+      for (const [v, t] of [["defaults", "Defaults"], ["armory", "Armory"]]) {
+        const b = el("button", { type: "button", class: "turnbtn", role: "tab", "aria-selected": String(state.tab === v), "aria-pressed": String(state.tab === v), text: t });
+        b.addEventListener("click", () => { state.tab = guideMemory.tab = v; void renderPicker(); });
+        tabs.append(b);
+      }
+      const which = el("select", { "data-dd": "", "aria-label": "Kind of picture" }, ...shown.map((k) =>
+        el("option", { value: k, text: k === kind ? `${label(k, lists)} (this kind)` : label(k, lists) })));
+      which.value = state.show;
+      which.addEventListener("change", () => { state.show = which.value; void renderPicker(); });
+      const grid = el("div", { class: "akguidegrid", role: "group", "aria-label": "Reference pictures" });
+      const entries = [];
+      if (state.tab === "defaults") {
+        if (state.show === "ship") SHIPS.forEach((n, i) => entries.push({ name: `Default ${n}`, url: DEFAULT_SHIPS, crop: [i * 36, 0, 36, 36], kind: "ship" }));
+        else entries.push({ name: `Default ${label(state.show, lists).toLowerCase()}`, url: `/account/api/graphics/image?slot=${encodeURIComponent(state.show)}&stock=1`, kind: state.show });
+      } else if (state.show === "ship") {
+        for (const s of lists.yard?.ships ?? []) entries.push({ name: s.name, url: `/account/api/shipyard/sheet?id=${s.id}`, kind: "ship" });
+      } else {
+        for (const it of lists.armory?.items ?? []) if (it.kind === state.show && !(it.cells && it.cells.length)) entries.push({ name: it.name, url: `/account/api/armory/sheet?id=${it.id}`, kind: it.kind });
+      }
+      const others = shown.filter((k) => k !== kind).map((k) => label(k, lists).toLowerCase());
+      const note = el("p", { class: "akguidenote", text: others.length ? `Also works as a reference here: ${others.join(", ")}.` : "" });
+      if (!entries.length) grid.append(el("p", { class: "akguidenote", text: state.tab === "armory" ? (lists.armory || lists.yard ? "None of yours of this kind yet." : "Sign in to use your own pictures.") : "No default for this kind." }));
+      for (const e of entries) {
+        const key = `${e.url}#${e.crop ?? ""}`;
+        const b = el("button", { type: "button", class: "akguidepick", title: e.name, "aria-label": e.name, "aria-pressed": String(state.picked?.key === key) });
+        const thumb = el("canvas", { width: "40", height: "40" });
+        b.append(thumb);
+        grid.append(b);
+        load(e.url).then((img) => {
+          const frame = guideFrame(img, e.kind, e.crop);
+          const k = Math.min(40 / frame.width, 40 / frame.height), g = thumb.getContext("2d");
+          g.imageSmoothingEnabled = false;
+          g.drawImage(frame, (40 - frame.width * k) / 2, (40 - frame.height * k) / 2, frame.width * k, frame.height * k);
+          b.addEventListener("click", () => {
+            state.picked = { key, frame, kind: e.kind, name: e.name };
+            for (const o of grid.querySelectorAll(".akguidepick")) o.setAttribute("aria-pressed", String(o === b));
+            showChosen(); paintSwatch();
+          });
+        }).catch(() => { b.disabled = true; b.title = `${e.name}: couldn't load it`; });
+      }
+      picker.replaceChildren(el("div", { class: "akguiderow" }, tabs, which), grid, note);
+      window.Dropdown?.enhance?.(which);
+    }
+    on.checked = state.on;
+    on.addEventListener("change", () => { state.on = guideMemory.on = on.checked; void renderPicker(); });
+    void renderPicker();
+    return async () => {
+      const out = {};
+      if (state.palette !== "none") out.palette = state.palette;
+      if (state.on) {
+        if (!state.picked) throw new Error("Pick a reference picture, or turn Use a reference off.");
+        const blob = await new Promise((done) => state.picked.frame.toBlob(done, "image/png"));
+        out.guide = toB64(new Uint8Array(await blob.arrayBuffer()));
+        out.guideKind = state.picked.kind;
+      }
+      return out;
+    };
+  }
+
   // ---- how a new picture turns: a choice shown before it's kept ----
   // Tumbling items and asteroids turn in 3D (a solid made from the first frame; asteroids a ball)
   // one of four ways, or flat (an item's coin, an asteroid's spin in the picture). A ship's headings
@@ -1520,5 +1732,5 @@ window.ArmoryKit = (() => {
     box.hidden = false;
   }
 
-  return { busy, aborted, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
+  return { busy, aborted, guideChoice, guidedBy, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();

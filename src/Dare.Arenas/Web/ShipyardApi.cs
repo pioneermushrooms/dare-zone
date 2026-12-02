@@ -41,7 +41,7 @@ internal sealed partial class WebServer
             return method == "GET" ? ShipyardSheet(req) : MethodNotAllowed();
         if (method != "POST") return MethodNotAllowed();
         if (AccountPostCheck(req) is { } refused) return refused;
-        var (body, error) = await ReadJsonAsync(req, api == "/shipyard/add" ? MaxShipJsonBytes : MaxJsonBytes).ConfigureAwait(false);
+        var (body, error) = await ReadJsonAsync(req, api == "/shipyard/add" ? MaxShipJsonBytes : api == "/shipyard/generate" ? MaxGuideJsonBytes : MaxJsonBytes).ConfigureAwait(false);
         if (body is null) return error!;
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
         var id = cur.Account.Id;
@@ -122,7 +122,11 @@ internal sealed partial class WebServer
             if (prompt.Length > 500) return Bad("Keep the description under 501 characters.");
             if (!_m.ShipPromptPerAccount.TryTake("ship:prompt:" + accountId)) return Bad("You've drawn a lot of ships this hour. Try Random, or come back later.", 429);
             if (!_m.ShipPromptPerIp.TryTake("ship:prompt:ip:" + ClientIp(req))) return Bad(TooMany, 429);
-            request = new { mode = "prompt", prompt, creative = Str(body, "creative") == "true", variation = Str(body, "variation") == "true" };
+            // Use a reference (one frame of a default or Armory picture) and a palette: GuideFields.
+            request = GuideFields(body, new()
+            {
+                ["mode"] = "prompt", ["prompt"] = prompt, ["creative"] = Str(body, "creative") == "true", ["variation"] = Str(body, "variation") == "true",
+            });
         }
         else
         {

@@ -1224,6 +1224,7 @@ internal sealed partial class WebServer : IDisposable
                 ".js" => "text/javascript; charset=utf-8",
                 ".css" => "text/css; charset=utf-8",
                 ".json" => "application/json; charset=utf-8",
+                ".png" => "image/png",
                 _ => "application/octet-stream",
             };
             map[name] = (ms.ToArray(), type);

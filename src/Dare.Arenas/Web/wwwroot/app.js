@@ -1075,7 +1075,9 @@ function openGenerator(arena, slot, mode) {
   $("gfxpromptform").hidden = !PROMPTED.has(mode);
   // how the prompt is used: Start clean (the default) or the game's look, for sheets that offer it
   gen.lookOf = PROMPTED.has(mode) ? window.ArmoryKit.lookChoice($("gfxlookbox"), slot.name) : () => ({});
-  if (!PROMPTED.has(mode)) $("gfxlookbox").hidden = true;
+  // Use a reference (a default or Armory picture) and a palette
+  gen.guideOf = PROMPTED.has(mode) ? window.ArmoryKit.guideChoice($("gfxguidebox"), slot.name) : async () => ({});
+  if (!PROMPTED.has(mode)) { $("gfxlookbox").hidden = true; $("gfxguidebox").hidden = true; }
   $("gfxagain").hidden = false;
   // A prompt's Again is another take of the same description (most are drawn already); change the words and Draw for a new one.
   $("gfxagain").textContent = PROMPTED.has(mode) ? "Another take" : "Again";
@@ -1094,6 +1096,10 @@ async function runGenerator() {
   if (!gen) return;
   const run = gen;
   const dlg = $("gfxdlg");
+  let guide = {};
+  if (PROMPTED.has(run.mode) && !run.batch) {
+    try { guide = await run.guideOf(); } catch (e) { msg($("gfxdlgmsg"), e.message, false); return; }
+  }
   dlg.classList.add("busy");
   $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true; $("gfxdraw").disabled = true;
   msg($("gfxdlgmsg"), "", true);
@@ -1102,7 +1108,7 @@ async function runGenerator() {
     // Again on a prompt continues its run (run.batch): the generator shows a take unlike the ones shown.
     const { body } = await postJson("/graphics/generate", run.batch
       ? { arena: run.arena, name: run.slot.name, mode: run.mode, batch: run.batch }
-      : { arena: run.arena, name: run.slot.name, mode: run.mode, prompt: run.prompt || null, ...(run.lookOf?.() ?? {}) }, stopWait.signal);
+      : { arena: run.arena, name: run.slot.name, mode: run.mode, prompt: run.prompt || null, ...(run.lookOf?.() ?? {}), ...guide }, stopWait.signal);
     if (gen !== run) return;
     if (!body?.ok || !body.sheet) { run.batch = null; msg($("gfxdlgmsg"), body?.message || "Couldn't draw that.", false); return; }
     run.batch = body.batch || null;
@@ -1155,7 +1161,7 @@ async function openUpload(arena, slot, file) {
   gen = { arena, slot, mode: "upload", prompt: "", png: bytes, type: file.type || "image/png", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) };
   $("gfxturnbox").hidden = true; // an upload keeps its own frames
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `Upload a ship: ${file.name}` : `Upload ${slot.label.toLowerCase()}: ${file.name}`;
-  $("gfxpromptform").hidden = true; $("gfxlookbox").hidden = true;
+  $("gfxpromptform").hidden = true; $("gfxlookbox").hidden = true; $("gfxguidebox").hidden = true;
   $("gfxagain").hidden = true;
   targetFor(slot);
   $("gfxdlg").showModal();

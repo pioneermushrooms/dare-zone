@@ -24,7 +24,7 @@ internal sealed partial class WebServer
         if (method != "POST") return MethodNotAllowed();
         if (AccountPostCheck(req) is { } refused) return refused;
         if (api == "/graphics/set") return await PilotGraphicSetAsync(req).ConfigureAwait(false);
-        var (body, error) = await ReadJsonAsync(req).ConfigureAwait(false);
+        var (body, error) = await ReadJsonAsync(req, api == "/graphics/generate" ? MaxGuideJsonBytes : MaxJsonBytes).ConfigureAwait(false);
         if (body is null) return error!;
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
         var id = cur.Account.Id;
@@ -115,6 +115,7 @@ internal sealed partial class WebServer
             var request = LookFields(body);
             request["kind"] = slot.Name; request["mode"] = mode; request["prompt"] = mode == "prompt" && batch is null ? prompt : null;
             request["batch"] = batch; request["template"] = Convert.ToBase64String(template);
+            if (mode == "prompt" && batch is null) GuideFields(body, request);
             using var content = JsonContent(request);
             using var res = await ShipService.PostAsync(ShipServiceUrl + "/graphic", content).ConfigureAwait(false);
             var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);

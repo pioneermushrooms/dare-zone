@@ -503,9 +503,11 @@
   // The prompt starts empty for each new picture; Up brings back earlier prompts (Kit.promptBox).
   const prompts = Kit.promptBox($("prompt"));
   let lookOf = () => ({}); // how the prompt is used (Start clean or the game's look), for sheets that offer it
+  let guideOf = async () => ({}); // Use a reference and a palette (Kit.guideChoice)
   function openPrompt(what) {
     pending = null;
     lookOf = Kit.lookChoice($("lookbox"), kind);
+    guideOf = Kit.guideChoice($("guidebox"), kind);
     $("reviewtitle").textContent = `New ${what}: describe it`;
     $("promptlabel").textContent = `Describe your ${what}`;
     $("drawbtn").textContent = "Draw it";
@@ -545,10 +547,15 @@
   async function generate(mode, prompt = "", batch = null) {
     if (busy) return;
     const ships = kind === "ship", what = ships ? "ship" : kindOf(kind)?.label.toLowerCase() ?? kind;
+    let guide = {};
+    if (mode === "prompt" && !batch) {
+      try { guide = await guideOf(); } catch (e) { genNote(e.message, false); return; }
+    }
     busy = true; say("");
     const pop = Kit.busy(mode === "prompt" ? `Drawing your ${what}…` : `Making ${what}…`, mode === "prompt" ? "usually 20–60 s" : ships ? "a fresh batch takes a few minutes" : "");
     try {
-      const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined } : { kind, mode, prompt: prompt || undefined, batch: batch || undefined, ...(mode === "prompt" ? lookOf() : {}) };
+      const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined, ...guide }
+        : { kind, mode, prompt: prompt || undefined, batch: batch || undefined, ...(mode === "prompt" ? lookOf() : {}), ...guide };
       const body = await post(ACCT + (ships ? "/shipyard/generate" : "/armory/generate"), req, pop.signal);
       const forKind = kind;
       await showReview({ bytes: fromB64(body.sheet), kind: forKind, title: `New ${what}`, source: mode === "prompt" ? "generated" : "random", prompt,

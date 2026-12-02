@@ -17,6 +17,8 @@ read from this process's environment (PIXEL_LAB_API_KEY), so it never leaves the
                     {..., "look": "clean"|"game"|"reference", "rows": [sheet rows], "halo", "crackle", "tints",
                      "reference": <base64 sheet>}   how a drawing becomes the sheet (graphics.Look)
                     {"kind", "mode": "picture", "picture": <base64>, "template": ..., look...}   an upload
+    Prompts (/generate and /graphic) also take "guide": <base64 picture> with "guideKind" (Use a reference:
+    one frame of a picture palettes.guided_by allows) and "palette" (palettes.NAMES) the drawing is kept to.
     POST /picture   {"prompt", "width", "height", "layer"}: one part of a HUD icon drawn to size
                     {"kind", "mode": "prompt", "prompt": "...", "template": ...}   drawn from a description
                     {"kind", "mode": "prompt", "batch": "<token>", "template": ...}  Try again: unlike those shown
@@ -38,6 +40,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import graphics
+import palettes
 from foundation_ships import designer, shipgen
 
 MAX_BODY = 3 * 1024 * 1024  # a sheet, a reference and an uploaded picture, base64
@@ -119,6 +122,46 @@ def _next(tries: designer.Tries, token: str) -> dict:
     }
 
 
+MAX_GUIDE_SIDE = 128  # a reference is one frame of a picture, not a sheet
+
+
+def _guide(body: dict, kind: str):
+    """The reference picture a prompt is guided by ("guide", one frame of a "guideKind" picture), or None."""
+    data = _image_field(body, "guide")
+    if data is None:
+        return None
+    if body.get("guideKind") not in palettes.guided_by(kind):
+        raise Refused(400, "That picture can't be the reference for this one.")
+    try:
+        img = graphics.read_picture(data)
+    except graphics.GraphicError as exc:
+        raise Refused(400, str(exc)) from exc
+    if max(img.size) > MAX_GUIDE_SIDE:
+        raise Refused(400, "Send one frame of the reference.")
+    return img
+
+
+def _palette(body: dict, guide=None, template=None):
+    """The colours a prompted drawing is kept to ("palette"), as (colours, by_light); (None, False) for none."""
+    name = body.get("palette")
+    try:
+        return palettes.resolve(name if isinstance(name, str) else None, reference=guide, template=template)
+    except ValueError as exc:
+        raise Refused(400, str(exc)) from exc
+
+
+def _snap_ship(files: dict, palette) -> dict:
+    """A ship's files kept to `palette` (from _palette)."""
+    colours, by_light = palette
+    if not colours:
+        return files
+    out = dict(files)
+    for name in ("ship-rotations.png", "ship.png", "ship-art-128.png"):
+        if out.get(name):
+            out[name] = graphics.encode(palettes.snap(graphics.load_template(out[name]), colours, by_light))
+    return out
+
+
 def generate(body: dict) -> dict:
     """One ship, as the files the browser needs. Raises Refused with a message for the pilot.
 
@@ -158,10 +201,18 @@ def generate(body: dict) -> dict:
         raise Refused(400, "Use plain text in the description.")
     if not _has_key():
         raise Refused(503, "Prompted ships are not set up on this server yet. Try Random.")
+    guide = _guide(body, "ship")
+    palette = _palette(body, guide)
 
     if not creative:
-        # A spacecraft: drawn in the stock ships' style, in batches.
-        tries = designer.Tries(prompt=prompt)
+        # A spacecraft: drawn in the stock ships' style, in batches (a reference: in its style).
+        if guide is None and palette[0] is None:
+            tries = designer.Tries(prompt=prompt)
+        else:
+            tries = designer.Tries(
+                prompt=prompt, draw_fn=lambda brief: designer.draw(brief, guide=guide),
+                files_fn=lambda sprite: _snap_ship(designer.sheet_files(sprite), palette),
+            )
         return _next(tries, _keep(tries))
 
     # Any subject: Maigent's PixelLab path (the stock ships are no style guide for a dragon).
@@ -174,8 +225,9 @@ def generate(body: dict) -> dict:
         _next_paid = time.monotonic() + PAID_GAP_SECONDS
         try:
             files, _ = shipgen.generate_ship(
-                prompt, variation=body.get("variation") is True, creative=creative
+                prompt, variation=body.get("variation") is True, creative=creative, guide=guide
             )
+            files = _snap_ship(files, palette)
         except (ValueError, RuntimeError) as exc:
             # The generator's own messages are written for players ("PixelLab is out of credits.").
             raise Refused(502, str(exc)) from exc
@@ -195,17 +247,21 @@ _picture_slots = threading.BoundedSemaphore(4)
 
 
 def _graphic_tries(kind: str, prompt: str, template: bytes, look: graphics.Look = graphics.GAME_LOOK,
-                   reference=None) -> designer.Tries:
+                   reference=None, guide=None, palette=(None, False)) -> designer.Tries:
     def draw(brief: str) -> list:
         if not _picture_slots.acquire(timeout=1):
             raise designer.Busy("The painter is busy. Try again in a few seconds.")
         try:
-            return [graphics.draw_picture(kind, brief, seed=secrets.randbelow(2**31), look=look, reference=reference)]
+            return [graphics.draw_picture(kind, brief, seed=secrets.randbelow(2**31), look=look, reference=reference,
+                                          guide=guide)]
         finally:
             _picture_slots.release()
 
     def files(picture) -> dict:
-        return {"sheet": graphics.from_picture(kind, template, picture, seed=secrets.randbelow(2**31), look=look)}
+        sheet = graphics.from_picture(kind, template, picture, seed=secrets.randbelow(2**31), look=look)
+        if palette[0]:
+            sheet = graphics.snap_sheet(kind, sheet, palette[0], palette[1], look.rows)
+        return {"sheet": sheet}
 
     tries = designer.Tries(
         prompt=prompt, draw_fn=draw, files_fn=files, again_fn=graphics.again, recheck=True
@@ -308,7 +364,9 @@ def graphic(body: dict) -> dict:
         if look.mode == "reference" and kind in graphics.SHEETS:
             ref = _image_field(body, "reference")
             reference = graphics.reference_cell(kind, graphics.load_template(ref) if ref else tpl, look.rows)
-        tries = _graphic_tries(kind, prompt, template, look, reference)
+        guide = _guide(body, kind)
+        palette = _palette(body, guide, tpl)
+        tries = _graphic_tries(kind, prompt, template, look, reference, guide, palette)
         return _next_graphic(tries, _keep(tries))
     except graphics.GraphicError as exc:
         raise Refused(400, str(exc)) from exc

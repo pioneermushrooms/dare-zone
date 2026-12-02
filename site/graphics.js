@@ -448,6 +448,7 @@ async function act(text, fn) {
 let pickKind = "ship";
 let prompts = null; // Kit.promptBox on the prompt field
 let lookOf = () => ({}); // the prompt's look choice (Kit.lookChoice), for the kind being drawn
+let guideOf = async () => ({}); // Use a reference and a palette (Kit.guideChoice), for the kind being drawn
 /** The new-picture window's "Wear on": the ships for a ship, every ship or one for a per-ship weapon, else hidden. */
 function fillWearOn(kind) {
   const sel = $("gfx-wearon"), per = kind === "ship" || !!kindOf(kind)?.perShip;
@@ -465,6 +466,7 @@ function openPrompt(kind) {
   $("gfx-creativebox").hidden = kind !== "ship";
   // how the prompt is used: Start clean (the default) or the game's look, for sheets that offer it
   lookOf = Kit().lookChoice ? Kit().lookChoice($("gfx-lookbox"), kind) : () => ({});
+  guideOf = Kit().guideChoice ? Kit().guideChoice($("gfx-guidebox"), kind) : async () => ({});
   $("gfx-promptform").hidden = false; $("gfx-review").hidden = true;
   for (const id of ["gfx-wear", "gfx-keep", "gfx-again"]) $(id).hidden = true;
   $("gfx-discard").textContent = "Cancel"; genNote("");
@@ -525,11 +527,15 @@ async function turnTo(p, how) {
 async function generate(kind, mode, prompt = "", batch = null) {
   if (busy) return;
   const ship = kind === "ship", w = what(kind), creative = ship && $("gfx-creative").checked;
+  let guide = {};
+  if (mode === "prompt" && !batch) {
+    try { guide = await guideOf(); } catch (e) { genNote(e.message, false); return; }
+  }
   busy = true;
   const pop = Kit().busy(mode === "prompt" ? `Drawing your ${w}…` : batch ? "Finding a different one…" : `Making ${ship ? "a ship" : w}…`,
     mode === "prompt" ? (ship ? "can take a few minutes" : "usually 20–60 s") : ship ? "a fresh batch takes a few minutes" : "");
   try {
-    const req = { mode, prompt: prompt || undefined, batch: batch || undefined, ...(ship ? { creative: creative || undefined } : { kind, ...(mode === "prompt" ? lookOf() : {}) }) };
+    const req = { mode, prompt: prompt || undefined, batch: batch || undefined, ...(ship ? { creative: creative || undefined } : { kind, ...(mode === "prompt" ? lookOf() : {}) }), ...guide };
     const body = await postJson(ship ? "/shipyard/generate" : "/armory/generate", req, pop.signal);
     await showReview({ bytes: fromB64(body.sheet), kind, title: `New ${w}`, source: mode === "prompt" ? "generated" : "random", prompt,
       name: mode === "random" ? `Random ${w}` : `New ${w}`, // named, never the prompt

@@ -1255,11 +1255,13 @@ def _init_image(cell: Image.Image, size: int) -> dict:
 
 
 def draw_picture(kind: str, description: str, seed: int | None = None, look: Look = GAME_LOOK,
-                 reference: Image.Image | None = None) -> Image.Image:
+                 reference: Image.Image | None = None, guide: Image.Image | None = None) -> Image.Image:
     """One PixelLab picture of `kind` for the pilot's description (one paid call).
 
     The game's look asks for the sheet's thing (BRIEFS: a round bomb...); Start clean for the subject
-    itself; Use a reference starts from `reference` (one cell of a picture of the pilot's)."""
+    itself; Use a reference starts from `reference` (one cell of a picture of the pilot's). `guide`
+    (the new-picture window's Use a reference: any picture palettes.guided_by allows, a ship for a
+    bomb...) is the picture it starts from in any look, guiding its layout and colours."""
     if not promptable(kind):
         raise GraphicError("That graphic can't be drawn from a description.")
     if kind == DIGITS:
@@ -1269,6 +1271,8 @@ def draw_picture(kind: str, description: str, seed: int | None = None, look: Loo
     effect = kind in BURST_SHEETS
     clean = look.clean and not effect
     init = _init_image(reference, size) if clean and look.mode == "reference" and reference is not None else None
+    if init is None and guide is not None:
+        init = _init_image(guide, size)
     return pixel_lab_sprite(
         description if clean else sprite_description(kind, description), px=px,
         prompt=EFFECT_PROMPT if effect else CLEAN_PROMPT if clean else SPRITE_PROMPT,
@@ -1292,6 +1296,21 @@ def from_picture(kind: str, template_bytes: bytes, picture: Image.Image, seed: i
     if kind in BURST_SHEETS:
         return encode(new_burst(kind, template, rng, sprite=picture))
     raise GraphicError("That graphic can't be drawn from a description.")
+
+
+def snap_sheet(kind: str, sheet_bytes: bytes, colours, by_light: bool = False, rows=None) -> bytes:
+    """A sheet just made, kept to `colours` (palettes.snap); with `rows`, only those rows (the others
+    are the template's, left as they are)."""
+    import palettes
+
+    img = load_template(sheet_bytes)
+    out = palettes.snap(img, colours, by_light)
+    if rows is not None and kind in SHEETS:
+        ch = SHEETS[kind].cell[1]
+        for r in range(img.height // ch):
+            if r not in rows:
+                out.paste(img.crop((0, r * ch, img.width, r * ch + ch)), (0, r * ch))
+    return encode(out)
 
 
 # One part of a HUD icon, drawn to size (the cell editor's Prompt): the picture inside the
