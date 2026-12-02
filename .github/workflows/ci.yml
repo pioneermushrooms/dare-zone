@@ -27,6 +27,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ships/requirements.txt
       - name: .NET tests (plugin + core)
         run: dotnet test Dare.sln --nologo
       - name: JS tests (web tools, tutorial)
@@ -37,3 +42,8 @@ jobs:
         run: bash tools/check-site.sh
       - name: Tutorial vector sync guard
         run: bash tools/test-sync-tutorial-vectors.sh
+      - name: Python tests (ship and graphics generators)
+        working-directory: ships
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -p 'test_*.py' -v

@@ -33,9 +33,9 @@ node --test tests/js/*.test.js
 bash deploy/test-live-guard.sh
 bash tools/check-site.sh
 bash tools/test-sync-tutorial-vectors.sh
+cd ships && pip install -r requirements.txt && python3 -m unittest
 ```
-All five run in CI on every PR. Python, not yet in CI: `cd ships && python3 -m unittest` (needs
-`requirements.txt`); `cd voice && python3 -m pytest`.
+All six run in CI on every PR. Python, not yet in CI: `cd voice && python3 -m pytest`.
 Details and conventions: `docs/testing.md`.
 
 ## How work is done
