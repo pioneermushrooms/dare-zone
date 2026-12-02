@@ -2,7 +2,7 @@
 
 Shared test vectors for the tutorial's step machine. The zone's C# `TutorialRun` (`tests/Dare.Arenas.Tests/TutorialVectorTests.cs`) and the browser client's Rust port (dare-client `crates/oss-client/src/game/tutorial_run.rs`) both run every file here, so the offline browser tutorial and the zone tutorial can't drift apart.
 
-**After changing a vector, `script.json` or `TutorialRun`:** run `dotnet test`, then `tools/sync-tutorial-vectors.sh [<dare-client checkout>]`. It copies these files and `src/Dare.Arenas/tutorial/script.json` into the client's `crates/oss-client/tests/fixtures/tutorial/`. Then run `cargo test -p oss-client` there and commit the copies in both repos. Don't name a vector `script.json`: that name is the shipped script's in the fixture folder.
+**After changing a vector, `script.json` or `TutorialRun`:** run `dotnet test`, then `tools/sync-tutorial-vectors.sh <your dare-client worktree>` (or set `CLIENT_DIR`; there is no default). The target must be the top of a dare-client checkout on a task branch (`t/*`); `main`, detached deploy checkouts and old clones on other branches are refused. It copies these files and `src/Dare.Arenas/tutorial/script.json` into the client's `crates/oss-client/tests/fixtures/tutorial/`. Then run `cargo test -p oss-client` there and commit the copies in both repos. Don't name a vector `script.json`: that name is the shipped script's in the fixture folder.
 
 ## Run vectors
 

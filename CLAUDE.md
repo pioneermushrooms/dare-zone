@@ -32,8 +32,9 @@ dotnet test Dare.sln
 node --test tests/js/*.test.js
 bash deploy/test-live-guard.sh
 bash tools/check-site.sh
+bash tools/test-sync-tutorial-vectors.sh
 ```
-All four run in CI on every PR. Python, not yet in CI: `cd ships && python3 -m unittest` (needs
+All five run in CI on every PR. Python, not yet in CI: `cd ships && python3 -m unittest` (needs
 `requirements.txt`); `cd voice && python3 -m pytest`.
 Details and conventions: `docs/testing.md`.
 
