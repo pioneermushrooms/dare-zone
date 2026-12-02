@@ -20,13 +20,18 @@ on('round.won', function(e)
   end
 end)
 
--- draw the ladder on the screen
+-- draw the ladder: a title line, then one line for each place (each line is short enough to show in full)
 local function show_ladder()
-  local lines = {'Season ' .. arena.data.season .. ' wins'}
-  for i, row in ipairs(top('wins', LADDER_SIZE)) do
-    lines[#lines + 1] = i .. '. ' .. row.name .. ' ' .. row.value
+  text('ladder0', 'Season ' .. arena.data.season .. ' wins')
+  local rows = top('wins', LADDER_SIZE)
+  for i = 1, LADDER_SIZE do
+    local row = rows[i]
+    if row then
+      text('ladder' .. i, i .. '. ' .. string.sub(row.name, 1, 24) .. ' ' .. row.value)
+    else
+      text('ladder' .. i, nil)   -- nobody in this place: take the line off the screen
+    end
   end
-  text('ladder', table.concat(lines, ' | '))
 end
 
 -- once a minute: end the season if its time is up, then redraw

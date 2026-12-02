@@ -1,6 +1,6 @@
 -- Credits and kill rewards
 -- Every kill earns the killer credits, which are saved for next time (for pilots who are logged in).
--- Pilots see their total after each kill. Nothing here spends credits yet; use them as a score.
+-- Pilots see their total after each kill. Self-kills and team kills earn nothing. Nothing here spends credits yet.
 -- Change: PER_KILL = the credits for one kill.
 -- Change: BOUNTY_BONUS = true adds the dead pilot's bounty on top.
 
@@ -9,7 +9,11 @@ local BOUNTY_BONUS = true
 
 on('pilot.killed', function(e)
   local killer = e.killer
-  if not killer then return end
+  local killed = e.killed
+  if not killer or not killed then return end
+
+  -- no credits for killing yourself or a pilot on your own team
+  if killer.id == killed.id or killer.team == killed.team then return end
 
   -- the credits for this kill
   local gain = PER_KILL
