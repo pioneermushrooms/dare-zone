@@ -17,3 +17,8 @@ ships/build/
 voice/takes2/
 voice/picks2.json
 voice/takes
+
+# Claude Code: per-session worktrees and local settings stay local; rules are shared
+.claude/worktrees/
+.claude/settings.local.json
+.claude/launch.json

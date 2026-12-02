@@ -1,0 +1,26 @@
+# Testing
+
+## What CI runs (every pull request, and every push to `main`)
+
+| Command | Covers |
+|---|---|
+| `dotnet test Dare.sln` | xUnit tests in `tests/Dare.Arenas.Tests` for the plugin and `Dare.Arenas.Core` |
+| `node --test tests/js/*.test.js` | Web tools (editor, tiles, LVZ, timers, tutorial page, ...) |
+| `bash deploy/test-live-guard.sh` | The deploy guard: no rollback of live commits, hand-changed files, lock |
+| `bash tools/check-site.sh` | Site install list, font links, client cache buster |
+
+Checkout needs the submodule: `git submodule update --init --recursive`. CI uses .NET 9 and Node 24.
+
+Not yet in CI (run them when you touch these folders): `cd ships && python3 -m unittest`
+(`pip install -r requirements.txt`), `cd voice && python3 -m pytest`.
+
+## Writing tests
+
+- Put logic in `Dare.Arenas.Core` and test it there; plugin code that needs the server stays thin.
+- Web tools: test the API object each script attaches to `globalThis` (see existing `tests/js/*.test.js`).
+- A bug fix needs a test that fails before the fix.
+- Deterministic only: inject clocks and timing hooks (e.g. `ArenaScript`'s `clock` and `callMs`); no
+  sleeps, no network, no real wall-clock budgets.
+- Tests that guard a line in `requirements.md` are named on that line; keep the two in step.
+- Never weaken, skip or delete a test to make a change pass. If a test is wrong, fix it in its own commit
+  and say why in the PR.
