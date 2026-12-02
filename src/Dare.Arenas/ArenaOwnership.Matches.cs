@@ -58,7 +58,8 @@ public sealed partial class ArenaOwnership
     // ---- the round hooks --------------------------------------------------------------------------------
 
     /// <summary>Whether the arena has rounds, so its matches are recorded.</summary>
-    private bool HasMatches(Arena arena) => _rounds.ContainsKey(arena) || _rules.ContainsKey(arena) || _flagRules.ContainsKey(arena);
+    private bool HasMatches(Arena arena) => _rounds.ContainsKey(arena) || (_rules.TryGetValue(arena, out var rs) && !rs.ScriptOnly) || // a script-only ledger is no game of ours
+         _flagRules.ContainsKey(arena);
 
     /// <summary>What kind of game it is, as saved with the match.</summary>
     private string MatchMode(Arena arena)

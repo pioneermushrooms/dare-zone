@@ -31,6 +31,8 @@ public sealed partial class ArenaOwnership
         /// <summary>Why the last read or Load failed (null when it loaded).</summary>
         public string? LoadError;
         public int LabelLoads;
+        /// <summary>The file (length, last write) whose read failure was already reported.</summary>
+        public string? ReportedUnreadable;
     }
 
     private readonly Dictionary<Arena, ScriptRun> _scripts = new();
@@ -70,7 +72,11 @@ public sealed partial class ArenaOwnership
         var source = ReadScript(path, out var readError);
         if (source is null)
         {
-            ScriptLoadFailed(arena, run, readError!); // an old script keeps running
+            // an old script keeps running; the same bad file is reported once, not at every ConfChanged
+            var info = new FileInfo(path);
+            var key = $"{(info.Exists ? info.Length : -1)}/{(info.Exists ? info.LastWriteTimeUtc.Ticks : 0)}";
+            run.LoadError = readError;
+            if (run.ReportedUnreadable != key) { run.ReportedUnreadable = key; ScriptLoadFailed(arena, run, readError!); }
             return;
         }
         if (!force && run.Source == source && (run.Script.On || run.LoadError is not null))
@@ -187,7 +193,7 @@ public sealed partial class ArenaOwnership
 
     /// <summary>The owner API wrote game.lua (or asked for a reload): load it again if the arena is running. Queued onto the main loop.</summary>
     internal void ReloadScript(string arenaName) =>
-        _mainloop.QueueMainWorkItem(name => { if (_arenaManager.FindArena(name) is { } a) ScriptSync(a, force: true); }, arenaName);
+        _mainloop.QueueMainWorkItem(name => { if (_arenaManager.FindArena(name) is { } a && a.Status == ArenaState.Running) ScriptSync(a, force: true); }, arenaName);
 
     /// <summary>
     /// The arena's script: whether it runs, the saved on/off state, the log (last 200 lines, then why the last load failed) and its numbers.
@@ -212,6 +218,7 @@ public sealed partial class ArenaOwnership
         _mainloop.QueueMainWorkItem(s =>
         {
             if (_arenaManager.FindArena(s.arenaName) is not { } a) return;
+            if (s.on && a.Status != ArenaState.Running) return; // gone or going: nothing to load (a destroyed arena must not get a run)
             if (s.on) ScriptSync(a, force: true);
             else ScriptStop(a, reapply: true, forget: false);
         }, (arenaName, on));
