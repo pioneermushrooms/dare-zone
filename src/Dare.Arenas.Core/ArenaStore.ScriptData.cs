@@ -27,6 +27,10 @@ public sealed partial class ArenaStore
           off_reason TEXT NULL,
           changed TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS arena_script_lock (
+          arena TEXT PRIMARY KEY COLLATE NOCASE,
+          by TEXT NOT NULL
+        );
         """);
 
     /// <summary>The saved JSON for the arena (person null) or one pilot, or null when none.</summary>
@@ -136,5 +140,25 @@ public sealed partial class ArenaStore
                 INSERT INTO arena_script_state(arena, enabled, off_reason, changed) VALUES($a, $e, $r, $t)
                 ON CONFLICT(arena) DO UPDATE SET enabled = excluded.enabled, off_reason = excluded.off_reason, changed = excluded.changed
                 """, ("$a", arena), ("$e", on ? 1L : 0L), ("$r", on ? DBNull.Value : (object?)offReason ?? DBNull.Value), ("$t", Now()));
+    }
+
+    /// <summary>Who in zone staff switched the arena's script off (the owner can't switch it on until they clear it), or null.</summary>
+    public string? ScriptStaffLock(string arena)
+    {
+        lock (_gate)
+        {
+            using var c = Cmd("SELECT by FROM arena_script_lock WHERE arena = $a", ("$a", arena));
+            return c.ExecuteScalar() as string;
+        }
+    }
+
+    /// <summary>Sets (<paramref name="by"/> names the staff member) or clears (null) the staff lock.</summary>
+    public void SetScriptStaffLock(string arena, string? by)
+    {
+        lock (_gate)
+        {
+            if (by is null) Run("DELETE FROM arena_script_lock WHERE arena = $a", ("$a", arena));
+            else Run("INSERT INTO arena_script_lock(arena, by) VALUES($a, $b) ON CONFLICT(arena) DO UPDATE SET by = excluded.by", ("$a", arena), ("$b", by));
+        }
     }
 }

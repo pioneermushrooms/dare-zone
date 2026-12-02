@@ -1,5 +1,6 @@
 using System.Globalization;
 using Dare.Arenas.Core;
+using Dare.Arenas.Core.Scripting;
 using SS.Core;
 using SS.Core.ComponentInterfaces;
 
@@ -21,11 +22,11 @@ public sealed partial class ArenaOwnership
 
     [CommandHelp(
         Targets = CommandTarget.None,
-        Args = "[on | off | reload] | off <arena>",
+        Args = "[on | off | reload] | on|off <arena>",
         Description = """
             Your arena's script (game.lua, draft arenas only for now). ?script shows whether it runs, its last error and what it
             used; on / off switch it; reload reads game.lua again. Owners and co-mods only, in the arena or its draft.
-            Smod and up: ?script off <arena> switches any arena's script off.
+            Smod and up: ?script off <arena> switches any arena's script off for good (the owner can't undo it); ?script on <arena> lifts that.
             """)]
     private void Command_script(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
     {
@@ -33,11 +34,13 @@ public sealed partial class ArenaOwnership
         var (verb, rest) = SplitFirst(parameters);
         verb = verb.ToLowerInvariant();
 
-        if (verb == "off" && rest.Length > 0)
+        // ?script off|on <arena>: staff; naming your own draft is just the plain command
+        if (verb is "off" or "on" && rest.Length > 0 && !IsOwnScriptArena(player, rest.Trim()))
         {
-            ScriptKillSwitch(player, rest.Trim());
+            ScriptStaffSwitch(player, verb == "on", rest.Trim());
             return;
         }
+        if (verb is "off" or "on" && rest.Length > 0) rest = "";
         if (verb is not ("" or "on" or "off" or "reload") || rest.Length > 0)
         {
             Reply(player, "Usage: ?script   or   ?script on | off | reload");
@@ -53,9 +56,10 @@ public sealed partial class ArenaOwnership
             Reply(player, "Scripts run in draft arenas for now: use this in your draft (see ?draft).");
             return;
         }
-        if (Store.RoleIn(draft, player.Name) is null)
+        var action = verb == "" ? ScriptAction.Read : ScriptAction.Switch;
+        if (ScriptRights.Refusal(Store.RoleIn(draft, player.Name), action, turningOn: verb == "on", Store.ScriptStaffLock(draft)) is { } refused)
         {
-            Reply(player, "Only this arena's owner or co-mods can do that.");
+            Reply(player, refused);
             return;
         }
         var hasFile = File.Exists(Path.Combine(ArenasDir, draft, ScriptFile));
@@ -77,18 +81,28 @@ public sealed partial class ArenaOwnership
                 Reply(player, "Script switched off.");
                 break;
             case "reload":
-                if (!Store.ScriptStateOf(draft).On) Reply(player, "The script is off: ?script on to run it.");
+                if (!Store.ScriptStateOf(draft).On) { Reply(player, "The script is off: ?script on to run it."); break; }
                 ReloadScript(draft);
                 Reply(player, "Reloading game.lua.");
                 break;
         }
     }
 
-    private void ScriptKillSwitch(Player player, string rawArena)
+    /// <summary>True when <paramref name="rawArena"/> names the draft the pilot is in and has a role in.</summary>
+    private bool IsOwnScriptArena(Player player, string rawArena)
+    {
+        var mine = ScriptDraftOf(player.Arena);
+        if (mine is null || player.Name is null || !player.Flags.Authenticated) return false;
+        var named = (DraftRules.IsDraft(rawArena) ? rawArena : DraftRules.DraftOf(rawArena)).ToLowerInvariant();
+        return named == mine && Store.RoleIn(mine, player.Name) is not null;
+    }
+
+    /// <summary>Staff (cmd_arenaadmin): ?script off <arena> switches any script off and locks it so its owner can't undo it; ?script on <arena> lifts the lock.</summary>
+    private void ScriptStaffSwitch(Player player, bool on, string rawArena)
     {
         if (!_capabilityManager.HasCapability(player, AdminCapability))
         {
-            Reply(player, "Only zone staff (smod and up) can switch off another arena's script.");
+            Reply(player, "Only zone staff (smod and up) can switch another arena's script.");
             return;
         }
         var name = DraftRules.IsDraft(rawArena) ? rawArena : DraftRules.DraftOf(rawArena);
@@ -98,8 +112,9 @@ public sealed partial class ArenaOwnership
             return;
         }
         name = name.ToLowerInvariant();
-        SetScriptOn(name, false, player.Name!);
-        Reply(player, $"Script of {name} switched off.");
+        Store.SetScriptStaffLock(name, on ? null : player.Name!);
+        SetScriptOn(name, on, player.Name!);
+        Reply(player, on ? $"Script of {name} switched on (staff lock lifted)." : $"Script of {name} switched off; its owner can't switch it on until staff do.");
     }
 
     /// <summary>The ?script lines: state, last error, time used, handlers and kept memory.</summary>

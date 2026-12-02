@@ -17,6 +17,9 @@ internal sealed partial class WebServer
     /// <summary>A JSON body for a script save: 64 KB of source, escaped (a control character is six bytes) plus the envelope.</summary>
     private const int MaxScriptJsonBytes = ArenaScript.MaxSourceBytes * 6 + 4096;
 
+    private readonly SemaphoreSlim _scriptChecks = new(2);
+    private readonly RateLimiter _scriptSaves = new(1, ScriptRights.MinSaveInterval, () => DateTimeOffset.UtcNow);
+
     private async Task<Reply?> ScriptsRouteAsync(HttpListenerRequest req, string path, string method)
     {
         switch (path)
@@ -33,17 +36,18 @@ internal sealed partial class WebServer
 
     private static string ScriptPath(string draft) => Path.Combine(ArenaOwnership.ArenasDir, draft, ArenaOwnership.ScriptFile);
 
-    /// <summary>The signed-in player's role (owner or comod) in the draft the request names; or the refusal.</summary>
-    private Reply? ScriptRole(string player, string? arena, bool ownerOnly, out string draft)
+    /// <summary>The refusal for this player doing <paramref name="action"/> on the draft the request names, or null with the draft's name.</summary>
+    private Reply? ScriptRole(string player, string? arena, ScriptAction action, bool turningOn, out string draft)
     {
         draft = "";
         if (ScriptRequests.DraftName(arena) is not { } name)
             return JsonReply(400, new { ok = false, message = "Send the arena's draft name (\"#name\")." });
-        if (Pick(_m.WebRolesFor(player), name) is not { } pick)
+        var pick = Pick(_m.WebRolesFor(player), name);
+        if (pick is null)
             return JsonReply(403, new { ok = false, message = "You are not an owner or co-mod of that draft." });
-        if (ownerOnly && pick.Role != "owner")
-            return JsonReply(403, new { ok = false, message = "Only the arena's owner can do that." });
-        draft = pick.Arena;
+        draft = pick.Value.Arena;
+        if (ScriptRights.Refusal(pick.Value.Role, action, turningOn, _m.WebStore.ScriptStaffLock(draft)) is { } refused)
+            return JsonReply(403, new { ok = false, message = refused });
         return null;
     }
 
@@ -51,7 +55,7 @@ internal sealed partial class WebServer
     private async Task<Reply> ScriptGetAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: false, out var player) is { } denied) return denied;
-        if (ScriptRole(player, req.QueryString["arena"], ownerOnly: false, out var draft) is { } refused) return refused;
+        if (ScriptRole(player, req.QueryString["arena"], ScriptAction.Read, false, out var draft) is { } refused) return refused;
         string source;
         try { source = File.Exists(ScriptPath(draft)) ? await File.ReadAllTextAsync(ScriptPath(draft), Encoding.UTF8).ConfigureAwait(false) : ""; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { source = ""; }
@@ -65,7 +69,7 @@ internal sealed partial class WebServer
         if (Gate(req, write: true, out var player) is { } denied) return denied;
         var (body, error) = await ReadJsonAsync(req, MaxScriptJsonBytes).ConfigureAwait(false);
         if (body is null) return error!;
-        if (ScriptRole(player, Str(body, "arena"), ownerOnly: true, out var draft) is { } refused) return refused;
+        if (ScriptRole(player, Str(body, "arena"), ScriptAction.Save, false, out var draft) is { } refused) return refused;
         if (!body.Value.TryGetProperty("source", out var src) || src.ValueKind != JsonValueKind.String)
             return JsonReply(400, new { ok = false, message = "Send {\"arena\", \"source\"}." });
         var source = src.GetString()!;
@@ -73,8 +77,18 @@ internal sealed partial class WebServer
         if (!Directory.Exists(Path.Combine(ArenaOwnership.ArenasDir, draft)))
             return JsonReply(409, new { ok = false, message = "That draft's folder isn't there; ask staff." });
 
-        // The check runs the script's top level in an engine of its own (no host, no saved data); the budget stops a loop.
-        var check = await Task.Run(() => ScriptRequests.Check(source)).ConfigureAwait(false);
+        // one save every 2 s per account, and at most two compile checks at once (each builds a sandbox and a big-stack parse thread)
+        if (!_scriptSaves.TryTake(player))
+            return JsonReply(429, new { ok = false, message = "Saving too fast: wait a couple of seconds and try again." });
+        if (!await _scriptChecks.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false))
+            return JsonReply(429, new { ok = false, message = "The script checker is busy: try again in a moment." });
+        ScriptCheckResult check;
+        try
+        {
+            // The check runs the script's top level in an engine of its own (no host, no saved data); the budget stops a loop.
+            check = await Task.Run(() => ScriptRequests.Check(source)).ConfigureAwait(false);
+        }
+        finally { _scriptChecks.Release(); }
         if (!check.Ok) return JsonReply(200, new { ok = false, message = check.Message, line = check.Line });
 
         var path = ScriptPath(draft);
@@ -101,10 +115,10 @@ internal sealed partial class WebServer
         if (Gate(req, write: true, out var player) is { } denied) return denied;
         var (body, error) = await ReadJsonAsync(req).ConfigureAwait(false);
         if (body is null) return error!;
-        if (ScriptRole(player, Str(body, "arena"), ownerOnly: false, out var draft) is { } refused) return refused;
         if (!body.Value.TryGetProperty("on", out var on) || on.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             return JsonReply(400, new { ok = false, message = "Send {\"arena\", \"on\": true or false}." });
         var turnOn = on.GetBoolean();
+        if (ScriptRole(player, Str(body, "arena"), ScriptAction.Switch, turnOn, out var draft) is { } refused) return refused;
         if (turnOn && !File.Exists(ScriptPath(draft)))
             return JsonReply(409, new { ok = false, message = "Save a game.lua first." });
         _m.SetScriptOn(draft, turnOn, player);
@@ -117,7 +131,7 @@ internal sealed partial class WebServer
         if (Gate(req, write: true, out var player) is { } denied) return denied;
         var (body, error) = await ReadJsonAsync(req).ConfigureAwait(false);
         if (body is null) return error!;
-        if (ScriptRole(player, Str(body, "arena"), ownerOnly: true, out var draft) is { } refused) return refused;
+        if (ScriptRole(player, Str(body, "arena"), ScriptAction.Wipe, false, out var draft) is { } refused) return refused;
         await OnMain(() => { _m.WipeScriptData(draft); return true; }).ConfigureAwait(false);
         return JsonReply(200, new { ok = true, arena = draft, message = "Saved script data deleted." });
     }
