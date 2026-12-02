@@ -34,7 +34,9 @@
     return r !== arena ? `This arena is built from its draft ${r}: this is ${r}'s script; ?publish puts it live.` : "";
   }
   /** What a public arena's tab says instead of the editor. */
-  const publicNote = arena => `Scripts run in drafts and private arenas. Open its draft ${arena.startsWith("#") ? arena : "#" + arena} to test a script, or make this arena private.`;
+  const publicNote = (arena, hasDraft) => "Scripts run in drafts and private arenas. " + (hasDraft
+    ? `Open its draft #${arena} to test a script, or make this arena private.`
+    : `Make this arena private to test a script, or make a draft with ?draft ${arena}.`);
   /** The server's text with CRLF turned into LF, so the editor and "saved" agree and a CRLF file isn't "changed". */
   const normalizeSource = s => String(s == null ? "" : s).replace(/\r\n/g, "\n");
   function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
@@ -481,7 +483,7 @@
     if (!st.built) build();
     const same = st.arena === info.arena && st.shown;
     st.info = info;
-    if (same) { applyVisibility(); refresh(); return; }
+    if (same) { applyVisibility(); refresh(); if (!isPublic(info)) startTimer(); return; }
     if (st.arena !== info.arena) {
       flushDraft();
       st.gen++;
@@ -505,7 +507,14 @@
     u.note.hidden = !pub;
     u.note.replaceChildren();
     if (pub) {
-      u.note.append(publicNote(st.info.arena) + " ");
+      u.note.append(publicNote(st.info.arena, !!st.info.hasDraft) + " ");
+      if (st.info.hasDraft && root.openArena) {
+        const d = h("button", "ghost small", `Open its draft #${st.info.arena}`);
+        d.type = "button";
+        const name = "#" + st.info.arena;
+        d.addEventListener("click", () => root.openArena(name));
+        u.note.append(d, " ");
+      }
       const a = h("a", "", "Open Overview to change privacy");
       a.href = "#overview";
       u.note.append(a, ".");

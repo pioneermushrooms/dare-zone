@@ -139,7 +139,7 @@ function route() {
   if (shown === "lvz") openLvz();
   if (shown === "gamemode" && typeof GameModeTab !== "undefined") GameModeTab.show();
   if (typeof ScriptTab !== "undefined") {
-    if (shown === "script" && current.arena) ScriptTab.show({ arena: current.arena, private: !!current.private, role: current.role });
+    if (shown === "script" && current.arena) ScriptTab.show({ arena: current.arena, private: !!current.private, role: current.role, hasDraft: (current.arenas || []).some((a) => a.name === "#" + current.arena) });
     else ScriptTab.hide();
   }
 }
@@ -1922,6 +1922,7 @@ function wireHub() {
   $("greetclear").addEventListener("click", async () => {
     if (await saveSetting("Misc", "GreetMessage", "", $("msgmsg"))) $("greettext").value = "";
   });
+  window.openArena = (name) => { const p = $("arenapick"); p.value = name; p.dispatchEvent(new Event("change")); }; // the Script tab's "Open its draft"
   $("arenapick").addEventListener("change", async (e) => {
     const pick = e.currentTarget;
     const arena = pick.value;

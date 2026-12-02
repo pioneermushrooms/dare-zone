@@ -38,8 +38,10 @@ test("resolved name: an arena built from its draft is shown and wiped as the dra
   assert.equal(T.wipeNeedsConfirm(T.resolvedName("foo", { arena: "foo" })), true);
 });
 test("publicNote points at the draft and the privacy switch", () => {
-  assert.match(T.publicNote("foo"), /Open its draft #foo to test a script/);
-  assert.match(T.publicNote("foo"), /private/);
+  assert.match(T.publicNote("foo", true), /Open its draft #foo to test a script/);
+  assert.match(T.publicNote("foo", true), /private/);
+  assert.match(T.publicNote("foo", false), /Make this arena private to test a script, or make a draft with \?draft foo/);
+  assert.doesNotMatch(T.publicNote("foo", false), /Open its draft/);
 });
 test("normalizeSource turns CRLF into LF", () => {
   assert.equal(T.normalizeSource("a\r\nb\r\n"), "a\nb\n");
