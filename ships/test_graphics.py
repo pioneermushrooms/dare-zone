@@ -61,12 +61,16 @@ class Generators(unittest.TestCase):
     def test_a_weapon_prompt_is_briefed_as_that_weapon(self):
         sprite = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
         sprite.paste((40, 220, 40, 255), (12, 12, 28, 28))
-        for kind, word in (("bombs", "bomb"), ("mines", "mine"), ("bullets", "bullet"), ("shrapnel", "shrapnel")):
+        for kind, word in (("bombs", "projectile"), ("mines", "floats"), ("bullets", "projectile"), ("shrapnel", "fragment")):
             with mock.patch.object(graphics, "pixel_lab_sprite", return_value=sprite) as drawn:
                 png = graphics.generate(kind, "prompt", stock(kind), prompt="green plasma", seed=2)
             description = drawn.call_args.args[0]
             self.assertTrue(description.startswith("green plasma"), description)
             self.assertIn(word, description)
+            # the brief gives shape and size only: the pilot's words decide colour and style
+            for colour_word in ("glow", "core", "bright", "colour"):
+                self.assertNotIn(colour_word, graphics.BRIEFS[kind])
+            self.assertIn("colours, materials and style as described", description)
             self.assertEqual(drawn.call_args.kwargs["px"], max(graphics.SPRITES[kind][:2]))
             self.assertEqual(size(png), size(stock(kind)), kind)  # the stock layout, so the game reads it
         self.assertEqual(graphics.sprite_description("gradient", "a red gem"), "a red gem")
@@ -283,7 +287,7 @@ class Prompts(unittest.TestCase):
                 png = graphics.generate(kind, "prompt", stock(kind), prompt="tiny coins", seed=1)
                 self.assertEqual(size(png), size(stock(kind)))
                 text, kw = drawn.call_args.args[0], drawn.call_args.kwargs
-                self.assertTrue(text.startswith("tiny coins, drawn as "), text)
+                self.assertTrue(text.startswith("tiny coins. Its shape: " if kind in graphics.SHEETS else "tiny coins. Its shape: "), text)
                 effect = kind in graphics.BURST_SHEETS
                 self.assertIs(kw["prompt"], graphics.EFFECT_PROMPT if effect else graphics.SPRITE_PROMPT)
                 self.assertEqual(kw["px"], graphics.BURSTS[kind] if effect else max(graphics.SPRITES[kind][:2]))
@@ -438,7 +442,7 @@ class StartClean(unittest.TestCase):
         self.assertIsNone(drawn.call_args.kwargs["init_image"])
         with mock.patch.object(graphics, "pixel_lab_sprite", return_value=spear()) as drawn:
             graphics.draw_picture("bombs", "a white cat", look=graphics.Look.of("game"))
-        self.assertIn("bomb", drawn.call_args.args[0])
+        self.assertIn("a compact round projectile", drawn.call_args.args[0])
 
     def test_a_reference_is_the_picture_it_starts_from(self):
         ref = graphics.load_template(stock("mines"))

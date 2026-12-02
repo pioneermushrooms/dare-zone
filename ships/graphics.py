@@ -1173,7 +1173,7 @@ def new_burst(kind: str, template: Image.Image, rng: random.Random, sprite: Imag
 
 SPRITE_PROMPT = (
     "Draw exactly one small game sprite, seen from above, centred on a transparent background: "
-    "{description}. Bold readable silhouette and strong colour, so it still reads at {px} pixels. "
+    "{description}. Bold readable silhouette, so it still reads at {px} pixels. "
     "No text, no frame, no grid, no scenery, no shadow."
 )
 # Effects are drawn once, at their fullest; the sheet's frames are made from that one picture.
@@ -1182,26 +1182,26 @@ EFFECT_PROMPT = (
     "background, at the moment it is at its fullest: {description}. Bright, bold and readable "
     "at {px} pixels, filling most of the picture. No text, no frame, no grid, no scenery."
 )
-# What a picture of each sheet is, so a description like "green plasma" or "tiny coins" comes
-# back as a projectile, item or effect of the right kind and weight rather than a scene or a ship.
+# What a picture of each sheet is: its shape and size only, so a description like "green and black
+# pulsing" or "a white cat" comes back as a projectile or item of the right kind and weight, with the
+# pilot's own colours and style (no "glowing core": that drew every bomb as the same glowing orb).
 BRIEFS = {
-    "bullets": "a tiny glowing energy bullet from a space fighter's gun, a simple round or "
-               "teardrop bolt with a bright core",
-    "bombs": "a round bomb fired by a space fighter, a compact orb or shell with a glowing core",
-    "mines": "a floating space mine, a compact armed orb or spiked device",
-    "shrapnel": "a tiny sharp shard of shrapnel, a jagged glowing fragment",
-    "prizes": "a floating power-up item, a compact box or token",
-    "powerb": "a round glowing ball for a ball game",
-    "flag": "a team flag on a short pole",
-    "shield": "a round protective energy bubble",
-    "super": "a glowing power-up ring",
-    "warppnt": "a small glowing warp point marker",
+    "bullets": "a tiny round or teardrop projectile",
+    "bombs": "a compact round projectile",
+    "mines": "a compact round object that floats in place",
+    "shrapnel": "a tiny sharp jagged fragment",
+    "prizes": "a compact box or token",
+    "powerb": "a round ball",
+    "flag": "a flag on a short pole",
+    "shield": "a round bubble",
+    "super": "a ring",
+    "warppnt": "a small round marker",
     "over1": "a small floating asteroid or space rock",
     "over2": "a large floating asteroid or space rock",
     "over3": "a small floating asteroid or space rock",
     "over4": "a large round space station seen from directly above",
     "over5": "a round swirling wormhole",
-    "goal": "a small glowing goal marker tile",
+    "goal": "a small square marker tile",
     "wall": "one square wall brick tile filling the whole square, edge to edge",
     "explode0": "a tiny burst where a bullet hits something",
     "explode1": "a round explosion bursting outward in every direction",
@@ -1236,7 +1236,7 @@ def _digits():
 def sprite_description(kind: str, description: str) -> str:
     """The pilot's description with what the sprite is for (a bomb, a mine...), when known."""
     brief = BRIEFS.get(kind)
-    return f"{description}, drawn as {brief}" if brief else description
+    return f"{description}. Its shape: {brief}; its colours, materials and style as described" if brief else description
 
 
 def again(description: str, take: int, rng: random.Random | None = None) -> str:
