@@ -121,6 +121,9 @@ internal sealed partial class WebServer
         if (ScriptRole(player, Str(body, "arena"), ScriptAction.Switch, turnOn, out var draft) is { } refused) return refused;
         if (turnOn && !File.Exists(ScriptPath(draft)))
             return JsonReply(409, new { ok = false, message = "Save a game.lua first." });
+        // switching on loads the script in full on the main loop: once every 2 s per arena, shared with ?script on / reload
+        if (turnOn && _m.ScriptReloads.TryTake(draft) is { } tooFast)
+            return JsonReply(429, new { ok = false, message = tooFast });
         _m.SetScriptOn(draft, turnOn, player);
         return JsonReply(200, new { ok = true, arena = draft, on = turnOn, message = turnOn ? "Script switched on." : "Script switched off." });
     }

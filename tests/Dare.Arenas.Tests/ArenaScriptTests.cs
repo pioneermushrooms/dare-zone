@@ -330,6 +330,46 @@ public class ArenaScriptTests
     }
 
     [Fact]
+    public void Reload_does_not_reset_the_overrun_count()
+    {
+        const string spin = "on('spin', function() while true do end end)";
+        var s = Loaded(Make(() => 0.1), spin);
+        s.Raise(GameEvent.Of("spin"));
+        s.Raise(GameEvent.Of("spin"));
+        Assert.Null(s.Load(spin));   // a reload within the minute keeps the two overruns
+        Assert.Equal(2, s.Stats.Overruns);
+        s.Raise(GameEvent.Of("spin"));
+        Assert.False(s.On);
+        Assert.Equal("used too much time", s.OffReason);
+    }
+
+    [Fact]
+    public void A_top_level_stopped_by_the_budget_counts_as_an_overrun()
+    {
+        var s = Loaded(Make(() => 0.1), "log('ok')");
+        var reasons = new List<string>();
+        s.SwitchedOff += reasons.Add;
+        Assert.Contains("too many steps", s.Load("while true do end"));
+        Assert.Contains("too many steps", s.Load("while true do end"));
+        Assert.True(s.On);   // the old script still runs
+        Assert.Equal(2, s.Stats.Overruns);
+        Assert.Contains("too many steps", s.Load("while true do end"));
+        Assert.False(s.On);
+        Assert.Equal(["used too much time"], reasons);
+    }
+
+    [Fact]
+    public void Budget_stopped_loads_switch_off_even_with_nothing_running()
+    {
+        var s = Make(() => 0.1);
+        var reasons = new List<string>();
+        s.SwitchedOff += reasons.Add;
+        for (var i = 0; i < 3; i++) Assert.NotNull(s.Load("while true do end"));
+        Assert.Equal(["used too much time"], reasons);
+        Assert.Equal("used too much time", s.OffReason);
+    }
+
+    [Fact]
     public void Log_keeps_200_lines()
     {
         var s = Loaded(Make(), "for i = 1, 250 do log('line', i) end");

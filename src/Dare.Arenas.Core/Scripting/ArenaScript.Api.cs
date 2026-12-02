@@ -29,27 +29,60 @@ public sealed partial class ArenaScript
         }
     }
 
-    /// <summary>At most 10 announces, messages and banners a second per arena; the rest are dropped with one log line a second.</summary>
-    private bool AllowMessage()
+    /// <summary>A per-arena count for one second: once over, the rest of that second is dropped with one log line.</summary>
+    private sealed class PerSecond
+    {
+        public long Second = long.MinValue;
+        public int Count;
+        public bool Logged;
+    }
+
+    private bool Allow(PerSecond w, int max, string dropped)
     {
         var sec = Second(_clock());
-        if (sec != _messageSecond)
+        if (sec != w.Second) (w.Second, w.Count, w.Logged) = (sec, 0, false);
+        if (w.Count < max)
         {
-            _messageSecond = sec;
-            _messageCount = 0;
-            _messageDropLogged = false;
-        }
-        if (_messageCount < ScriptApi.MaxMessagesPerSecond)
-        {
-            _messageCount++;
+            w.Count++;
             return true;
         }
-        if (!_messageDropLogged)
+        if (!w.Logged)
         {
-            _messageDropLogged = true;
-            AddLog($"too many messages: only {ScriptApi.MaxMessagesPerSecond} a second are sent, the rest are dropped");
+            w.Logged = true;
+            AddLog(dropped);
         }
         return false;
+    }
+
+    /// <summary>At most 10 announces, messages and banners a second per arena; the rest are dropped with one log line a second.</summary>
+    private bool AllowMessage() => Allow(_messages, ScriptApi.MaxMessagesPerSecond,
+        $"too many messages: only {ScriptApi.MaxMessagesPerSecond} a second are sent, the rest are dropped");
+
+    /// <summary>
+    /// At most 20 HUD updates (text lines, timer start/stop/restart) a second per arena: each one goes to every pilot. The rest are
+    /// not drawn; a script timer still runs and still raises timer.ended.
+    /// </summary>
+    private bool AllowHud() => Allow(_hudUpdates, ScriptApi.MaxHudPerSecond,
+        $"too many HUD updates: only {ScriptApi.MaxHudPerSecond} a second are drawn, the rest are dropped (timers still run)");
+
+    /// <summary>pay(): at most 10 calls a second and 100,000 points in any minute per arena; a payment over either is refused with a log line.</summary>
+    private bool AllowPay(int points)
+    {
+        if (!Allow(_pays, ScriptApi.MaxPayPerSecond, $"too many pay() calls: only {ScriptApi.MaxPayPerSecond} a second are paid, the rest are dropped"))
+            return false;
+        var now = _clock();
+        while (_paid.Count > 0 && now - _paid.Peek().At >= TimeSpan.FromMinutes(1)) _paid.Dequeue();
+        if (_paid.Sum(p => p.Points) + points > ScriptApi.MaxPayPerMinute)
+        {
+            if (_payRefusedLogged != Second(now))
+            {
+                _payRefusedLogged = Second(now);
+                AddLog($"pay of {points} refused: at most {ScriptApi.MaxPayPerMinute} points a minute in this arena");
+            }
+            return false;
+        }
+        _paid.Enqueue((now, points));
+        return true;
     }
 
     // ---- argument checks (errors are Lua errors, so the script's pcall can catch them) ----
@@ -153,7 +186,7 @@ public sealed partial class ArenaScript
             if (clear && !st.HudIds.ContainsKey("t:" + name)) return; // nothing was ever shown under this name
             if (pilot is { } p && !Here(p)) return;
             var id = HudId(st, "t:" + name);
-            Hud(st, "Text", () => _host.Text(id, line, pilot));
+            if (AllowHud()) Hud(st, "Text", () => _host.Text(id, line, pilot));
         });
 
         g["timer"] = Fn(a =>
@@ -167,7 +200,7 @@ public sealed partial class ArenaScript
                 if (!st.Dead && st.HudTimers.TryGetValue(name, out var ht) && ht.Running)
                 {
                     ht.Running = false;
-                    Hud(st, "TimerClear", () => _host.TimerClear(ht.Id));
+                    if (AllowHud()) Hud(st, "TimerClear", () => _host.TimerClear(ht.Id));
                 }
                 return DynValue.Nil;
             });
@@ -206,13 +239,13 @@ public sealed partial class ArenaScript
             {
                 var id = PilotArg(a, 0, "pay");
                 var points = (int)Whole(a, 1, "pay", "points", 1, ScriptApi.MaxPay);
-                if (Here(id)) Host("PayPilot", () => _host.PayPilot(id, points));
+                if (Here(id) && AllowPay(points)) Host("PayPilot", () => _host.PayPilot(id, points));
             }
             else
             {
                 var team = Team(a, 0, "pay");
                 var points = (int)Whole(a, 1, "pay", "points", 1, ScriptApi.MaxPay);
-                Host("PayTeam", () => _host.PayTeam(team, points));
+                if (AllowPay(points)) Host("PayTeam", () => _host.PayTeam(team, points));
             }
         });
 
@@ -292,6 +325,6 @@ public sealed partial class ArenaScript
         t.Label = label;
         t.End = _clock().AddSeconds(seconds);
         t.Running = true;
-        Hud(st, "TimerShow", () => _host.TimerShow(t.Id, label, seconds));
+        if (AllowHud()) Hud(st, "TimerShow", () => _host.TimerShow(t.Id, label, seconds));
     }
 }

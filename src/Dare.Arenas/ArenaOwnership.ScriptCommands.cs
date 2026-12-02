@@ -72,6 +72,9 @@ public sealed partial class ArenaOwnership
             case "on" or "reload" when !hasFile:
                 Reply(player, $"{draft} has no game.lua yet: save one from the arena's script page.");
                 break;
+            case "on" or "reload" when (verb == "on" || Store.ScriptStateOf(draft).On) && ScriptReloads.TryTake(draft) is { } tooFast:
+                Reply(player, tooFast);
+                break;
             case "on":
                 SetScriptOn(draft, true, player.Name);
                 Reply(player, "Script switched on.");

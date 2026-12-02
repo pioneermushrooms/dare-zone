@@ -37,6 +37,8 @@ public sealed partial class ArenaOwnership
 
     private readonly Dictionary<Arena, ScriptRun> _scripts = new();
     private readonly ScriptZoneLoad _scriptZoneLoad = new();
+    /// <summary>?script on / reload and the web switch: one full load per arena every 2 s at most.</summary>
+    internal ScriptReloadLimiter ScriptReloads { get; } = new(() => DateTime.UtcNow);
 
     private void StartScripting() => _mainloopTimer.SetTimer(TickScripts, 250, 250, null);
 

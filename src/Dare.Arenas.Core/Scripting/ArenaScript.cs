@@ -77,9 +77,9 @@ public sealed partial class ArenaScript : IDisposable
     private readonly Queue<GameEvent> _queue = new();
     private bool _queueDropped, _busy, _yielded;
     private int _chain;
-    private long _messageSecond = long.MinValue;
-    private int _messageCount;
-    private bool _messageDropLogged;
+    private readonly PerSecond _messages = new(), _hudUpdates = new(), _pays = new();
+    private readonly Queue<(DateTime At, int Points)> _paid = new();
+    private long _payRefusedLogged = long.MinValue;
 
     private long _windowSecond = long.MinValue;
     private double _windowMs;
@@ -125,7 +125,10 @@ public sealed partial class ArenaScript : IDisposable
         }
     }
 
-    /// <summary>Loads game.lua. Returns null when it loaded, else the error ("game.lua line N: …"); on error the previous script keeps running.</summary>
+    /// <summary>
+    /// Loads game.lua. Returns null when it loaded, else the error ("game.lua line N: …"); on error the previous script keeps running,
+    /// unless a top level stopped by the budget made the third overrun within a minute (then it is switched off).
+    /// </summary>
     public string? Load(string source)
     {
         if (_busy) return "game.lua can't be loaded while the script is running";
@@ -155,6 +158,8 @@ public sealed partial class ArenaScript : IDisposable
             // What its top level drew was never shown (PendingHud), so the running script's lines and timers are untouched.
             st.Dead = true;
             st.PendingHud = null;
+            // A top level stopped by the budget counted as an overrun (Invoke); reloading again and again must not dodge the switch-off.
+            if (RecentOverruns(_clock()) >= OverrunsToSwitchOff) TooMuchTime();
             return error;
         }
 
@@ -169,7 +174,7 @@ public sealed partial class ArenaScript : IDisposable
         st.PreviousHudIds = null;
         _state = st;
         _offReason = null;
-        _overruns.Clear();
+        // _overruns is kept: a reload must not reset the switch-off count within its 60 s window.
         _queue.Clear();
         _queueDropped = false;
         _memoryEstimate = 0;
@@ -388,6 +393,23 @@ public sealed partial class ArenaScript : IDisposable
 
     public void Dispose() => Unload();
 
+    private int RecentOverruns(DateTime now)
+    {
+        _overruns.RemoveAll(t => now - t >= OverrunSpan);
+        return _overruns.Count;
+    }
+
+    /// <summary>Three overruns in a minute: the running script goes off. With none running (a load kept failing), it is still marked off and the host told.</summary>
+    private void TooMuchTime()
+    {
+        const string reason = "used too much time";
+        if (_state != null) { SwitchOff(reason); return; }
+        AddLog($"switched off: {reason}");
+        _offReason = reason;
+        try { SwitchedOff?.Invoke(reason); }
+        catch (Exception e) { AddLog($"switch-off listener failed ({e.GetType().Name})"); }
+    }
+
     private void SwitchOff(string reason)
     {
         if (_state == null) return;
@@ -507,7 +529,11 @@ public sealed partial class ArenaScript : IDisposable
             overrun = true;
         }
 
-        if (loading) return error;
+        if (loading)
+        {
+            if (stopped) _overruns.Add(now); // Load decides whether that makes three
+            return error;
+        }
         if (error != null) AddLog(error);
         if (broken)
         {
@@ -516,9 +542,8 @@ public sealed partial class ArenaScript : IDisposable
         }
         if (overrun)
         {
-            _overruns.RemoveAll(t => now - t >= OverrunSpan);
             _overruns.Add(now);
-            if (_overruns.Count >= OverrunsToSwitchOff) SwitchOff("used too much time");
+            if (RecentOverruns(now) >= OverrunsToSwitchOff) TooMuchTime();
         }
         return null;
     }

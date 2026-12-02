@@ -71,4 +71,18 @@ public sealed class ScriptRightsTests : IDisposable
         now += TimeSpan.FromSeconds(2.1);
         Assert.True(l.TryTake("a"));
     }
+
+    [Fact]
+    public void Reload_and_switch_on_are_limited_per_arena()
+    {
+        var now = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        var limit = new ScriptReloadLimiter(() => now);
+        Assert.Null(limit.TryTake("#a"));
+        Assert.Contains("wait", limit.TryTake("#A"));   // same arena, any capitals
+        Assert.Null(limit.TryTake("#b"));               // another arena has its own
+        now = now.AddSeconds(1.9);
+        Assert.NotNull(limit.TryTake("#a"));
+        now = now.AddSeconds(0.1);
+        Assert.Null(limit.TryTake("#a"));
+    }
 }

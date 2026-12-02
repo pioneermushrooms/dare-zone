@@ -6,6 +6,8 @@ public static class ScriptApi
     public const int MaxMessage = 200, MaxShort = 48, MaxMessagesPerSecond = 10, MaxHudName = 64;
     public const int HudFirst = 64, HudLast = 127, MaxTeam = 9999, MaxPay = 100_000, MaxScore = 1_000_000;
     public const int MinTimerSeconds = 1, MaxTimerSeconds = 86_400;
+    /// <summary>Per arena: HUD updates (text, timer start/stop/restart) a second; pay() calls a second; pay() points in any minute.</summary>
+    public const int MaxHudPerSecond = 20, MaxPayPerSecond = 10, MaxPayPerMinute = 100_000;
     public const uint DefaultBannerColour = 0xFFFFFFFF;
 
     public static IReadOnlyList<(string Name, string Doc)> Reference { get; } =

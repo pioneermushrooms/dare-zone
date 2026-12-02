@@ -56,6 +56,63 @@ public class ScriptApiTests
     }
 
     [Fact]
+    public void Hud_updates_are_rate_limited()
+    {
+        var s = Loaded("on('x', function() for i = 1, 30 do text('a', 'n' .. i) end timer('t'):start(5) timer('t'):stop() end)");
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(20, Count(_host.Calls, "Text"));
+        Assert.Equal(0, Count(_host.Calls, "Timer"));
+        Assert.Equal(1, Count(s.Log, "20 a second"));
+
+        _now = _now.AddSeconds(1);
+        _host.Calls.Clear();
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(20, Count(_host.Calls, "Text"));
+        Assert.Equal(2, Count(s.Log, "20 a second"));
+    }
+
+    [Fact]
+    public void Timer_starts_count_toward_the_hud_limit_but_the_timer_still_runs()
+    {
+        var s = Loaded("on('x', function() for i = 1, 25 do timer('t'):start(3) end end) on('timer.ended:t', function() log('ended') end)");
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(20, Count(_host.Calls, "TimerShow"));
+        _now = _now.AddSeconds(4);
+        s.Tick();
+        Assert.EndsWith(" ended", s.Log[^1]);
+    }
+
+    [Fact]
+    public void Pay_is_limited_to_10_calls_a_second()
+    {
+        var s = Loaded("on('x', function() for i = 1, 15 do pay(1, 5) end end)");
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(10, Count(_host.Calls, "PayTeam"));
+        Assert.Equal(1, Count(s.Log, "10 a second"));
+        _now = _now.AddSeconds(1);
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(20, Count(_host.Calls, "PayTeam"));
+    }
+
+    [Fact]
+    public void Pay_is_limited_to_100000_points_a_minute()
+    {
+        _host.Pilots.Add(P("Ann"));
+        var s = Loaded("on('x', function(e) pay(1, 60000) end) on('y', function(e) pay(e.pilot, 40000) end)");
+        s.Raise(GameEvent.Of("x"));
+        _now = _now.AddSeconds(5);
+        s.Raise(GameEvent.Of("x"));   // 120,000 in a minute: refused
+        Assert.Equal(["PayTeam 1 60000"], _host.Calls);
+        Assert.Contains(s.Log, l => l.Contains("100000 points a minute"));
+        s.Raise(GameEvent.Of("y", ("pilot", P("Ann"))));   // 100,000 exactly: allowed
+        Assert.Equal("PayPilot 3 40000", _host.Calls[^1]);
+        _now = _now.AddSeconds(56);   // the first payment is over a minute old
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal("PayTeam 1 60000", _host.Calls[^1]);
+        Assert.Equal(3, _host.Calls.Count);
+    }
+
+    [Fact]
     public void Rate_limit_counts_announce_message_and_banner_together()
     {
         _host.Pilots.Add(P("Ann"));
@@ -218,11 +275,13 @@ public class ScriptApiTests
     [Fact]
     public void Hud_names_run_out_after_64()
     {
-        var s = Loaded("on('x', function() for i = 1, 70 do text('n' .. i, 'v') end end)");
+        var s = Loaded("on('x', function() for i = 1, 70 do text('n' .. i, 'v') end end) on('y', function() text('n64', 'w') end)");
         s.Raise(GameEvent.Of("x"));
-        Assert.Equal(64, _host.Calls.Count);
-        Assert.Equal("Text 127 v all", _host.Calls[^1]);
+        Assert.Equal(20, _host.Calls.Count);   // only 20 drawn this second, but all 64 names got their ids
         Assert.Contains("too many HUD lines", s.Log[^1]);
+        _now = _now.AddSeconds(1);
+        s.Raise(GameEvent.Of("y"));
+        Assert.Equal("Text 127 w all", _host.Calls[^1]);
     }
 
     [Fact]

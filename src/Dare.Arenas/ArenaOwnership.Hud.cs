@@ -159,6 +159,8 @@ public sealed partial class ArenaOwnership
         if (!_hudBuiltIn.TryGetValue(arena, out var built)) _hudBuiltIn[arena] = built = new();
         var now = DateTime.UtcNow;
         var t = new HudTimer(key, def, label, now + left, left, about, stack, baseName);
+        // The same timer again (a script's restart in a loop): nothing to send, and no map sync.
+        if (built.TryGetValue(id, out var old) && old with { EndsAt = t.EndsAt } == t && (t.EndsAt - old.EndsAt).Duration() < TimeSpan.FromMilliseconds(250)) return;
         var had = built.ContainsKey(id);
         built[id] = t;
         if (BuiltInBytes(LayoutOf(arena), id, t, now) is { } b) SendHud(arena, b);
