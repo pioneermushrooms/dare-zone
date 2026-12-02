@@ -80,3 +80,10 @@ test("statsText and the lists", () => {
   assert.deepEqual(T.EXAMPLES.map(e => e.file), ["streak-bonus", "kill-credits", "season-ladder", "last-team-standing", "capture-bonus"]);
   assert.ok(T.EVENTS.some(e => e.name === "pilot.killed" && /killer, killed/.test(e.doc)));
 });
+
+test("logKey changes only when the lines do", () => {
+  assert.equal(T.logKey(["a", "b"]), T.logKey(["a", "b"]));
+  assert.notEqual(T.logKey(["a", "b"]), T.logKey(["a", "b", "c"]));
+  assert.notEqual(T.logKey(["a\nb"]), T.logKey(["a", "b"]));
+  assert.equal(T.logKey(null), T.logKey([]));
+});

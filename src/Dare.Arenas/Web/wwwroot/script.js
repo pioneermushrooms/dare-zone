@@ -63,6 +63,8 @@
     if (!f) return items;
     return items.filter(i => i.name.toLowerCase().includes(f) || i.doc.toLowerCase().includes(f));
   }
+  /** A key for a log's lines: the page rebuilds the log only when it changes (so a selection in it survives a refresh). */
+  const logKey = lines => (lines || []).length + ":" + (lines || []).map(l => String(l == null ? "" : l)).join("\n");
   /** "0.4 ms in the last second · 1.2 MB of 16 MB" (or "" when the script isn't running). */
   function statsText(stats) {
     if (!stats) return "";
@@ -102,7 +104,7 @@
   // ---- the tab -------------------------------------------------------------------------------------------------------------
   const st = {
     shown: false, built: false, gen: 0, arena: null, info: null, reply: null, editor: null, saved: "", loaded: false,
-    readOnly: false, busy: false, loading: false, timer: 0, draftTimer: 0, refs: null, funcs: null, ui: {},
+    readOnly: true, busy: false, loading: false, seq: 0, logKey: null, timer: 0, draftTimer: 0, refs: null, funcs: null, ui: {},
   };
   const doc = () => root.document;
   function h(tag, cls, text) {
@@ -256,12 +258,15 @@
     u.toggle.disabled = s.kind === "staff";
     u.reload.disabled = s.kind === "staff";
     u.toggle.title = s.kind === "staff" ? s.text : "";
-    u.save.hidden = !!comod;
+    u.save.hidden = !r || !!comod;
     u.wipe.hidden = !r || !!comod;
   }
 
   function renderLog() {
-    const u = st.ui, rows = logLines(st.reply ? st.reply.log : []);
+    const u = st.ui, lines = st.reply ? st.reply.log : [], key = logKey(lines);
+    if (key === st.logKey) return;
+    st.logKey = key;
+    const rows = logLines(lines);
     const atEnd = u.log.scrollHeight - u.log.scrollTop - u.log.clientHeight < 24;
     const out = rows.map(r => {
       const d = h("div", r.error ? "e" : "");
@@ -296,7 +301,7 @@
   async function loadRef() {
     if (st.funcs) return;
     try {
-      const { body } = await getJson(API + "/script/reference");
+      const { body } = await getJson(API + "/arena/script/reference");
       if (body && body.ok && Array.isArray(body.functions)) {
         st.funcs = body.functions.map(f => ({ name: String(f.name), doc: String(f.doc) }));
         st.editor.setApi && st.editor.setApi(st.funcs.map(f => f.name));
@@ -319,12 +324,17 @@
 
   // ---- talking to the zone: every request remembers the arena and visit it was for, and a late reply is dropped ------
   async function load(initial) {
-    const gen = st.gen, arena = st.arena;
+    const gen = st.gen, arena = st.arena, seq = ++st.seq; // the newest request wins: an older one still in flight is dropped
     st.loading = true;
     let res;
-    try { res = await getJson(API + "/script?arena=" + enc(arena)); }
-    catch { st.loading = false; if (initial && fresh(st, gen, arena)) setMsg("Couldn't reach the site. Try again.", false); return; }
-    if (!fresh(st, gen, arena)) return;
+    try { res = await getJson(API + "/arena/script?arena=" + enc(arena)); }
+    catch {
+      if (!fresh(st, gen, arena) || seq !== st.seq) return;
+      st.loading = false;
+      if (initial) setMsg("Couldn't reach the site. Try again.", false);
+      return;
+    }
+    if (!fresh(st, gen, arena) || seq !== st.seq) return;
     st.loading = false;
     const { status, body } = res;
     if (!body || !body.ok) {
@@ -358,7 +368,7 @@
     const gen = st.gen, arena = st.arena;
     st.busy = true; updateBar(); setMsg("Saving...", true); setErr("");
     let res;
-    try { res = await postJson("/script", { arena, source: text }); }
+    try { res = await postJson("/arena/script", { arena, source: text }); }
     catch { res = { status: 0, body: { ok: false, message: "Couldn't reach the site. Nothing was saved." } }; }
     const { status, body } = res;
     if (body && body.ok) storage(s => { if (s.getItem(draftKey(arena)) === text) s.removeItem(draftKey(arena)); }); // saved: the browser's copy goes
@@ -366,9 +376,12 @@
     if (!fresh(st, gen, arena)) return;
     if (body && body.ok) {
       st.editor.markLine(null);
-      setMsg(body.on ? "Saved. Running." : body.message || "Saved.", true);
+      setMsg(body.on ? "Saved." : body.message || "Saved.", true);
       if (dirty()) writeDraft(arena, st.editor.value, st.saved); // typed more while it saved
-      load(false);
+      load(false).then(() => { // "on" only says it isn't switched off: whether it runs depends on the arena running
+        if (body.on && fresh(st, gen, arena) && st.ui.msg.textContent === "Saved.")
+          setMsg(st.reply && st.reply.on ? "Saved. Running." : "Saved. It runs while the arena is running.", true);
+      });
     } else if (body && body.line > 0) {
       st.editor.markLine(body.line);
       st.editor.goToLine(body.line);
@@ -386,7 +399,7 @@
     const gen = st.gen, arena = st.arena;
     st.ui.toggle.disabled = st.ui.reload.disabled = true;
     let res;
-    try { res = await postJson("/script/state", { arena, on }); }
+    try { res = await postJson("/arena/script/state", { arena, on }); }
     catch { res = { status: 0, body: { ok: false, message: "Couldn't reach the site." } }; }
     if (!fresh(st, gen, arena)) return;
     const { body } = res;
@@ -403,8 +416,9 @@
     else if (!root.confirm("Delete this draft's saved script data? This can't be undone.")) return;
     st.ui.wipeBtn.disabled = true;
     let res;
-    try { res = await postJson("/script/wipe", payload); }
+    try { res = await postJson("/arena/script/wipe", payload); }
     catch { res = { status: 0, body: { ok: false, message: "Couldn't reach the site." } }; }
+    if (st.arena === arena) updateWipe(); // the button was disabled above: whatever happens to the reply, put it right
     if (!fresh(st, gen, arena)) return;
     const { body } = res;
     setMsg((body && body.message) || "Couldn't wipe it.", !!(body && body.ok));
@@ -448,8 +462,11 @@
       st.gen++;
       st.arena = info.arena;
       st.reply = null; st.loaded = false; st.saved = ""; st.busy = false; st.loading = false;
+      st.readOnly = true; st.logKey = null; // nobody edits until this arena's GET says what the role is
+      st.editor.setReadOnly(true);
       st.editor.value = ""; st.editor.markLine(null);
       st.ui.wipeInput.value = "";
+      updateWipe();
       setMsg("", true); setErr("");
       renderStatus(); renderLog();
     } else st.gen++; // the same arena again after leaving the view: whatever was in flight is dropped
@@ -487,7 +504,7 @@
   const isShown = () => st.shown;
 
   return {
-    statusOf, errorLine, logLines, lineRef, sizeText, draftKey, wipeNeedsConfirm, isPublic, fresh, shouldPoll, startText, filterRef, statsText,
+    statusOf, errorLine, logLines, lineRef, sizeText, draftKey, wipeNeedsConfirm, isPublic, fresh, shouldPoll, startText, filterRef, statsText, logKey,
     EXAMPLES, EVENTS, ScriptTab: { show, hide, canLeave, isShown },
   };
 });

@@ -126,7 +126,7 @@ function route() {
   const want = location.hash.slice(1);
   // leaving the Script tab with unsaved changes asks first; "stay" puts the address back
   if (typeof ScriptTab !== "undefined" && ScriptTab.isShown() && want !== "script" && !ScriptTab.canLeave()) {
-    location.hash = "#script";
+    history.replaceState(history.state, "", "#script"); // not location.hash: that would push another history entry
     return;
   }
   const shown = showView(want, current.arena ? "overview" : "make");
