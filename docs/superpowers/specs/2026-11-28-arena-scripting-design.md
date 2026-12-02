@@ -164,6 +164,12 @@ Replaces the first draft's "Continuum rule".
   - Messages: at most 10 a second per arena, 200 characters each (arena messages are Latin-1;
     banners and HUD text 48 characters, as the rules use today). Private messages to one pilot
     count against the same budget.
+  - HUD updates (`text`, `timer` start/stop/restart): at most 20 a second per arena.
+  - `pay()`: at most 10 calls a second and 100,000 points a minute per arena.
+  - `?script reload` / switching on (in game or on the site): at most once every 2 seconds per
+    arena; saving from the site at most once every 2 seconds per account, two checks at a time.
+  - Memory is measured once a script has allocated 1 MB since the last check (not only after one
+    big call), and the walk includes saved arena and pilot data.
 - **Load failure:** if a new script doesn't compile, the arena keeps running the previous one
   (or none), and the owner sees the error with its line. A runtime error in one handler logs and
   skips that call. It doesn't stop the script unless the overrun rule above fires.
