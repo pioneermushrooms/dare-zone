@@ -1655,6 +1655,9 @@ window.ArmoryKit = (() => {
     ["neon", "Neon", "", ["#ff28c8", "#28e6ff", "#fafa5a", "#3c285a"]],
   ];
   const BURSTY = new Set(GUIDE_EFFECTS);
+  // Use a reference is switched off in the new-picture windows while PixelLab hands the reference back
+  // instead of a new drawing (Chris, 2026-12-02). The palette stays. Set false to bring it back.
+  const GUIDE_PAUSED = true;
   const DEFAULT_SHIPS = "/account/default-ships.png"; // the eight stock ships nose up, 36x36 each (ships.bm2's frame 0)
   const guideMemory = { on: false, tab: "defaults", palette: "none" }; // kept between windows on one page
   let guideLists = null; // { at, promise } of the pilot's Armory and ships, fetched once a minute at most
@@ -1728,7 +1731,7 @@ window.ArmoryKit = (() => {
   function guideChoice(box, kind) {
     guideStyles();
     kind = isShipKind(kind) ? "ship" : kind;
-    const kinds = guidedBy(kind);
+    const kinds = GUIDE_PAUSED ? [] : guidedBy(kind);
     box.replaceChildren();
     box.classList.add("akguide");
     box.hidden = false;
@@ -1759,7 +1762,8 @@ window.ArmoryKit = (() => {
     const picker = el("div", { class: "akguidepicker" });
     if (kinds.length) box.append(refRow, picker);
     box.append(palRow);
-    if (!kinds.length) box.append(el("p", { class: "akguidenote", text: "This one takes no reference picture, only a palette." }));
+    if (!kinds.length) box.append(el("p", { class: "akguidenote", text: GUIDE_PAUSED && guidedBy(kind).length
+      ? "Use a reference is off for now while it's being fixed." : "This one takes no reference picture, only a palette." }));
     const label = (k, lists) => (k === "ship" ? "Ships" : lists?.armory?.kinds?.find((x) => x.name === k)?.label ?? k);
     const showChosen = () => {
       chosen.replaceChildren();
