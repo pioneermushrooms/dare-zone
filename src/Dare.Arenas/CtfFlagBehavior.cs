@@ -1,4 +1,5 @@
 using Dare.Arenas.Core;
+using Dare.Arenas.Core.Scripting;
 using SS.Core;
 using SS.Core.ComponentInterfaces;
 using SS.Core.Map;
@@ -137,9 +138,11 @@ public sealed partial class ArenaOwnership
             if (dropped.Count > 0)
                 owner._mainloop.QueueMainWorkItem(x =>
                 {
-                    owner.HudEvent(x.a, "flag.dropped");
+                    // the timers hear one flag.dropped; a script hears one per flag
+                    owner.HudEvent(x.a, "flag.dropped", ("pilot", owner.Pilot(x.a, x.carrier)), ("flag", (int)x.flags[0]));
+                    foreach (var f in x.flags.Skip(1)) owner.ScriptEvent(x.a, GameEvent.Of("flag.dropped", ("pilot", owner.Pilot(x.a, x.carrier)), ("flag", (int)f)));
                     owner.RulesAnnounce(x.a, $"{x.name} dropped {string.Join(" and ", x.flags.Select(f => MapLabels.TeamName(f) + "'s flag"))}.", banner: false);
-                }, (a, name: carrier.Name ?? "?", flags: dropped));
+                }, (a, name: carrier.Name ?? "?", flags: dropped, carrier));
         }
 
         /// <summary>Back on its spot (the state's lock is held).</summary>
@@ -175,9 +178,9 @@ public sealed partial class ArenaOwnership
                     owner._mainloop.QueueMainWorkItem(x =>
                     {
                         var flag = MapLabels.TeamName(x.flagId) + "'s flag";
-                        if (x.touch == CtfTouch.PickUp) { owner.HudEvent(x.a, "flag.taken"); owner.RulesAnnounce(x.a, $"{x.name} took {flag}!"); }
-                        else { owner.HudEvent(x.a, "flag.returned"); owner.RulesAnnounce(x.a, $"{flag} is home."); }
-                    }, (a, flagId, touch, name: player.Name ?? "?"));
+                        if (x.touch == CtfTouch.PickUp) { owner.HudEvent(x.a, "flag.taken", ("pilot", owner.Pilot(x.a, x.player)), ("team", x.player.Freq), ("flag", (int)x.flagId)); owner.RulesAnnounce(x.a, $"{x.name} took {flag}!"); }
+                        else { owner.HudEvent(x.a, "flag.returned", ("flag", (int)x.flagId), ("pilot", owner.Pilot(x.a, x.player))); owner.RulesAnnounce(x.a, $"{flag} is home."); }
+                    }, (a, flagId, touch, name: player.Name ?? "?", player));
                 return 0;
             }, 0);
         }
@@ -228,7 +231,9 @@ public sealed partial class ArenaOwnership
 
     private void Callback_RulesRegion(Player player, MapRegion region, short x, short y, bool entering)
     {
-        if (entering && player.Arena is { } arena) _mainloop.QueueMainWorkItem(p => { if (p.Arena is { } a) CheckCapture(a, p); }, player);
+        if (player.Arena is { } arena && HasScript(arena) && region.Name is { Length: > 0 } label) // an unlabeled region isn't one of ours
+            _mainloop.QueueMainWorkItem(x => { if (x.p.Arena == x.arena) ScriptEvent(x.arena, GameEvent.Of(x.entering ? "label.entered" : "label.left", ("pilot", ScriptPilotOf(x.p)), ("label", x.label))); }, (p: player, arena, entering, label));
+        if (entering && player.Arena is not null) _mainloop.QueueMainWorkItem(p => { if (p.Arena is { } a) CheckCapture(a, p); }, player);
     }
 
     private void TickCtf(Arena arena, RulesState s, DateTime now)
@@ -245,7 +250,11 @@ public sealed partial class ArenaOwnership
             }
         }
         finally { arena.ReleaseInterface(ref game); }
-        foreach (var f in back) { HudEvent(arena, "flag.returned"); RulesAnnounce(arena, $"{MapLabels.TeamName((short)f)}'s flag is home."); }
+        foreach (var f in back) 
+        {
+            HudEvent(arena, "flag.returned", ("flag", f), ("pilot", null)); // timed out: no pilot
+            RulesAnnounce(arena, $"{MapLabels.TeamName((short)f)}'s flag is home.");
+        }
         foreach (var p in PlayersIn(arena, ships: true)) CheckCapture(arena, p);
     }
 
@@ -277,7 +286,8 @@ public sealed partial class ArenaOwnership
         var team = MapLabels.TeamName(p.Freq);
         PayTeam(arena, p.Freq, s.Config.CaptureReward * captured.Count);
         RulesAnnounce(arena, $"{team} captured {string.Join(" and ", captured.Select(f => MapLabels.TeamName((short)f) + "'s flag"))}! ({p.Name})", force: true);
-        HudEvent(arena, "flag.captured");
+        HudEvent(arena, "flag.captured", ("pilot", Pilot(arena, p)), ("team", p.Freq), ("flags", captured.Select(f => (short)f).ToList()),
+            ("label", s.Labels.FirstOrDefault(l => l.Kind == "base" && l.Team == p.Freq && map.FindRegionByName(arena, l.Name)?.ContainsCoordinate(tx, ty) == true)?.Name));
         RulesScore(arena, p.Freq, captured.Count, $"captures {s.Config.WinScore} flags");
     }
 }

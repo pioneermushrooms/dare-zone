@@ -66,7 +66,7 @@ public sealed partial class ArenaOwnership
     private void RoundStarted(Arena arena, TimeSpan length)
     {
         ShowBuiltIn(arena, RoundTimerId, "round", RoundPlace, "Round", length);
-        HudEvent(arena, "round.started");
+        HudEvent(arena, "round.started", ("round", (int)length.TotalSeconds));
         MatchBegin(arena);
     }
 
@@ -109,8 +109,8 @@ public sealed partial class ArenaOwnership
     }
 
     // The flag's state is settled once the callback returns, so look then.
-    private void Callback_FlagHoldGain(Arena arena, Player player, short flagId, FlagPickupReason reason) { HudEvent(arena, "flag.taken"); QueueFlagCheck(arena); }
-    private void Callback_FlagHoldLost(Arena arena, Player player, short flagId, FlagLostReason reason) { HudEvent(arena, "flag.dropped"); QueueFlagCheck(arena); }
+    private void Callback_FlagHoldGain(Arena arena, Player player, short flagId, FlagPickupReason reason) { HudEvent(arena, "flag.taken", ("pilot", Pilot(arena, player)), ("team", player.Freq), ("flag", (int)flagId)); QueueFlagCheck(arena); }
+    private void Callback_FlagHoldLost(Arena arena, Player player, short flagId, FlagLostReason reason) { HudEvent(arena, "flag.dropped", ("pilot", Pilot(arena, player)), ("flag", (int)flagId)); QueueFlagCheck(arena); }
     private void Callback_FlagHoldOnMap(Arena arena, short flagId, TileCoordinates coordinates, short freq) => QueueFlagCheck(arena);
 
     private void Callback_FlagHoldReset(Arena arena, short winnerFreq, int points)
@@ -141,7 +141,7 @@ public sealed partial class ArenaOwnership
             case FlagHoldStep.Started:
                 _chat.SendArenaMessage(arena, $"Freq {e.Freq} has every flag! They win in {FlagHold.Say(e.Remaining)} unless another team takes one.");
                 ShowBuiltIn(arena, HoldTimerId, "flaghold", FlagHoldPlace, $"Freq {e.Freq} holds every flag", e.Remaining, about: e.Freq);
-                HudEvent(arena, "flag.hold.started");
+                HudEvent(arena, "flag.hold.started", ("team", e.Freq));
                 if (rule.Music && !rule.MusicOn) { rule.MusicOn = true; _chat.SendArenaMessage(arena, ChatSound.MusicLoop, ""); }
                 break;
             case FlagHoldStep.Warn:
@@ -150,12 +150,12 @@ public sealed partial class ArenaOwnership
             case FlagHoldStep.Cancelled:
                 _chat.SendArenaMessage(arena, $"Freq {e.Freq} lost a flag: no win yet.");
                 ClearBuiltIn(arena, HoldTimerId);
-                HudEvent(arena, "flag.hold.cancelled");
+                HudEvent(arena, "flag.hold.cancelled", ("team", e.Freq));
                 StopMusic(arena, rule);
                 break;
             case FlagHoldStep.Won:
                 ClearBuiltIn(arena, HoldTimerId);
-                HudEvent(arena, "flag.hold.won");
+                HudEvent(arena, "flag.hold.won", ("team", e.Freq));
                 FlagWin(arena, rule, e.Freq, restartRound: true);
                 break;
         }

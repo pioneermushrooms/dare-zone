@@ -1,4 +1,5 @@
 using Dare.Arenas.Core;
+using Dare.Arenas.Core.Scripting;
 using SS.Core;
 using SS.Core.ComponentCallbacks;
 using SS.Core.ComponentInterfaces;
@@ -89,7 +90,7 @@ public sealed partial class ArenaOwnership
 
     private void Callback_HudPlayerAction(Player player, PlayerAction action, Arena? arena)
     {
-        if (action is PlayerAction.LeaveArena or PlayerAction.Disconnect) { _hudPlayers.Remove(player); _hudPlayerTexts.Remove(player); }
+        if (action is PlayerAction.LeaveArena or PlayerAction.Disconnect) { _hudPlayers.Remove(player); _hudPlayerTexts.Remove(player); _scriptPersons.TryRemove(player, out _); }
     }
 
     private bool HudHello(Player p) => _hudPlayers.ContainsKey(p);
@@ -288,13 +289,15 @@ public sealed partial class ArenaOwnership
     // ---- game events --------------------------------------------------------------------------------
 
     /// <summary>A game event for the arena's own timers ("round.started", "flag.hold.won", ...).</summary>
-    private void HudEvent(Arena arena, string ev)
+    private void HudEvent(Arena arena, string ev, params (string Key, object? Value)[] fields)
     {
         if (_hudSets.TryGetValue(arena, out var set)) ApplyHudChanges(arena, set, set.On(ev, DateTime.UtcNow));
+        if (HasScript(arena)) ScriptEvent(arena, GameEvent.Of(ev, fields)); // timers match on the name; the script gets the payload too
     }
 
-    private void Callback_HudKingStarted(Arena arena, IReadOnlySet<Player> crowned) => HudEvent(arena, "king.started");
-    private void Callback_HudGoal(Arena arena, Player player, byte ballId, TileCoordinates goal) => HudEvent(arena, "goal.scored");
+    private void Callback_HudKingStarted(Arena arena, IReadOnlySet<Player> crowned) => HudEvent(arena, "king.started", ("pilots", Pilots(arena, crowned)));
+    private void Callback_HudGoal(Arena arena, Player player, byte ballId, TileCoordinates goal) =>
+        HudEvent(arena, "goal.scored", ("pilot", Pilot(arena, player)), ("team", player.Freq), ("ball", (int)ballId));
 
     private bool TickHud()
     {
