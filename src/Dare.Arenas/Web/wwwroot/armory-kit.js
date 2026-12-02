@@ -1527,27 +1527,27 @@ window.ArmoryKit = (() => {
   // window itself when that worked (dirty() is false by then, so that close goes through). Code that
   // means to drop the draft (a Discard button, keeping it) clears its state first, so it isn't asked.
   const guarded = new Set();
-  // The question is drawn inside the window being closed, not as a dialog of its own: browsers close a
-  // stack of dialogs opened without a click in between on one Esc, which would lose the picture.
+  // The question is a popup of its own, in front of the window being closed. Its Esc is stopped at the key,
+  // so a browser never treats it as a close request for the whole stack (which would lose the picture).
   function draftStyles() {
     if (document.getElementById("akdraftcss")) return;
     const st = document.createElement("style");
     st.id = "akdraftcss";
     st.textContent = `
-.akdraftask { position:fixed; inset:0; z-index:50; display:grid; place-items:center; padding:16px; background:#000b; }
-.akdraftask[hidden] { display:none; }
-.akdraftbox { max-width:420px; display:grid; gap:10px; padding:18px; background:var(--panel, var(--bg, #0b1119)); color:var(--text, #eef3fa); border:1px solid var(--line2, #4a6179); border-radius:10px; box-shadow:0 10px 40px #000a; }
+dialog.akdraftask { width:min(420px, calc(100vw - 32px)); box-sizing:border-box; padding:18px 20px; background:var(--panel, var(--bg, #0b1119)); color:var(--text, #eef3fa); border:1px solid var(--hot, #f5a524); border-radius:10px; box-shadow:0 16px 60px #000d; }
+dialog.akdraftask::backdrop { background:#000a; }
+.akdraftbox { display:grid; gap:10px; }
 .akdraftbox h3 { margin:0; }
-.akdraftbox p { margin:0; color:var(--dim, #9fb0c3); }
-.akdraftacts { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; margin-top:4px; }`;
+.akdraftbox p { margin:0; color:var(--dim, #9fb0c3); line-height:1.45; }
+.akdraftacts { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; margin-top:6px; }`;
     document.head.append(st);
   }
-  /** Asks inside `dlg`: resolves "save", "discard" or "stay" (Esc, or Keep editing). */
+  /** Asks in a popup in front of `dlg`: resolves "save", "discard" or "stay" (Esc, a click outside, or Keep editing). */
   function askDraft(dlg, saveLabel) {
     draftStyles();
-    let pane = dlg.querySelector(":scope > .akdraftask");
+    let pane = document.getElementById("akdraftask");
     if (!pane) {
-      pane = el("div", { class: "akdraftask", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "akdrafttitle", hidden: "" },
+      pane = el("dialog", { id: "akdraftask", class: "akdraftask", role: "alertdialog", "aria-labelledby": "akdrafttitle" },
         el("div", { class: "akdraftbox" },
           el("h3", { id: "akdrafttitle", text: "Keep this picture?" }),
           el("p", { text: "It isn't in your Armory yet. If you close now, it's gone." }),
@@ -1555,20 +1555,25 @@ window.ArmoryKit = (() => {
             el("button", { type: "button", class: "small hot", value: "save" }),
             el("button", { type: "button", class: "small", value: "discard", text: "Discard" }),
             el("button", { type: "button", class: "small ghost", value: "stay", text: "Keep editing" }))));
-      dlg.append(pane);
+      document.body.append(pane);
+      pane.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); pane._answer?.("stay"); } });
+      pane.addEventListener("cancel", (e) => { e.preventDefault(); pane._answer?.("stay"); });
+      pane.addEventListener("click", (e) => {
+        if (e.target === pane) { pane._answer?.("stay"); return; } // the backdrop
+        const v = e.target.closest("button")?.value; if (v) pane._answer?.(v);
+      });
     }
     pane.querySelector('[value="save"]').textContent = saveLabel || "Save to Armory";
     const back = document.activeElement && dlg.contains(document.activeElement) ? document.activeElement : null;
     return new Promise((done) => {
-      const answer = (v) => {
-        pane.onclick = null; pane._answer = null; pane.hidden = true;
+      pane._answer = (v) => {
+        pane._answer = null;
+        if (pane.open) HTMLDialogElement.prototype.close.call(pane);
         // focus back inside the window, so the next Esc is still its own
         (back?.isConnected && !back.closest("[hidden]") ? back : dlg.querySelector("input, button:not([disabled]), [tabindex]") ?? dlg).focus?.();
         done(v);
       };
-      pane.hidden = false;
-      pane.onclick = (e) => { const v = e.target.closest("button")?.value; if (v) answer(v); };
-      pane._answer = answer;
+      if (!pane.open) pane.showModal();
       pane.querySelector('[value="save"]').focus();
     });
   }
@@ -1588,7 +1593,7 @@ window.ArmoryKit = (() => {
         else if (choice === "save") await g.save();
       });
     };
-    const pane = () => dlg.querySelector(":scope > .akdraftask:not([hidden])");
+    const pane = () => { const p = document.getElementById("akdraftask"); return p?.open ? p : null; };
     // Esc: stopped at the key (a browser may not let a page cancel the dialog's own cancel), and at cancel
     // too; while the question shows, Esc means Keep editing.
     const esc = (e) => {
