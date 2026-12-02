@@ -4,12 +4,12 @@
 
 Many sessions work at once; whoever deploys last must never roll back anyone else. So:
 
-1. **Work on your own branch** in your own worktree. Never commit into another session's branch or
-   worktree; message that session instead.
-2. **Ship by merging.** Merge the integration branch into yours, test, then merge yours into the
-   integration branch and push. Integration branch: `main`, in this repo and in the browser
-   client (dare-client). `custom-graphics` is retired: merge into `main` instead.
-3. **Deploy only from the pushed tip of the integration branch**, from a deploy checkout:
+1. **Work on your own branch** in your own worktree (`t/<issue>-<slug>`). Never commit into another
+   session's branch or worktree; coordinate on the issue instead.
+2. **Land changes through a pull request into `main`.** `main` is protected in this repo and in the
+   browser client (dare-client): PR, passing CI and review are required, squash merge only, and direct
+   pushes are refused. Merging does not deploy.
+3. **Deploy only from the tip of `main`**, from a deploy checkout:
    ```bash
    git -C ~/dare-zone/.claude/worktrees/deploy fetch origin && git -C ~/dare-zone/.claude/worktrees/deploy switch --detach origin/main
    git -C ~/oss-src/deploy fetch dare && git -C ~/oss-src/deploy switch --detach dare/main
@@ -19,14 +19,14 @@ Many sessions work at once; whoever deploys last must never roll back anyone els
    - `deploy/publish-site-from-mac.sh --by <label> <full sha>`: static site only.
    - `deploy/deploy-client.sh --by <label>`: the browser game at `/play/` (builds `~/oss-src/deploy`).
    - `deploy/live-record.sh`: shows what is live and who holds the deploy lock.
-4. **Never copy files to the server by hand**, and ask Chris before every deploy.
+4. **Never copy files to the server by hand**, and deploy only when the product owner asks for it.
 
 What the scripts enforce:
 
-- the checkout is clean and is exactly the pushed tip of the integration branch;
+- the checkout is clean and is exactly the tip of `main` on GitHub;
 - the commit contains what is live, read from `/var/www/foundation/DEPLOYED.json` (site) or
-  `/var/www/foundation/play/DEPLOYED.json` (client). If refused, merge the live commit and push.
-  `--force-rollback` overrides after listing the commits it would drop; only when Chris says so;
+  `/var/www/foundation/play/DEPLOYED.json` (client). If refused, get the live commit merged into `main` through a PR.
+  `--force-rollback` overrides after listing the commits it would drop; only when the product owner says so;
 - nothing was changed by hand: each record lists the sha256 of every file its deploy shipped, and
   the next deploy is refused when any of them differs on the server (someone copied files by hand,
   so the record no longer says what is live). Get that work merged into main and deployed;
@@ -36,6 +36,10 @@ What the scripts enforce:
   session or branch label).
 
 Tests: `deploy/test-live-guard.sh`.
+
+The zone's bot program (`oss-bot`, used by arena bots and the tutorial) is updated only by a zone deploy
+that bundles a Linux build: `OSS_BOT_LINUX=<path> deploy/deploy.sh ...`. A client deploy alone leaves the
+old bot running, so a client change that touches `oss-bot` ships in two steps: client, then zone.
 
 ## Shipping the in-game tutorial
 
