@@ -308,6 +308,30 @@ public sealed class ScriptSavedDataTests : IDisposable
     }
 
     [Fact]
+    public void For_each_does_not_leave_an_old_copy_of_a_pilot_it_already_reset()
+    {
+        // Ann is in the arena but her data isn't loaded: the reset does her first from the store. While it does Bo,
+        // fn reads Ann's data through players(), which loads her old row; that copy must not outlive the reset.
+        ThreeWinners();
+        _host.Pilots.Add(P("Ann", 1, 1));
+        var s = Loaded("""
+            on('season', function()
+              for_each_pilot_data(function(d, name)
+                d.wins = 0
+                if name == 'Bo' then log('peek', players()[1].data.wins) end
+              end)
+            end)
+            on('win', function(e) e.pilot.data.wins = (e.pilot.data.wins or 0) + 1 end)
+            """);
+        s.Raise(GameEvent.Of("season"));
+        Assert.Equal("{\"wins\":0}", _data.Rows[("#test", 1)]);
+        s.Raise(GameEvent.Of("win", ("pilot", P("Ann", 1, 1))));
+        _now = _now.AddSeconds(6);
+        s.Tick();
+        Assert.Equal("{\"wins\":1}", _data.Rows[("#test", 1)]);
+    }
+
+    [Fact]
     public void Top_includes_changes_made_this_session()
     {
         ThreeWinners();

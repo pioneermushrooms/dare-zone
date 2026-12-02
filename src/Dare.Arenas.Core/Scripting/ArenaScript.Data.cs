@@ -159,6 +159,10 @@ public sealed partial class ArenaScript
             // Also when fn failed or ran out of budget: the people it finished are saved, the one it stopped in is not.
             if (skipped > 0) AddLog($"for_each_pilot_data: skipped {skipped} pilots whose data couldn't be loaded");
             st.Budget.Uncharged(() => { Write(rows); return 0; }); // store work, not script work
+            // A pilot done from the store may have been loaded again by fn afterwards (players(), pilot_named), from the row
+            // as it was before the reset: drop that copy, or its next save would put the old values back. It reloads on next touch.
+            foreach (var (live, person, _, _) in rows)
+                if (live == null && person is { } p) st.People.Remove(p);
         }
     }
 
