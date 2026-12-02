@@ -219,13 +219,16 @@
     }
     ta.addEventListener("input", changed);
     ta.addEventListener("scroll", sync);
+    let escaped = false; // Esc then Tab moves focus on (the keyboard trap's way out)
     ta.addEventListener("keydown", e => {
+      const wasEscaped = escaped;
+      escaped = e.key === "Escape";
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "s" || e.key === "S")) {
         e.preventDefault();
         if (opts.onSave && !ta.readOnly) opts.onSave();
         return;
       }
-      if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || ta.readOnly) return;
+      if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || ta.readOnly || wasEscaped) return;
       e.preventDefault();
       const v = ta.value, a = ta.selectionStart, b = ta.selectionEnd;
       if (!e.shiftKey && a === b) { edit(a, b, "  ", a + 2, a + 2); return; }

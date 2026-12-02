@@ -1,4 +1,4 @@
--- Last team standing pays double
+-- Last team standing bonus
 -- Tells everyone how many teams are left each time a team is knocked out (spectators are not counted).
 -- When a round is won, the winning team gets a bonus on top of the usual points. Needs the arena's lives rule.
 -- Change: BONUS = the flag points paid to the winning team.

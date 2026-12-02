@@ -12,15 +12,31 @@
   const LOG_EVERY_MS = 5000;
 
   // ---- pure ---------------------------------------------------------------------------------------------------------
-  /** The status line of a GET reply: {kind: "running"|"off"|"staff"|"none", text}. A staff lock wins over everything. */
+  /** The status line of a GET reply: {kind: "running"|"idle"|"off"|"staff"|"none", text}. A staff lock wins over everything. */
   function statusOf(reply) {
     if (!reply) return { kind: "none", text: "" };
-    if (reply.staffLock) return { kind: "staff", text: reply.offReason || `Switched off by staff (${reply.staffLock.by})` };
+    if (reply.staffLock) return { kind: "staff", text: cap(reply.offReason) || `Switched off by staff (${reply.staffLock.by})` };
     if (reply.on) return { kind: "running", text: "Running" };
     if (reply.enabled === false) return { kind: "off", text: reply.offReason ? cap(reply.offReason) : "Switched off" };
     if (!reply.source) return { kind: "none", text: "No script yet" };
-    return { kind: "off", text: "Not running" };
+    return { kind: "idle", text: "Runs when someone is in the arena" }; // switched on, but the arena isn't running
   }
+  /** The switch follows "switched on" (enabled), not "running": what the button says, what it sends, and whether Reload shows. */
+  function toggleView(reply) {
+    const enabled = !!(reply && reply.enabled);
+    return { label: enabled ? "Switch off" : "Switch on", send: !enabled, reload: !!(reply && reply.on) };
+  }
+  /** The name the zone really used (S1 maps "foo" to its live draft "#foo"): what the tab shows, confirms and wipes. */
+  const resolvedName = (arena, reply) => (reply && typeof reply.arena === "string" && reply.arena) || arena;
+  /** The line shown when the picked arena is served by its draft, else "". */
+  function draftNote(arena, reply) {
+    const r = resolvedName(arena, reply);
+    return r !== arena ? `This arena is built from its draft ${r}: this is ${r}'s script; ?publish puts it live.` : "";
+  }
+  /** What a public arena's tab says instead of the editor. */
+  const publicNote = arena => `Scripts run in drafts and private arenas. Open its draft ${arena.startsWith("#") ? arena : "#" + arena} to test a script, or make this arena private.`;
+  /** The server's text with CRLF turned into LF, so the editor and "saved" agree and a CRLF file isn't "changed". */
+  const normalizeSource = s => String(s == null ? "" : s).replace(/\r\n/g, "\n");
   function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
 
   /** "game.lua line 12: x" -> 12; anything without that phrase -> null. */
@@ -76,7 +92,7 @@
     { file: "streak-bonus", title: "Streak bonus", blurb: "Kills in a row earn a bonus, and everyone is told." },
     { file: "kill-credits", title: "Credits and kill rewards", blurb: "Bounty pays more; your total on screen." },
     { file: "season-ladder", title: "Weekly season ladder", blurb: "Wins this season, top 10 on the HUD, reset weekly." },
-    { file: "last-team-standing", title: "Last team standing pays double", blurb: "Team out = message; the last team wins double." },
+    { file: "last-team-standing", title: "Last team standing bonus", blurb: "Team out = message; the last team standing wins a bonus." },
     { file: "capture-bonus", title: "Capture bonus that grows", blurb: "Each capture pays more until someone scores." },
   ];
   const EVENTS = [
@@ -98,6 +114,7 @@
     "10 messages a second (200 characters each); banners and HUD text 48 characters.",
     "20 HUD updates a second (text and timers).",
     "pay(): 10 calls a second and 100,000 points a minute.",
+    "Saved data: 64 KB per arena, 4 KB per pilot, saved at most every 5 s.",
     "Reload or switch on: once every 2 seconds. Saving: once every 2 seconds.",
   ];
 
@@ -143,6 +160,8 @@
     u.toggle = h("button", "ghost", "Switch off");
     u.toggle.type = "button";
     status.append(u.pill, u.stext, u.reload, u.toggle);
+    u.draft = h("p", "dim scripttab-draft");
+    u.draft.hidden = true;
 
     // editor + bar + messages + log + wipe
     const left = h("div", "scripttab-left");
@@ -212,7 +231,7 @@
 
     const cols = h("div", "scripttab-cols");
     cols.append(left, aside);
-    u.main.append(status, cols);
+    u.main.append(status, u.draft, cols);
     host.replaceChildren(u.note, u.main);
 
     u.editorApi = null;
@@ -220,7 +239,7 @@
     u.filter.addEventListener("input", renderRef);
     u.save.addEventListener("click", save);
     u.reload.addEventListener("click", () => setState(true, true));
-    u.toggle.addEventListener("click", () => setState(!(st.reply && st.reply.on), false));
+    u.toggle.addEventListener("click", () => setState(toggleView(st.reply).send, false));
     u.copy.addEventListener("click", copyLog);
     u.wipeInput.addEventListener("input", updateWipe);
     u.wipeBtn.addEventListener("click", wipe);
@@ -247,19 +266,22 @@
 
   function renderStatus() {
     const u = st.ui, r = st.reply, s = statusOf(r);
-    u.pill.textContent = s.kind === "running" ? "Running" : s.kind === "none" ? "No script" : s.kind === "staff" ? "Off (staff)" : "Off";
-    u.pill.className = "scripttab-pill " + (s.kind === "running" ? "ok" : "bad");
+    u.pill.textContent = { running: "Running", idle: "On", none: "No script", staff: "Off (staff)" }[s.kind] || "Off";
+    u.pill.className = "scripttab-pill " + (s.kind === "running" || s.kind === "idle" ? "ok" : "bad");
     const extra = s.kind === "running" ? statsText(r.stats) : s.text;
     u.stext.textContent = extra;
     const comod = r && r.role !== "owner";
-    u.reload.hidden = !r || !r.on;
-    u.toggle.textContent = r && r.on ? "Switch off" : "Switch on";
+    const tv = toggleView(r);
+    u.reload.hidden = !r || !tv.reload;
+    u.toggle.textContent = tv.label;
     u.toggle.hidden = !r || (s.kind === "none" && !r.source);
     u.toggle.disabled = s.kind === "staff";
     u.reload.disabled = s.kind === "staff";
     u.toggle.title = s.kind === "staff" ? s.text : "";
     u.save.hidden = !r || !!comod;
     u.wipe.hidden = !r || !!comod;
+    u.draft.textContent = draftNote(st.arena || "", r);
+    u.draft.hidden = !u.draft.textContent;
   }
 
   function renderLog() {
@@ -313,13 +335,14 @@
 
   function updateWipe() {
     const u = st.ui;
-    const needs = wipeNeedsConfirm(st.arena || "");
+    const name = resolvedName(st.arena || "", st.reply);
+    const needs = wipeNeedsConfirm(name);
     u.wipeInput.hidden = !needs;
     u.wipeText.textContent = needs
       ? "Credits and other saved values for this arena. This is the only copy: type its name to wipe it."
       : "Credits and other saved values for this draft.";
-    u.wipeInput.placeholder = needs ? `type ${st.arena} to confirm` : "";
-    u.wipeBtn.disabled = needs && u.wipeInput.value.trim() !== st.arena;
+    u.wipeInput.placeholder = needs ? `type ${name} to confirm` : "";
+    u.wipeBtn.disabled = needs && u.wipeInput.value.trim() !== name;
   }
 
   // ---- talking to the zone: every request remembers the arena and visit it was for, and a late reply is dropped ------
@@ -347,8 +370,9 @@
     applyVisibility();
     if (!st.loaded) {
       const stored = st.readOnly ? null : readDraft(arena);
-      const start = startText(body.source || "", stored);
-      st.saved = body.source || "";
+      const source = normalizeSource(body.source);
+      const start = startText(source, stored);
+      st.saved = source;
       st.editor.value = start.text;
       st.loaded = true;
       if (!start.restored) storage(s => s.removeItem(draftKey(arena)));
@@ -357,6 +381,7 @@
       updateWipe();
     }
     renderStatus();
+    updateWipe(); // the name it confirms is the one the zone resolved
     renderLog();
   }
   function refresh() { if (st.shown && st.arena && !isPublic(st.info) && !st.loading) load(false); }
@@ -372,7 +397,7 @@
     catch { res = { status: 0, body: { ok: false, message: "Couldn't reach the site. Nothing was saved." } }; }
     const { status, body } = res;
     if (body && body.ok) storage(s => { if (s.getItem(draftKey(arena)) === text) s.removeItem(draftKey(arena)); }); // saved: the browser's copy goes
-    if (st.arena === arena) { st.busy = false; if (body && body.ok) st.saved = text; } // true even if the view was left meanwhile
+    if (st.arena === arena) { st.busy = false; if (body && body.ok) st.saved = text; updateBar(); } // true even if the view was left meanwhile
     if (!fresh(st, gen, arena)) return;
     if (body && body.ok) {
       st.editor.markLine(null);
@@ -410,7 +435,7 @@
 
   async function wipe() {
     const gen = st.gen, arena = st.arena;
-    const needs = wipeNeedsConfirm(arena);
+    const needs = wipeNeedsConfirm(resolvedName(arena, st.reply));
     const payload = { arena };
     if (needs) payload.confirm = st.ui.wipeInput.value.trim();
     else if (!root.confirm("Delete this draft's saved script data? This can't be undone.")) return;
@@ -478,7 +503,13 @@
   function applyVisibility() {
     const u = st.ui, pub = isPublic(st.info);
     u.note.hidden = !pub;
-    u.note.textContent = pub ? "Scripts run in drafts and private arenas. Make this arena private to test a script." : "";
+    u.note.replaceChildren();
+    if (pub) {
+      u.note.append(publicNote(st.info.arena) + " ");
+      const a = h("a", "", "Open Overview to change privacy");
+      a.href = "#overview";
+      u.note.append(a, ".");
+    }
     u.main.hidden = pub;
     for (const b of u.useBtns) b.hidden = st.readOnly;
   }
@@ -505,6 +536,6 @@
 
   return {
     statusOf, errorLine, logLines, lineRef, sizeText, draftKey, wipeNeedsConfirm, isPublic, fresh, shouldPoll, startText, filterRef, statsText, logKey,
-    EXAMPLES, EVENTS, ScriptTab: { show, hide, canLeave, isShown },
+    toggleView, resolvedName, draftNote, publicNote, normalizeSource, EXAMPLES, EVENTS, LIMITS, ScriptTab: { show, hide, canLeave, isShown },
   };
 });

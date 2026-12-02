@@ -48,3 +48,4 @@ every(60, function()
   end
   show_ladder()
 end)
+show_ladder()   -- and once now, so the ladder is on screen as soon as the script starts

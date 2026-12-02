@@ -70,7 +70,7 @@ internal sealed partial class WebServer
         try { source = File.Exists(ScriptPath(draft)) ? await File.ReadAllTextAsync(ScriptPath(draft), Encoding.UTF8).ConfigureAwait(false) : ""; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { source = ""; }
         var info = await OnMain(() => _m.ScriptInfo(draft)).ConfigureAwait(false);
-        var role = Pick(_m.WebRolesFor(player), draft)!.Value.Role; // "owner" or "comod": ScriptRole has already refused anyone else
+        var role = Pick(_m.WebRolesFor(player), draft)?.Role ?? "comod"; // "owner" or "comod": ScriptRole has already refused anyone else
         var staffLock = _m.WebStore.ScriptStaffLock(draft);
         return JsonReply(200, new
         {

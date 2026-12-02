@@ -12,9 +12,44 @@ test("statusOf: running, off, staff lock, no script", () => {
   assert.equal(T.statusOf({ on: true, enabled: true, staffLock: { by: "Dare" } }).kind, "staff"); // the lock wins
   const off = T.statusOf({ on: false, enabled: false, offReason: "switched off by Ann", source: "x" });
   assert.equal(off.kind, "off"); assert.equal(off.text, "Switched off by Ann");
-  assert.equal(T.statusOf({ on: false, enabled: true, source: "x" }).kind, "off");
+  const idle = T.statusOf({ on: false, enabled: true, source: "x" });
+  assert.equal(idle.kind, "idle"); assert.equal(idle.text, "Runs when someone is in the arena");
+  assert.equal(T.statusOf({ on: false, enabled: false, offReason: "x", staffLock: { by: "Dare" } }).text, "X");
+  assert.equal(T.statusOf({ on: false, enabled: false, offReason: "x y", staffLock: { by: "Dare" } }).kind, "staff");
   assert.equal(T.statusOf({ on: false, enabled: true, source: "" }).kind, "none");
   assert.equal(T.statusOf(null).kind, "none");
+});
+test("statusOf capitalises the staff-lock reason like the others", () => {
+  assert.equal(T.statusOf({ enabled: false, offReason: "switched off by staff (Dare)", staffLock: { by: "Dare" } }).text, "Switched off by staff (Dare)");
+});
+test("toggleWants: the switch follows 'switched on', not 'running'", () => {
+  assert.deepEqual(T.toggleView({ on: false, enabled: true, source: "x" }), { label: "Switch off", send: false, reload: false });
+  assert.deepEqual(T.toggleView({ on: true, enabled: true, source: "x" }), { label: "Switch off", send: false, reload: true });
+  assert.deepEqual(T.toggleView({ on: false, enabled: false, source: "x" }), { label: "Switch on", send: true, reload: false });
+});
+test("resolved name: an arena built from its draft is shown and wiped as the draft", () => {
+  assert.equal(T.resolvedName("foo", { arena: "#foo" }), "#foo");
+  assert.equal(T.resolvedName("foo", { arena: "foo" }), "foo");
+  assert.equal(T.resolvedName("foo", null), "foo");
+  assert.match(T.draftNote("foo", { arena: "#foo" }), /built from its draft #foo.*this is #foo's script.*\?publish/);
+  assert.equal(T.draftNote("foo", { arena: "foo" }), "");
+  assert.equal(T.draftNote("#foo", { arena: "#foo" }), "");
+  assert.equal(T.wipeNeedsConfirm(T.resolvedName("foo", { arena: "#foo" })), false);
+  assert.equal(T.wipeNeedsConfirm(T.resolvedName("foo", { arena: "foo" })), true);
+});
+test("publicNote points at the draft and the privacy switch", () => {
+  assert.match(T.publicNote("foo"), /Open its draft #foo to test a script/);
+  assert.match(T.publicNote("foo"), /private/);
+});
+test("normalizeSource turns CRLF into LF", () => {
+  assert.equal(T.normalizeSource("a\r\nb\r\n"), "a\nb\n");
+  assert.equal(T.normalizeSource(null), "");
+});
+test("limits mention saved data", () => {
+  assert.ok(T.LIMITS.some(l => /64 KB per arena, 4 KB per pilot, saved at most every 5 s/.test(l)));
+});
+test("example 4 is a bonus", () => {
+  assert.equal(T.EXAMPLES[3].title, "Last team standing bonus");
 });
 test("errorLine reads 'game.lua line N' only", () => {
   assert.equal(T.errorLine("game.lua line 12: x"), 12);

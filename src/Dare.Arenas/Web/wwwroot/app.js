@@ -1905,6 +1905,10 @@ function wireHub() {
     const { body } = await postJson("/visibility", { arena: current.arena, private: want });
     msg($("ownermsg"), body.message, body.ok);
     showPrivacy(body.ok ? want : !want);
+    if (body.ok) {
+      current.private = want;
+      if (typeof ScriptTab !== "undefined" && ScriptTab.isShown()) route(); // the Script view follows the new privacy
+    }
   });
   $("discardform").addEventListener("submit", async (e) => {
     e.preventDefault();
