@@ -61,7 +61,7 @@ internal sealed partial class WebServer
         return null;
     }
 
-    /// <summary>GET ?arena=: {ok, arena, source, on, offReason, log}. The log is the script's last 200 lines (and why a load failed).</summary>
+    /// <summary>GET ?arena=: {ok, arena, source, on, enabled, offReason, log, role, staffLock: {by}|null, stats: {msLastSecond, memory}|null}. The log is the script's last 200 lines (and why a load failed).</summary>
     private async Task<Reply> ScriptGetAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: false, out var player) is { } denied) return denied;
@@ -70,7 +70,15 @@ internal sealed partial class WebServer
         try { source = File.Exists(ScriptPath(draft)) ? await File.ReadAllTextAsync(ScriptPath(draft), Encoding.UTF8).ConfigureAwait(false) : ""; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { source = ""; }
         var info = await OnMain(() => _m.ScriptInfo(draft)).ConfigureAwait(false);
-        return JsonReply(200, new { ok = true, arena = draft, source, on = info.Running, enabled = info.State.On, offReason = info.State.OffReason, log = info.Log });
+        var role = Pick(_m.WebRolesFor(player), draft)!.Value.Role; // "owner" or "comod": ScriptRole has already refused anyone else
+        var staffLock = _m.WebStore.ScriptStaffLock(draft);
+        return JsonReply(200, new
+        {
+            ok = true, arena = draft, source, on = info.Running, enabled = info.State.On, offReason = info.State.OffReason, log = info.Log,
+            role,
+            staffLock = staffLock is null ? null : new { by = staffLock },
+            stats = info.Stats is { } st ? new { msLastSecond = st.MsLastSecond, memory = st.MemoryEstimate } : null,
+        });
     }
 
     /// <summary>POST {arena, source} (owner): compiles it in a sandbox first ({ok:false, message, line} on error), then saves and reloads.</summary>

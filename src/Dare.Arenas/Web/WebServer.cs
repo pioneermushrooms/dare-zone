@@ -420,6 +420,9 @@ internal sealed partial class WebServer : IDisposable
         // Stock LVZ images (gamemode-art.js lists them): only the embedded files answer, by exact name.
         if (path.StartsWith("/gamemode-art/", StringComparison.Ordinal))
             return Get(method, () => Static(path[1..]));
+        // The Script tab's example scripts, by exact name too.
+        if (path.StartsWith("/script-examples/", StringComparison.Ordinal))
+            return Get(method, () => Static(path[1..]));
 
         switch (path)
         {
@@ -1237,6 +1240,14 @@ internal sealed partial class WebServer : IDisposable
             using var ms = new MemoryStream();
             s.CopyTo(ms);
             map[res] = (ms.ToArray(), "image/bmp");
+        }
+        // The Script tab's examples (Web/wwwroot/script-examples/*.lua): /arena/script-examples/<file>.lua, as plain text.
+        foreach (var res in asm.GetManifestResourceNames().Where(n => n.StartsWith("script-examples/", StringComparison.Ordinal)))
+        {
+            using var s = asm.GetManifestResourceStream(res)!;
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            map[res] = (ms.ToArray(), "text/plain; charset=utf-8");
         }
         return map;
     }
