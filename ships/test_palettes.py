@@ -14,7 +14,6 @@ from PIL import Image
 
 import graphics
 import palettes
-from foundation_ships import shipgen
 import service
 from test_graphics import spear, stock
 
@@ -92,11 +91,6 @@ class Snap(unittest.TestCase):
             else:
                 self.assertGreater(sr - max(sg, sb), 60, (icy[i], (sr, sg, sb)))
 
-    def test_shape_only_keeps_lightness_and_drops_colour(self):
-        grey = palettes.shape_only(ship_cell())
-        self.assertTrue(all(r == g == b for r, g, b, a in grey.getdata() if a))
-        self.assertEqual(grey.getchannel("A").tobytes(), ship_cell().getchannel("A").tobytes())
-
     def test_which_kinds_guide_which(self):
         self.assertIn("ship", palettes.guided_by("bombs"))
         self.assertIn("bombs", palettes.guided_by("ship"))
@@ -118,61 +112,147 @@ class SheetRows(unittest.TestCase):
         self.assertLessEqual(colours_in(out.crop((0, 80, tpl.width, 96))), set(palettes.NAMED["ice"]))
 
 
-class GuidedGraphics(unittest.TestCase):
-    """/graphic with a ship as the reference for bombs, kept to a palette."""
+class EditImage:
+    """PixelLab's edit-image faked: each call is kept in self.edits; the drawing is a blue-striped version of
+    what it was sent (so the result is not the reference)."""
 
-    def setUp(self):
-        service._tries.clear()
-        for p in (mock.patch.dict(os.environ, {"PIXEL_LAB_API_KEY": "k"}),):
+    def fake_edit(self):
+        self.edits = []
+
+        def post(url, json=None, headers=None, timeout=None):
+            if url != graphics.EDIT_URL:
+                raise AssertionError(f"unexpected paid call: {url}")
+            self.edits.append(json)
+            return mock.Mock(ok=True, status_code=202, json=lambda: {"background_job_id": "job"})
+
+        def get(url, headers=None, timeout=None):
+            sent = Image.open(io.BytesIO(base64.b64decode(self.edits[-1]["image"]["base64"]))).convert("RGBA")
+            out = Image.new("RGBA", sent.size)
+            for y in range(sent.height):
+                for x in range(sent.width):
+                    if sent.getpixel((x, y))[3]:
+                        out.putpixel((x, y), (40, 90, 230, 255) if (x // 3) % 2 else (240, 240, 250, 255))
+            return mock.Mock(ok=True, json=lambda: {"status": "completed", "last_response": {"images": [{"base64": png(out)}]}})
+
+        for p in (mock.patch.dict(os.environ, {"PIXEL_LAB_API_KEY": "k"}), mock.patch("requests.post", side_effect=post),
+                  mock.patch("requests.get", side_effect=get), mock.patch("time.sleep")):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_a_ship_guides_a_bomb_and_the_sheet_keeps_to_the_palette(self):
-        with mock.patch.object(graphics, "pixel_lab_sprite", return_value=spear()) as drawn:
-            reply = service.graphic({"kind": "bombs", "mode": "prompt", "prompt": "a plasma orb", "look": "game",
-                                     "template": base64.b64encode(stock("bombs")).decode(),
-                                     "guide": png(ship_cell()), "guideKind": "ship", "palette": "toxic"})
-        init = drawn.call_args.kwargs["init_image"]
-        self.assertIsNotNone(init, "the reference is the picture it starts from")
-        self.assertEqual(drawn.call_args.kwargs["init_strength"], graphics.GUIDE_STRENGTH, "and it stays close to it")
-        sent = Image.open(io.BytesIO(base64.b64decode(init["base64"]))).convert("RGBA")
-        self.assertIsNotNone(sent.getchannel("A").getbbox())
-        self.assertTrue(is_grey(sent), "its shape, not its colours: the description says those")
+    def sent(self, i=-1) -> Image.Image:
+        return Image.open(io.BytesIO(base64.b64decode(self.edits[i]["image"]["base64"]))).convert("RGBA")
+
+
+class RestyleGraphics(EditImage, unittest.TestCase):
+    """/graphic with a picture to restyle: a ship redrawn as a bomb sheet, kept to a palette."""
+
+    def setUp(self):
+        service._tries.clear()
+        self.fake_edit()
+
+    def test_a_ship_restyled_as_a_bomb_keeps_to_the_palette(self):
+        reply = service.graphic({"kind": "bombs", "mode": "prompt", "prompt": "a plasma orb", "look": "clean",
+                                 "template": base64.b64encode(stock("bombs")).decode(),
+                                 "guide": png(ship_cell()), "guideKind": "ship", "palette": "toxic"})
+        self.assertIn(len(self.edits), (1, 2), "this take, and maybe the next drawn ahead")
+        self.assertIn("a plasma orb", self.edits[0]["description"])
+        self.assertIn("bomb", self.edits[0]["description"])
+        self.assertFalse(is_grey(self.sent()), "the picture goes in with its colours")
         sheet = graphics.load_template(base64.b64decode(reply["sheet"]))
         self.assertLessEqual(colours_in(sheet), set(palettes.NAMED["toxic"]))
 
     def test_the_reference_palette_takes_the_references_colours(self):
-        with mock.patch.object(graphics, "pixel_lab_sprite", return_value=spear()) as drawn:
-            reply = service.graphic({"kind": "mines", "mode": "prompt", "prompt": "an urchin", "look": "clean",
-                                     "template": base64.b64encode(stock("mines")).decode(),
-                                     "guide": png(ship_cell()), "guideKind": "ship", "palette": "reference"})
+        reply = service.graphic({"kind": "mines", "mode": "prompt", "prompt": "an urchin", "look": "clean",
+                                 "template": base64.b64encode(stock("mines")).decode(),
+                                 "guide": png(ship_cell()), "guideKind": "ship", "palette": "reference"})
         sheet = graphics.load_template(base64.b64decode(reply["sheet"]))
         self.assertLessEqual(colours_in(sheet), set(palettes.colours_of(ship_cell())))
-        init = Image.open(io.BytesIO(base64.b64decode(drawn.call_args.kwargs["init_image"]["base64"]))).convert("RGBA")
-        self.assertFalse(is_grey(init), "with its colours as the palette, the reference goes in coloured")
 
     def test_refusals_before_anything_is_paid_for(self):
         base = {"kind": "bombs", "mode": "prompt", "prompt": "an orb", "template": base64.b64encode(stock("bombs")).decode()}
-        with mock.patch.object(graphics, "pixel_lab_sprite", side_effect=AssertionError("paid")):
-            for extra in ({"guide": png(ship_cell()), "guideKind": "engyfont"},  # can't guide a bomb
-                          {"guide": png(ship_cell())},  # no kind
-                          {"guide": png(Image.new("RGBA", (300, 300), (9, 9, 9, 255))), "guideKind": "ship"},  # a sheet, not a frame
-                          {"palette": "plaid"}, {"palette": "reference"}):
-                with self.subTest(extra=list(extra)):
-                    with self.assertRaises(service.Refused) as no:
-                        service.graphic({**base, **extra})
-                    self.assertEqual(no.exception.status, 400)
-            with self.assertRaises(service.Refused):  # digits take no reference
-                service.graphic({**base, "kind": "engyfont", "template": base64.b64encode(stock("engyfont")).decode(),
-                                 "guide": png(ship_cell()), "guideKind": "ship"})
+        for extra in ({"guide": png(ship_cell()), "guideKind": "engyfont"},  # can't guide a bomb
+                      {"guide": png(ship_cell())},  # no kind
+                      {"guide": png(Image.new("RGBA", (300, 300), (9, 9, 9, 255))), "guideKind": "ship"},  # a sheet, not a frame
+                      {"palette": "plaid"}, {"palette": "reference"}):
+            with self.subTest(extra=list(extra)):
+                with self.assertRaises(service.Refused) as no:
+                    service.graphic({**base, **extra})
+                self.assertEqual(no.exception.status, 400)
+        with self.assertRaises(service.Refused):  # digits take no reference
+            service.graphic({**base, "kind": "engyfont", "template": base64.b64encode(stock("engyfont")).decode(),
+                             "guide": png(ship_cell()), "guideKind": "ship"})
+        self.assertEqual(self.edits, [])
 
 
-class GuidedShips(unittest.TestCase):
-    """/generate: a reference (a ship, a bomb) is the shape one PixelLab drawing starts from; the sheet keeps to the palette."""
+class RestyleShips(EditImage, unittest.TestCase):
+    """/generate with a ship to restyle: edit-image redraws it; the sheet is that drawing turned, kept to the palette."""
 
     def setUp(self):
         service._tries.clear()
-        service._next_paid = 0  # the "Any subject" path's gap between paid drawings
+        service._next_paid = 0
+        self.fake_edit()
+
+    def test_restyle_redraws_the_chosen_ship_not_a_copy(self):
+        """Chris's tiger stripes over the Default Warbird came back as a grey copy: now it's redrawn."""
+        reply = service.generate({"mode": "prompt", "prompt": "tiger stripes", "guide": png(ship_cell()),
+                                  "guideKind": "ship", "palette": "default"})
+        body = self.edits[0]
+        self.assertIn("tiger stripes", body["description"])
+        self.assertIn("spaceship", body["description"])
+        self.assertEqual(body["text_guidance_scale"], graphics.RESTYLE_GUIDANCE)
+        sent = self.sent()
+        self.assertFalse(is_grey(sent), "in colour")
+        box = sent.getchannel("A").getbbox()
+        side = max(box[2] - box[0], box[3] - box[1])
+        self.assertTrue(128 * 0.6 < side <= 128 * graphics.RESTYLE_FILL, "filling most of the canvas, which keeps its shape")
+        sheet = Image.open(io.BytesIO(base64.b64decode(reply["sheet"]))).convert("RGBA")
+        blues = [c for c in colours_in(sheet) if c[2] > max(c[0], c[1]) + 20]
+        self.assertTrue(blues, "the drawing's colours reach the sheet, not the reference's grey")
+
+    def test_another_take_is_another_drawing_of_the_same_ship(self):
+        reply = service.generate({"mode": "prompt", "prompt": "koi fish", "guide": png(ship_cell()), "guideKind": "ship"})
+        tries = service._found(reply["batch"])
+        tries._drawing and tries._drawing.join()
+        service.generate({"mode": "prompt", "batch": reply["batch"]})
+        self.assertGreaterEqual(len(self.edits), 2)
+        self.assertTrue(all("koi fish" in e["description"] for e in self.edits))
+        self.assertEqual(self.sent(0).tobytes(), self.sent(-1).tobytes(), "the same ship each time")
+
+    def test_a_bomb_can_be_restyled_into_a_ship(self):
+        bomb = graphics.reference_cell("bombs", graphics.load_template(stock("bombs")))
+        service.generate({"mode": "prompt", "prompt": "a round ship", "guide": png(bomb), "guideKind": "bombs"})
+        box = self.sent().getchannel("A").getbbox()
+        self.assertGreater(box[2] - box[0], 50, "a small picture is blown up")
+
+    def test_a_font_cant_guide_a_ship(self):
+        with self.assertRaises(service.Refused):
+            service.generate({"mode": "prompt", "prompt": "x", "guide": png(ship_cell()), "guideKind": "tallfont"})
+        self.assertEqual(self.edits, [])
+
+    def test_every_brief_fits_edit_image(self):
+        """edit-image refuses a description over 500 characters (HTTP 422): briefs are trimmed, and a restyle
+        description too long to fit is refused before anything is paid for."""
+        import random
+        for kind in graphics.THINGS:
+            for text in ("tiger stripes", "x " * 400, graphics.again("y" * graphics.RESTYLE_MAX, 5, random.Random(2))):
+                self.assertLessEqual(len(graphics.restyle_brief(text, kind)), graphics.EDIT_MAX, kind)
+        with self.assertRaises(service.Refused) as no:
+            service.generate({"mode": "prompt", "prompt": "z" * (graphics.RESTYLE_MAX + 1), "guide": png(ship_cell()), "guideKind": "ship"})
+        self.assertIn(str(graphics.RESTYLE_MAX + 1), str(no.exception))
+        self.assertEqual(self.edits, [])
+        reply = service.generate({"mode": "prompt", "prompt": "frozen permafrost", "guide": png(ship_cell()), "guideKind": "ship"})
+        tries = service._found(reply["batch"])
+        tries._drawing and tries._drawing.join()
+        service.generate({"mode": "prompt", "batch": reply["batch"]})
+        self.assertTrue(all(len(e["description"]) <= graphics.EDIT_MAX for e in self.edits))
+
+
+class NewShips(unittest.TestCase):
+    """New spaceship (stock-style batches) and Make anything (pixflux), no picture to restyle."""
+
+    def setUp(self):
+        service._tries.clear()
+        service._next_paid = 0
         self.sent = []
         art = Image.new("RGBA", (36, 36))
         for y in range(6, 30):
@@ -198,73 +278,22 @@ class GuidedShips(unittest.TestCase):
             tries._drawing.join()
         return Image.open(io.BytesIO(base64.b64decode(reply["sheet"]))).convert("RGBA")
 
-    def _drawn(self, body):
-        """service.generate with PixelLab's one-picture endpoint mocked: (reply, the request sent)."""
-        art = Image.new("RGBA", (128, 128))
-        art.paste((90, 160, 220, 255), (40, 30, 88, 100))
-        with mock.patch("requests.post", return_value=mock.Mock(ok=True, status_code=200, json=lambda: {"image": {"base64": png(art)}})) as post:
-            reply = service.generate(body)
-        return reply, post.call_args.kwargs["json"]
-
-    def test_a_spaceship_over_a_default_ship_starts_from_its_shape(self):
-        """Draw it as A spaceship + Default Warbird: one drawing from the Warbird's shape, coloured as described."""
-        reply, body = self._drawn({"mode": "prompt", "prompt": "sparkling blue icy spikes", "guide": png(ship_cell()),
-                                   "guideKind": "ship", "palette": "default"})
-        self.assertEqual(self.sent, [], "not the stock-style batches")
-        self.assertIn("sparkling blue icy spikes", body["description"])
-        self.assertEqual(body["init_image_strength"], shipgen.GUIDE_STRENGTH)
-        init = Image.open(io.BytesIO(base64.b64decode(body["init_image"]["base64"]))).convert("RGBA")
-        self.assertTrue(is_grey(init), "the Warbird's shape and shading, not its grey and white paint")
-        sheet = Image.open(io.BytesIO(base64.b64decode(reply["sheet"]))).convert("RGBA")
-        blues = [c for c in colours_in(sheet) if c[2] > max(c[0], c[1]) + 20]
-        self.assertTrue(blues, "the drawing's blue survives the game's palette")
-
-    def test_the_reference_palette_sends_the_reference_coloured(self):
-        _, body = self._drawn({"mode": "prompt", "prompt": "a gunship", "guide": png(ship_cell()), "guideKind": "ship", "palette": "reference"})
-        self.assertFalse(is_grey(Image.open(io.BytesIO(base64.b64decode(body["init_image"]["base64"]))).convert("RGBA")))
-
-    def test_a_bomb_as_the_reference_is_blown_up(self):
-        bomb = graphics.reference_cell("bombs", graphics.load_template(stock("bombs")))
-        _, body = self._drawn({"mode": "prompt", "prompt": "a round ship", "guide": png(bomb), "guideKind": "bombs"})
-        box = Image.open(io.BytesIO(base64.b64decode(body["init_image"]["base64"]))).getchannel("A").getbbox()
-        self.assertGreater(box[2] - box[0], 60)
-
     def test_a_named_palette_on_stock_style_ships_and_another_take(self):
         reply = service.generate({"mode": "prompt", "prompt": "a bronze gunship", "palette": "ember"})
         self.assertLessEqual(colours_in(self._sheet(reply)), set(palettes.NAMED["ember"]))
         again = service.generate({"mode": "prompt", "batch": reply["batch"]})
         self.assertLessEqual(colours_in(self._sheet(again)), set(palettes.NAMED["ember"]), "Another take keeps it")
 
-    def test_no_reference_no_palette_is_as_before(self):
+    def test_no_palette_is_as_before(self):
         self._sheet(service.generate({"mode": "prompt", "prompt": "a bronze gunship"}))
         self.assertTrue(self.sent[0]["description"].startswith("An original design"))
 
-    def test_what_i_describe_with_a_reference_starts_from_it(self):
-        """Draw it as: What I describe (creative) over a reference: PixelLab's drawing starts from the reference."""
+    def test_make_anything_has_no_init_image(self):
         art = Image.new("RGBA", (128, 128))
         art.paste((200, 60, 40, 255), (40, 30, 88, 100))
         with mock.patch("requests.post", return_value=mock.Mock(ok=True, status_code=200, json=lambda: {"image": {"base64": png(art)}})) as post:
-            reply = service.generate({"mode": "prompt", "prompt": "a white cat", "creative": True,
-                                      "guide": png(ship_cell()), "guideKind": "ship", "palette": "ice"})
-        body = post.call_args.kwargs["json"]
-        self.assertIn("init_image", body)
-        self.assertTrue(is_grey(Image.open(io.BytesIO(base64.b64decode(body["init_image"]["base64"]))).convert("RGBA")))
-        self.assertEqual(body["init_image_strength"], shipgen.GUIDE_STRENGTH)
-        self.assertIn("a white cat", body["description"])
-        sheet = Image.open(io.BytesIO(base64.b64decode(reply["sheet"]))).convert("RGBA")
-        self.assertLessEqual(colours_in(sheet), set(palettes.NAMED["ice"]))
-
-    def test_what_i_describe_without_a_reference_has_no_init_image(self):
-        art = Image.new("RGBA", (128, 128))
-        art.paste((200, 60, 40, 255), (40, 30, 88, 100))
-        with mock.patch("requests.post", return_value=mock.Mock(ok=True, status_code=200, json=lambda: {"image": {"base64": png(art)}})) as post:
-            service.generate({"mode": "prompt", "prompt": "a white cat", "creative": True})
+            service.generate({"mode": "prompt", "prompt": "a white cat", "creative": True, "palette": "ice"})
         self.assertNotIn("init_image", post.call_args.kwargs["json"])
-
-    def test_a_font_cant_guide_a_ship(self):
-        with self.assertRaises(service.Refused):
-            service.generate({"mode": "prompt", "prompt": "x", "guide": png(ship_cell()), "guideKind": "tallfont"})
-        self.assertEqual(self.sent, [])
 
 
 if __name__ == "__main__":

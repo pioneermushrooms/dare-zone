@@ -21,6 +21,7 @@ import colorsys
 import io
 import math
 import random
+import time
 from dataclasses import dataclass
 
 import requests
@@ -1258,9 +1259,110 @@ CLEAN_PROMPT = (
     "No text, no frame, no grid, no scenery, no shadow."
 )
 REFERENCE_STRENGTH = 300  # how closely a Use a reference drawing keeps to the picture it starts from (1-999)
-# The new-picture window's Use a reference: the reference gives the shape and shading (sent without its
-# colours unless they are the palette), the description changes it and says the colours.
-GUIDE_STRENGTH = 450
+
+# ---- Restyle: one of the game's or the pilot's pictures redrawn in a theme (PixelLab's edit-image) ----
+# Tried 2026-12-02: create-image-pixflux with that picture as its init image hands the picture back at any
+# strength (150-500); edit-image redraws it, keeping the silhouette. It has no strength, only how closely to
+# follow the words. Tried on live: the picture filling the canvas with a plain "themed reskin of this exact
+# spaceship" brief keeps the shape (Permafrost Warbird and Spider); the picture small with room around it and
+# "add parts that stick out" loses the shape entirely (an ice blob, a fish, a beetle).
+EDIT_URL = "https://api.pixellab.ai/v2/edit-image"
+JOB_URL = "https://api.pixellab.ai/v2/background-jobs/{job_id}"
+RESTYLE_PROMPT = (
+    "A {description} themed reskin of this exact top-down {thing} sprite. Keep its silhouette{parts} where "
+    "they are{facing}. Change its colours, materials and patterns to the theme, and add a few small themed "
+    "details. Pixel art, crisp dark outline."
+)
+EDIT_MAX = 500  # edit-image refuses a longer description (HTTP 422)
+RESTYLE_MAX = 150  # a Restyle description, so the brief and Another take's words still fit in EDIT_MAX
+RESTYLE_FILL = 0.85  # how much of the canvas the picture takes (smaller lets PixelLab lose its shape)
+RESTYLE_GUIDANCE = 8  # how closely to follow the words (1-10; edit-image's own default)
+# What a picture of each kind is called in the restyle brief.
+THINGS = {"ship": "spaceship", "bullets": "energy bullet", "bombs": "bomb", "mines": "space mine",
+          "shrapnel": "shrapnel shard", "prizes": "power-up item", "powerb": "ball", "flag": "flag",
+          "shield": "shield bubble", "super": "power-up ring", "warppnt": "warp point", "over1": "asteroid",
+          "over2": "asteroid", "over3": "asteroid", "over4": "space station", "over5": "wormhole",
+          "goal": "goal tile", "wall": "wall brick", "explode0": "spark", "explode1": "explosion",
+          "explode2": "explosion", "empburst": "electric burst", "warp": "warp flash", "repel": "shockwave ring",
+          "rocket": "rocket flash", "exhaust": "exhaust puff"}
+
+
+def _poll(job: str, headers: dict, timeout: float = 120) -> Image.Image:
+    deadline = time.monotonic() + timeout
+    while True:
+        time.sleep(2)
+        r = requests.get(JOB_URL.format(job_id=job), headers=headers, timeout=(10, 30))
+        if not r.ok:
+            raise RuntimeError(f"PixelLab returned HTTP {r.status_code}.")
+        data = r.json()
+        if data.get("status") == "completed":
+            last = data.get("last_response") or {}
+            item = (last.get("images") or [last.get("image")])[0] or {}
+            raw = base64.b64decode(item.get("base64", ""))
+            with Image.open(io.BytesIO(raw), formats=("PNG",)) as img:
+                return img.convert("RGBA")
+        if data.get("status") not in (None, "processing", "pending", "queued"):
+            raise RuntimeError("PixelLab couldn't draw that. Try again.")
+        if time.monotonic() > deadline:
+            raise RuntimeError("PixelLab took too long. Try again.")
+
+
+def restyle_brief(description: str, kind: str = "ship") -> str:
+    """The edit-image description for `description`, trimmed (at a word) so it fits EDIT_MAX."""
+    ship = kind == "ship"
+    fill = dict(thing=THINGS.get(kind, "game sprite"), parts=", wings, cockpit and engines" if ship else " and layout",
+                facing=", nose pointing up" if ship else "")
+    room = EDIT_MAX - len(RESTYLE_PROMPT.format(description="", **fill))
+    text = " ".join(description.split())
+    if len(text) > room:
+        text = text[:room].rsplit(" ", 1)[0].rstrip(",.;:")
+    return RESTYLE_PROMPT.format(description=text, **fill)
+
+
+def restyle_picture(picture: Image.Image, description: str, kind: str = "ship", seed: int | None = None) -> Image.Image:
+    """`picture` (one frame, any size) redrawn as `description` by PixelLab's edit-image (one paid call), cropped
+    to what it drew and made square, as pixel_lab_sprite's pictures are."""
+    pic = picture.convert("RGBA")
+    box = pic.getchannel("A").getbbox()
+    if box is None:
+        raise GraphicError("That picture is empty.")
+    pic = pic.crop(box)
+    size = 128
+    k = max(1, int(size * RESTYLE_FILL) // max(pic.size))
+    up = pic.resize((pic.width * k, pic.height * k), Image.NEAREST) if k > 1 else pic
+    if max(up.size) > size * RESTYLE_FILL:
+        s = size * RESTYLE_FILL / max(up.size)
+        up = up.resize((max(1, round(up.width * s)), max(1, round(up.height * s))), Image.LANCZOS)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.alpha_composite(up, ((size - up.width) // 2, (size - up.height) // 2))
+    buf = io.BytesIO()
+    canvas.save(buf, "PNG")
+    thing = THINGS.get(kind, "game sprite")
+    body = {
+        "image": {"type": "base64", "base64": base64.b64encode(buf.getvalue()).decode()},
+        "image_size": {"width": size, "height": size}, "width": size, "height": size,
+        "description": restyle_brief(description, kind),
+        "no_background": True, "text_guidance_scale": RESTYLE_GUIDANCE,
+    }
+    if seed is not None:
+        body["seed"] = seed
+    headers = {"Authorization": f"Bearer {shipgen._api_key()}"}
+    response = requests.post(EDIT_URL, headers=headers, json=body, timeout=(10, 60))
+    if response.status_code == 402:
+        raise RuntimeError("PixelLab is out of credits.")
+    if response.status_code == 429:
+        raise RuntimeError("PixelLab is rate limited. Try again shortly.")
+    if not response.ok:
+        raise RuntimeError(f"PixelLab returned HTTP {response.status_code}.")
+    img = _poll(response.json()["background_job_id"], headers)
+    drawn = img.getchannel("A").getbbox()
+    if drawn is None:
+        raise RuntimeError("The drawing came back empty. Try another description.")
+    img = img.crop(drawn)
+    side = max(img.size)
+    square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    square.alpha_composite(img, ((side - img.width) // 2, (side - img.height) // 2))
+    return square
 
 
 def reference_cell(kind: str, sheet: Image.Image, rows=None) -> Image.Image:
@@ -1293,7 +1395,7 @@ def draw_picture(kind: str, description: str, seed: int | None = None, look: Loo
     The game's look asks for the sheet's thing (BRIEFS: a round bomb...); Start clean for the subject
     itself; Use a reference starts from `reference` (one cell of a picture of the pilot's). `guide`
     (the new-picture window's Use a reference: any picture palettes.guided_by allows, a ship for a
-    bomb...) is the picture it starts from in any look, guiding its layout and colours."""
+    bomb...) is redrawn in the description instead (Restyle: restyle_picture)."""
     if not promptable(kind):
         raise GraphicError("That graphic can't be drawn from a description.")
     if kind == DIGITS:
@@ -1302,10 +1404,10 @@ def draw_picture(kind: str, description: str, seed: int | None = None, look: Loo
     size = 64 if px <= 48 else 128
     effect = kind in BURST_SHEETS
     clean = look.clean and not effect
+    if guide is not None and kind in THINGS:
+        return restyle_picture(guide, description, kind, seed=seed)
     init = _init_image(reference, size) if clean and look.mode == "reference" and reference is not None else None
     strength = REFERENCE_STRENGTH
-    if init is None and guide is not None:
-        init, strength = _init_image(guide, size), GUIDE_STRENGTH
     return pixel_lab_sprite(
         description if clean else sprite_description(kind, description), px=px,
         prompt=EFFECT_PROMPT if effect else CLEAN_PROMPT if clean else SPRITE_PROMPT,

@@ -75,21 +75,8 @@ HEADING_REQUIREMENT = (
 )
 
 
-def _guide_init(guide: Image.Image, size: int = 128) -> dict:
-    """A reference picture (Use a reference) blown up with hard pixels on a size x size canvas, as
-    PixelLab takes an init image."""
-    s = max(1, size * 3 // (4 * max(guide.size)))
-    big = guide.convert("RGBA").resize((guide.width * s, guide.height * s), Image.NEAREST)
-    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    canvas.alpha_composite(big, ((size - big.width) // 2, (size - big.height) // 2))
-    return {"type": "base64", "base64": base64.b64encode(_encode(canvas, "PNG")).decode()}
-
-
-GUIDE_STRENGTH = 450  # how closely a drawing keeps to the reference's shape (1-999): close, with room for new colours
-
-
 def _pixel_lab_ship(
-    description: str, *, variation: bool = False, creative: bool = False, guide: Image.Image | None = None
+    description: str, *, variation: bool = False, creative: bool = False
 ) -> Image.Image:
     template = CREATIVE_PROMPT if creative else PROMPT
     prompt = template.format(description=description)
@@ -110,13 +97,8 @@ def _pixel_lab_ship(
         "image_size": {"width": 128, "height": 128},
         "no_background": True,
     }
-    if creative and guide is not None:
-        # Use a reference: the picture the pilot chose guides the shape (the description, the colours).
-        payload.update(init_image=_guide_init(guide), init_image_strength=GUIDE_STRENGTH)
     if not creative:
-        # A spaceship: from the pilot's reference when there is one, else a plain nose-up hull plan.
-        plan = guide is None
-        guide = _ship_plan_reference(description, variation=variation) if plan else guide
+        guide = _ship_plan_reference(description, variation=variation)
         payload.update(
             description=payload["description"] + (
                 " Preserve the overhead projection of the reference. Apply the requested "
@@ -129,8 +111,8 @@ def _pixel_lab_ship(
             init_image={
                 "type": "base64",
                 "base64": base64.b64encode(_encode(guide, "PNG")).decode(),
-            } if plan else _guide_init(guide),
-            init_image_strength=700 if plan else GUIDE_STRENGTH,
+            },
+            init_image_strength=700,
         )
     response = requests.post(
         API_URL,
@@ -431,10 +413,9 @@ def generate_ship(
     *,
     variation: bool = False,
     creative: bool = False,
-    guide: Image.Image | None = None,
 ) -> tuple[dict[str, bytes], int | None]:
     if description:
-        source = _pixel_lab_ship(description, variation=variation, creative=creative, guide=guide)
+        source = _pixel_lab_ship(description, variation=variation, creative=creative)
         seed = None
     else:
         seed = seed if seed is not None else random.SystemRandom().randrange(2**31)

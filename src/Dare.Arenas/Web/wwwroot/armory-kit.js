@@ -1200,20 +1200,36 @@ window.ArmoryKit = (() => {
     return row;
   }
 
+  // The three ways a prompt is read in the new-picture windows: Make anything (just what's described: "a
+  // white cat" is a white cat), New spaceship / New bomb... (the kind's own thing in the game's style,
+  // shaped by the words) and Restyle (a picture of the game's or the pilot's redrawn in the words, keeping
+  // its shape: PixelLab's edit-image). Restyle shows the picture picker (guideChoice).
+  const NOUN = { ship: "spaceship", bullets: "bullet", bombs: "bomb", mines: "mine", shrapnel: "shrapnel", prizes: "prize",
+    powerb: "powerball", flag: "flag", shield: "shield", super: "power-up ring", warppnt: "warp point", goal: "goal tile", wall: "wall brick" };
   /**
-   * Fills `box` with Draw it as: What I describe (the default) or the kind's own thing (A bomb, A spaceship)
-   * for `kind`, hidden when the kind has no such choice (effects, rocks, digits). Returns () => the request
-   * fields: { look } for a sheet; for a ship { creative: true } when drawing just what's described.
+   * Fills `box` with Make: Make anything (the default), New <kind> (ships and the sprite sheets) and Restyle
+   * (when `guide`, from guideChoice, can restyle this kind); hidden when there's only the one way. Switching
+   * to Restyle opens guide's picker. Returns () => the request fields: { look } for a sheet; for a ship
+   * { creative: true } when making anything.
    */
-  function lookChoice(box, kind) {
+  function lookChoice(box, kind, guide = null) {
     const ship = isShipKind(kind);
     kind = ship ? "ship" : kind;
-    let look = "clean";
+    const looks = ship || takesLook(kind);
+    const modes = [["anything", "Make anything", "Draws just what you describe: \"a white cat\" is a white cat"]];
+    if (looks) modes.push(["new", `New ${NOUN[kind] ?? "one"}`, ship ? "A new spaceship in the game's own style, shaped by your words"
+      : `A new ${NOUN[kind] ?? "one"} in the game's own look, each row styled like the stock ones (EMP crackle, bounce halo, level colours)`]);
+    if (guide?.canRestyle) modes.push(["restyle", ship ? "Restyle a ship" : `Restyle ${NOUN[kind] ? `a ${NOUN[kind]}` : "one"}`,
+      "Pick one of the game's pictures or one of yours and redraw it in your words, keeping its shape"]);
+    let mode = "anything";
     box.replaceChildren();
-    box.hidden = !ship && !takesLook(kind);
-    if (box.hidden) return () => ({});
-    box.append(toggles("Draw it as", drawAs(kind), look, (v) => { look = v; }));
-    return () => (ship ? (look === "clean" ? { creative: true } : {}) : { look });
+    box.hidden = modes.length < 2;
+    guide?.setRestyle(false);
+    if (!box.hidden) box.append(toggles("Make", modes, mode, (v) => { mode = v; guide?.setRestyle(v === "restyle"); }));
+    return () => {
+      if (ship) return mode === "anything" ? { creative: true } : {};
+      return looks ? { look: mode === "new" ? "game" : "clean" } : {};
+    };
   }
 
   // ---- the type editor: one type, a whole row of them (EMP, every level) or the whole sheet restyled ----
@@ -1299,20 +1315,16 @@ window.ArmoryKit = (() => {
   async function restyle(body, label) {
     const sel = typeSel();
     if (!ted.restyleUrl) { typeNote("Restyling isn't available here.", false); return; }
-    // Use a reference: with What I describe, drawn over the picture (look "reference", as before); with the
-    // game's look, that picture guides the drawing (one frame of it as "guide", as the new-picture window sends).
-    const req = { ...ted.fields, ...body, base: await pngB64(ted.sheet), look: ted.useRef && ted.look === "clean" ? "reference" : ted.look,
+    // Use a reference: that picture (one frame of it) is restyled in the words (PixelLab's edit-image), then
+    // made into the rows picked as Draw it as says.
+    const req = { ...ted.fields, ...body, base: await pngB64(ted.sheet), look: ted.look,
       halo: ted.deco.halo, crackle: ted.deco.crackle, tints: ted.deco.tints };
     if (sel.rows) req.rows = sel.rows;
     if (body.mode === "prompt" && !body.batch && ted.useRef && ted.ref) {
       try {
-        const ref = await load(ted.ref);
-        if (ted.look === "clean") req.reference = await pngB64(ref);
-        else {
-          const frame = guideFrame(ref, ted.kind);
-          const blob = await new Promise((done) => frame.toBlob(done, "image/png"));
-          req.guide = toB64(new Uint8Array(await blob.arrayBuffer())); req.guideKind = ted.kind;
-        }
+        const frame = guideFrame(await load(ted.ref), ted.kind);
+        const blob = await new Promise((done) => frame.toBlob(done, "image/png"));
+        req.guide = toB64(new Uint8Array(await blob.arrayBuffer())); req.guideKind = ted.kind;
       } catch { typeNote("Couldn't load that reference.", false); return; }
     }
     const mine = ted, drawing = body.mode === "prompt";
@@ -1661,7 +1673,7 @@ dialog.akdraftask::backdrop { background:#000a; }
   ];
   const BURSTY = new Set(GUIDE_EFFECTS);
   const DEFAULT_SHIPS = "/account/default-ships.png"; // the eight stock ships nose up, 36x36 each (ships.bm2's frame 0)
-  const guideMemory = { on: false, tab: "defaults", palette: "none" }; // kept between windows on one page
+  const guideMemory = { tab: "defaults", palette: "none" }; // kept between windows on one page
   let guideLists = null; // { at, promise } of the pilot's Armory and ships, fetched once a minute at most
 
   function guideStyles() {
@@ -1725,10 +1737,11 @@ dialog.akdraftask::backdrop { background:#000a; }
   }
 
   /**
-   * Fills `box` with Use a reference (a toggle that opens a picker: Defaults, the game's own pictures, and
-   * Armory, the pilot's, of `kind` and the kinds that may guide it, one kind at a time) and Palette. Hidden
-   * when `kind` takes neither. Returns async () => the request fields ({ guide?, guideKind?, palette? });
-   * it throws with a message for the pilot when the choice can't be sent (no reference picked).
+   * Fills `box` with the picture to restyle (a picker shown while Make is on Restyle: Defaults, the game's own
+   * pictures, and Armory, the pilot's, of `kind` and the kinds that may be restyled into it, one kind at a
+   * time; the first one is picked to start with) and Palette. Returns async () => the request fields
+   * ({ guide?, guideKind?, palette? }), with .canRestyle and .setRestyle(on) for lookChoice; it throws with a
+   * message for the pilot when the choice can't be sent.
    */
   function guideChoice(box, kind) {
     guideStyles();
@@ -1737,7 +1750,7 @@ dialog.akdraftask::backdrop { background:#000a; }
     box.replaceChildren();
     box.classList.add("akguide");
     box.hidden = false;
-    const state = { on: guideMemory.on && kinds.length > 0, tab: guideMemory.tab, show: kind, picked: null, palette: guideMemory.palette };
+    const state = { on: false, tab: guideMemory.tab, show: kind, picked: null, palette: guideMemory.palette };
     // ---- the palette ----
     const pal = el("select", { "data-dd": "", "aria-label": "Palette" }, ...PALETTES.map(([v, t, title]) => {
       const o = el("option", { value: v, text: t }); if (title) o.title = title; return o;
@@ -1757,14 +1770,12 @@ dialog.akdraftask::backdrop { background:#000a; }
     };
     pal.addEventListener("change", () => { state.palette = guideMemory.palette = pal.value; paintSwatch(); });
     const palRow = el("div", { class: "akguiderow" }, el("span", { class: "turnlabel", text: "Palette" }), pal, swatch);
-    // ---- the reference ----
-    const on = el("input", { type: "checkbox" });
+    // ---- the picture to restyle ----
     const chosen = el("span", { class: "akguidechosen" });
-    const refRow = el("div", { class: "akguiderow" }, el("label", { class: "akguideon", title: "Draw it from one of the game's pictures or one of yours: it keeps that one's shape; your description says the colours (or pick The reference's colours)" }, on, " Use a reference"), chosen);
-    const picker = el("div", { class: "akguidepicker" });
+    const refRow = el("div", { class: "akguiderow", hidden: "" }, el("span", { class: "turnlabel", text: "Restyle" }), chosen);
+    const picker = el("div", { class: "akguidepicker", hidden: "" });
     if (kinds.length) box.append(refRow, picker);
     box.append(palRow);
-    if (!kinds.length) box.append(el("p", { class: "akguidenote", text: "This one takes no reference picture, only a palette." }));
     const label = (k, lists) => (k === "ship" ? "Ships" : lists?.armory?.kinds?.find((x) => x.name === k)?.label ?? k);
     const showChosen = () => {
       chosen.replaceChildren();
@@ -1774,7 +1785,7 @@ dialog.akdraftask::backdrop { background:#000a; }
       chosen.append(c, state.picked.name);
     };
     async function renderPicker() {
-      picker.hidden = !state.on;
+      picker.hidden = refRow.hidden = !state.on;
       showChosen(); syncPalette();
       if (!state.on) return;
       const lists = await guideSources();
@@ -1803,9 +1814,9 @@ dialog.akdraftask::backdrop { background:#000a; }
         for (const it of lists.armory?.items ?? []) if (it.kind === state.show && !(it.cells && it.cells.length)) entries.push({ name: it.name, url: `/account/api/armory/sheet?id=${it.id}`, kind: it.kind });
       }
       const others = shown.filter((k) => k !== kind).map((k) => label(k, lists).toLowerCase());
-      const note = el("p", { class: "akguidenote", text: others.length ? `Also works as a reference here: ${others.join(", ")}.` : "" });
+      const note = el("p", { class: "akguidenote", text: others.length ? `You can also restyle one of these: ${others.join(", ")}.` : "" });
       if (!entries.length) grid.append(el("p", { class: "akguidenote", text: state.tab === "armory" ? (lists.armory || lists.yard ? "None of yours of this kind yet." : "Sign in to use your own pictures.") : "No default for this kind." }));
-      for (const e of entries) {
+      entries.forEach((e, n) => {
         const key = `${e.url}#${e.crop ?? ""}`;
         const b = el("button", { type: "button", class: "akguidepick", title: e.name, "aria-label": e.name, "aria-pressed": String(state.picked?.key === key) });
         const thumb = el("canvas", { width: "40", height: "40" });
@@ -1816,30 +1827,33 @@ dialog.akdraftask::backdrop { background:#000a; }
           const k = Math.min(40 / frame.width, 40 / frame.height), g = thumb.getContext("2d");
           g.imageSmoothingEnabled = false;
           g.drawImage(frame, (40 - frame.width * k) / 2, (40 - frame.height * k) / 2, frame.width * k, frame.height * k);
-          b.addEventListener("click", () => {
+          const pick = () => {
             state.picked = { key, frame, kind: e.kind, name: e.name };
             for (const o of grid.querySelectorAll(".akguidepick")) o.setAttribute("aria-pressed", String(o === b));
             showChosen(); paintSwatch();
-          });
+          };
+          b.addEventListener("click", pick);
+          if (!state.picked && n === 0) pick(); // something to restyle from the start: the first one
         }).catch(() => { b.disabled = true; b.title = `${e.name}: couldn't load it`; });
-      }
+      });
       picker.replaceChildren(el("div", { class: "akguiderow" }, tabs, which), grid, note);
       window.Dropdown?.enhance?.(which);
     }
-    on.checked = state.on;
-    on.addEventListener("change", () => { state.on = guideMemory.on = on.checked; void renderPicker(); });
     void renderPicker();
-    return async () => {
+    const fields = async () => {
       const out = {};
       if (state.palette !== "none") out.palette = state.palette;
       if (state.on) {
-        if (!state.picked) throw new Error("Pick a reference picture, or turn Use a reference off.");
+        if (!state.picked) throw new Error("Pick the picture to restyle.");
         const blob = await new Promise((done) => state.picked.frame.toBlob(done, "image/png"));
         out.guide = toB64(new Uint8Array(await blob.arrayBuffer()));
         out.guideKind = state.picked.kind;
       }
       return out;
     };
+    fields.canRestyle = kinds.length > 0;
+    fields.setRestyle = (on) => { state.on = !!on && kinds.length > 0; void renderPicker(); };
+    return fields;
   }
 
   // ---- how a new picture turns: a choice shown before it's kept ----
