@@ -1482,10 +1482,10 @@ def _hard(img: Image.Image) -> Image.Image:
     return out
 
 
-def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
+def turn_sheet(kind: str, data: bytes, how: str, strength: float | None = None) -> bytes:
     """The sheet remade turning `how` from its first frame (tumbling rows, or every frame of an
     asteroid), or a ship's headings "relit" (every pixel kept, only its light changed); "plain" is
-    the ship as it is. Raises GraphicError."""
+    the ship as it is; `strength` (0..1) is how strong a ship's shine is. Raises GraphicError."""
     import relief  # numpy: only loaded when a turn is asked for
 
     if how not in turnable(kind):
@@ -1499,7 +1499,8 @@ def turn_sheet(kind: str, data: bytes, how: str) -> bytes:
         c, cols = shipgen.CELL, shipgen.SHEET_COLUMNS
         boxes = [(i % cols * c, i // cols * c, i % cols * c + c, i // cols * c + c) for i in range(shipgen.HEADINGS)]
         out = img.copy()
-        for box, frame in zip(boxes, relief.relight([img.crop(b) for b in boxes])):
+        shine = relief.SHINE if strength is None else strength
+        for box, frame in zip(boxes, relief.relight([img.crop(b) for b in boxes], shine)):
             out.paste(frame, box[:2])
         return encode(out)
     sheet = SHEETS[kind]

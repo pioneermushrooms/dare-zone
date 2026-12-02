@@ -1418,15 +1418,17 @@ window.ArmoryKit = (() => {
     box.replaceChildren();
     box.hidden = !made;
     const cache = new Map([[made, original]]);
+    let strength = 60; // a ship's shine, 0..100
     const turned = async (how) => {
-      if (!cache.has(how)) {
+      const key = how === "relit" ? `relit:${strength}` : how;
+      if (!cache.has(key)) {
         const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ kind, name: kind, sheet: toB64(original), turn: how }) });
+          body: JSON.stringify({ kind, name: kind, sheet: toB64(original), turn: how, ...(how === "relit" ? { strength } : {}) }) });
         const body = await r.json().catch(() => ({}));
         if (!r.ok || body.ok === false || !body.sheet) throw new Error(body.message || "Couldn't turn it that way.");
-        cache.set(how, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
+        cache.set(key, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
       }
-      return cache.get(how);
+      return cache.get(key);
     };
     turned.made = made;
     const buttons = [];
@@ -1448,7 +1450,15 @@ window.ArmoryKit = (() => {
       return row;
     };
     if (ship) {
-      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "A small glint that slides across the hull as the ship turns"]], made, onPick));
+      const slider = el("input", { type: "range", min: "0", max: "100", step: "5", value: String(strength), class: "turnslider", "aria-label": "Shine strength" });
+      const shown = el("span", { class: "turnvalue", text: `${strength}%` });
+      const strong = el("div", { class: "turnrow" }, el("span", { class: "turnlabel", text: "Strength" }), slider, shown);
+      strong.hidden = true;
+      slider.addEventListener("input", () => { shown.textContent = `${slider.value}%`; });
+      slider.addEventListener("change", () => { strength = +slider.value; onPick("relit"); });
+      buttons.push(slider);
+      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "A small glint in the hull's own colours that slides across it as the ship turns"]],
+        made, (value) => { strong.hidden = value !== "relit"; onPick(value); }), strong);
       return turned;
     }
     const rock = kind in { over1: 1, over2: 1, over3: 1 };

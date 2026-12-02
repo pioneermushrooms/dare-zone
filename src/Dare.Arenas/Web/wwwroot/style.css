@@ -1295,6 +1295,8 @@ body[data-page="friends"] .page-head { width:min(720px, calc(100% - 32px)); marg
 .turnbtn:hover:not(:disabled) { border-color:var(--accent, #f0b43c); }
 .turnpick .turnbtn[aria-pressed="true"], .turnpick .turnbtn[aria-pressed="true"]:hover { background:var(--accent, #f0b43c); border-color:var(--accent, #f0b43c); color:#10151d; font-weight:600; }
 .turnbtn:disabled { opacity:.55; cursor:progress; }
+.turnslider { width:min(220px, 50vw); accent-color:var(--accent, #f0b43c); }
+.turnvalue { min-width:3em; color:var(--dim, #9fb0c3); font-variant-numeric:tabular-nums; font-size:.9rem; }
 
 /* The type editor (armory-kit.js editTypes): a type, a row of them or the whole sheet picked to restyle. */
 .aktypedit .akteditgrid canvas { width:52px; height:52px; }
