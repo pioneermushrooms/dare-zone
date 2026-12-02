@@ -35,6 +35,7 @@ public sealed partial class ArenaOwnership
         Add("weblogin", Command_weblogin);
         Add("bots", Command_bots);
         Add("gamemode", Command_gamemode); // anyone sees the arena's game mode; owners and co-mods list and switch
+        Add("script", Command_script); // owners and co-mods in their draft; smod+ ?script off <arena> (checked in the handler)
 
         // voice menu (any player; the Dare client's V menu sends these)
         Add("v", Command_v);
@@ -65,6 +66,7 @@ public sealed partial class ArenaOwnership
 
         // staff overrides (smod and up: cmd_arenaadmin)
         Add("arenaadmin", Command_arenaadmin);
+        Add("scriptinfo", Command_scriptinfo);
     }
 
     private void Add(string name, CommandDelegate handler)

@@ -1,9 +1,11 @@
 ; groupdef.dir/arenaadmin  (Dare.Arenas)
 ; Staff overrides for player-owned arenas (?arenaadmin suspend|revive|transfer|archive), creating
-; an arena directly (?createarena, also the web staff view), and the
+; an arena directly (?createarena, also the web staff view), the
+; script stats (?scriptinfo; ?script off <arena> checks cmd_arenaadmin in the handler), and the
 ; right to change/remove the arena-scoped owner and co-mod groups by hand (?setgroup/?rmgroup).
 ; Included by [smod] and [sysop] in groupdef.conf only.
 cmd_arenaadmin
 cmd_createarena
 higher_than_arenaowner
 higher_than_arenamod
+cmd_scriptinfo

@@ -26,3 +26,4 @@ cmd_friends
 cmd_join
 cmd_play
 cmd_gamemode
+cmd_script

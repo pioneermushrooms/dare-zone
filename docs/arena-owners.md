@@ -137,6 +137,40 @@ one-time link, valid 10 minutes). Your hub is <https://subspacefoundation.com/ar
   (super moderators and sysops, same as `?createarena`), every arena and the event log.
   Suspend, revive, transfer and archive stay in game (`?arenaadmin`).
 
+## Scripts (testing)
+
+An arena can have a **script**: a small Lua file, `game.lua`, that reacts to what happens in the
+arena (kills, flag captures, a timer) and can show messages, banners and HUD lines, keep scores,
+and save numbers per pilot (credits, streaks). For now scripts run **only in your draft** (`#name`),
+so you can try them out; the live arena runs nothing. Scripts are in testing: the way to save one
+is the web API (`POST /api/arena/script`), a script page on the arena editor is coming.
+
+What a script can't do, in plain words:
+
+- It can only use the game functions listed at `GET /api/arena/script/reference`; no files, no
+  network, no zone settings or other arenas.
+- Each time it runs it gets a small time and memory budget; together a script may use 20 ms in any
+  second. Three overruns inside a minute switch the script **off** (you get a message in game and
+  the reason shows in `?script`).
+- At most 10 messages a second (200 characters each), banners and HUD lines of 48 characters, and
+  8 repeating timers (`every`, at least 1 second).
+- `game.lua` is at most 64 KB; the script keeps at most 16 MB; saved data is at most 64 KB per
+  arena and 4 KB per pilot (saved at most every 5 seconds).
+- Saving checks the script first and tells you the line of a mistake ("game.lua line 12: ...").
+
+Commands, for owners and co-mods in the draft (or the live arena it belongs to):
+
+| Command | What it does |
+| --- | --- |
+| `?script` | Is it on, its last error, time used in the last second, memory. |
+| `?script on` / `?script off` | Switch the script on or off (it stays that way across restarts). |
+| `?script reload` | Read `game.lua` again. |
+
+Staff (super moderators and sysops): `?script off <arena>` switches any arena's script off, and
+`?scriptinfo [arena]` shows its numbers and the last 10 log lines. Only the owner can save a
+script or delete its saved data (`POST /api/arena/script/wipe`); co-mods can switch it on and off
+and read the log.
+
 ## Voice menu
 
 Pilots on the Dare client press **V** and a few letters to send spoken lines ("He's red!",

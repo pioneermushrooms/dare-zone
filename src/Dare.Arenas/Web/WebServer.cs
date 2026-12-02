@@ -535,6 +535,7 @@ internal sealed partial class WebServer : IDisposable
                 return await LibraryRouteAsync(req, path, method).ConfigureAwait(false)
                        ?? await SettingSetsRouteAsync(req, path, method).ConfigureAwait(false)
                        ?? await GameModesRouteAsync(req, path, method).ConfigureAwait(false)
+                       ?? await ScriptsRouteAsync(req, path, method).ConfigureAwait(false)
                        ?? await TilesetRouteAsync(req, path, method).ConfigureAwait(false)
                        ?? await LvzRouteAsync(req, path, method).ConfigureAwait(false)
                        ?? await GraphicsRouteAsync(req, path, method).ConfigureAwait(false)

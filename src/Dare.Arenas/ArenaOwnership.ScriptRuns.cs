@@ -226,10 +226,24 @@ public sealed partial class ArenaOwnership
 
     /// <summary>After the store's wipe of the arena's saved data: the running script forgets what it had loaded. Queued onto the main loop.</summary>
     internal void DiscardScriptData(string arenaName) =>
-        _mainloop.QueueMainWorkItem(name =>
-        {
-            if (_arenaManager.FindArena(name) is { } a && _scripts.TryGetValue(a, out var run)) run.Script.DiscardSavedData();
-        }, arenaName);
+        _mainloop.QueueMainWorkItem(DiscardNow, arenaName);
+
+    private void DiscardNow(string arenaName)
+    {
+        if (_arenaManager.FindArena(arenaName) is { } a && _scripts.TryGetValue(a, out var run)) run.Script.DiscardSavedData();
+    }
+
+    /// <summary>
+    /// Wipes the arena's saved script data (the owner API). Main loop only: the rows go and the running script forgets what it
+    /// had loaded in the same turn, so it can't flush them back.
+    /// </summary>
+    internal void WipeScriptData(string arenaName)
+    {
+        var key = _arenaManager.FindArena(arenaName)?.BaseName ?? arenaName;
+        Store.WipeScriptData(key);
+        DiscardNow(arenaName);
+        Log(LogLevel.Info, $"{{{arenaName}}} Script data wiped.");
+    }
 
     /// <summary>The map's label names for labels(), read off the main loop.</summary>
     private void LoadScriptLabels(Arena arena, ScriptRun run)
