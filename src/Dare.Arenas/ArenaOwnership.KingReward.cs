@@ -16,6 +16,7 @@ public sealed partial class ArenaOwnership
     private readonly Dictionary<Player, DateTime> _crownLost = new();
     private IAllPlayerStats? _allPlayerStats;
     private IScoreStats? _scoreStats;
+    private IArenaPlayerStats? _arenaPlayerStats; // this arena's kills and deaths for script payloads
 
     /// <summary>How recently a crown must have run out for its pilot to count among winners whose crowns expired together.</summary>
     private static readonly TimeSpan CrownsTogether = TimeSpan.FromSeconds(1);
@@ -24,6 +25,7 @@ public sealed partial class ArenaOwnership
     {
         _allPlayerStats = broker.GetInterface<IAllPlayerStats>();
         _scoreStats = broker.GetInterface<IScoreStats>();
+        _arenaPlayerStats = broker.GetInterface<IArenaPlayerStats>();
         CrownToggledCallback.Register(broker, Callback_KingCrownToggled);
         KothEndedCallback.Register(broker, Callback_KingEnded);
     }
@@ -34,6 +36,7 @@ public sealed partial class ArenaOwnership
         KothEndedCallback.Unregister(broker, Callback_KingEnded);
         if (_allPlayerStats is not null) broker.ReleaseInterface(ref _allPlayerStats);
         if (_scoreStats is not null) broker.ReleaseInterface(ref _scoreStats);
+        if (_arenaPlayerStats is not null) broker.ReleaseInterface(ref _arenaPlayerStats);
         _kingRewards.Clear();
         _crownLost.Clear();
     }

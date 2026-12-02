@@ -90,7 +90,7 @@ public sealed partial class ArenaOwnership
 
     private void Callback_HudPlayerAction(Player player, PlayerAction action, Arena? arena)
     {
-        if (action is PlayerAction.LeaveArena or PlayerAction.Disconnect) { _hudPlayers.Remove(player); _hudPlayerTexts.Remove(player); _scriptPersons.TryRemove(player, out _); }
+        if (action is PlayerAction.LeaveArena or PlayerAction.Disconnect) { _hudPlayers.Remove(player); _hudPlayerTexts.Remove(player); _scriptPersons.Remove(player); }
     }
 
     private bool HudHello(Player p) => _hudPlayers.ContainsKey(p);

@@ -337,10 +337,9 @@ public sealed partial class ArenaOwnership
 
     private void Callback_RulesKill(Arena arena, Player killer, Player killed, short bounty, short flagCount, short points, Prize green)
     {
-        // scripts hear every kill, rules or not; the callback can run on a network thread, so the event goes to the main loop
+        // scripts hear every kill, rules or not, and before the score or lives it causes
         if (HasScript(arena))
-            _mainloop.QueueMainWorkItem(x => ScriptEvent(x.arena, GameEvent.Of("pilot.killed", ("killer", ScriptPilotOf(x.killer)), ("killed", ScriptPilotOf(x.killed)), ("bounty", (int)x.bounty), ("flags", (int)x.flags))),
-                (arena, killer, killed, bounty, flags: flagCount));
+            ScriptEvent(arena, GameEvent.Of("pilot.killed", ("killer", ScriptPilotOf(killer)), ("killed", ScriptPilotOf(killed)), ("bounty", (int)bounty), ("flags", (int)flagCount)));
         if (!_rules.TryGetValue(arena, out var s)) return;
         if (s.Config.Rule == GameRule.None && !s.Config.Goals && s.Config.WinScore > 0 && killer != killed && killer.Freq != killed.Freq)
             RulesScore(arena, killer.Freq, 1, $"reaches {s.Config.WinScore} {s.Config.ScoreWord}");
@@ -356,8 +355,7 @@ public sealed partial class ArenaOwnership
     private void Callback_RulesShipFreq(Player player, ShipType newShip, ShipType oldShip, short newFreq, short oldFreq)
     {
         if (player.Arena is { } sa && HasScript(sa))
-            _mainloop.QueueMainWorkItem(x => ScriptEvent(x.sa, GameEvent.Of("pilot.ship", ("pilot", ScriptPilotOf(x.player)), ("ship", (int)x.newShip), ("old_ship", (int)x.oldShip), ("team", x.newFreq), ("old_team", x.oldFreq))),
-                (sa, player, newShip, oldShip, newFreq, oldFreq));
+            ScriptEvent(sa, GameEvent.Of("pilot.ship", ("pilot", ScriptPilotOf(player)), ("ship", (int)newShip), ("old_ship", (int)oldShip), ("team", newFreq), ("old_team", oldFreq)));
         if (player.Arena is not { } arena || !_rules.TryGetValue(arena, out var s) || s.Lives is null) return;
         if (newShip == ShipType.Spec) { s.Lives.Leave(player.Id); ClearTextTo(player, LivesTextId); CheckLastTeam(arena, s); }
         else if (oldShip == ShipType.Spec) LivesJoin(arena, s, player);
@@ -367,12 +365,7 @@ public sealed partial class ArenaOwnership
     private void Callback_RulesPlayerAction(Player player, PlayerAction action, Arena? arena)
     {
         if (arena is not null && HasScript(arena) && action is PlayerAction.EnterArena or PlayerAction.LeaveArena)
-            _mainloop.QueueMainWorkItem(x =>
-            {
-                ScriptEvent(x.arena, GameEvent.Of(x.enter ? "pilot.entered" : "pilot.left", ("pilot", ScriptPilotOf(x.player))));
-                if (!x.enter) _scriptPersons.TryRemove(x.player, out _); // the cache lives while they're in the arena
-            },
-                (arena, player, enter: action == PlayerAction.EnterArena));
+            ScriptEvent(arena, GameEvent.Of(action == PlayerAction.EnterArena ? "pilot.entered" : "pilot.left", ("pilot", ScriptPilotOf(player))));
         if (arena is null || !_rules.TryGetValue(arena, out var s)) return;
         // a game that can't run on this map yet says so to everyone who arrives (the arena message went out once)
         if (action == PlayerAction.EnterArena && MissingLabels(s) is { } what) _chat.SendMessage(player, $"{what} (map editor, Game labels).");

@@ -232,7 +232,7 @@ public sealed partial class ArenaOwnership
     private void Callback_RulesRegion(Player player, MapRegion region, short x, short y, bool entering)
     {
         if (player.Arena is { } arena && HasScript(arena) && region.Name is { Length: > 0 } label) // an unlabeled region isn't one of ours
-            _mainloop.QueueMainWorkItem(x => { if (x.p.Arena == x.arena) ScriptEvent(x.arena, GameEvent.Of(x.entering ? "label.entered" : "label.left", ("pilot", ScriptPilotOf(x.p)), ("label", x.label))); }, (p: player, arena, entering, label));
+            ScriptEvent(arena, GameEvent.Of(entering ? "label.entered" : "label.left", ("pilot", ScriptPilotOf(player)), ("label", label)));
         if (entering && player.Arena is not null) _mainloop.QueueMainWorkItem(p => { if (p.Arena is { } a) CheckCapture(a, p); }, player);
     }
 
@@ -250,7 +250,7 @@ public sealed partial class ArenaOwnership
             }
         }
         finally { arena.ReleaseInterface(ref game); }
-        foreach (var f in back) 
+        foreach (var f in back)
         {
             HudEvent(arena, "flag.returned", ("flag", f), ("pilot", null)); // timed out: no pilot
             RulesAnnounce(arena, $"{MapLabels.TeamName((short)f)}'s flag is home.");
@@ -286,8 +286,10 @@ public sealed partial class ArenaOwnership
         var team = MapLabels.TeamName(p.Freq);
         PayTeam(arena, p.Freq, s.Config.CaptureReward * captured.Count);
         RulesAnnounce(arena, $"{team} captured {string.Join(" and ", captured.Select(f => MapLabels.TeamName((short)f) + "'s flag"))}! ({p.Name})", force: true);
-        HudEvent(arena, "flag.captured", ("pilot", Pilot(arena, p)), ("team", p.Freq), ("flags", captured.Select(f => (short)f).ToList()),
-            ("label", s.Labels.FirstOrDefault(l => l.Kind == "base" && l.Team == p.Freq && map.FindRegionByName(arena, l.Name)?.ContainsCoordinate(tx, ty) == true)?.Name));
+        if (HasScript(arena)) // the flag list and the base's label are only for the script
+            HudEvent(arena, "flag.captured", ("pilot", ScriptPilotOf(p)), ("team", p.Freq), ("flags", captured.Select(f => (short)f).ToList()),
+                ("label", s.Labels.FirstOrDefault(l => l.Kind == "base" && l.Team == p.Freq && map.FindRegionByName(arena, l.Name)?.ContainsCoordinate(tx, ty) == true)?.Name));
+        else HudEvent(arena, "flag.captured");
         RulesScore(arena, p.Freq, captured.Count, $"captures {s.Config.WinScore} flags");
     }
 }

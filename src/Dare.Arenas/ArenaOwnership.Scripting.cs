@@ -9,28 +9,41 @@ namespace Dare.Arenas;
 
 // Arena scripts (S1). This part: the game events and their payloads. HudEvent (Hud.cs) hands every event to the
 // arena's timers and to ScriptEvent; the pilot, team, flag and label fields are the spec's Events table.
-// ScriptEvent is a no-op until the script host is wired in (Task 9), and it costs nothing in an arena with no script:
-// call sites build their payload through Pilot(arena, p), which is null when no script runs there, so no person
-// lookup (SQLite) or flag-game call is made, and the event is dropped on the first line of ScriptEvent.
+//
+// Threads and order: callbacks run on network threads as well as the main loop. A payload is captured at the moment of
+// the event, on the calling thread, from Player fields and the server's in-memory stats only (Pilot): no SQLite. ScriptEvent
+// then ALWAYS queues delivery to the main loop, one FIFO queue for every event, so scripts hear causes before effects
+// (the callbacks raise their script event before running the rules code that raises score.reached, pilot.out, ...).
+// On the main loop the pilots' saved-person ids are filled in (cached while the pilot is in the arena) and the event
+// goes to the script (Task 9; a no-op until then). With no script in the arena nothing is captured or queued.
 public sealed partial class ArenaOwnership
 {
-    /// <summary>Arenas with a running script (filled by the script host, Task 9). Mainloop only.</summary>
-    private readonly HashSet<Arena> _scriptArenas = [];
+    /// <summary>Arenas with a running script (the script host adds and removes them on the main loop; any thread may read).</summary>
+    private readonly ConcurrentDictionary<Arena, byte> _scriptArenas = new();
 
-    /// <summary>The person behind a pilot, looked up once while they are in the arena (null value: no account).</summary>
-    private readonly ConcurrentDictionary<Player, long?> _scriptPersons = new();
+    /// <summary>The person behind a pilot, looked up once while they are in the arena (null value: no account). Mainloop only.</summary>
+    private readonly Dictionary<Player, long?> _scriptPersons = new();
 
-    private bool HasScript(Arena arena) => _scriptArenas.Contains(arena);
+    private bool HasScript(Arena arena) => _scriptArenas.ContainsKey(arena);
 
     /// <summary>A pilot's read-only view for a payload; null (no work done) when no script runs in the arena.</summary>
     private ScriptPilot? Pilot(Arena arena, Player p) => HasScript(arena) ? ScriptPilotOf(p) : null;
 
+    /// <summary>The pilot as they are now, from Player fields and the arena's stats. PersonId is filled in later, on the main loop.</summary>
     private ScriptPilot ScriptPilotOf(Player p)
     {
-        var person = _scriptPersons.GetOrAdd(p, static (x, store) => x.Name is { } n ? store.PersonOfName(n) : null, Store);
         var pos = p.Position;
-        // kills and deaths: the server's arena stats aren't readable through the interfaces the plugin holds (IAllPlayerStats only writes), so 0
-        return new ScriptPilot(p.Id, p.Name ?? "?", (int)p.Ship, p.Freq, pos.X, pos.Y, (int)pos.Bounty, FlagsCarried(p), 0, 0, person);
+        var (kills, deaths) = KillsDeaths(p);
+        return new ScriptPilot(p.Id, p.Name ?? "?", (int)p.Ship, p.Freq, pos.X, pos.Y, (int)pos.Bounty, FlagsCarried(p), kills, deaths, null);
+    }
+
+    /// <summary>This arena's kills and deaths (the stats interval since the last reset); 0 if the stats aren't there.</summary>
+    private (int Kills, int Deaths) KillsDeaths(Player p)
+    {
+        if (_arenaPlayerStats is not { } stats) return (0, 0);
+        var kills = stats.TryGetStat(p, StatCodes.Kills, PersistInterval.Reset, out ulong k) ? k : 0;
+        var deaths = stats.TryGetStat(p, StatCodes.Deaths, PersistInterval.Reset, out ulong d) ? d : 0;
+        return ((int)Math.Min(kills, int.MaxValue), (int)Math.Min(deaths, int.MaxValue));
     }
 
     private static int FlagsCarried(Player p)
@@ -46,9 +59,27 @@ public sealed partial class ArenaOwnership
     private IReadOnlyList<ScriptPilot> Pilots(Arena arena, IEnumerable<Player> players) =>
         HasScript(arena) ? players.Select(ScriptPilotOf).ToList() : [];
 
-    /// <summary>Raise an event to the arena's script. A no-op until Task 9.</summary>
+    /// <summary>Raise an event to the arena's script: queued to the main loop, in order.</summary>
     private void ScriptEvent(Arena arena, GameEvent ev)
     {
         if (!HasScript(arena)) return;
+        _mainloop.QueueMainWorkItem(x => DeliverScriptEvent(x.arena, x.ev), (arena, ev));
+    }
+
+    private void DeliverScriptEvent(Arena arena, GameEvent ev)
+    {
+        if (!HasScript(arena)) return; // stopped meanwhile
+        var resolved = ev.MapPilots(p => p with { PersonId = PersonOf(arena, p) });
+        _ = resolved; // Task 9 hands it to the script
+    }
+
+    /// <summary>The saved person of a pilot. Cached only while that pilot is still in the arena (not for one who has left).</summary>
+    private long? PersonOf(Arena arena, ScriptPilot p)
+    {
+        var player = PlayersIn(arena, ships: false).FirstOrDefault(x => x.Id == p.Id && x.Name == p.Name);
+        if (player is not null && _scriptPersons.TryGetValue(player, out var cached)) return cached;
+        var person = Store.PersonOfName(p.Name);
+        if (player is not null) _scriptPersons[player] = person;
+        return person;
     }
 }
