@@ -1091,12 +1091,16 @@ function openGenerator(arena, slot, mode) {
   targetFor(slot);
   $("gfxturnbox").hidden = true;
   $("gfxfront").hidden = true; $("gfxfront").replaceChildren();
+  $("gfxfly").hidden = true;
   $("gfxart").replaceChildren();
   $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true; $("gfxagain").disabled = true;
   msg($("gfxdlgmsg"), PROMPTED.has(mode) ? "Describe it, then Draw. It takes up to a minute." : "", true);
   $("gfxdlg").showModal();
   if (PROMPTED.has(mode)) $("gfxprompt").focus(); else runGenerator();
 }
+
+/** Watch it fly in the Generate window: shown once there's a draft of something that flies (a ship, bullets, bombs...). */
+function showFly() { $("gfxfly").hidden = !(gen?.png && (isShipSlot(gen.slot.name) || window.ArmoryKit.flies(gen.slot.name))); }
 
 async function runGenerator() {
   if (!gen) return;
@@ -1124,7 +1128,7 @@ async function runGenerator() {
     frontFor(run);
     if (PROMPTED.has(run.mode)) $("gfxdraw").textContent = "Draw again";
     msg($("gfxdlgmsg"), PROMPTED.has(run.mode) ? "Use it on this arena, just add it to your Armory, change the words and Draw again, or get Another take." : "Use it on this arena, just add it to your Armory, or try Again.", true);
-    $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false;
+    $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; showFly();
   } catch (e) {
     msg($("gfxdlgmsg"), window.ArmoryKit.aborted(e) ? "Cancelled." : "Couldn't reach the generator.", window.ArmoryKit.aborted(e));
   } finally {
@@ -1158,7 +1162,7 @@ async function turnGenerated(run, how) {
     run.type = how === run.turned.made ? run.madeType : "image/png";
     if (gen === run) { await showGenerated(run.slot, run.png); frontFor(run); msg($("gfxdlgmsg"), "", true); }
   } catch (e) { if (gen === run) msg($("gfxdlgmsg"), e.message, false); }
-  finally { run.turned.busy(false); $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; }
+  finally { run.turned.busy(false); $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; showFly(); }
 }
 
 /** Upload: shown first, like a generated one, then used on this arena or just kept. */
@@ -1167,7 +1171,7 @@ async function openUpload(arena, slot, file) {
   gen = { arena, slot, mode: "upload", prompt: "", png: bytes, type: file.type || "image/png", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) };
   $("gfxturnbox").hidden = true; // an upload keeps its own frames
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `Upload a ship: ${file.name}` : `Upload ${slot.label.toLowerCase()}: ${file.name}`;
-  $("gfxpromptform").hidden = true; $("gfxlookbox").hidden = true; $("gfxguidebox").hidden = true;
+  $("gfxpromptform").hidden = true; $("gfxlookbox").hidden = true; $("gfxguidebox").hidden = true; $("gfxfly").hidden = true;
   $("gfxagain").hidden = true;
   targetFor(slot);
   $("gfxdlg").showModal();
@@ -1175,7 +1179,7 @@ async function openUpload(arena, slot, file) {
     await showGenerated(slot, bytes);
     frontFor(gen);
     msg($("gfxdlgmsg"), "Use it on this arena, or just add it to your Armory. It must keep the game's size and frame layout.", true);
-    $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false;
+    $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; showFly();
   } catch {
     msg($("gfxdlgmsg"), "That file isn't a picture the browser can read.", false);
     $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true;
@@ -1231,6 +1235,17 @@ function wireGraphics() {
   };
   $("gfxkeep").addEventListener("click", () => void keepIt(false));
   $("gfxpublish").addEventListener("click", () => void keepIt(true));
+  // Watch it fly: the draft itself (gen.png as it is now), at this arena's speeds; a ship flies as the one it's for
+  $("gfxfly").addEventListener("click", async () => {
+    if (!gen?.png) return;
+    const ship = isShipSlot(gen.slot.name), arena = gen.arena;
+    const slot = ship ? (findSlot($("gfxtarget").value) ?? gen.slot) : gen.slot;
+    try {
+      await window.ArmoryKit.watch({ title: `New ${ship ? "ship" : gen.slot.label.toLowerCase()}`, kind: ship ? "ship" : gen.slot.name,
+        sheet: keyBlack(await createImageBitmap(new Blob([gen.png]))), ...(ship ? { ship: Number(slot.name.slice(4)) || 1 } : {}),
+        boomUrl: (n) => imageUrl(arena, n), speedFor: (section, key) => Number(findSetting(section, key)?.value) || 0 });
+    } catch { msg($("gfxdlgmsg"), "That picture can't be flown.", false); }
+  });
   $("gfxdlg").addEventListener("close", () => { gen = null; });
 }
 

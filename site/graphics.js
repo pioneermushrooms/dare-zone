@@ -468,7 +468,7 @@ function openPrompt(kind) {
   lookOf = Kit().lookChoice ? Kit().lookChoice($("gfx-lookbox"), kind) : () => ({});
   guideOf = Kit().guideChoice ? Kit().guideChoice($("gfx-guidebox"), kind) : async () => ({});
   $("gfx-promptform").hidden = false; $("gfx-review").hidden = true;
-  for (const id of ["gfx-wear", "gfx-keep", "gfx-publish", "gfx-again"]) $(id).hidden = true;
+  for (const id of ["gfx-wear", "gfx-keep", "gfx-publish", "gfx-fly", "gfx-again"]) $(id).hidden = true;
   $("gfx-discard").textContent = "Cancel"; genNote("");
   pending = { kind, prompting: true };
   if (!gen.open) gen.showModal();
@@ -501,6 +501,7 @@ async function showReview(next) {
   $("gfx-promptform").hidden = !prompted; $("gfx-review").hidden = false;
   if (prompted) { $("gfx-prompt").value = next.prompt; $("gfx-promptlabel").textContent = "Change the description to draw it again"; $("gfx-drawbtn").textContent = "Draw again"; }
   $("gfx-wear").hidden = false; $("gfx-keep").hidden = false; $("gfx-publish").hidden = false;
+  $("gfx-fly").hidden = !Kit().flies(next.kind);
   $("gfx-wear").textContent = next.kind === "banner" ? "Add and wear as banner" : "Add and wear";
   $("gfx-discard").textContent = "Discard"; genNote(next.note || "");
   fillWearOn(next.kind);
@@ -623,6 +624,15 @@ $("gfx-promptform").addEventListener("submit", (e) => {
 $("gfx-wear").addEventListener("click", () => void keep(true));
 $("gfx-keep").addEventListener("click", () => void keep(false));
 $("gfx-publish").addEventListener("click", () => void keep(false, true));
+// Watch it fly: the draft itself, as it is now (after a turn or a new front); a ship flies as the one it's worn on
+$("gfx-fly").addEventListener("click", async () => {
+  const p = pending;
+  if (!p?.bytes) return;
+  try {
+    await Kit().watch({ title: $("gfx-reviewname").value.trim() || p.name, kind: p.kind, sheet: p.sheet ?? await keyed(p.bytes), boomUrl,
+      ...(p.kind === "ship" ? { ship: Number($("gfx-wearon").value) || shipPick } : {}) });
+  } catch { genNote("That picture can't be flown.", false); }
+});
 $("gfx-again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
 $("gfx-discard").addEventListener("click", () => { const had = !!pending?.bytes; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
 gen.addEventListener("close", () => { pending = null; });

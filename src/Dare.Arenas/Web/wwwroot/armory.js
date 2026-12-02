@@ -513,7 +513,7 @@
     $("promptlabel").textContent = `Describe your ${what}`;
     $("drawbtn").textContent = "Draw it";
     prompts.clear();
-    $("promptform").hidden = false; $("review").hidden = true; $("keep").hidden = true; $("publish").hidden = true; $("again").hidden = true;
+    $("promptform").hidden = false; $("review").hidden = true; $("keep").hidden = true; $("publish").hidden = true; $("fly").hidden = true; $("again").hidden = true;
     $("discard").textContent = "Cancel"; genNote("");
     if (!$("gendlg").open) $("gendlg").showModal();
     $("prompt").focus();
@@ -530,6 +530,7 @@
     // A prompted picture keeps its prompt in view, to change and draw again.
     const prompted = next.source === "generated";
     $("promptform").hidden = !prompted; $("review").hidden = false; $("keep").hidden = false; $("publish").hidden = next.kind === "tileset";
+    $("fly").hidden = !Kit.flies(next.kind);
     if (prompted) { $("prompt").value = next.prompt; $("promptlabel").textContent = "Change the description to draw it again"; $("drawbtn").textContent = "Draw again"; }
     $("discard").textContent = "Discard"; genNote(next.note || "");
     if (!$("gendlg").open) $("gendlg").showModal();
@@ -631,6 +632,13 @@
   }
   $("keep").addEventListener("click", () => void keep());
   $("publish").addEventListener("click", () => void keep(true));
+  // Watch it fly: the draft itself, from its bytes as they are now (after a turn or a new front)
+  $("fly").addEventListener("click", async () => {
+    const p = pending;
+    if (!p?.bytes) return;
+    try { await Kit.watch({ title: $("reviewname").value.trim() || p.name, kind: p.kind, sheet: Kit.keyBlack(await createImageBitmap(new Blob([p.bytes]))), boomUrl }); }
+    catch { genNote("That picture can't be flown.", false); }
+  });
   $("again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
   $("discard").addEventListener("click", () => { const had = !!pending; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
   $("gendlg").addEventListener("close", () => { pending = null; });
