@@ -30,10 +30,18 @@ What the scripts enforce:
 - nothing was changed by hand: each record lists the sha256 of every file its deploy shipped, and
   the next deploy is refused when any of them differs on the server (someone copied files by hand,
   so the record no longer says what is live). Get that work merged into main and deployed;
+- CI passed on that exact commit (read from GitHub): `ci` for the zone and site; the client's `test` jobs
+  (Linux, macOS, Windows), `docs` and `deny`. Still running = wait; failed or missing = refused. No override:
+  fix it through a pull request;
+- client only: when the client pins oss-core (`oss-core.rev`), the `../oss-core` it builds against is
+  exactly that commit and clean (before and after the build); the record names it (`core_commit`);
 - one deploy at a time (`flock` on `/var/lock/foundation-deploy.lock`; a refused deploy is told
   who holds it). The server-side installers refuse to run outside a deploy;
 - each deploy writes the new record: repo, branch, commit, UTC time and `--by` (public: use a
   session or branch label).
+- afterwards a public check: site and arena pages answer, and `/play/` serves the deployed commit. A
+  failure exits non-zero and prints how to roll back (the zone itself is checked and rolled back
+  automatically by `remote-install.sh`).
 
 Tests: `deploy/test-live-guard.sh`.
 

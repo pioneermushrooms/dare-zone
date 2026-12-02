@@ -37,15 +37,33 @@ EOF
 if command -v sha256sum >/dev/null; then ln -s "$(command -v sha256sum)" "$H/stubs/sha256sum"
 else printf '#!/bin/bash\nexec shasum -a 256 "$@"\n' > "$H/stubs/sha256sum"; fi
 printf '#!/bin/bash\nexit 0\n' > "$H/stubs/systemctl"
-printf '#!/bin/bash\nexit 0\n' > "$H/stubs/curl"
+cat > "$H/stubs/curl" <<'EOF'
+#!/bin/bash
+# fake public web: -w prints $FAKE_HTTP_CODE (default 200); a plain GET prints $FAKE_RECORD if it exists
+for a; do [ "$a" = -w ] && { printf '%s' "${FAKE_HTTP_CODE:-200}"; exit 0; }; done
+[ -n "${FAKE_RECORD:-}" ] && [ -f "$FAKE_RECORD" ] && cat "$FAKE_RECORD"
+exit 0
+EOF
 if ! mv --version >/dev/null 2>&1; then   # BSD mv: install-public-site.sh uses GNU "mv -fT"
   printf '#!/bin/bash\na=(); for x in "$@"; do [ "$x" = -fT ] && x=-f; a+=("$x"); done; exec /bin/mv "${a[@]}"\n' > "$H/stubs/mv"
 fi
 chmod +x "$H/fakessh" "$H/stubs/"*
 
+# fake GitHub CI for the CI gate: $H/ci/<sha> holds "<check name>\t<state>" lines; any commit without
+# its own file reads $H/ci/default (every required check passed)
+mkdir -p "$H/ci"
+printf '%s\tsuccess\n' ci "test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny > "$H/ci/default"
+cat > "$H/fakegh" <<EOF
+#!/bin/bash
+p=\$2; sha=\${p#*/commits/}; sha=\${sha%%/*}
+case \$p in */status) exit 0 ;; esac
+f="$H/ci/\$sha"; [ -f "\$f" ] || f="$H/ci/default"; cat "\$f"
+EOF
+chmod +x "$H/fakegh"
+
 export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_SITE_DIR=$SRV/www DEPLOY_PLAY_DIR=$SRV/www/play \
   DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock DEPLOY_BACKUP_ROOT=$SRV/root DEPLOY_LOCK_WAIT=5 \
-  DEPLOY_PUBLIC_CHECK=0 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
+  DEPLOY_PUBLIC_CHECK=0 DEPLOY_GH=$H/fakegh GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid \
   GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export PATH="$H/stubs:$PATH"
 
@@ -137,6 +155,41 @@ check "still C2 live" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$C2"
 expect ok "rolling them back"    "--force-rollback overrides" -- "${DC[@]}" --by "session one" --force-rollback
 check "record = D" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$D" ]'
 
+# CI gate: only a commit whose required checks all passed goes live
+E=$(ccommit E); git -C "$C" push -q dare main
+sed 's/^deny\tsuccess/deny\tfailure/' "$H/ci/default" > "$H/ci/$E"
+expect refused "did not pass"    "client CI failed"           -- "${DC[@]}" --by t1
+sed 's/^docs\tsuccess/docs\tpending/' "$H/ci/default" > "$H/ci/$E"
+expect refused "still running"   "client CI still running"    -- "${DC[@]}" --by t1
+grep -v '^test (windows' "$H/ci/default" > "$H/ci/$E"
+expect refused "has not run"     "client CI check missing"    -- "${DC[@]}" --by t1
+check "refused deploys left D live" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$D" ]'
+{ cat "$H/ci/default"; printf 'deny\tfailure\n'; } > "$H/ci/$E"
+expect refused "did not pass"    "one failed result under a name is enough" -- "${DC[@]}" --by t1
+rm "$H/ci/$E"
+expect ok "CI passed on"         "client CI green deploys"    -- "${DC[@]}" --by t1
+check "record names the CI result" 'field "$SRV/www/play/DEPLOYED.json" ci | grep -q "passed: test (ubuntu-latest)"'
+
+# oss-core pin: with oss-core.rev, the sibling ../oss-core must be exactly that commit and clean
+git init -q -b main "$H/oss-core"; K=$H/oss-core
+echo 1 > "$K/core.txt"; git -C "$K" add -A; git -C "$K" commit -qm K1; K1=$(git -C "$K" rev-parse HEAD)
+echo 2 > "$K/core.txt"; git -C "$K" commit -qam K2
+echo "$K1" > "$C/oss-core.rev"; git -C "$C" add oss-core.rev; git -C "$C" commit -qm pin; git -C "$C" push -q dare main
+expect refused "but the client pins" "oss-core not at the pin" -- "${DC[@]}" --by t1
+git -C "$K" checkout -q --detach "$K1"; echo dirty >> "$K/core.txt"
+expect refused "uncommitted changes in" "dirty oss-core"      -- "${DC[@]}" --by t1
+git -C "$K" checkout -q -- core.txt
+expect ok "adds 1 commit"        "oss-core at the pin deploys" -- "${DC[@]}" --by t1
+check "record names the core commit" '[ "$(field "$SRV/www/play/DEPLOYED.json" core_commit)" = "$K1" ]'
+D=$(git -C "$C" rev-parse HEAD)
+
+# health check after a client deploy: /play/ must answer and serve the deployed commit
+HC=(env DEPLOY_PUBLIC_CHECK=1 DEPLOY_PUBLIC_URL=https://fake.invalid)
+expect ok "healthy: /play/ serves" "health ok"               -- "${HC[@]}" FAKE_RECORD="$SRV/www/play/DEPLOYED.json" "${DC[@]}" --by t1
+expect refused "DEPLOYED.json=unreadable" "health: record unreadable" -- "${HC[@]}" FAKE_RECORD="$H/none.json" "${DC[@]}" --by t1
+expect refused "Previous client" "health failure names the rollback" -- "${HC[@]}" FAKE_RECORD="$H/none.json" "${DC[@]}" --by t1
+expect refused "UNHEALTHY"       "health: file not served"    -- "${HC[@]}" FAKE_HTTP_CODE=404 FAKE_RECORD="$SRV/www/play/DEPLOYED.json" "${DC[@]}" --by t1
+
 # live commit the repo has never seen
 python3 - "$SRV/www/play/DEPLOYED.json" <<'PY'
 import json,sys; p=sys.argv[1]; r=json.load(open(p)); r["commit"]="1"*40; json.dump(r,open(p,"w"))
@@ -172,6 +225,9 @@ S1=$(scommit S1); git -C "$S" push -q origin main
 PUB=(env SITE_SOURCE_URL="$H/site.git" "$S/deploy/publish-site-from-mac.sh")
 expect ok "all files match"      "seed site"                  -- "$S/deploy/live-record.sh" seed site --commit "$S1" --branch main --by seed
 S2=$(scommit S2); git -C "$S" push -q origin main
+sed 's/^ci\tsuccess/ci\tfailure/' "$H/ci/default" > "$H/ci/$S2"
+expect refused "did not pass"    "publish refused when CI failed" -- "${PUB[@]}" --by "site one" "$S2"
+rm "$H/ci/$S2"
 expect ok "adds 1 commit"        "publish site S2"            -- "${PUB[@]}" --by "site one" "$S2"
 check "site record = S2, parts site" '[ "$(field "$SRV/www/DEPLOYED.json" commit)" = "$S2" ] && grep -q S2 "$SRV/www/style.css"'
 check "site S2 serves and records the training's files" 'cmp -s "$SRV/www/tutorial/script.json" "$REPO/src/Dare.Arenas/tutorial/script.json" &&
@@ -189,6 +245,9 @@ git -C "$S" checkout -q main
 git -C "$S" checkout -q side
 expect refused "integration branch" "deploy.sh on a side branch" -- "$S/deploy/deploy.sh" --by x
 git -C "$S" checkout -q main; git -C "$S" reset -q --hard "$S1"; git -C "$S" push -q -f origin main
+sed 's/^ci\tsuccess/ci\tfailure/' "$H/ci/default" > "$H/ci/$S1"
+expect refused "did not pass"    "deploy.sh refused when CI failed" -- "$S/deploy/deploy.sh" --by x --no-restart
+rm "$H/ci/$S1"
 expect refused "DROP"            "deploy.sh rollback refused before build" -- "$S/deploy/deploy.sh" --by x --no-restart
 expect refused "say who deploys" "deploy.sh needs --by"       -- "$S/deploy/deploy.sh" --no-restart
 expect ok "lock free"            "live-record show"           -- "$S/deploy/live-record.sh" show

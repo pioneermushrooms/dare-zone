@@ -13,7 +13,8 @@
 #   DEPLOY_HOST    ssh target (default root@5.161.238.245)
 #
 # Refuses: a checkout that is not the pushed tip of main, a dirty tree, a build that does not contain
-# the live commit (live record), or a deploy while another one runs (server lock).
+# the live commit (live record), a commit whose CI did not pass, an oss-core beside the client that is not
+# the commit pinned in oss-core.rev, or a deploy while another one runs (server lock).
 # Builds with web/build-client.sh, backs up /var/www/foundation/play to /root/play-backup-<utc ts>,
 # copies the build over it, checks every file by checksum (restores the backup if one differs) and
 # writes the live record. Neither the zone nor the site is touched.
@@ -44,6 +45,8 @@ RECORD=$GUARD_PLAY_DIR/DEPLOYED.json
 
 echo "== checks ($CLIENT)"
 guard_check_tree "$CLIENT" "$REMOTE" crates web Cargo.toml Cargo.lock
+guard_check_core_pin "$CLIENT"
+guard_check_ci "test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny
 guard_check_ancestry "$RECORD"   # early, so a refused deploy does not wait for a build
 
 STAGE=$(mktemp -d)
@@ -56,6 +59,7 @@ for f in index.html start.mjs transport.mjs build.json pkg/oss_client.js pkg/oss
 done
 [ "$(git -C "$CLIENT" rev-parse HEAD)" = "$GUARD_COMMIT" ] && [ -z "$(git -C "$CLIENT" status --porcelain --untracked-files=no)" ] ||
   guard_die "$CLIENT changed during the build"
+guard_check_core_pin "$CLIENT"   # and its oss-core did not move either
 (cd "$STAGE/play" && find . -type f | sort | xargs shasum -a 256) > "$STAGE/SUMS"
 
 echo "== lock and re-check"
@@ -90,6 +94,20 @@ guard_unlock
 
 if [ "${DEPLOY_PUBLIC_CHECK:-1}" = 1 ]; then
   echo "== public check"
-  printf '%-50s %s\n' https://subspacefoundation.com/play/build.json \
-    "$(curl -s https://subspacefoundation.com/play/build.json)"
+  base=${DEPLOY_PUBLIC_URL:-https://subspacefoundation.com}/play
+  unhealthy=""
+  for f in index.html start.mjs pkg/oss_client_bg.wasm; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' "$base/$f")
+    printf '%-60s %s\n' "$base/$f" "$code"
+    case $code in 2??) ;; *) unhealthy="$unhealthy $f=$code" ;; esac
+  done
+  live=$(curl -s "$base/DEPLOYED.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)
+  [ "$live" = "$GUARD_COMMIT" ] || unhealthy="$unhealthy DEPLOYED.json=${live:-unreadable}"
+  if [ -n "$unhealthy" ]; then
+    echo "UNHEALTHY after deploy:$unhealthy" >&2
+    echo "Tell the product owner now. Previous client: $BACKUP on the server; to restore it:" >&2
+    echo "  ssh $GUARD_HOST 'cp -a $BACKUP/. $GUARD_PLAY_DIR/'  (then fix DEPLOYED.json)" >&2
+    exit 1
+  fi
+  echo "healthy: /play/ serves $GUARD_COMMIT"
 fi

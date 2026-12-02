@@ -4,7 +4,8 @@
 #   deploy/publish-site-from-mac.sh --by '<session or branch label>' [--force-rollback] <full commit sha>
 #
 # The commit must be on origin's integration branch (main) and contain the
-# live commit (/var/www/foundation/DEPLOYED.json); one deploy at a time (server lock).
+# live commit (/var/www/foundation/DEPLOYED.json), and CI (`ci`) must have passed on it; one deploy at a
+# time (server lock).
 # See deploy/README.md, "Deploying safely".
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,6 +38,7 @@ bash "$scratch/x/deploy/stage-tutorial.sh" "$scratch/x" "$scratch/x/site"
 COPYFILE_DISABLE=1 tar -czf "$scratch/site.tar.gz" -C "$scratch/x" site deploy/install-public-site.sh
 
 guard_use_commit "$REPO" origin "$revision"
+guard_check_ci ci
 guard_lock "site only (publish-site-from-mac.sh)"
 guard_check_ancestry "$RECORD"
 
