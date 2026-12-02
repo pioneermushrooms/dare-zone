@@ -139,10 +139,13 @@ for u in https://subspacefoundation.com/ https://subspacefoundation.com/arena-ow
   printf '%-50s %s %s\n' "$u" "$code" "$(curl -s -o /dev/null -w '%{redirect_url}' "$u")"
   case $code in 2??|3??) ;; *) unhealthy="$unhealthy $u=$code" ;; esac
 done
+live=$(curl -s https://subspacefoundation.com/DEPLOYED.json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)
+[ "$live" = "$GUARD_COMMIT" ] || unhealthy="$unhealthy DEPLOYED.json=${live:-unreadable}"
 if [ -n "$unhealthy" ]; then
   echo "UNHEALTHY after deploy:$unhealthy" >&2
-  echo "The deploy is live. Tell the product owner now. To roll back: redeploy the previous commit" >&2
-  echo "(deploy/live-record.sh shows it as previous_commit) with --force-rollback once they agree." >&2
+  echo "The deploy is live. Tell the product owner now. The files it replaced are in the newest" >&2
+  echo "/root/backup-arena-ownership-* on the server. Rolling back by redeploying an older commit also" >&2
+  echo "needs green CI on it (deploy/live-record.sh shows previous_commit); otherwise fix forward by PR." >&2
   exit 1
 fi
 echo "healthy"

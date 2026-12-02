@@ -101,7 +101,7 @@ if [ "${DEPLOY_PUBLIC_CHECK:-1}" = 1 ]; then
     printf '%-60s %s\n' "$base/$f" "$code"
     case $code in 2??) ;; *) unhealthy="$unhealthy $f=$code" ;; esac
   done
-  live=$(curl -s "$base/DEPLOYED.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null)
+  live=$(curl -s "$base/DEPLOYED.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)
   [ "$live" = "$GUARD_COMMIT" ] || unhealthy="$unhealthy DEPLOYED.json=${live:-unreadable}"
   if [ -n "$unhealthy" ]; then
     echo "UNHEALTHY after deploy:$unhealthy" >&2

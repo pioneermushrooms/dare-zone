@@ -253,23 +253,24 @@ guard_unlock() {
 # on $GUARD_COMMIT, read from GitHub for the repo $GUARD_REPO_URL points at. Still running = wait and retry;
 # failed, cancelled or never run = refused. There is no override: fix it through a pull request.
 guard_check_ci() {
-  local slug runs line name state
+  local slug runs line name
   slug=$(sed -E 's#(\.git)?/*$##; s#^.*github\.com[:/]##' <<<"$GUARD_REPO_URL")
   runs=$("$GUARD_GH" api "repos/$slug/commits/$GUARD_COMMIT/check-runs?per_page=100" \
            --jq '.check_runs[] | "\(.name)\t\(if .status == "completed" then .conclusion else "pending" end)"' 2>&1) ||
     guard_die "could not read CI results for $GUARD_COMMIT from GitHub ($slug): $runs"
-  runs+=$'\n'$("$GUARD_GH" api "repos/$slug/commits/$GUARD_COMMIT/status" \
-           --jq '.statuses[] | "\(.context)\t\(.state)"' 2>/dev/null)
+  local statuses
+  statuses=$("$GUARD_GH" api "repos/$slug/commits/$GUARD_COMMIT/status?per_page=100" \
+           --jq '.statuses[] | "\(.context)\t\(.state)"' 2>&1) ||
+    guard_die "could not read commit statuses for $GUARD_COMMIT from GitHub ($slug): $statuses"
+  runs+=$'\n'$statuses
   for name in "$@"; do
-    line=$(awk -F'\t' -v n="$name" '$1 == n { print; exit }' <<<"$runs")
-    state=${line#*$'\t'}
+    # every result under this name must be success (a check run and a status may share a name)
+    line=$(awk -F'\t' -v n="$name" '$1 == n { print $2 }' <<<"$runs" | sort -u)
     case $line in
       "") guard_die "CI check '$name' has not run on $GUARD_COMMIT; deploy a commit whose CI passed" ;;
-    esac
-    case $state in
       success) ;;
-      pending|queued|in_progress) guard_die "CI check '$name' is still running on $GUARD_COMMIT; wait for it, then deploy again" ;;
-      *) guard_die "CI check '$name' did not pass on $GUARD_COMMIT ($state); fix it through a pull request" ;;
+      *pending*|*queued*|*in_progress*) guard_die "CI check '$name' is still running on $GUARD_COMMIT; wait for it, then deploy again" ;;
+      *) guard_die "CI check '$name' did not pass on $GUARD_COMMIT ($(tr '\n' ' ' <<<"$line")); fix it through a pull request" ;;
     esac
   done
   GUARD_CI="passed: $*"

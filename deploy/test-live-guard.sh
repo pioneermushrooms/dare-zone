@@ -37,7 +37,13 @@ EOF
 if command -v sha256sum >/dev/null; then ln -s "$(command -v sha256sum)" "$H/stubs/sha256sum"
 else printf '#!/bin/bash\nexec shasum -a 256 "$@"\n' > "$H/stubs/sha256sum"; fi
 printf '#!/bin/bash\nexit 0\n' > "$H/stubs/systemctl"
-printf '#!/bin/bash\nexit 0\n' > "$H/stubs/curl"
+cat > "$H/stubs/curl" <<'EOF'
+#!/bin/bash
+# fake public web: -w prints $FAKE_HTTP_CODE (default 200); a plain GET prints $FAKE_RECORD if it exists
+for a; do [ "$a" = -w ] && { printf '%s' "${FAKE_HTTP_CODE:-200}"; exit 0; }; done
+[ -n "${FAKE_RECORD:-}" ] && [ -f "$FAKE_RECORD" ] && cat "$FAKE_RECORD"
+exit 0
+EOF
 if ! mv --version >/dev/null 2>&1; then   # BSD mv: install-public-site.sh uses GNU "mv -fT"
   printf '#!/bin/bash\na=(); for x in "$@"; do [ "$x" = -fT ] && x=-f; a+=("$x"); done; exec /bin/mv "${a[@]}"\n' > "$H/stubs/mv"
 fi
@@ -158,6 +164,8 @@ expect refused "still running"   "client CI still running"    -- "${DC[@]}" --by
 grep -v '^test (windows' "$H/ci/default" > "$H/ci/$E"
 expect refused "has not run"     "client CI check missing"    -- "${DC[@]}" --by t1
 check "refused deploys left D live" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$D" ]'
+{ cat "$H/ci/default"; printf 'deny\tfailure\n'; } > "$H/ci/$E"
+expect refused "did not pass"    "one failed result under a name is enough" -- "${DC[@]}" --by t1
 rm "$H/ci/$E"
 expect ok "CI passed on"         "client CI green deploys"    -- "${DC[@]}" --by t1
 check "record names the CI result" 'field "$SRV/www/play/DEPLOYED.json" ci | grep -q "passed: test (ubuntu-latest)"'
@@ -174,6 +182,13 @@ git -C "$K" checkout -q -- core.txt
 expect ok "adds 1 commit"        "oss-core at the pin deploys" -- "${DC[@]}" --by t1
 check "record names the core commit" '[ "$(field "$SRV/www/play/DEPLOYED.json" core_commit)" = "$K1" ]'
 D=$(git -C "$C" rev-parse HEAD)
+
+# health check after a client deploy: /play/ must answer and serve the deployed commit
+HC=(env DEPLOY_PUBLIC_CHECK=1 DEPLOY_PUBLIC_URL=https://fake.invalid)
+expect ok "healthy: /play/ serves" "health ok"               -- "${HC[@]}" FAKE_RECORD="$SRV/www/play/DEPLOYED.json" "${DC[@]}" --by t1
+expect refused "DEPLOYED.json=unreadable" "health: record unreadable" -- "${HC[@]}" FAKE_RECORD="$H/none.json" "${DC[@]}" --by t1
+expect refused "Previous client" "health failure names the rollback" -- "${HC[@]}" FAKE_RECORD="$H/none.json" "${DC[@]}" --by t1
+expect refused "UNHEALTHY"       "health: file not served"    -- "${HC[@]}" FAKE_HTTP_CODE=404 FAKE_RECORD="$SRV/www/play/DEPLOYED.json" "${DC[@]}" --by t1
 
 # live commit the repo has never seen
 python3 - "$SRV/www/play/DEPLOYED.json" <<'PY'
