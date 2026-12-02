@@ -142,6 +142,12 @@ def _guide(body: dict, kind: str):
     return img
 
 
+def _restyle_length(prompt: str) -> None:
+    """Restyle's description goes to edit-image inside a brief of its own: refused when it can't fit."""
+    if len(prompt) > graphics.RESTYLE_MAX:
+        raise Refused(400, f"Keep a restyle description under {graphics.RESTYLE_MAX + 1} characters.")
+
+
 def _palette(body: dict, guide=None, template=None):
     """The colours a prompted drawing is kept to ("palette"), as (colours, by_light); (None, False) for none."""
     name = body.get("palette")
@@ -203,6 +209,8 @@ def generate(body: dict) -> dict:
     if not _has_key():
         raise Refused(503, "Prompted ships are not set up on this server yet. Try Random.")
     guide = _guide(body, "ship")
+    if guide is not None:
+        _restyle_length(prompt)
     palette = _palette(body, guide)
 
     files_fn = (lambda sprite: _snap_ship(designer.sheet_files(sprite), palette)) if palette[0] else None
@@ -375,6 +383,8 @@ def graphic(body: dict) -> dict:
             ref = _image_field(body, "reference")
             reference = graphics.reference_cell(kind, graphics.load_template(ref) if ref else tpl, look.rows)
         guide = _guide(body, kind)
+        if guide is not None:
+            _restyle_length(prompt)
         palette = _palette(body, guide, tpl)
         tries = _graphic_tries(kind, prompt, template, look, reference, guide, palette)
         return _next_graphic(tries, _keep(tries))

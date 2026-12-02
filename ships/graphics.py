@@ -1267,12 +1267,12 @@ REFERENCE_STRENGTH = 300  # how closely a Use a reference drawing keeps to the p
 EDIT_URL = "https://api.pixellab.ai/v2/edit-image"
 JOB_URL = "https://api.pixellab.ai/v2/background-jobs/{job_id}"
 RESTYLE_PROMPT = (
-    "Restyle this top-down {thing} sprite as: {description}. Keep its exact silhouette, layout and "
-    "proportions{facing}, so it is still clearly the same {thing}. Repaint its colours, materials and "
-    "patterns to match, and add elaborate themed details, including a few parts that stick out past the "
-    "outline into the empty space around it. It stays a {thing}: do not turn it into the theme's animal or "
-    "object. Crisp pixel art, dark outline, transparent background."
+    "Restyle this top-down {thing} as: {description}. Keep its exact silhouette{facing}. Repaint its "
+    "colours, materials and patterns to match, and add elaborate themed parts that stick out past the "
+    "outline. It must stay a {thing}, not become an animal or object."
 )
+EDIT_MAX = 500  # edit-image refuses a longer description (HTTP 422)
+RESTYLE_MAX = 150  # a Restyle description, so the brief and Another take's words still fit in EDIT_MAX
 RESTYLE_FILL = 0.55  # how much of the canvas the picture takes: the rest is room for themed parts
 RESTYLE_GUIDANCE = 10  # how closely to follow the words (1-10)
 # What a picture of each kind is called in the restyle brief.
@@ -1305,6 +1305,16 @@ def _poll(job: str, headers: dict, timeout: float = 120) -> Image.Image:
             raise RuntimeError("PixelLab took too long. Try again.")
 
 
+def restyle_brief(description: str, kind: str = "ship") -> str:
+    """The edit-image description for `description`, trimmed (at a word) so it fits EDIT_MAX."""
+    fill = dict(thing=THINGS.get(kind, "game sprite"), facing=", nose up" if kind == "ship" else "")
+    room = EDIT_MAX - len(RESTYLE_PROMPT.format(description="", **fill))
+    text = " ".join(description.split())
+    if len(text) > room:
+        text = text[:room].rsplit(" ", 1)[0].rstrip(",.;:")
+    return RESTYLE_PROMPT.format(description=text, **fill)
+
+
 def restyle_picture(picture: Image.Image, description: str, kind: str = "ship", seed: int | None = None) -> Image.Image:
     """`picture` (one frame, any size) redrawn as `description` by PixelLab's edit-image (one paid call), cropped
     to what it drew and made square, as pixel_lab_sprite's pictures are."""
@@ -1327,8 +1337,7 @@ def restyle_picture(picture: Image.Image, description: str, kind: str = "ship", 
     body = {
         "image": {"type": "base64", "base64": base64.b64encode(buf.getvalue()).decode()},
         "image_size": {"width": size, "height": size}, "width": size, "height": size,
-        "description": RESTYLE_PROMPT.format(thing=thing, description=description,
-                                             facing=", nose pointing up" if kind == "ship" else ""),
+        "description": restyle_brief(description, kind),
         "no_background": True, "text_guidance_scale": RESTYLE_GUIDANCE,
     }
     if seed is not None:

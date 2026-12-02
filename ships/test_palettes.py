@@ -229,6 +229,23 @@ class RestyleShips(EditImage, unittest.TestCase):
             service.generate({"mode": "prompt", "prompt": "x", "guide": png(ship_cell()), "guideKind": "tallfont"})
         self.assertEqual(self.edits, [])
 
+    def test_every_brief_fits_edit_image(self):
+        """edit-image refuses a description over 500 characters (HTTP 422): briefs are trimmed, and a restyle
+        description too long to fit is refused before anything is paid for."""
+        import random
+        for kind in graphics.THINGS:
+            for text in ("tiger stripes", "x " * 400, graphics.again("y" * graphics.RESTYLE_MAX, 5, random.Random(2))):
+                self.assertLessEqual(len(graphics.restyle_brief(text, kind)), graphics.EDIT_MAX, kind)
+        with self.assertRaises(service.Refused) as no:
+            service.generate({"mode": "prompt", "prompt": "z" * (graphics.RESTYLE_MAX + 1), "guide": png(ship_cell()), "guideKind": "ship"})
+        self.assertIn(str(graphics.RESTYLE_MAX + 1), str(no.exception))
+        self.assertEqual(self.edits, [])
+        reply = service.generate({"mode": "prompt", "prompt": "frozen permafrost", "guide": png(ship_cell()), "guideKind": "ship"})
+        tries = service._found(reply["batch"])
+        tries._drawing and tries._drawing.join()
+        service.generate({"mode": "prompt", "batch": reply["batch"]})
+        self.assertTrue(all(len(e["description"]) <= graphics.EDIT_MAX for e in self.edits))
+
 
 class NewShips(unittest.TestCase):
     """New spaceship (stock-style batches) and Make anything (pixflux), no picture to restyle."""
