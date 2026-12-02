@@ -14,15 +14,18 @@ public sealed record ScriptCheckResult(bool Ok, string? Message, int? Line);
 /// </summary>
 public static partial class ScriptRequests
 {
-    /// <summary>The draft name ("#foo") a request's arena names: "#foo" or "foo". Null when it is empty or not a plausible name.</summary>
-    public static string? DraftName(string? arena)
+    /// <summary>The arena's plain name a request names ("foo" for "#foo" or "foo"). Null when it is empty or not a plausible name.</summary>
+    public static string? PublicName(string? arena)
     {
         var name = arena?.Trim();
         if (string.IsNullOrEmpty(name)) return null;
         var pub = DraftRules.PublicOf(name);
         if (pub.Length == 0 || pub.Length > 32 || pub.Any(c => c <= ' ' || c is '/' or '\\' or ':' or '.' or '#')) return null;
-        return DraftRules.DraftOf(pub);
+        return pub;
     }
+
+    /// <summary>The draft name ("#foo") a request's arena names: "#foo" or "foo". Null when it is empty or not a plausible name.</summary>
+    public static string? DraftName(string? arena) => PublicName(arena) is { } pub ? DraftRules.DraftOf(pub) : null;
 
     /// <summary>Why this source can't be saved (empty, over 64 KB, a NUL character), or null when it can.</summary>
     public static string? SourceProblem(string? source)
