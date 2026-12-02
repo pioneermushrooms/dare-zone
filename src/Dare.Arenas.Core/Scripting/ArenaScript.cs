@@ -322,6 +322,7 @@ public sealed partial class ArenaScript : IDisposable
             foreach (var t in st.Timers.Where(t => t.Due <= now).OrderBy(t => t.Due).ToList())
             {
                 if (_state != st) break;
+                if (OutOfTime()) break; // this second's time is already used: the timers stay due for the next Tick
                 if (t.Interval == 0) st.Timers.Remove(t);
                 else t.Due = now.AddSeconds(t.Interval);
                 Invoke(st, t.Interval == 0 ? "after timer" : "every timer", t.Fn, []);
@@ -353,6 +354,7 @@ public sealed partial class ArenaScript : IDisposable
         {
             if (_state != st) return;
             if (!t.Running || t.End > now) continue; // stopped or started again by an earlier handler
+            if (OutOfTime()) return; // not ended yet, so timer.ended isn't lost: it goes at the next Tick
             t.Running = false;
             Host("TimerClear", () => _host.TimerClear(t.Id));
             if (!Dispatch(GameEvent.Of("timer.ended:" + t.Name, ("timer", t.Name))))
@@ -425,6 +427,7 @@ public sealed partial class ArenaScript : IDisposable
     {
         var st = _state;
         if (st == null || !st.Handlers.TryGetValue(e.Name, out var handlers)) return true;
+        if (OutOfTime()) return false; // no handler starts once this second's time is used up
         foreach (var h in handlers.ToArray())
         {
             if (_state != st) return false;
@@ -571,6 +574,11 @@ public sealed partial class ArenaScript : IDisposable
     private void AddLog(string text)
     {
         if (text.Length > MaxLogLine) text = text[..(MaxLogLine - 1)] + "…";
+        // Script text reaches the log (log(), error messages); it is shown in game and on the web, so no control characters.
+        if (text.Any(char.IsControl)) text = string.Create(text.Length, text, (span, t) =>
+        {
+            for (var i = 0; i < t.Length; i++) span[i] = char.IsControl(t[i]) ? ' ' : t[i];
+        });
         _log.Enqueue($"{_clock():HH:mm:ss} {text}");
         while (_log.Count > MaxLogLines) _log.Dequeue();
     }

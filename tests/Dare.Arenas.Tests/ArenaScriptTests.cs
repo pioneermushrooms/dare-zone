@@ -370,6 +370,53 @@ public class ArenaScriptTests
     }
 
     [Fact]
+    public void Log_lines_have_no_control_characters()
+    {
+        var s = Loaded(Make(), "log('a\\nb\\0c\\rd\\te\\27[2J')");
+        Assert.EndsWith(" a b c d e [2J", s.Log[^1]);
+        Assert.DoesNotContain(s.Log[^1], char.IsControl);
+    }
+
+    [Fact]
+    public void Script_errors_in_the_log_have_no_control_characters()
+    {
+        var s = Loaded(Make(), "on('x', function() error('bad\\nline') end)");
+        s.Raise(GameEvent.Of("x"));
+        Assert.Contains("bad line", s.Log[^1]);
+    }
+
+    [Fact]
+    public void No_handler_runs_once_the_second_is_over_its_time()
+    {
+        var s = Loaded(Make(() => 25), "on('x', function() log('ran') end) every(1, function() log('tick') end)");
+        _now = _now.AddSeconds(1);   // the load's own 25 ms used up its second
+        s.Raise(GameEvent.Of("x"));   // 25 ms: over the 20 ms for this second
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(1, s.Log.Count(l => l.EndsWith(" ran")));
+        _now = _now.AddSeconds(1);
+        s.Raise(GameEvent.Of("x"));   // a new second
+        Assert.Equal(2, s.Log.Count(l => l.EndsWith(" ran")));
+        s.Tick();                     // the every timer is due, but this second is already over
+        Assert.DoesNotContain(s.Log, l => l.EndsWith(" tick"));
+        _now = _now.AddSeconds(1);
+        s.Tick();
+        Assert.Contains(s.Log, l => l.EndsWith(" tick"));
+    }
+
+    [Fact]
+    public void A_script_timer_that_ends_while_the_second_is_over_its_time_ends_next_tick()
+    {
+        var s = Loaded(Make(() => 25), "timer('t'):start(1) on('timer.ended:t', function() log('ended') end) on('x', function() end)");
+        _now = _now.AddSeconds(1);
+        s.Raise(GameEvent.Of("x"));   // uses this second's time
+        s.Tick();
+        Assert.DoesNotContain(s.Log, l => l.EndsWith(" ended"));
+        _now = _now.AddSeconds(1);
+        s.Tick();
+        Assert.Contains(s.Log, l => l.EndsWith(" ended"));
+    }
+
+    [Fact]
     public void Log_keeps_200_lines()
     {
         var s = Loaded(Make(), "for i = 1, 250 do log('line', i) end");
@@ -497,6 +544,7 @@ public class ArenaScriptTests
         var raises = 0;
         s.SetNativeForTest("again", () => { raises++; s.Raise(GameEvent.Of("a")); });
         Loaded(s, "on('a', function() again() end)");
+        _now = _now.AddSeconds(1);   // the load's own 25 ms used up its second
         s.Raise(GameEvent.Of("a"));
         Assert.Equal(1, raises);
         Assert.Contains(s.Log, l => l.Contains("ran out of time"));

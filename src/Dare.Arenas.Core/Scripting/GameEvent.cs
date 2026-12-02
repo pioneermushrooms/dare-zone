@@ -1,7 +1,11 @@
 namespace Dare.Arenas.Core.Scripting;
 
 /// <summary>A pilot as a script sees it. PersonId is for saved data, not shown to the script.</summary>
-public sealed record ScriptPilot(int Id, string Name, int Ship, short Team, int X, int Y, int Bounty, int Flags, int Kills, int Deaths, long? PersonId);
+public sealed record ScriptPilot(int Id, string Name, int Ship, short Team, int X, int Y, int Bounty, int Flags, int Kills, int Deaths, long? PersonId)
+{
+    /// <summary>Whether the pilot was logged in (password) when the event happened: only they get saved data (a PersonId).</summary>
+    public bool Authenticated { get; init; }
+}
 
 /// <summary>
 /// An event raised to a script. Field values: ScriptPilot, short (team), int, string,

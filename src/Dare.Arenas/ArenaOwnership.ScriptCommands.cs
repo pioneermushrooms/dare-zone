@@ -67,7 +67,7 @@ public sealed partial class ArenaOwnership
         switch (verb)
         {
             case "":
-                foreach (var line in ScriptStatusLines(draft, hasFile)) Reply(player, line);
+                foreach (var line in ScriptStatusLines(draft, hasFile)) Reply(player, Latin1(line));
                 break;
             case "on" or "reload" when !hasFile:
                 Reply(player, $"{draft} has no game.lua yet: save one from the arena's script page.");
@@ -160,9 +160,10 @@ public sealed partial class ArenaOwnership
             return;
         }
         var hasFile = File.Exists(Path.Combine(ArenasDir, draft, ScriptFile));
-        foreach (var line in ScriptStatusLines(draft, hasFile)) Reply(player, line);
+        // Log lines and load errors carry script text: Latin1 also turns any control character into '?'.
+        foreach (var line in ScriptStatusLines(draft, hasFile)) Reply(player, Latin1(line));
         var log = ScriptInfo(draft).Log;
         if (log.Count == 0) { Reply(player, "  (log is empty)"); return; }
-        foreach (var l in log.TakeLast(ScriptInfoLogLines)) Reply(player, "  " + (l.Length > 180 ? l[..180] : l));
+        foreach (var l in log.TakeLast(ScriptInfoLogLines)) Reply(player, Latin1("  " + (l.Length > 180 ? l[..180] : l)));
     }
 }

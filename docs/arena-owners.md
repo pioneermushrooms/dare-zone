@@ -153,10 +153,26 @@ What a script can't do, in plain words:
   second. Three overruns inside a minute switch the script **off** (you get a message in game and
   the reason shows in `?script`).
 - At most 10 messages a second (200 characters each), banners and HUD lines of 48 characters, and
-  8 repeating timers (`every`, at least 1 second).
+  8 repeating timers (`every`, at least 1 second). At most 20 HUD updates a second (`text`, timer
+  start/stop/restart; a timer whose drawing was dropped still runs and still ends). `pay()`: at
+  most 10 calls a second and 100,000 points a minute per arena.
+- `?script on` and `?script reload` (and switching on from the web) work at most once every 2
+  seconds per arena. A reload doesn't reset the overrun count, and a `game.lua` whose top level runs
+  out of budget counts as an overrun too.
 - `game.lua` is at most 64 KB; the script keeps at most 16 MB; saved data is at most 64 KB per
   arena and 4 KB per pilot (saved at most every 5 seconds).
 - Saving checks the script first and tells you the line of a mistake ("game.lua line 12: ...").
+
+Things that may surprise you:
+
+- `message("a", "b")` sends only `"a"`: to send to one pilot or a team, pass the pilot or the team
+  number first (`message(pilot, "hi")`, `message(2, "hi")`).
+- A handler stopped by its budget (too many steps or too much memory) keeps the changes it made
+  before it stopped (to saved data, scores, the HUD); nothing is rolled back.
+- Keep a pilot's `data` only while they are in the arena. If you hold `p.data` in a global after the
+  pilot leaves, later changes to it may not be saved: read `pilot.data` again when they come back.
+- `hud.json` has no supported `"script"` item: a script's HUD lines and timers can't be moved or
+  restyled there (an item named `"script"` would put all of them in the same place, on top of each other).
 
 Commands, for owners and co-mods in the draft (or the live arena it belongs to):
 

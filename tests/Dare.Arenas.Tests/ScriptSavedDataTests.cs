@@ -565,6 +565,7 @@ public sealed class ScriptSavedDataTests : IDisposable
         Assert.DoesNotContain(s.Log, l => l.Contains("once an hour"));
         _now = _now.AddMinutes(61);
         s.Raise(GameEvent.Of("big"));
+        _now = _now.AddSeconds(1);   // 'big' used up this second's time: no handler runs until the next
         s.Raise(GameEvent.Of("ok"));
         Assert.Contains(s.Log, l => l.Contains("once an hour"));
     }

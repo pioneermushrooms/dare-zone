@@ -348,7 +348,7 @@ public sealed partial class ArenaOwnership
 
         private Player? Find(int id) => o.PlayersIn(arena, ships: false).FirstOrDefault(p => p.Id == id);
 
-        private ScriptPilot View(Player p) => o.ScriptPilotOf(p) with { PersonId = o.PersonOf(p, p.Name) };
+        private ScriptPilot View(Player p) => o.ScriptPilotOf(p) with { PersonId = p.Flags.Authenticated ? o.PersonOf(p, p.Name) : null };
 
         /// <summary>Script lines stack below the built-in ones (the score, lives and base holds end near y 164), 20 px apart by id.</summary>
         private static HudPlace ScriptPlace(byte id) =>

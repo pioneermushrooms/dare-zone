@@ -36,7 +36,10 @@ public sealed partial class ArenaOwnership
     {
         var pos = p.Position;
         var (kills, deaths) = KillsDeaths(p);
-        return new ScriptPilot(p.Id, p.Name ?? "?", (int)p.Ship, p.Freq, pos.X, pos.Y, (int)pos.Bounty, FlagsCarried(p), kills, deaths, null);
+        return new ScriptPilot(p.Id, p.Name ?? "?", (int)p.Ship, p.Freq, pos.X, pos.Y, (int)pos.Bounty, FlagsCarried(p), kills, deaths, null)
+        {
+            Authenticated = p.Flags.Authenticated,
+        };
     }
 
     /// <summary>This arena's kills and deaths (the stats interval since the last reset); 0 if the stats aren't there.</summary>
@@ -72,14 +75,20 @@ public sealed partial class ArenaOwnership
     {
         if (!HasScript(arena) || !_scripts.TryGetValue(arena, out var run) || !run.Script.On) return; // stopped meanwhile
         var here = PlayersIn(arena, ships: false);
-        var resolved = ev.MapPilots(p => p with { PersonId = PersonOf(here.FirstOrDefault(x => x.Id == p.Id && x.Name == p.Name), p.Name) });
+        // Authenticated was captured with the event, so a pilot who has left since (pilot.left) is still judged as they were.
+        var resolved = ev.MapPilots(p => p with { PersonId = p.Authenticated ? PersonOf(here.FirstOrDefault(x => x.Id == p.Id && x.Name == p.Name), p.Name) : null });
         try { run.Script.Raise(resolved); }
         catch (Exception ex) { Log(LogLevel.Error, $"{{{arena.Name}}} Script: {ev.Name} failed ({ex.GetType().Name}): {ex.Message}"); }
     }
 
-    /// <summary>The saved person of a pilot. Cached only while that pilot is still in the arena (not for one who has left).</summary>
+    /// <summary>
+    /// The saved person of a pilot. Cached only while that pilot is still in the arena (not for one who has left). Only a logged-in
+    /// pilot has one (the spec): anyone can fly under a name, so a guest's data goes to the unsaved per-pilot store instead.
+    /// The caller checks a pilot who has left (null player) with the Authenticated flag captured in the event.
+    /// </summary>
     private long? PersonOf(Player? player, string? name)
     {
+        if (player is not null && !player.Flags.Authenticated) return null;
         if (player is not null && _scriptPersons.TryGetValue(player, out var cached)) return cached;
         var person = name is null ? null : Store.PersonOfName(name);
         if (player is not null) _scriptPersons[player] = person;
