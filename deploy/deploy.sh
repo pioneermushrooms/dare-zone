@@ -9,7 +9,8 @@
 #
 # Deploys only a clean checkout of an integration branch (main) that is
 # exactly its pushed tip, only if it contains the live commit (/var/www/foundation/DEPLOYED.json),
-# and only one deploy at a time (server lock). See deploy/README.md, "Deploying safely".
+# only if CI (`ci`) passed on that commit, and only one deploy at a time (server lock).
+# See deploy/README.md, "Deploying safely".
 #
 #   OSS_BOT_LINUX  optional Linux x86-64 oss-bot executable to bundle (arena bots). Without it the
 #                  server keeps the oss-bot it has (or the newest backed-up one), so bots stay on.
@@ -79,6 +80,7 @@ guard_need_by
 RECORD=$GUARD_SITE_DIR/DEPLOYED.json
 echo "== checks"
 guard_check_tree "$REPO" origin site deploy src
+guard_check_ci ci
 guard_check_ancestry "$RECORD"   # early, so a refused deploy does not wait for a build
 
 echo "== build (Release)"
@@ -128,9 +130,19 @@ guard_unlock
 
 echo
 echo "== public check"
+unhealthy=""
 for u in https://subspacefoundation.com/ https://subspacefoundation.com/arena-owners.html \
          https://subspacefoundation.com/arena/ https://subspacefoundation.com/arena/api/public \
          https://subspacefoundation.com/arena https://subspacefoundation.com/account/signup \
          https://subspacefoundation.com/account; do
-  printf '%-50s %s\n' "$u" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$u")"
+  code=$(curl -s -o /dev/null -w '%{http_code}' "$u")
+  printf '%-50s %s %s\n' "$u" "$code" "$(curl -s -o /dev/null -w '%{redirect_url}' "$u")"
+  case $code in 2??|3??) ;; *) unhealthy="$unhealthy $u=$code" ;; esac
 done
+if [ -n "$unhealthy" ]; then
+  echo "UNHEALTHY after deploy:$unhealthy" >&2
+  echo "The deploy is live. Tell the product owner now. To roll back: redeploy the previous commit" >&2
+  echo "(deploy/live-record.sh shows it as previous_commit) with --force-rollback once they agree." >&2
+  exit 1
+fi
+echo "healthy"

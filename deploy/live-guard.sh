@@ -29,6 +29,9 @@ GUARD_BACKUP_ROOT=${DEPLOY_BACKUP_ROOT:-/root}
 GUARD_BY=""
 GUARD_FORCE_ROLLBACK=0
 GUARD_SHIPPED_DIR=""   # set by the deploy: a local folder whose files (relative paths) the deploy ships
+GUARD_GH=${DEPLOY_GH:-gh}   # GitHub CLI, for the CI gate (test seam)
+GUARD_CI=""     # set by guard_check_ci, written to the live record
+GUARD_CORE=""   # set by guard_check_core_pin (client), written to the live record
 
 guard_die() { echo "DEPLOY REFUSED: $*" >&2; exit 1; }
 
@@ -246,6 +249,47 @@ guard_unlock() {
 
 # guard_write_record <record path> <parts, e.g. "site" or "plugin site" or "client">
 #   Writes the new live record. A site-only deploy carries the plugin part of the old record over.
+# guard_check_ci <check name>...: every named CI check (check run or commit status) finished with success
+# on $GUARD_COMMIT, read from GitHub for the repo $GUARD_REPO_URL points at. Still running = wait and retry;
+# failed, cancelled or never run = refused. There is no override: fix it through a pull request.
+guard_check_ci() {
+  local slug runs line name state
+  slug=$(sed -E 's#(\.git)?/*$##; s#^.*github\.com[:/]##' <<<"$GUARD_REPO_URL")
+  runs=$("$GUARD_GH" api "repos/$slug/commits/$GUARD_COMMIT/check-runs?per_page=100" \
+           --jq '.check_runs[] | "\(.name)\t\(if .status == "completed" then .conclusion else "pending" end)"' 2>&1) ||
+    guard_die "could not read CI results for $GUARD_COMMIT from GitHub ($slug): $runs"
+  runs+=$'\n'$("$GUARD_GH" api "repos/$slug/commits/$GUARD_COMMIT/status" \
+           --jq '.statuses[] | "\(.context)\t\(.state)"' 2>/dev/null)
+  for name in "$@"; do
+    line=$(awk -F'\t' -v n="$name" '$1 == n { print; exit }' <<<"$runs")
+    state=${line#*$'\t'}
+    case $line in
+      "") guard_die "CI check '$name' has not run on $GUARD_COMMIT; deploy a commit whose CI passed" ;;
+    esac
+    case $state in
+      success) ;;
+      pending|queued|in_progress) guard_die "CI check '$name' is still running on $GUARD_COMMIT; wait for it, then deploy again" ;;
+      *) guard_die "CI check '$name' did not pass on $GUARD_COMMIT ($state); fix it through a pull request" ;;
+    esac
+  done
+  GUARD_CI="passed: $*"
+  echo "CI passed on $GUARD_COMMIT: $*"
+}
+
+# guard_check_core_pin <client dir>: when the client pins oss-core (oss-core.rev), the sibling ../oss-core
+# it builds against must be exactly that commit and clean. Sets GUARD_CORE.
+guard_check_core_pin() {
+  local client=$1 want have core
+  [ -f "$client/oss-core.rev" ] || return 0
+  want=$(tr -d '[:space:]' < "$client/oss-core.rev")
+  core=$(cd "$client/.." && pwd)/oss-core
+  have=$(git -C "$core" rev-parse HEAD 2>/dev/null) || guard_die "no oss-core checkout at $core (the client builds against ../oss-core)"
+  [ "$have" = "$want" ] || guard_die "$core is at $have, but the client pins $want (oss-core.rev).
+  Run: git -C $core fetch && git -C $core switch --detach $want"
+  [ -z "$(git -C "$core" status --porcelain --untracked-files=no)" ] || guard_die "uncommitted changes in $core"
+  GUARD_CORE=$want
+}
+
 guard_write_record() {
   local record=$1 parts=$2 json sums=""
   if [ -n "$GUARD_SHIPPED_DIR" ]; then
@@ -254,7 +298,7 @@ guard_write_record() {
       guard_remote bash -c 'cd "$1" && while IFS= read -r f; do if [ -f "$f" ]; then sha256sum "$f"; fi; done' _ "$(dirname "$record")") ||
       guard_die "the deploy went out but reading its files back failed; write the record by hand (deploy/live-record.sh seed)"
   fi
-  json=$(GUARD_LIVE_JSON=$GUARD_LIVE_JSON GUARD_SUMS=$sums python3 - "$GUARD_REPO_URL" "$GUARD_BRANCH" "$GUARD_COMMIT" \
+  json=$(GUARD_LIVE_JSON=$GUARD_LIVE_JSON GUARD_SUMS=$sums GUARD_CI=$GUARD_CI GUARD_CORE=$GUARD_CORE python3 - "$GUARD_REPO_URL" "$GUARD_BRANCH" "$GUARD_COMMIT" \
       "$GUARD_BY" "$parts" "$(git -C "$GUARD_REPO_DIR" log -1 --format=%s "$GUARD_COMMIT")" <<'PY'
 import json, os, sys, datetime
 repo, branch, commit, by, parts, subject = sys.argv[1:7]
@@ -270,6 +314,10 @@ for line in os.environ.get("GUARD_SUMS", "").splitlines():
         files[name] = sha
 if files:
     rec["files"] = files
+if os.environ.get("GUARD_CI"):
+    rec["ci"] = os.environ["GUARD_CI"]
+if os.environ.get("GUARD_CORE"):
+    rec["core_commit"] = os.environ["GUARD_CORE"]
 if "plugin" in rec["parts"]:
     rec["plugin"] = {"commit": commit, "deployed_at": now, "by": by}
 elif "plugin" in old:
