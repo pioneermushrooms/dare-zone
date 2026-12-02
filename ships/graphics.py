@@ -1229,6 +1229,9 @@ CLEAN_PROMPT = (
     "No text, no frame, no grid, no scenery, no shadow."
 )
 REFERENCE_STRENGTH = 300  # how closely a Use a reference drawing keeps to the picture it starts from (1-999)
+# The new-picture window's Use a reference: the reference is the base and the description changes it a
+# little, so the result stays close to the reference ("a white cat" over a red ship: that ship, cat-like).
+GUIDE_STRENGTH = 550
 
 
 def reference_cell(kind: str, sheet: Image.Image, rows=None) -> Image.Image:
@@ -1271,12 +1274,13 @@ def draw_picture(kind: str, description: str, seed: int | None = None, look: Loo
     effect = kind in BURST_SHEETS
     clean = look.clean and not effect
     init = _init_image(reference, size) if clean and look.mode == "reference" and reference is not None else None
+    strength = REFERENCE_STRENGTH
     if init is None and guide is not None:
-        init = _init_image(guide, size)
+        init, strength = _init_image(guide, size), GUIDE_STRENGTH
     return pixel_lab_sprite(
         description if clean else sprite_description(kind, description), px=px,
         prompt=EFFECT_PROMPT if effect else CLEAN_PROMPT if clean else SPRITE_PROMPT,
-        size=size, fill=kind in SHEETS and SHEETS[kind].full, seed=seed, init_image=init,
+        size=size, fill=kind in SHEETS and SHEETS[kind].full, seed=seed, init_image=init, init_strength=strength,
     )
 
 
@@ -1361,7 +1365,7 @@ def draw_part(layer: str, description: str, width: int, height: int, seed: int |
 
 def pixel_lab_sprite(
     description: str, px: int = 16, *, prompt: str = SPRITE_PROMPT, size: int = 64,
-    fill: bool = False, seed: int | None = None, init_image: dict | None = None,
+    fill: bool = False, seed: int | None = None, init_image: dict | None = None, init_strength: int = REFERENCE_STRENGTH,
 ) -> Image.Image:
     """One picture from PixelLab, cropped to what it drew and made square (stretched when `fill`).
     `init_image` (PixelLab's own field on the same call) is a picture it starts from."""
@@ -1371,7 +1375,7 @@ def pixel_lab_sprite(
         body["seed"] = seed
     if init_image is not None:
         body["init_image"] = init_image
-        body["init_image_strength"] = REFERENCE_STRENGTH
+        body["init_image_strength"] = init_strength
     response = requests.post(
         shipgen.API_URL,
         headers={"Authorization": f"Bearer {shipgen._api_key()}"},

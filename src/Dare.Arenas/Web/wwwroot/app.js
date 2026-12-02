@@ -605,7 +605,7 @@ function toBase64(bytes) {
 }
 
 /** Adds a picture to the pilot's Armory (ships through the shipyard API); returns a note for the message. */
-async function keepOnAccount(slot, bytes, name, source, prompt = "", cells = undefined) {
+async function keepOnAccount(slot, bytes, name, source, prompt = "", cells = undefined, onAdded = null) {
   const ship = isShipSlot(slot.name);
   const api = ship ? "shipyard" : "armory", where = "Armory";
   const payload = { name: (name || slot.label).slice(0, 40), source, sheet: toBase64(bytes) };
@@ -617,6 +617,7 @@ async function keepOnAccount(slot, bytes, name, source, prompt = "", cells = und
     if (status === 401) return ` Sign in to the site to keep it in your ${where} as well.`;
     if (!body?.ok) return ` It wasn't added to your ${where}: ${body?.message || "try again"}`;
     await loadSaved();
+    onAdded?.(body.id);
     return ` Added to your ${where}.`;
   } catch {
     return ` It wasn't added to your ${where}.`;
@@ -1091,7 +1092,7 @@ function openGenerator(arena, slot, mode) {
   $("gfxturnbox").hidden = true;
   $("gfxfront").hidden = true; $("gfxfront").replaceChildren();
   $("gfxart").replaceChildren();
-  $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true;
+  $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true; $("gfxagain").disabled = true;
   msg($("gfxdlgmsg"), PROMPTED.has(mode) ? "Describe it, then Draw. It takes up to a minute." : "", true);
   $("gfxdlg").showModal();
   if (PROMPTED.has(mode)) $("gfxprompt").focus(); else runGenerator();
@@ -1106,7 +1107,7 @@ async function runGenerator() {
     try { guide = await run.guideOf(); } catch (e) { msg($("gfxdlgmsg"), e.message, false); return; }
   }
   dlg.classList.add("busy");
-  $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true; $("gfxdraw").disabled = true;
+  $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true; $("gfxagain").disabled = true; $("gfxdraw").disabled = true;
   msg($("gfxdlgmsg"), "", true);
   const stopWait = waitingFor(run);
   try {
@@ -1123,7 +1124,7 @@ async function runGenerator() {
     frontFor(run);
     if (PROMPTED.has(run.mode)) $("gfxdraw").textContent = "Draw again";
     msg($("gfxdlgmsg"), PROMPTED.has(run.mode) ? "Use it on this arena, just add it to your Armory, change the words and Draw again, or get Another take." : "Use it on this arena, just add it to your Armory, or try Again.", true);
-    $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
+    $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false;
   } catch (e) {
     msg($("gfxdlgmsg"), window.ArmoryKit.aborted(e) ? "Cancelled." : "Couldn't reach the generator.", window.ArmoryKit.aborted(e));
   } finally {
@@ -1150,14 +1151,14 @@ function frontFor(run) {
 /** The dialog's picture turned another way (the Turn toggles). */
 async function turnGenerated(run, how) {
   if (!run?.turned || gen !== run) return;
-  run.turned.busy(true); $("gfxuse").disabled = true; $("gfxkeep").disabled = true;
+  run.turned.busy(true); $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true;
   try {
     if (!("madeType" in run)) run.madeType = run.type;
     run.png = await run.turned(how);
     run.type = how === run.turned.made ? run.madeType : "image/png";
     if (gen === run) { await showGenerated(run.slot, run.png); frontFor(run); msg($("gfxdlgmsg"), "", true); }
   } catch (e) { if (gen === run) msg($("gfxdlgmsg"), e.message, false); }
-  finally { run.turned.busy(false); $("gfxuse").disabled = false; $("gfxkeep").disabled = false; }
+  finally { run.turned.busy(false); $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; }
 }
 
 /** Upload: shown first, like a generated one, then used on this arena or just kept. */
@@ -1174,10 +1175,10 @@ async function openUpload(arena, slot, file) {
     await showGenerated(slot, bytes);
     frontFor(gen);
     msg($("gfxdlgmsg"), "Use it on this arena, or just add it to your Armory. It must keep the game's size and frame layout.", true);
-    $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
+    $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false;
   } catch {
     msg($("gfxdlgmsg"), "That file isn't a picture the browser can read.", false);
-    $("gfxuse").disabled = true; $("gfxkeep").disabled = true;
+    $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true;
   }
 }
 
@@ -1213,14 +1214,23 @@ function wireGraphics() {
     if (await setGraphic(gen.arena, slot, new Blob([gen.png], { type: gen.type || "image/png" }), keepInfo())) $("gfxdlg").close();
     else { msg($("gfxdlgmsg"), $("gfxmsg").textContent, false); $("gfxuse").disabled = false; }
   });
-  $("gfxkeep").addEventListener("click", async () => {
+  // Add to Armory; Publish also shares that copy on the Foundry (ArmoryKit.publishKept). The arena is unchanged.
+  const keepIt = async (publish) => {
     if (!gen?.png) return;
-    $("gfxkeep").disabled = true;
-    const k = keepInfo();
-    const note = (await keepOnAccount(gen.slot, gen.png, k.name, k.source, k.prompt)).trim();
-    if (note.startsWith("Added")) { msg($("gfxmsg"), `${k.name || "It"} is in your Armory; this arena is unchanged.`, true); $("gfxdlg").close(); loadGraphics(); }
-    else { msg($("gfxdlgmsg"), note, false); $("gfxkeep").disabled = false; }
-  });
+    $("gfxkeep").disabled = $("gfxpublish").disabled = true;
+    const k = keepInfo(), ship = isShipSlot(gen.slot.name);
+    let id = 0;
+    const note = (await keepOnAccount(gen.slot, gen.png, k.name, k.source, k.prompt, undefined, (x) => { id = x; })).trim();
+    if (!note.startsWith("Added")) { msg($("gfxdlgmsg"), note, false); $("gfxkeep").disabled = $("gfxpublish").disabled = false; return; }
+    let text = `${k.name || "It"} is in your Armory; this arena is unchanged.`;
+    if (publish) {
+      try { await window.ArmoryKit.publishKept(ship ? "shipyard" : "armory", id, ship ? "ship" : gen.slot.name, k.name); text = `${k.name || "It"} is in your Armory and on the Foundry; this arena is unchanged.`; }
+      catch (e) { text = `${k.name || "It"} is in your Armory, but it wasn't published: ${e.message}`; }
+    }
+    msg($("gfxmsg"), text, !text.includes("wasn't")); $("gfxdlg").close(); loadGraphics();
+  };
+  $("gfxkeep").addEventListener("click", () => void keepIt(false));
+  $("gfxpublish").addEventListener("click", () => void keepIt(true));
   $("gfxdlg").addEventListener("close", () => { gen = null; });
 }
 

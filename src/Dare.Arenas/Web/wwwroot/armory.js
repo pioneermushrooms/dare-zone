@@ -513,7 +513,7 @@
     $("promptlabel").textContent = `Describe your ${what}`;
     $("drawbtn").textContent = "Draw it";
     prompts.clear();
-    $("promptform").hidden = false; $("review").hidden = true; $("keep").hidden = true; $("again").hidden = true;
+    $("promptform").hidden = false; $("review").hidden = true; $("keep").hidden = true; $("publish").hidden = true; $("again").hidden = true;
     $("discard").textContent = "Cancel"; genNote("");
     if (!$("gendlg").open) $("gendlg").showModal();
     $("prompt").focus();
@@ -529,7 +529,7 @@
     if (!next) { if ($("gendlg").open) $("gendlg").close(); return; }
     // A prompted picture keeps its prompt in view, to change and draw again.
     const prompted = next.source === "generated";
-    $("promptform").hidden = !prompted; $("review").hidden = false; $("keep").hidden = false;
+    $("promptform").hidden = !prompted; $("review").hidden = false; $("keep").hidden = false; $("publish").hidden = next.kind === "tileset";
     if (prompted) { $("prompt").value = next.prompt; $("promptlabel").textContent = "Change the description to draw it again"; $("drawbtn").textContent = "Draw again"; }
     $("discard").textContent = "Discard"; genNote(next.note || "");
     if (!$("gendlg").open) $("gendlg").showModal();
@@ -555,7 +555,7 @@
     busy = true; say("");
     const pop = Kit.busy(mode === "prompt" ? `Drawing your ${what}…` : `Making ${what}…`, mode === "prompt" ? "usually 20–60 s" : ships ? "a fresh batch takes a few minutes" : "");
     try {
-      const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined, ...guide }
+      const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined, ...(mode === "prompt" ? lookOf() : {}), ...guide }
         : { kind, mode, prompt: prompt || undefined, batch: batch || undefined, ...(mode === "prompt" ? lookOf() : {}), ...guide };
       const body = await post(ACCT + (ships ? "/shipyard/generate" : "/armory/generate"), req, pop.signal);
       const forKind = kind;
@@ -569,10 +569,11 @@
     finally { pop.done(); busy = false; }
   }
 
-  async function keep() {
+  /** Add to Armory; with `publish`, also shares that copy on the Foundry (Kit.publishKept). */
+  async function keep(publish = false) {
     if (!pending || busy) return;
     const p = pending, name = $("reviewname").value.trim();
-    await act("Keeping it…", async () => {
+    await act(publish ? "Publishing it…" : "Keeping it…", async () => {
       if (p.kind === "tileset") {
         const r = await fetch(`${ARENA}/tilesets/save?name=${encodeURIComponent(name || "tileset")}`, { method: "POST", credentials: "same-origin", headers: HDR, body: JSON.stringify({ bmp: b64(p.bytes), roles: null }) });
         const body = await r.json().catch(() => ({}));
@@ -581,10 +582,13 @@
       }
       const data = { name, source: p.source, sheet: b64(p.bytes) };
       if (p.prompt) data.prompt = p.prompt;
-      if (p.kind === "ship") await post(ACCT + "/shipyard/add", data);
-      else await post(ACCT + "/armory/add", { ...data, kind: p.kind });
+      const kept = p.kind === "ship" ? await post(ACCT + "/shipyard/add", data) : await post(ACCT + "/armory/add", { ...data, kind: p.kind });
       showReview(null);
-      return `${name || "It"} is in your Armory.`;
+      if (!publish) return `${name || "It"} is in your Armory.`;
+      try {
+        await Kit.publishKept(p.kind === "ship" ? "shipyard" : "armory", kept.id, p.kind, name);
+        return `${name || "It"} is in your Armory and on the Foundry.`;
+      } catch (e) { return `${name || "It"} is in your Armory, but it wasn't published: ${e.message}`; }
     });
   }
 
@@ -620,12 +624,13 @@
   }
   async function turnTo(p, how) {
     if (!p?.turned || pending !== p) return;
-    p.turned.busy(true); $("keep").disabled = true;
+    p.turned.busy(true); $("keep").disabled = $("publish").disabled = true;
     try { p.bytes = await p.turned(how); if (pending === p) { await paintReview(p.bytes, p.kind, p.name); showFront(p); genNote(""); } }
     catch (e) { if (pending === p) genNote(e.message, false); }
-    finally { p.turned.busy(false); $("keep").disabled = false; }
+    finally { p.turned.busy(false); $("keep").disabled = $("publish").disabled = false; }
   }
   $("keep").addEventListener("click", () => void keep());
+  $("publish").addEventListener("click", () => void keep(true));
   $("again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
   $("discard").addEventListener("click", () => { const had = !!pending; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
   $("gendlg").addEventListener("close", () => { pending = null; });

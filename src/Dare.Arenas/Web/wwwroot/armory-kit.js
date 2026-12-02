@@ -1157,15 +1157,21 @@ window.ArmoryKit = (() => {
     } catch (e) { cellNote(e.message, false); }
   }
 
-  // ---- how a prompt is used (graphics.Look on the ship service) ----
-  // Start clean: the pilot's subject drawn as described and kept whole in every row. Keep the game's
-  // look: drawn as the sheet's own thing, each row styled as the stock rows are (the old way). Use a
-  // reference: as Start clean, drawn over one of the pilot's own pictures (or the Default).
+  // ---- how a prompt is read: Draw it as (graphics.Look on the ship service; "creative" for ships) ----
+  // What I describe (Start clean): the pilot's subject drawn as described ("a white cat" is a white
+  // cat), kept whole in every row. A bomb / a spaceship... (Keep the game's look): the description
+  // shapes the sheet's own thing, each row styled as the stock rows are; a ship in the stock ships'
+  // style. Use a reference is a separate choice on top of either (guideChoice; in the type editor, a
+  // checkbox over one of the pilot's own pictures), and so is the palette.
   const LOOKS = [
-    ["clean", "Start clean", "Draws what you describe: the picture is the design"],
-    ["game", "Keep the game's look", "Drawn as the game's own, each row styled like the stock ones (EMP crackle, bounce halo, level colours)"],
-    ["reference", "Use a reference", "Drawn over one of your pictures, so it keeps that shape"],
+    ["clean", "What I describe", "Draws just what you describe: \"a white cat\" is a white cat"],
+    ["game", "The game's look", "Drawn as the game's own, each row styled like the stock ones (EMP crackle, bounce halo, level colours)"],
   ];
+  // "The game's look" in words for the kind: what the description is drawn as.
+  const DRAW_AS = { ship: "A spaceship", bullets: "A bullet", bombs: "A bomb", mines: "A mine", shrapnel: "Shrapnel", prizes: "A prize",
+    powerb: "A powerball", flag: "A flag", shield: "A shield", super: "A power-up ring", warppnt: "A warp point", goal: "A goal tile", wall: "A wall brick" };
+  const drawAs = (kind) => [LOOKS[0], ["game", DRAW_AS[kind] ?? LOOKS[1][1], kind === "ship"
+    ? "A spaceship in the game's own style, shaped by your description" : LOOKS[1][2]]];
   // Sheets a drawing is kept whole in (Start clean makes sense): the sprite sheets, not effects or rocks.
   const LOOKABLE = new Set(["bullets", "bombs", "mines", "shrapnel", "prizes", "powerb", "flag", "shield", "super", "warppnt", "goal", "wall"]);
   const takesLook = (kind) => LOOKABLE.has(kind);
@@ -1186,16 +1192,19 @@ window.ArmoryKit = (() => {
   }
 
   /**
-   * Fills `box` with the choice of how a whole-sheet prompt is used (Start clean, the default, or the
-   * game's look) for `kind`, hidden when the kind has no such choice. Returns () => the request fields ({ look }).
+   * Fills `box` with Draw it as: What I describe (the default) or the kind's own thing (A bomb, A spaceship)
+   * for `kind`, hidden when the kind has no such choice (effects, rocks, digits). Returns () => the request
+   * fields: { look } for a sheet; for a ship { creative: true } when drawing just what's described.
    */
   function lookChoice(box, kind) {
+    const ship = isShipKind(kind);
+    kind = ship ? "ship" : kind;
     let look = "clean";
     box.replaceChildren();
-    box.hidden = !takesLook(kind);
+    box.hidden = !ship && !takesLook(kind);
     if (box.hidden) return () => ({});
-    box.append(toggles("Use the prompt", LOOKS.slice(0, 2), look, (v) => { look = v; }));
-    return () => ({ look });
+    box.append(toggles("Draw it as", drawAs(kind), look, (v) => { look = v; }));
+    return () => (ship ? (look === "clean" ? { creative: true } : {}) : { look });
   }
 
   // ---- the type editor: one type, a whole row of them (EMP, every level) or the whole sheet restyled ----
@@ -1279,11 +1288,21 @@ window.ArmoryKit = (() => {
   async function restyle(body, label) {
     const sel = typeSel();
     if (!ted.restyleUrl) { typeNote("Restyling isn't available here.", false); return; }
-    const req = { ...ted.fields, ...body, base: await pngB64(ted.sheet), look: ted.look === "reference" ? "reference" : ted.look,
+    // Use a reference: with What I describe, drawn over the picture (look "reference", as before); with the
+    // game's look, that picture guides the drawing (one frame of it as "guide", as the new-picture window sends).
+    const req = { ...ted.fields, ...body, base: await pngB64(ted.sheet), look: ted.useRef && ted.look === "clean" ? "reference" : ted.look,
       halo: ted.deco.halo, crackle: ted.deco.crackle, tints: ted.deco.tints };
     if (sel.rows) req.rows = sel.rows;
-    if (body.mode === "prompt" && ted.look === "reference" && ted.ref) {
-      try { req.reference = await pngB64(await load(ted.ref)); } catch { typeNote("Couldn't load that reference.", false); return; }
+    if (body.mode === "prompt" && !body.batch && ted.useRef && ted.ref) {
+      try {
+        const ref = await load(ted.ref);
+        if (ted.look === "clean") req.reference = await pngB64(ref);
+        else {
+          const frame = guideFrame(ref, ted.kind);
+          const blob = await new Promise((done) => frame.toBlob(done, "image/png"));
+          req.guide = toB64(new Uint8Array(await blob.arrayBuffer())); req.guideKind = ted.kind;
+        }
+      } catch { typeNote("Couldn't load that reference.", false); return; }
     }
     const mine = ted, drawing = body.mode === "prompt";
     typeNote("");
@@ -1366,12 +1385,15 @@ window.ArmoryKit = (() => {
     });
     prompt.addEventListener("keydown", (e) => { if (e.key === "Enter") draw.click(); });
     ted.prompts = promptBox(prompt);
-    const use = toggles("Use it", LOOKS, ted.look, (v) => { ted.look = v; decoDefaults(); renderTypes(); });
-    const lookRows = [use];
-    if (ted.look === "reference") {
+    const use = toggles("Draw it as", drawAs(ted.kind), ted.look, (v) => { ted.look = v; decoDefaults(); renderTypes(); });
+    const refOn = el("input", { type: "checkbox" }); refOn.checked = !!ted.useRef;
+    refOn.addEventListener("change", () => { ted.useRef = refOn.checked; renderTypes(); });
+    const refRow = el("div", { class: "turnrow" }, el("label", { class: "akdeco", title: "Start from one of your pictures (or the Default), so it keeps that one's shape" }, refOn, " Use a reference"));
+    const lookRows = [use, refRow];
+    if (ted.useRef) {
       const pick = el("select", { "data-dd": "", "aria-label": "The picture to start from" }, ...ted.refs.map((r) => el("option", { value: r.url, text: r.name })));
       pick.value = ted.ref; pick.addEventListener("change", () => { ted.ref = pick.value; });
-      lookRows.push(el("label", { class: "akcellshow" }, "Start from ", pick));
+      refRow.append(pick);
     }
     // the decorations that apply to the pick, each optional
     const deco = [];
@@ -1454,7 +1476,7 @@ window.ArmoryKit = (() => {
       let group = 0, at = 0;
       t.rows.forEach(([, rows], g) => { const i = rows.indexOf(start); if (i >= 0) { group = g; at = i; } });
       const refs = opts.refs?.length ? opts.refs : [{ name: "This picture", url: opts.sheetUrl }];
-      ted = { kind: opts.kind, t, title: opts.title, sheet, original, keyed: keyBlack(sheet), group, at, scope: "type", look: "clean", ref: refs[0].url, refs,
+      ted = { kind: opts.kind, t, title: opts.title, sheet, original, keyed: keyBlack(sheet), group, at, scope: "type", look: "clean", useRef: false, ref: refs[0].url, refs,
         changed: new Set(), restyleUrl: opts.restyleUrl, fields: opts.fields ?? { kind: opts.kind }, boomUrl: opts.boomUrl, speedFor: opts.speedFor, take: null, draft: "" };
       decoDefaults();
       typeNote("");
@@ -1486,6 +1508,20 @@ window.ArmoryKit = (() => {
     return { signal: ctl.signal, done };
   }
   const aborted = (e) => e?.name === "AbortError";
+
+  /**
+   * Publish from a new-picture window: `from` "armory" | "shipyard" and the `id` just kept there, shared on the
+   * Foundry as a copy (its prompt goes with it). Returns { message, id } (the Foundry entry); throws with the
+   * server's message.
+   */
+  async function publishKept(from, id, kind, name) {
+    const r = await fetch("/account/api/gallery/add", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "dare-arena" }, body: JSON.stringify({ from, id, kind, name }) });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error("Sign in to publish to the Foundry.");
+    if (!r.ok || body.ok === false) throw new Error(body.message || "It couldn't be published. Try again.");
+    return { message: body.message || `${name || "It"} is on the Foundry.`, id: body.id };
+  }
 
   // ---- Use a reference and a palette: what a new picture from a prompt is guided by ----
   // The ship service (ships/palettes.py) checks the same rules: sprites (ships, weapons, items, map
@@ -1835,5 +1871,5 @@ window.ArmoryKit = (() => {
     box.hidden = false;
   }
 
-  return { busy, aborted, guideChoice, guidedBy, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
+  return { busy, aborted, guideChoice, guidedBy, publishKept, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();

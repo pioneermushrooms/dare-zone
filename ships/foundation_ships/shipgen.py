@@ -85,7 +85,7 @@ def _guide_init(guide: Image.Image, size: int = 128) -> dict:
     return {"type": "base64", "base64": base64.b64encode(_encode(canvas, "PNG")).decode()}
 
 
-GUIDE_STRENGTH = 300  # how closely a drawing keeps to the reference it starts from (1-999)
+GUIDE_STRENGTH = 550  # how closely a drawing keeps to the reference it starts from (1-999): close, changed a little
 
 
 def _pixel_lab_ship(

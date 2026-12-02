@@ -464,12 +464,11 @@ function openPrompt(kind) {
   $("gfx-promptlabel").textContent = `Describe your ${what(kind)}`;
   $("gfx-drawbtn").textContent = "Draw it";
   prompts.clear();
-  $("gfx-creativebox").hidden = kind !== "ship";
   // how the prompt is used: Start clean (the default) or the game's look, for sheets that offer it
   lookOf = Kit().lookChoice ? Kit().lookChoice($("gfx-lookbox"), kind) : () => ({});
   guideOf = Kit().guideChoice ? Kit().guideChoice($("gfx-guidebox"), kind) : async () => ({});
   $("gfx-promptform").hidden = false; $("gfx-review").hidden = true;
-  for (const id of ["gfx-wear", "gfx-keep", "gfx-again"]) $(id).hidden = true;
+  for (const id of ["gfx-wear", "gfx-keep", "gfx-publish", "gfx-again"]) $(id).hidden = true;
   $("gfx-discard").textContent = "Cancel"; genNote("");
   pending = { kind, prompting: true };
   if (!gen.open) gen.showModal();
@@ -500,9 +499,8 @@ async function showReview(next) {
   if (!next) { if (gen.open) gen.close(); return; }
   const prompted = next.source === "generated";
   $("gfx-promptform").hidden = !prompted; $("gfx-review").hidden = false;
-  $("gfx-creativebox").hidden = next.kind !== "ship";
   if (prompted) { $("gfx-prompt").value = next.prompt; $("gfx-promptlabel").textContent = "Change the description to draw it again"; $("gfx-drawbtn").textContent = "Draw again"; }
-  $("gfx-wear").hidden = false; $("gfx-keep").hidden = false;
+  $("gfx-wear").hidden = false; $("gfx-keep").hidden = false; $("gfx-publish").hidden = false;
   $("gfx-wear").textContent = next.kind === "banner" ? "Add and wear as banner" : "Add and wear";
   $("gfx-discard").textContent = "Discard"; genNote(next.note || "");
   fillWearOn(next.kind);
@@ -519,15 +517,15 @@ async function showReview(next) {
 }
 async function turnTo(p, how) {
   if (!p?.turned || pending !== p) return;
-  p.turned.busy(true); $("gfx-wear").disabled = $("gfx-keep").disabled = true;
+  p.turned.busy(true); $("gfx-wear").disabled = $("gfx-keep").disabled = $("gfx-publish").disabled = true;
   try { p.bytes = await p.turned(how); p.sheet = null; if (pending === p) { await paintReview(p); frontFor(p); genNote(""); } }
   catch (e) { if (pending === p) genNote(e.message, false); }
-  finally { p.turned.busy(false); $("gfx-wear").disabled = $("gfx-keep").disabled = false; }
+  finally { p.turned.busy(false); $("gfx-wear").disabled = $("gfx-keep").disabled = $("gfx-publish").disabled = false; }
 }
 
 async function generate(kind, mode, prompt = "", batch = null) {
   if (busy) return;
-  const ship = kind === "ship", w = what(kind), creative = ship && $("gfx-creative").checked;
+  const ship = kind === "ship", w = what(kind);
   let guide = {};
   if (mode === "prompt" && !batch) {
     try { guide = await guideOf(); } catch (e) { genNote(e.message, false); return; }
@@ -536,7 +534,8 @@ async function generate(kind, mode, prompt = "", batch = null) {
   const pop = Kit().busy(mode === "prompt" ? `Drawing your ${w}…` : batch ? "Finding a different one…" : `Making ${ship ? "a ship" : w}…`,
     mode === "prompt" ? (ship ? "can take a few minutes" : "usually 20–60 s") : ship ? "a fresh batch takes a few minutes" : "");
   try {
-    const req = { mode, prompt: prompt || undefined, batch: batch || undefined, ...(ship ? { creative: creative || undefined } : { kind, ...(mode === "prompt" ? lookOf() : {}) }), ...guide };
+    // Draw it as (lookOf): a sheet's { look }, a ship's { creative } for just what's described
+    const req = { mode, prompt: prompt || undefined, batch: batch || undefined, ...(ship ? {} : { kind }), ...(mode === "prompt" ? lookOf() : {}), ...guide };
     const body = await postJson(ship ? "/shipyard/generate" : "/armory/generate", req, pop.signal);
     await showReview({ bytes: fromB64(body.sheet), kind, title: `New ${w}`, source: mode === "prompt" ? "generated" : "random", prompt,
       name: mode === "random" ? `Random ${w}` : `New ${w}`, // named, never the prompt
@@ -581,19 +580,19 @@ async function upload(file) {
     again: null, note: "" });
 }
 
-/** Keeps the new picture in the Armory; `wear` also puts it on (Wear on). */
-async function keep(wear) {
+/** Keeps the new picture in the Armory; `wear` also puts it on (Wear on); `publish` shares that copy on the Foundry. */
+async function keep(wear, publish = false) {
   if (!pending?.bytes || busy) return;
   const p = pending, name = $("gfx-reviewname").value.trim() || p.name, on = Number($("gfx-wearon").value) || 0;
-  await act(wear ? "Adding it and putting it on…" : "Adding it to your Armory…", async () => {
+  await act(publish ? "Publishing it…" : wear ? "Adding it and putting it on…" : "Adding it to your Armory…", async () => {
     const bytes = p.kind === "banner" ? bannerBmp(p.sheet ?? await keyed(p.bytes)) : p.bytes;
     const data = { name, source: p.source, sheet: b64(bytes), ...(p.prompt ? { prompt: p.prompt } : {}) };
-    let msg;
+    let msg, added;
     if (p.kind === "ship") {
-      const added = await postJson("/shipyard/add", data);
+      added = await postJson("/shipyard/add", data);
       if (wear) { const slot = on || shipPick; await postJson("/shipyard/slot", { slot, id: added.id }); await wearShip(slot, added.id); shipPick = slot; msg = `${name} is in your Armory and flies as the ${SHIPS[slot - 1]}.`; }
     } else {
-      const added = await postJson("/armory/add", { ...data, kind: p.kind });
+      added = await postJson("/armory/add", { ...data, kind: p.kind });
       if (wear) {
         const s = kindOf(p.kind)?.perShip ? on : 0;
         await postJson("/armory/slot", { kind: p.kind, ship: s, id: added.id });
@@ -604,6 +603,10 @@ async function keep(wear) {
     }
     void showReview(null);
     await nextFrame();
+    if (publish) {
+      try { await Kit().publishKept(p.kind === "ship" ? "shipyard" : "armory", added.id, p.kind, name); return `${name} is in your Armory and on the Foundry.`; }
+      catch (e) { return `${name} is in your Armory, but it wasn't published: ${e.message}`; }
+    }
     return msg || `${name} is in your Armory. Wear it whenever you like.`;
   });
 }
@@ -619,6 +622,7 @@ $("gfx-promptform").addEventListener("submit", (e) => {
 });
 $("gfx-wear").addEventListener("click", () => void keep(true));
 $("gfx-keep").addEventListener("click", () => void keep(false));
+$("gfx-publish").addEventListener("click", () => void keep(false, true));
 $("gfx-again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
 $("gfx-discard").addEventListener("click", () => { const had = !!pending?.bytes; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
 gen.addEventListener("close", () => { pending = null; });

@@ -301,6 +301,7 @@ internal sealed partial class WebServer
                 if (!_m.ShipPromptPerAccount.TryTake(promptKey)) return Bad("You've drawn a lot this hour. Come back later.", 429);
                 if (!_m.ShipPromptPerIp.TryTake("ship:prompt:ip:" + ClientIp(req))) return Bad(TooMany, 429);
                 request["prompt"] = prompt;
+                GuideFields(body, request); // the game's look over a reference: one frame of it guides the drawing
             }
             if (Str(body, "reference") is { Length: > 0 } reference) request["reference"] = reference;
         }
@@ -353,7 +354,8 @@ internal sealed partial class WebServer
         {
             endpoint = "/generate";
             request = batch is not null ? new { mode = "prompt", batch }
-                : prompted ? GuideFields(body, new() { ["mode"] = "prompt", ["prompt"] = prompt, ["creative"] = false, ["variation"] = false })
+                // Draw it as: "creative" (What I describe) draws just the subject; else a spaceship in the stock style
+                : prompted ? GuideFields(body, new() { ["mode"] = "prompt", ["prompt"] = prompt, ["creative"] = Str(body, "creative") == "true", ["variation"] = false })
                 : (object)new { mode = "random" };
         }
         else

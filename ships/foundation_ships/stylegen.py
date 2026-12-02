@@ -35,11 +35,11 @@ ORIGINAL = "An original design, not a copy of the reference ships. "
 # Use a reference: the pilot's chosen picture is the one style image, and here it should guide the
 # shape and colours too (a ship like this one, changed as described).
 GUIDED_STYLE = (
-    "Follow the reference sprite: its colours, shading, outline and overall layout and proportions, "
-    "reworked as the description asks. Tiny 36-pixel top-down space shooter art, seen from directly "
-    "above, nose pointing straight up."
+    "Stay close to the reference sprite: keep its silhouette, colours, shading, outline and layout, "
+    "changed only a little toward the description. Tiny 36-pixel top-down space shooter art, seen from "
+    "directly above, nose pointing straight up."
 )
-GUIDED = "A spaceship based on the reference sprite, changed as described: "
+GUIDED = "A spaceship that stays close to the reference sprite, changed a little toward this: "
 # A random brief draws one from each list, so batches differ in silhouette as well as paint.
 HULLS = [
     "agile interceptor", "heavy gunship", "long-range bomber", "stealthy recon scout",
