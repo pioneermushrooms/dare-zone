@@ -4,6 +4,8 @@
 //   weapons are set in the game's overlay). Each kind is a group: its own Upload and Generate, the
 //   game's own picture (Default) first, then yours; the one you wear says so.
 //   Tilesets: the Tile Editor's library (/arena/api/tilesets), put into maps from the map editor.
+//   Game modes: the account's game modes (/arena/api/gamemodes): made in the Arena Editor or kept from the
+//   Foundry; Publish shares one there, Edit opens it in the Arena Editor.
 //   Sets: your own pictures linked under a name (armory-sets.js); Wear set puts them all on at once,
 //   after showing what it replaces. Any card's Set menu puts it in a set or takes it out.
 // Cards, type grids and Watch it fly come from armory-kit.js, as on the arena editor's Armory tab.
@@ -17,7 +19,7 @@
   const SECTIONS = [
     { key: "sets", label: "Sets" }, { key: "ships", label: "Ships" }, { key: "Weapons", label: "Weapons" }, { key: "Items", label: "Items" },
     { key: "Effects", label: "Effects" }, { key: "Map", label: "Map art" }, { key: "Screen", label: "Screen" },
-    { key: "HUD", label: "HUD" }, { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" },
+    { key: "HUD", label: "HUD" }, { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" }, { key: "gamemodes", label: "Game modes" },
   ];
   const $ = (id) => document.getElementById(id);
   const el = (tag, props, ...kids) => {
@@ -28,7 +30,7 @@
   };
   const say = (text, ok = true) => { $("msg").textContent = text || ""; $("msg").className = "msg " + (ok ? "ok" : "bad"); };
 
-  let armory = null, yard = null, sets = null;
+  let armory = null, yard = null, sets = null, modes = null;
   let section = "Weapons", kind = "bombs";
   let pending = null; // { bytes, kind, title, source, prompt, name, again }
   let busy = false;
@@ -64,6 +66,7 @@
       say(e.message, false); return false;
     }
     try { sets = await get(ARENA + "/tilesets"); } catch { sets = { tilesets: [], max: 0 }; }
+    try { modes = await get(ARENA + "/gamemodes"); } catch { modes = { modes: [], max: 25 }; }
     $("signin").hidden = true; $("body").hidden = false;
     return true;
   }
@@ -73,13 +76,14 @@
     if (key === "ships") return yard?.ships.length ?? 0;
     if (key === "sets") return armory?.sets?.length ?? 0;
     if (key === "tilesets") return sets?.tilesets.length ?? 0;
+    if (key === "gamemodes") return modes?.modes.length ?? 0;
     const names = new Set(kindsIn(key).map((k) => k.name));
     return (armory?.items ?? []).filter((i) => names.has(i.kind)).length;
   }
 
   // ---- the page ----------------------------------------------------------------------------------
   function renderNav() {
-    $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "sets" || s.key === "tilesets" || kindsIn(s.key).length).map((s) => {
+    $("sections").replaceChildren(...SECTIONS.filter((s) => s.key === "ships" || s.key === "sets" || s.key === "tilesets" || s.key === "gamemodes" || kindsIn(s.key).length).map((s) => {
       const b = el("button", { type: "button", "aria-pressed": String(s.key === section) }, el("span", { text: s.label }), el("i", { text: String(countOf(s.key)) }));
       b.addEventListener("click", () => { if (busy) return; section = s.key; location.hash = s.key.toLowerCase(); say(""); render(); });
       return b;
@@ -152,7 +156,8 @@
       el("option", { value: "", text: "Fly as…" }), ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })));
     fly.addEventListener("change", () => { const n = Number(fly.value); if (n) void wearShip(s, n); });
     queueMicrotask(() => window.Dropdown?.enhance(fly));
-    return [fly, setBtn("ship", s), publishBtn("shipyard", s, "ship"), dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))];
+    return [fly, flyBtn({ title: s.name, kind: "ship", sheetUrl: `${ACCT}/shipyard/sheet?id=${s.id}` }), setBtn("ship", s), publishBtn("shipyard", s, "ship"),
+      dl(`${ACCT}/shipyard/sheet?id=${s.id}`, s.name), removeBtn(s.name, () => void removeShip(s))];
   }
   function shipCard(s) {
     const c = Kit.sprite(`${ACCT}/shipyard/sheet?id=${s.id}`, "ship", s.name);
@@ -356,6 +361,36 @@
       all.length ? null : el("ul", { class: "armgrid" }, empty("No sets yet. Make one, or use Set on any picture of yours."))), ...all];
   }
 
+  // ---- game modes ---------------------------------------------------------------------------------
+  /** A game mode has no picture: its summary (and what the map needs), read when its card is drawn. */
+  function modeArt(m) {
+    const box = el("div", { class: "gmart" }, el("p", { class: "dim small", text: "…" }));
+    get(`${ARENA}/gamemodes/get?id=${m.id}`).then((r) => {
+      const d = r.data || {};
+      box.replaceChildren(d.needs ? el("p", { class: "gmneeds small", text: "Map needs: " + d.needs }) : "",
+        el("p", { class: "small", text: d.summary || "Open it in the Arena Editor to see its rules." }));
+    }).catch(() => box.replaceChildren(el("p", { class: "dim small", text: "Couldn't read it." })));
+    return box;
+  }
+  function modeCard(m) {
+    const edit = el("a", { class: "small linkbtn", href: `/arena/me?gm=${m.id}#gamemode`, text: "Edit" });
+    return Kit.card({ name: m.name, badge: m.madeBy ? `by ${m.madeBy}` : "", art: modeArt(m), cls: "gmcard",
+      buttons: [edit, publishBtn("gamemode", m, "gamemode"), removeBtn(m.name, () => void removeMode(m))] });
+  }
+  function modesSection() {
+    const make = el("a", { class: "small linkbtn", href: "/arena/me#gamemode", text: "Make one" });
+    const browse = el("a", { class: "small linkbtn", href: "/foundry.html?kind=gamemode", text: "Browse the Foundry" });
+    const head = el("div", { class: "grouphead" },
+      el("div", { class: "gtitle" }, el("h3", { text: "Game modes" }),
+        el("span", { class: "dim small", text: `Rules you apply to your arenas from the Arena Editor. ${modes?.modes.length ?? 0} of ${modes?.max ?? 25}.` })),
+      el("div", { class: "armacts" }, make, browse));
+    const cards = (modes?.modes ?? []).map(modeCard);
+    return el("section", { class: "armgroup", "aria-label": "Game modes" }, head,
+      el("ul", { class: "armgrid wide" }, ...(cards.length ? cards : [empty("Game modes you make in the Arena Editor or keep from the Foundry land here.")])));
+  }
+  const removeMode = (m) => confirm(`Delete the game mode ${m.name}? Arenas already playing it keep their settings.`)
+    && act(`Deleting ${m.name}…`, async () => (await post(ARENA + "/gamemodes/remove", { id: String(m.id) })).message);
+
   function render() {
     renderNav();
     const out = [];
@@ -364,6 +399,8 @@
     } else if (section === "ships") {
       const cards = (yard?.ships ?? []).map(shipCard);
       out.push(group("ship", "Ships", cards.length ? cards : [empty("Ships you make or keep land here.")]));
+    } else if (section === "gamemodes") {
+      out.push(modesSection());
     } else if (section === "tilesets") {
       const cards = (sets?.tilesets ?? []).map((t) => Kit.card({ name: t.name,
         art: el("img", { src: `${ARENA}/tilesets/file?id=${t.id}`, alt: "", loading: "lazy" }),
@@ -467,14 +504,16 @@
   // The prompt starts empty for each new picture; Up brings back earlier prompts (Kit.promptBox).
   const prompts = Kit.promptBox($("prompt"));
   let lookOf = () => ({}); // how the prompt is used (Start clean or the game's look), for sheets that offer it
+  let guideOf = async () => ({}); // Use a reference and a palette (Kit.guideChoice)
   function openPrompt(what) {
     pending = null;
     lookOf = Kit.lookChoice($("lookbox"), kind);
+    guideOf = Kit.guideChoice($("guidebox"), kind);
     $("reviewtitle").textContent = `New ${what}: describe it`;
     $("promptlabel").textContent = `Describe your ${what}`;
     $("drawbtn").textContent = "Draw it";
     prompts.clear();
-    $("promptform").hidden = false; $("review").hidden = true; $("keep").hidden = true; $("again").hidden = true;
+    $("promptform").hidden = false; $("review").hidden = true; $("keep").hidden = true; $("publish").hidden = true; $("fly").hidden = true; $("again").hidden = true;
     $("discard").textContent = "Cancel"; genNote("");
     if (!$("gendlg").open) $("gendlg").showModal();
     $("prompt").focus();
@@ -490,7 +529,8 @@
     if (!next) { if ($("gendlg").open) $("gendlg").close(); return; }
     // A prompted picture keeps its prompt in view, to change and draw again.
     const prompted = next.source === "generated";
-    $("promptform").hidden = !prompted; $("review").hidden = false; $("keep").hidden = false;
+    $("promptform").hidden = !prompted; $("review").hidden = false; $("keep").hidden = false; $("publish").hidden = next.kind === "tileset";
+    $("fly").hidden = !Kit.flies(next.kind);
     if (prompted) { $("prompt").value = next.prompt; $("promptlabel").textContent = "Change the description to draw it again"; $("drawbtn").textContent = "Draw again"; }
     $("discard").textContent = "Discard"; genNote(next.note || "");
     if (!$("gendlg").open) $("gendlg").showModal();
@@ -498,6 +538,7 @@
     $("reviewname").value = next.name;
     $("reviewtitle").textContent = next.title;
     next.turned = Kit.turnChoice($("turnbox"), next.source === "uploaded" ? "" : next.kind, next.bytes, ACCT + "/armory/turn", HDR, (how) => void turnTo(next, how));
+    $("frontbox").dataset.open = ""; // a new draft starts with Realign front closed
     showFront(next);
     $("again").hidden = !next.again;
     // A prompt's other takes come from the same drawing run (most are drawn already); Random makes a new one.
@@ -509,10 +550,15 @@
   async function generate(mode, prompt = "", batch = null) {
     if (busy) return;
     const ships = kind === "ship", what = ships ? "ship" : kindOf(kind)?.label.toLowerCase() ?? kind;
+    let guide = {};
+    if (mode === "prompt" && !batch) {
+      try { guide = await guideOf(); } catch (e) { genNote(e.message, false); return; }
+    }
     busy = true; say("");
     const pop = Kit.busy(mode === "prompt" ? `Drawing your ${what}…` : `Making ${what}…`, mode === "prompt" ? "usually 20–60 s" : ships ? "a fresh batch takes a few minutes" : "");
     try {
-      const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined } : { kind, mode, prompt: prompt || undefined, batch: batch || undefined, ...(mode === "prompt" ? lookOf() : {}) };
+      const req = ships ? { mode, prompt: prompt || undefined, batch: batch || undefined, ...(mode === "prompt" ? lookOf() : {}), ...guide }
+        : { kind, mode, prompt: prompt || undefined, batch: batch || undefined, ...(mode === "prompt" ? lookOf() : {}), ...guide };
       const body = await post(ACCT + (ships ? "/shipyard/generate" : "/armory/generate"), req, pop.signal);
       const forKind = kind;
       await showReview({ bytes: fromB64(body.sheet), kind: forKind, title: `New ${what}`, source: mode === "prompt" ? "generated" : "random", prompt,
@@ -525,10 +571,11 @@
     finally { pop.done(); busy = false; }
   }
 
-  async function keep() {
+  /** Add to Armory; with `publish`, also shares that copy on the Foundry (Kit.publishKept). */
+  async function keep(publish = false) {
     if (!pending || busy) return;
     const p = pending, name = $("reviewname").value.trim();
-    await act("Keeping it…", async () => {
+    await act(publish ? "Publishing it…" : "Keeping it…", async () => {
       if (p.kind === "tileset") {
         const r = await fetch(`${ARENA}/tilesets/save?name=${encodeURIComponent(name || "tileset")}`, { method: "POST", credentials: "same-origin", headers: HDR, body: JSON.stringify({ bmp: b64(p.bytes), roles: null }) });
         const body = await r.json().catch(() => ({}));
@@ -537,10 +584,13 @@
       }
       const data = { name, source: p.source, sheet: b64(p.bytes) };
       if (p.prompt) data.prompt = p.prompt;
-      if (p.kind === "ship") await post(ACCT + "/shipyard/add", data);
-      else await post(ACCT + "/armory/add", { ...data, kind: p.kind });
+      const kept = p.kind === "ship" ? await post(ACCT + "/shipyard/add", data) : await post(ACCT + "/armory/add", { ...data, kind: p.kind });
       showReview(null);
-      return `${name || "It"} is in your Armory.`;
+      if (!publish) return `${name || "It"} is in your Armory.`;
+      try {
+        await Kit.publishKept(p.kind === "ship" ? "shipyard" : "armory", kept.id, p.kind, name);
+        return `${name || "It"} is in your Armory and on the Foundry.`;
+      } catch (e) { return `${name || "It"} is in your Armory, but it wasn't published: ${e.message}`; }
     });
   }
 
@@ -576,15 +626,25 @@
   }
   async function turnTo(p, how) {
     if (!p?.turned || pending !== p) return;
-    p.turned.busy(true); $("keep").disabled = true;
+    p.turned.busy(true); $("keep").disabled = $("publish").disabled = true;
     try { p.bytes = await p.turned(how); if (pending === p) { await paintReview(p.bytes, p.kind, p.name); showFront(p); genNote(""); } }
     catch (e) { if (pending === p) genNote(e.message, false); }
-    finally { p.turned.busy(false); $("keep").disabled = false; }
+    finally { p.turned.busy(false); $("keep").disabled = $("publish").disabled = false; }
   }
   $("keep").addEventListener("click", () => void keep());
+  $("publish").addEventListener("click", () => void keep(true));
+  // Watch it fly: the draft itself, from its bytes as they are now (after a turn or a new front)
+  $("fly").addEventListener("click", async () => {
+    const p = pending;
+    if (!p?.bytes) return;
+    try { await Kit.watch({ title: $("reviewname").value.trim() || p.name, kind: p.kind, sheet: Kit.keyBlack(await createImageBitmap(new Blob([p.bytes]))), boomUrl }); }
+    catch { genNote("That picture can't be flown.", false); }
+  });
   $("again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
   $("discard").addEventListener("click", () => { const had = !!pending; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
   $("gendlg").addEventListener("close", () => { pending = null; });
+  // A drawn or edited picture not yet kept: closing the window (Esc, Cancel, leaving the page) asks first.
+  Kit.guardDraft($("gendlg"), { dirty: () => !!(pending?.bytes && pending.source !== "uploaded"), save: () => keep() });
 
   (async () => {
     const want = location.hash.slice(1).toLowerCase();

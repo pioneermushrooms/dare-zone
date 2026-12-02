@@ -65,7 +65,7 @@ public sealed partial class ArenaOwnership
     /// <summary>A round began: our clients' round timer, and the round.started event for the arena's own timers.</summary>
     private void RoundStarted(Arena arena, TimeSpan length)
     {
-        ShowBuiltIn(arena, RoundTimerId, "Round", length, dy: 0, style: 0);
+        ShowBuiltIn(arena, RoundTimerId, "round", RoundPlace, "Round", length);
         HudEvent(arena, "round.started");
         MatchBegin(arena);
     }
@@ -140,7 +140,7 @@ public sealed partial class ArenaOwnership
         {
             case FlagHoldStep.Started:
                 _chat.SendArenaMessage(arena, $"Freq {e.Freq} has every flag! They win in {FlagHold.Say(e.Remaining)} unless another team takes one.");
-                ShowBuiltIn(arena, HoldTimerId, $"Freq {e.Freq} holds every flag", e.Remaining, dy: 18, style: 1, rgba: 0xFFD84AFF);
+                ShowBuiltIn(arena, HoldTimerId, "flaghold", FlagHoldPlace, $"Freq {e.Freq} holds every flag", e.Remaining, about: e.Freq);
                 HudEvent(arena, "flag.hold.started");
                 if (rule.Music && !rule.MusicOn) { rule.MusicOn = true; _chat.SendArenaMessage(arena, ChatSound.MusicLoop, ""); }
                 break;
@@ -213,7 +213,7 @@ public sealed partial class ArenaOwnership
         var game = arena.GetInterface<ICarryFlagGame>();
         if (game is not null) { try { game.ResetGame(arena, freq, points, true); } finally { arena.ReleaseInterface(ref game); } }
         EndGameInterval(arena);
-        HudBanner(arena, $"Freq {freq} wins {points:N0} points!");
+        HudBanner(arena, $"Freq {freq} wins {points:N0} points!", about: freq);
         MatchWinner(arena, freq);
         if (restartRound) MatchFinish(arena); // a flag win ends the match (RoundOver finishes the time-up one)
         if (restartRound && _rounds.TryGetValue(arena, out var round) && _gameTimer?.SetTimer(arena, round) == true)

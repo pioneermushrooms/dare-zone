@@ -191,7 +191,9 @@ internal sealed partial class WebServer
         if (!_m.ShipRandomPerAccount.TryTake(limitKey)) return Bad(TooMany, 429);
         try
         {
-            using var content = JsonContent(new { kind, turn, sheet });
+            // a ship's shine strength, 0..100 (the service's default when not given)
+            int? strength = long.TryParse(Str(body, "strength"), out var st) ? (int)Math.Clamp(st, 0, 100) : null;
+            using var content = JsonContent(new { kind, turn, sheet, strength });
             using var res = await ShipService.PostAsync(ShipServiceUrl + "/turn", content).ConfigureAwait(false);
             var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
             var status = (int)res.StatusCode;
@@ -228,6 +230,26 @@ internal sealed partial class WebServer
             }
             d["rows"] = list;
         }
+        return d;
+    }
+
+    /// <summary>A request carrying a reference picture (GuideFields): one frame, at most 128 px a side.</summary>
+    internal const int MaxGuideJsonBytes = 128 * 1024;
+
+    /// <summary>
+    /// Use a reference and a palette on a fresh prompt, passed to the ship service as given (it checks them:
+    /// palettes.guided_by, palettes.NAMES): "guide" (one frame of the reference picture, base64 PNG), "guideKind"
+    /// (what that picture is: ship, bombs...) and "palette" (default | reference | a named scheme). Added to `d`.
+    /// </summary>
+    internal static Dictionary<string, object?> GuideFields(JsonElement? body, Dictionary<string, object?> d)
+    {
+        static bool Word(string? s) => s is { Length: > 0 and <= 16 } && s.All(char.IsAsciiLetterOrDigit);
+        if (Str(body, "guide") is { Length: > 0 and <= MaxGuideJsonBytes } guide && Word(Str(body, "guideKind")))
+        {
+            d["guide"] = guide;
+            d["guideKind"] = Str(body, "guideKind");
+        }
+        if (Word(Str(body, "palette"))) d["palette"] = Str(body, "palette");
         return d;
     }
 
@@ -279,6 +301,7 @@ internal sealed partial class WebServer
                 if (!_m.ShipPromptPerAccount.TryTake(promptKey)) return Bad("You've drawn a lot this hour. Come back later.", 429);
                 if (!_m.ShipPromptPerIp.TryTake("ship:prompt:ip:" + ClientIp(req))) return Bad(TooMany, 429);
                 request["prompt"] = prompt;
+                GuideFields(body, request); // the game's look over a reference: one frame of it guides the drawing
             }
             if (Str(body, "reference") is { Length: > 0 } reference) request["reference"] = reference;
         }
@@ -302,7 +325,7 @@ internal sealed partial class WebServer
     private async Task<Reply> GraphicGenerateAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: true, out var player) is { } denied) return denied;
-        var (body, error) = await ReadJsonAsync(req).ConfigureAwait(false);
+        var (body, error) = await ReadJsonAsync(req, MaxGuideJsonBytes).ConfigureAwait(false);
         if (body is null) return error!;
         if (PickArena(req, player, Str(body, "arena"), ownerOnly: true, out var arena) is { } refused) return refused;
         if (GameGraphics.Find(Str(body, "name")) is not { } slot) return Bad("That isn't one of the game's graphics.");
@@ -331,7 +354,9 @@ internal sealed partial class WebServer
         {
             endpoint = "/generate";
             request = batch is not null ? new { mode = "prompt", batch }
-                : prompted ? new { mode = "prompt", prompt, creative = false, variation = false } : (object)new { mode = "random" };
+                // Draw it as: "creative" (What I describe) draws just the subject; else a spaceship in the stock style
+                : prompted ? GuideFields(body, new() { ["mode"] = "prompt", ["prompt"] = prompt, ["creative"] = Str(body, "creative") == "true", ["variation"] = false })
+                : (object)new { mode = "random" };
         }
         else
         {
@@ -341,7 +366,7 @@ internal sealed partial class WebServer
             var fields = LookFields(body);
             fields["kind"] = slot.Name; fields["mode"] = mode; fields["prompt"] = prompted && batch is null ? prompt : null;
             fields["batch"] = batch; fields["template"] = Convert.ToBase64String(current);
-            request = fields;
+            request = prompted && batch is null ? GuideFields(body, fields) : fields;
         }
 
         try

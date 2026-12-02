@@ -54,7 +54,7 @@ public sealed partial class AccountStore
     public const int MaxGalleryImageBytes = 256 * 1024;
     public const int MaxGalleryKeywordsLength = 200;
     public const int MaxGalleryPageSize = 60;
-    public static readonly string[] GallerySources = ["uploaded", "armory", "shipyard"];
+    public static readonly string[] GallerySources = ["uploaded", "armory", "shipyard", "gamemode"];
 
     private static readonly (string Name, int W, int H)[] StockSizes =
     [
@@ -73,7 +73,7 @@ public sealed partial class AccountStore
     /// AccountStore.GalleryBanners.cs...). Add yours here: this one line is the only shared edit.
     /// Declared before <see cref="GalleryKinds"/>, which lists them last.
     /// </summary>
-    public static readonly IReadOnlyList<GalleryFileKind> GalleryFileKinds = [.. MapGalleryKinds(), .. BannerGalleryKinds()];
+    public static readonly IReadOnlyList<GalleryFileKind> GalleryFileKinds = [.. MapGalleryKinds(), .. BannerGalleryKinds(), .. GameModeGalleryKinds()];
 
     /// <summary>Ships first, then the armory's weapons, then the rest in the game's order, then the file kinds. The gradient (a colour table) isn't shared.</summary>
     public static readonly IReadOnlyList<GalleryKind> GalleryKinds =
@@ -196,6 +196,9 @@ public sealed partial class AccountStore
         else if (matches.Count == 1) chosen = matches[0];
         else return new(false, $"That size fits more than one kind: {string.Join(", ", matches.Select(LabelOf))}. Choose which it is.", 0, matches);
 
+        // A game mode's snapshot names its maker, so only the share endpoint (which writes it) may add one.
+        if ((chosen == "gamemode") != (source == "gamemode"))
+            return new(false, chosen == "gamemode" ? "Share a game mode from the Arena Editor's Game mode tab." : "Unknown source.", 0, []);
         if (FindGalleryFileKind(chosen) is { } file)
         {
             if (file.Stored is { } cut) image = cut(image);

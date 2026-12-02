@@ -26,6 +26,7 @@
 <script src="/arena/app.js" defer></script>
 <script src="/arena/gamemode-ships.js" defer></script>
 <script src="/arena/gamemode-rules.js" defer></script>
+<script src="/arena/gamemode-templates.js" defer></script>
 <script src="/arena/gamemode-timers.js" defer></script>
 <script src="/arena/elvl.js" defer></script>
 <script src="/arena/labels-layer.js" defer></script>
@@ -312,6 +313,7 @@
     <button type="submit" id="gfxdraw">Draw</button>
   </form>
   <div class="turnpick" id="gfxlookbox" hidden></div>
+  <div id="gfxguidebox" hidden></div>
   <div class="gfxpreview" id="gfxart" aria-label="The generated picture"></div>
   <div class="akfrontbox" id="gfxfront" hidden></div>
   <p class="msg" id="gfxdlgmsg" role="status"></p>
@@ -320,6 +322,8 @@
     <label class="dlg-field" id="gfxtargetbox" hidden>Use on <select id="gfxtarget" data-dd></select></label>
     <button type="button" class="hot" id="gfxuse" disabled>Use on this arena</button>
     <button type="button" id="gfxkeep" disabled title="Keep it in your Armory without changing this arena">Add to Armory</button>
+    <button type="button" id="gfxpublish" disabled title="Add it to your Armory and share it on the Foundry, for every pilot to keep">Publish</button>
+    <button type="button" class="ghost" id="gfxfly" hidden title="Fly it at this arena's size and speed before you use or keep it">Watch it fly</button>
     <button type="button" class="ghost" id="gfxagain" disabled>Again</button>
     <button type="button" class="ghost" data-close>Cancel</button>
   </div>

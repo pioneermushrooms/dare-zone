@@ -25,6 +25,8 @@
   const ANCHORS = ["Top-left of the screen", "Screen centre", "Bottom-right of the screen", "Stats box, lower right", "Top-right of specials",
     "Bottom-right of specials", "Below energy bar", "Top-left of chat", "Top-left of radar", "Top-left of radar text", "Top-left of weapons", "Bottom-left of weapons"];
   const TEAMS = ["Red", "Blue", "Green", "Yellow"];
+  // A timer's look (our client draws it; style = look x 2 + large, as hud-layer.js and the zone's DareHud.Style).
+  const LOOKS = [[0, "Plain"], [1, "Digital"], [2, "Big centre countdown"], [3, "Bar"], [4, "Ring"]];
 
   const int = (v, d, lo, hi) => { const n = Math.round(+v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
   const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").map((x) => x.trim()).filter(Boolean).slice(0, 8) : []);
@@ -40,7 +42,7 @@
     return {
       id, label: typeof o.label === "string" ? o.label : id,
       seconds: int(o.seconds, 60, 0, MAX_SECONDS), anchor: int(o.anchor, 6, 0, 11), dx: int(o.dx, 0, -2048, 2047), dy: int(o.dy, 0, -2048, 2047),
-      style: int(o.style, 1, 0, 1), colour: colour.toLowerCase(), team: Number.isFinite(+o.team) && o.team !== null && o.team !== "" ? int(o.team, 0, 0, 9999) : null,
+      style: int(o.style, 1, 0, 9), colour: colour.toLowerCase(), team: Number.isFinite(+o.team) && o.team !== null && o.team !== "" ? int(o.team, 0, 0, 9999) : null,
       start: strs(o.start), stop: strs(o.stop), restart: strs(o.restart), end: strs(o.end),
     };
   }
@@ -197,8 +199,10 @@
         line("When it ends", ends(t)),
         line("Shown to", select([["", "Everyone"], ...TEAMS.map((n, i) => [i, n + " team"])], t.team ?? "", (v) => { t.team = v === "" ? null : +v; touch(); }, "Shown to")),
         line("Position", select(ANCHORS.map((n, i) => [i, n]), t.anchor, (v) => { t.anchor = +v; touch(); }, "Position"),
-          select([[1, "Large"], [0, "Small"]], t.style, (v) => { t.style = +v; touch(); }, "Size"),
-          input(t.colour, (v) => { t.colour = v; touch(); }, { type: "color", "aria-label": "Colour" })),
+          select(LOOKS, Math.floor(t.style / 2), (v) => { t.style = +v * 2 + (t.style % 2); touch(); }, "Look"),
+          select([[1, "Large"], [0, "Small"]], t.style % 2, (v) => { t.style = Math.floor(t.style / 2) * 2 + +v; touch(); }, "Size"),
+          input(t.colour, (v) => { t.colour = v; touch(); }, { type: "color", "aria-label": "Colour" }),
+          el("a", { href: `/arena/map?arena=${encodeURIComponent(opts.arena)}#hud`, class: "small", text: " Place it on the screen" })),
         el("div", { class: "gmnav" }, button("Delete timer", () => { st.list = st.list.filter((x) => x !== t); touch(); })));
       return c;
     }
@@ -224,5 +228,5 @@
     load();
   }
 
-  return { EVENTS, ACTIONS, ANCHORS, fromJson, fromApi, toJson, validate, eventsFor, action, actionText, describe, mount };
+  return { EVENTS, ACTIONS, ANCHORS, LOOKS, fromJson, fromApi, toJson, validate, eventsFor, action, actionText, describe, mount };
 });

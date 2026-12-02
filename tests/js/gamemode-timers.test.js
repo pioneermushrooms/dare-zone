@@ -54,3 +54,10 @@ test("end actions read and write as words", () => {
   assert.equal(T.actionText({ kind: "endround", arg: "x" }), "endround");
   assert.equal(T.describe(T.fromJson(JSON_LIST)[0]), "Warm-up: 0:30, starts on round start; then banner “GO!”, start match.");
 });
+
+test("keeps look styles (look x 2 + large, 0-9)", () => {
+  assert.equal(T.fromApi([{ id: "a", style: 8 }])[0].style, 8);
+  assert.equal(T.fromApi([{ id: "a", style: 12 }])[0].style, 9);
+  assert.equal(T.fromApi([{ id: "a" }])[0].style, 1);
+  assert.equal(JSON.parse(T.toJson(T.fromApi([{ id: "a", style: 6 }])))[0].style, 6);
+});

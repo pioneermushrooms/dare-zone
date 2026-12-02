@@ -605,7 +605,7 @@ function toBase64(bytes) {
 }
 
 /** Adds a picture to the pilot's Armory (ships through the shipyard API); returns a note for the message. */
-async function keepOnAccount(slot, bytes, name, source, prompt = "", cells = undefined) {
+async function keepOnAccount(slot, bytes, name, source, prompt = "", cells = undefined, onAdded = null) {
   const ship = isShipSlot(slot.name);
   const api = ship ? "shipyard" : "armory", where = "Armory";
   const payload = { name: (name || slot.label).slice(0, 40), source, sheet: toBase64(bytes) };
@@ -617,6 +617,7 @@ async function keepOnAccount(slot, bytes, name, source, prompt = "", cells = und
     if (status === 401) return ` Sign in to the site to keep it in your ${where} as well.`;
     if (!body?.ok) return ` It wasn't added to your ${where}: ${body?.message || "try again"}`;
     await loadSaved();
+    onAdded?.(body.id);
     return ` Added to your ${where}.`;
   } catch {
     return ` It wasn't added to your ${where}.`;
@@ -928,9 +929,12 @@ function gfxCard(arena, slot, owner) {
   else if (isShipSlot(slot.name)) { art = el("span", { class: "akwait" }); void shipSprite(art, arena, slot); }
   else art = Kit.sprite(imageUrl(arena, slot.name), slot.name, slot.label);
   const buttons = [];
-  if (Kit.flies(slot.name)) {
-    const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `${slot.label} at the game's own size and speed` });
-    fly.addEventListener("click", () => void Kit.watch({ title: slot.label, kind: slot.name, sheetUrl: imageUrl(arena, slot.name),
+  if (Kit.flies(slot.name) || isShipSlot(slot.name)) {
+    // a ship is flown with the keys, at this arena's speed, thrust and turn rate for it
+    const ship = isShipSlot(slot.name);
+    const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: ship ? `Fly ${slot.label} at the game's own size and speed` : `${slot.label} at the game's own size and speed` });
+    fly.addEventListener("click", () => void Kit.watch({ title: slot.label, kind: ship ? "ship" : slot.name,
+      ...(ship ? { sheet: shipSheet(arena, slot), ship: Number(slot.name.slice(4)) } : { sheetUrl: imageUrl(arena, slot.name) }),
       boomUrl: (n) => imageUrl(arena, n), speedFor: (section, key) => Number(findSetting(section, key)?.value) || 0 }));
     buttons.push(fly);
   }
@@ -1002,18 +1006,20 @@ async function uploadTileset(f) {
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
 
 /** A ship's card picture: the arena's own sheet, or its row of the shared stock ships sheet. */
+/** A ship slot's 40 headings, black see-through (the stock picture holds all eight ships: its own row of them). */
+async function shipSheet(arena, slot) {
+  const r = await fetch(imageUrl(arena, slot.name), { credentials: "same-origin" });
+  if (!r.ok) throw new Error("Couldn't load the ship.");
+  let img = await createImageBitmap(await r.blob());
+  if (r.headers.get("X-Graphic-Source") === "stock") {
+    const n = Number(slot.name.slice(4)), h = img.height / 8, c = el("canvas", { width: String(img.width), height: String(h) });
+    c.getContext("2d").drawImage(img, 0, (n - 1) * h, img.width, h, 0, 0, img.width, h);
+    img = c;
+  }
+  return window.ArmoryKit.keyBlack(img);
+}
 async function shipSprite(holder, arena, slot) {
-  try {
-    const r = await fetch(imageUrl(arena, slot.name), { credentials: "same-origin" });
-    if (!r.ok) return;
-    let img = await createImageBitmap(await r.blob());
-    if (r.headers.get("X-Graphic-Source") === "stock") {
-      const n = Number(slot.name.slice(4)), h = img.height / 8, c = el("canvas", { width: String(img.width), height: String(h) });
-      c.getContext("2d").drawImage(img, 0, (n - 1) * h, img.width, h, 0, 0, img.width, h);
-      img = c;
-    }
-    holder.replaceWith(window.ArmoryKit.sprite(window.ArmoryKit.keyBlack(img), "ship", slot.label));
-  } catch { /* left blank */ }
+  try { holder.replaceWith(window.ArmoryKit.sprite(await shipSheet(arena, slot), "ship", slot.label)); } catch { /* left blank */ }
 }
 
 async function drawGraphic(canvas, arena, slot) {
@@ -1075,7 +1081,9 @@ function openGenerator(arena, slot, mode) {
   $("gfxpromptform").hidden = !PROMPTED.has(mode);
   // how the prompt is used: Start clean (the default) or the game's look, for sheets that offer it
   gen.lookOf = PROMPTED.has(mode) ? window.ArmoryKit.lookChoice($("gfxlookbox"), slot.name) : () => ({});
-  if (!PROMPTED.has(mode)) $("gfxlookbox").hidden = true;
+  // Use a reference (a default or Armory picture) and a palette
+  gen.guideOf = PROMPTED.has(mode) ? window.ArmoryKit.guideChoice($("gfxguidebox"), slot.name) : async () => ({});
+  if (!PROMPTED.has(mode)) { $("gfxlookbox").hidden = true; $("gfxguidebox").hidden = true; }
   $("gfxagain").hidden = false;
   // A prompt's Again is another take of the same description (most are drawn already); change the words and Draw for a new one.
   $("gfxagain").textContent = PROMPTED.has(mode) ? "Another take" : "Again";
@@ -1083,36 +1091,45 @@ function openGenerator(arena, slot, mode) {
   targetFor(slot);
   $("gfxturnbox").hidden = true;
   $("gfxfront").hidden = true; $("gfxfront").replaceChildren();
+  $("gfxfly").hidden = true;
   $("gfxart").replaceChildren();
-  $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true;
+  $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true; $("gfxagain").disabled = true;
   msg($("gfxdlgmsg"), PROMPTED.has(mode) ? "Describe it, then Draw. It takes up to a minute." : "", true);
   $("gfxdlg").showModal();
   if (PROMPTED.has(mode)) $("gfxprompt").focus(); else runGenerator();
 }
 
+/** Watch it fly in the Generate window: shown once there's a draft of something that flies (a ship, bullets, bombs...). */
+function showFly() { $("gfxfly").hidden = !(gen?.png && (isShipSlot(gen.slot.name) || window.ArmoryKit.flies(gen.slot.name))); }
+
 async function runGenerator() {
   if (!gen) return;
   const run = gen;
   const dlg = $("gfxdlg");
+  let guide = {};
+  if (PROMPTED.has(run.mode) && !run.batch) {
+    try { guide = await run.guideOf(); } catch (e) { msg($("gfxdlgmsg"), e.message, false); return; }
+  }
   dlg.classList.add("busy");
-  $("gfxuse").disabled = true; $("gfxkeep").disabled = true; $("gfxagain").disabled = true; $("gfxdraw").disabled = true;
+  $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true; $("gfxagain").disabled = true; $("gfxdraw").disabled = true;
   msg($("gfxdlgmsg"), "", true);
   const stopWait = waitingFor(run);
   try {
     // Again on a prompt continues its run (run.batch): the generator shows a take unlike the ones shown.
     const { body } = await postJson("/graphics/generate", run.batch
       ? { arena: run.arena, name: run.slot.name, mode: run.mode, batch: run.batch }
-      : { arena: run.arena, name: run.slot.name, mode: run.mode, prompt: run.prompt || null, ...(run.lookOf?.() ?? {}) }, stopWait.signal);
+      : { arena: run.arena, name: run.slot.name, mode: run.mode, prompt: run.prompt || null, ...(run.lookOf?.() ?? {}), ...guide }, stopWait.signal);
     if (gen !== run) return;
     if (!body?.ok || !body.sheet) { run.batch = null; msg($("gfxdlgmsg"), body?.message || "Couldn't draw that.", false); return; }
     run.batch = body.batch || null;
     run.png = Uint8Array.from(atob(body.sheet), (ch) => ch.charCodeAt(0));
     run.turned = turnChoiceFor(run);
     await showGenerated(run.slot, run.png);
+    $("gfxfront").dataset.open = ""; // a new draft starts with Realign front closed
     frontFor(run);
     if (PROMPTED.has(run.mode)) $("gfxdraw").textContent = "Draw again";
     msg($("gfxdlgmsg"), PROMPTED.has(run.mode) ? "Use it on this arena, just add it to your Armory, change the words and Draw again, or get Another take." : "Use it on this arena, just add it to your Armory, or try Again.", true);
-    $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
+    $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; showFly();
   } catch (e) {
     msg($("gfxdlgmsg"), window.ArmoryKit.aborted(e) ? "Cancelled." : "Couldn't reach the generator.", window.ArmoryKit.aborted(e));
   } finally {
@@ -1139,14 +1156,14 @@ function frontFor(run) {
 /** The dialog's picture turned another way (the Turn toggles). */
 async function turnGenerated(run, how) {
   if (!run?.turned || gen !== run) return;
-  run.turned.busy(true); $("gfxuse").disabled = true; $("gfxkeep").disabled = true;
+  run.turned.busy(true); $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true;
   try {
     if (!("madeType" in run)) run.madeType = run.type;
     run.png = await run.turned(how);
     run.type = how === run.turned.made ? run.madeType : "image/png";
     if (gen === run) { await showGenerated(run.slot, run.png); frontFor(run); msg($("gfxdlgmsg"), "", true); }
   } catch (e) { if (gen === run) msg($("gfxdlgmsg"), e.message, false); }
-  finally { run.turned.busy(false); $("gfxuse").disabled = false; $("gfxkeep").disabled = false; }
+  finally { run.turned.busy(false); $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; showFly(); }
 }
 
 /** Upload: shown first, like a generated one, then used on this arena or just kept. */
@@ -1155,18 +1172,19 @@ async function openUpload(arena, slot, file) {
   gen = { arena, slot, mode: "upload", prompt: "", png: bytes, type: file.type || "image/png", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40) };
   $("gfxturnbox").hidden = true; // an upload keeps its own frames
   $("gfxdlgtitle").textContent = isShipSlot(slot.name) ? `Upload a ship: ${file.name}` : `Upload ${slot.label.toLowerCase()}: ${file.name}`;
-  $("gfxpromptform").hidden = true; $("gfxlookbox").hidden = true;
+  $("gfxpromptform").hidden = true; $("gfxlookbox").hidden = true; $("gfxguidebox").hidden = true; $("gfxfly").hidden = true;
   $("gfxagain").hidden = true;
   targetFor(slot);
   $("gfxdlg").showModal();
   try {
     await showGenerated(slot, bytes);
+    $("gfxfront").dataset.open = ""; // a new draft starts with Realign front closed
     frontFor(gen);
     msg($("gfxdlgmsg"), "Use it on this arena, or just add it to your Armory. It must keep the game's size and frame layout.", true);
-    $("gfxuse").disabled = false; $("gfxkeep").disabled = false;
+    $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; showFly();
   } catch {
     msg($("gfxdlgmsg"), "That file isn't a picture the browser can read.", false);
-    $("gfxuse").disabled = true; $("gfxkeep").disabled = true;
+    $("gfxuse").disabled = true; $("gfxkeep").disabled = $("gfxpublish").disabled = true;
   }
 }
 
@@ -1199,18 +1217,40 @@ function wireGraphics() {
     if (!gen?.png) return;
     $("gfxuse").disabled = true;
     const slot = isShipSlot(gen.slot.name) ? (findSlot($("gfxtarget").value) ?? gen.slot) : gen.slot;
-    if (await setGraphic(gen.arena, slot, new Blob([gen.png], { type: gen.type || "image/png" }), keepInfo())) $("gfxdlg").close();
+    if (await setGraphic(gen.arena, slot, new Blob([gen.png], { type: gen.type || "image/png" }), keepInfo())) { gen.done = true; $("gfxdlg").close(); }
     else { msg($("gfxdlgmsg"), $("gfxmsg").textContent, false); $("gfxuse").disabled = false; }
   });
-  $("gfxkeep").addEventListener("click", async () => {
+  // Add to Armory; Publish also shares that copy on the Foundry (ArmoryKit.publishKept). The arena is unchanged.
+  const keepIt = async (publish) => {
     if (!gen?.png) return;
-    $("gfxkeep").disabled = true;
-    const k = keepInfo();
-    const note = (await keepOnAccount(gen.slot, gen.png, k.name, k.source, k.prompt)).trim();
-    if (note.startsWith("Added")) { msg($("gfxmsg"), `${k.name || "It"} is in your Armory; this arena is unchanged.`, true); $("gfxdlg").close(); loadGraphics(); }
-    else { msg($("gfxdlgmsg"), note, false); $("gfxkeep").disabled = false; }
+    $("gfxkeep").disabled = $("gfxpublish").disabled = true;
+    const k = keepInfo(), ship = isShipSlot(gen.slot.name);
+    let id = 0;
+    const note = (await keepOnAccount(gen.slot, gen.png, k.name, k.source, k.prompt, undefined, (x) => { id = x; })).trim();
+    if (!note.startsWith("Added")) { msg($("gfxdlgmsg"), note, false); $("gfxkeep").disabled = $("gfxpublish").disabled = false; return; }
+    let text = `${k.name || "It"} is in your Armory; this arena is unchanged.`;
+    if (publish) {
+      try { await window.ArmoryKit.publishKept(ship ? "shipyard" : "armory", id, ship ? "ship" : gen.slot.name, k.name); text = `${k.name || "It"} is in your Armory and on the Foundry; this arena is unchanged.`; }
+      catch (e) { text = `${k.name || "It"} is in your Armory, but it wasn't published: ${e.message}`; }
+    }
+    gen.done = true; msg($("gfxmsg"), text, !text.includes("wasn't")); $("gfxdlg").close(); loadGraphics();
+  };
+  $("gfxkeep").addEventListener("click", () => void keepIt(false));
+  $("gfxpublish").addEventListener("click", () => void keepIt(true));
+  // Watch it fly: the draft itself (gen.png as it is now), at this arena's speeds; a ship flies as the one it's for
+  $("gfxfly").addEventListener("click", async () => {
+    if (!gen?.png) return;
+    const ship = isShipSlot(gen.slot.name), arena = gen.arena;
+    const slot = ship ? (findSlot($("gfxtarget").value) ?? gen.slot) : gen.slot;
+    try {
+      await window.ArmoryKit.watch({ title: `New ${ship ? "ship" : gen.slot.label.toLowerCase()}`, kind: ship ? "ship" : gen.slot.name,
+        sheet: keyBlack(await createImageBitmap(new Blob([gen.png]))), ...(ship ? { ship: Number(slot.name.slice(4)) || 1 } : {}),
+        boomUrl: (n) => imageUrl(arena, n), speedFor: (section, key) => Number(findSetting(section, key)?.value) || 0 });
+    } catch { msg($("gfxdlgmsg"), "That picture can't be flown.", false); }
   });
   $("gfxdlg").addEventListener("close", () => { gen = null; });
+  // A drawn picture not yet used or kept: closing the window (Esc, Cancel, leaving the page) asks first.
+  window.ArmoryKit.guardDraft($("gfxdlg"), { dirty: () => !!(gen?.png && !gen.done && gen.mode !== "upload"), save: () => keepIt(false) });
 }
 
 function renderLvz(files, max, owner) {
@@ -1565,7 +1605,8 @@ async function applyDiff(e) {
   const arena = $("difftarget").value;
   const settings = Object.fromEntries(rows.map((r) => [`${r.section}:${r.key}`, r.value]));
   $("diffapply").disabled = true;
-  const { body } = await postJson("/settings/apply", { arena, settings });
+  const mode = diff.source?.gameModeId ? { gameModeId: diff.source.gameModeId } : {}; // the arena then plays that game mode
+  const { body } = await postJson("/settings/apply", { arena, settings, ...mode });
   if (!body.ok) { msg($("diffmsg"), webMessage(body.message), false); diffCount(); return; }
   $("diffdlg").close();
   msg(diff.out || $("setsmsg"), webMessage(body.message), true);

@@ -943,6 +943,9 @@ ul.notelist { list-style:none; margin:0; padding:0; }
 .gamemode button.gmcard.soon { opacity:.55; cursor:not-allowed; }
 .gmbadge { font-size:.62rem; letter-spacing:.06em; color:var(--accent); border:1px solid #2a4a63; border-radius:4px; padding:0 5px; }
 .gmcard .gmbadge { order:-1; margin-bottom:2px; }
+.gmstartdlg { max-width:760px; width:calc(100% - 32px); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:16px; }
+.gmstartdlg h3 { margin:0 0 4px; }
+.gmcard .gmneeds { color:var(--accent); margin-top:4px; }
 .gmrow2 { display:grid; grid-template-columns:minmax(0, 230px) minmax(0, 1fr); gap:8px 14px; align-items:center; margin:8px 0; }
 .gmlab b { display:block; font-size:.92rem; }
 .gmval { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
@@ -1003,6 +1006,14 @@ button.dd-menubtn::after { content:""; display:inline-block; width:10px; height:
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%235cc4da' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 10px 7px no-repeat; transition:transform .15s; }
 button.dd-menubtn[aria-expanded="true"]::after { transform:rotate(180deg); }
 .dd-list li[role="menuitem"]:focus { outline:0; background:#ffffff0d; border-left-color:var(--accent); }
+
+/* Map editor: HUD panel (hud-layer.js); its screen reuses lvz.css's .lvzscreen */
+.hudpanel .hudlist li { justify-content:flex-start; align-items:center; }
+.hudpanel .hudlist .linkish.on { color:var(--accent); font-weight:600; }
+.hudpanel .hudform .gmrow2 { display:flex; gap:8px; align-items:center; margin:4px 0; }
+.hudpanel .hudform .gmlab { min-width:4.5em; font-size:.8rem; }
+.hudpanel .hudform .gmval { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.hudscreen { z-index:5; }
 
 /* Map editor: Game labels panel (labels-layer.js) */
 .labelspanel { border-top:1px solid var(--line); padding-top:10px; }
@@ -1121,6 +1132,7 @@ dialog.akdetail .akset { margin:6px 0 0; }
 .armreviewart { display:grid; gap:8px; justify-items:start; }
 .akpreview { display:flex; align-items:center; justify-content:center; min-width:min(240px, 100%); min-height:120px; padding:10px 14px; border:1px solid var(--line); border-radius:8px; }
 .akpreview .aksprite { width:224px; height:224px; }
+.akpreview .aksprite.akship { width:112px; height:112px; } /* a ship at its card size: 2x, not 4x */
 .akpreview .aktypes canvas { width:44px; height:44px; }
 .akpreview .aktypes.big canvas { width:80px; height:80px; }
 .aksheet { max-width:100%; image-rendering:pixelated; }
@@ -1169,6 +1181,11 @@ dialog.akfly::backdrop { background:#000a; }
 dialog.akfly h3 { margin:0 0 10px; }
 .akstage { position:relative; height:200px; border-radius:6px; overflow:hidden; background:#000; }
 .akstage canvas { position:absolute; inset:0; width:100%; height:100%; image-rendering:pixelated; image-rendering:crisp-edges; }
+dialog.akfly.akpilot .akstage { height:min(320px, 50vh); }
+.akstage canvas:focus { outline:none; }
+.akstage:focus-within { box-shadow:0 0 0 1px var(--accent) inset; }
+.akflyhint { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); margin:0; padding:4px 10px; border-radius:999px; background:#000c; color:var(--dim); font-size:.8rem; pointer-events:none; white-space:nowrap; }
+.akflyhint[hidden] { display:none; }
 .akctl { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-top:10px; }
 .akctl label { display:grid; gap:2px; font-size:.78rem; color:var(--dim); }
 .akctl input { width:96px; }
@@ -1284,6 +1301,8 @@ body[data-page="friends"] .page-head { width:min(720px, calc(100% - 32px)); marg
 .turnbtn:hover:not(:disabled) { border-color:var(--accent, #f0b43c); }
 .turnpick .turnbtn[aria-pressed="true"], .turnpick .turnbtn[aria-pressed="true"]:hover { background:var(--accent, #f0b43c); border-color:var(--accent, #f0b43c); color:#10151d; font-weight:600; }
 .turnbtn:disabled { opacity:.55; cursor:progress; }
+.turnslider { width:min(220px, 50vw); accent-color:var(--accent, #f0b43c); }
+.turnvalue { min-width:3em; color:var(--dim, #9fb0c3); font-variant-numeric:tabular-nums; font-size:.9rem; }
 
 /* The type editor (armory-kit.js editTypes): a type, a row of them or the whole sheet picked to restyle. */
 .aktypedit .akteditgrid canvas { width:52px; height:52px; }
@@ -1304,5 +1323,13 @@ body[data-page="friends"] .page-head { width:min(720px, calc(100% - 32px)); marg
 /* A new ship's front (armory-kit.js frontChoice): its 40 frames, the front outlined; click the one that points up. */
 .akfrontbox { display:grid; gap:6px; justify-items:center; }
 .akfrontbox p { margin:0; text-align:center; }
+.akfrontpanel { display:grid; gap:6px; justify-items:center; }
+.akfrontpanel[hidden] { display:none; }
 canvas.akfront { justify-self:center; width:min(360px, 100%); image-rendering:pixelated; cursor:crosshair; background:#000; border:1px solid var(--line); border-radius:4px; }
 .akfrontrow { display:flex; align-items:center; gap:6px; }
+
+/* Armory: game modes are text, not pictures */
+.akcard.gmcard .akart { align-items:stretch; justify-content:flex-start; }
+.akcard .gmart { text-align:left; max-height:150px; overflow:auto; line-height:1.35; }
+.akcard .gmart p { margin:0 0 4px; }
+.akcard .gmart .gmneeds { color:var(--accent); }

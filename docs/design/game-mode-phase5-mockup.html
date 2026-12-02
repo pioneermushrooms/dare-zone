@@ -1,0 +1,116 @@
+<style>
+  .scr { position: relative; width: 640px; height: 480px; background: #05070c; border: 1px solid #333; font-family: monospace; color: #ddd; overflow: hidden; }
+  .hudpart { position: absolute; border: 1px dashed rgba(255,255,255,.18); color: rgba(255,255,255,.3); font-size: 10px; padding: 2px; }
+  .item { position: absolute; cursor: grab; text-align: center; }
+  .sel { outline: 2px solid #ff4fa3; outline-offset: 3px; }
+  .guide { position: absolute; background: #ff4fa3; opacity: .7; }
+  .dot { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: #4fc3ff; opacity: .5; transform: translate(-3px,-3px); }
+  .row { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .pal { width: 190px; font-size: 13px; }
+  .pal div.it { border: 1px solid #444; border-radius: 4px; padding: 5px 7px; margin: 4px 0; cursor: grab; }
+  .pal .on { border-color: #ff4fa3; }
+  .insp { width: 210px; font-size: 13px; }
+  .insp label { display: block; margin: 6px 0 2px; color: #999; font-size: 11px; text-transform: uppercase; }
+  .insp select, .insp input { width: 100%; }
+  .seg { font-family: "Courier New", monospace; font-weight: bold; letter-spacing: 2px; }
+  .look { width: 150px; height: 110px; background: #05070c; display: flex; align-items: center; justify-content: center; flex-direction: column; color: #fff; font-family: monospace; }
+  .map { position: relative; width: 640px; height: 300px; background: #0b0f18; border: 1px solid #333; overflow: hidden; }
+  .tile { position: absolute; background: #3a4a6a; }
+</style>
+
+<h2>Phase 5: what an owner would see</h2>
+<p class="subtitle">Three parts. Click the cards in part 2 for the looks you want in the first set. Tell me in the terminal what's wrong.</p>
+
+<div class="section">
+<h3>1. Screen designer (map editor → "Screen" toggle)</h3>
+<p class="subtitle">Left: every HUD item the game mode shows. Middle: a player's screen at the chosen size with a faint HUD. Drag an item; pink guides snap it to the centre, edges and HUD parts, and it's saved as one of the 12 anchors + an offset, so it stays put at other sizes. Right: the selected item's look.</p>
+<div class="row">
+  <div class="pal">
+    <b>On screen</b>
+    <div class="it">⏱ Round clock</div>
+    <div class="it on">⏱ Hold timer <span style="color:#888">(your timer)</span></div>
+    <div class="it">▦ Score line</div>
+    <div class="it">♥ Your lives</div>
+    <div class="it">⏱ Base being held</div>
+    <div class="it">📣 Banners</div>
+    <b style="display:block;margin-top:10px">Add</b>
+    <div class="it" style="border-style:dashed">+ New timer</div>
+    <div class="it" style="border-style:dashed">+ Text line</div>
+    <p style="color:#888;font-size:11px">Size: <select><option>1024×768</option><option>640×480</option><option>1920×1080</option><option>My window</option></select></p>
+  </div>
+
+  <div class="scr">
+    <!-- faint HUD -->
+    <div class="hudpart" style="left:200px;top:4px;width:240px;height:14px">energy bar</div>
+    <div class="hudpart" style="right:4px;top:4px;width:120px;height:60px">stats box</div>
+    <div class="hudpart" style="left:4px;top:140px;width:22px;height:150px">wpn</div>
+    <div class="hudpart" style="right:4px;top:140px;width:22px;height:150px">spc</div>
+    <div class="hudpart" style="left:4px;bottom:4px;width:300px;height:56px">chat</div>
+    <div class="hudpart" style="right:4px;bottom:4px;width:120px;height:120px">radar</div>
+    <!-- anchor dots -->
+    <div class="dot" style="left:0;top:0"></div><div class="dot" style="left:320px;top:240px"></div><div class="dot" style="left:320px;top:22px"></div>
+    <div class="dot" style="left:516px;top:68px"></div><div class="dot" style="left:516px;top:356px"></div><div class="dot" style="left:4px;top:420px"></div>
+    <!-- items -->
+    <div class="item" style="left:260px;top:26px;width:120px"><div style="font-size:10px;color:#ccc">Round</div><div style="font-size:18px">12:40</div></div>
+    <div class="item" style="left:250px;top:70px;width:140px;font-size:12px"><span style="color:#ff6a6a">Red 2</span> · <span style="color:#6aa8ff">Blue 1</span></div>
+    <div class="item" style="left:8px;top:108px;font-size:11px">Lives 3</div>
+    <div class="item sel" style="left:540px;top:250px;width:80px"><div style="font-size:10px">Hold</div><div class="seg" style="font-size:20px;color:#ffd84a">0:27</div></div>
+    <div class="item" style="left:120px;top:150px;width:400px;font-size:26px;color:#ffd84a;opacity:.45">Red captured Blue's flag!</div>
+    <!-- guides -->
+    <div class="guide" style="left:580px;top:0;width:1px;height:480px"></div>
+    <div class="guide" style="left:0;top:262px;width:640px;height:1px"></div>
+    <div style="position:absolute;left:470px;top:300px;font-size:10px;color:#ff4fa3">lined up with Specials · 24 px</div>
+  </div>
+
+  <div class="insp">
+    <b>Hold timer</b>
+    <label>Look</label>
+    <select><option>Digital</option><option>Plain</option><option>Big centre countdown</option><option>Bar</option><option>Ring</option></select>
+    <label>Size</label>
+    <select><option>Large</option><option>Small</option></select>
+    <label>Colour</label>
+    <select><option>Team colour</option><option>Gold</option><option>Pick…</option></select>
+    <label>Shown to</label>
+    <select><option>Everyone</option><option>Red team</option></select>
+    <label>Anchored to</label>
+    <div style="color:#999">Bottom-right of specials, −36, +12 <span style="font-size:11px">(picked for you)</span></div>
+    <p style="font-size:11px;color:#888">Start/stop events stay in the Timers panel; this only places and styles.</p>
+  </div>
+</div>
+</div>
+
+<div class="section">
+<h3>2. Ready-made looks, drawn by our client</h3>
+<p class="subtitle">Sharp at any size, no images. Pick the ones for the first set (click to toggle).</p>
+<div class="cards" data-multiselect>
+  <div class="card" data-choice="plain" onclick="toggleSelect(this)"><div class="card-image"><div class="look"><div style="font-size:10px">Round</div><div style="font-size:22px">4:37</div></div></div><div class="card-body"><h3>Plain</h3><p>Today's look: label over the time in the HUD font.</p></div></div>
+  <div class="card" data-choice="digital" onclick="toggleSelect(this)"><div class="card-image"><div class="look"><div class="seg" style="font-size:30px;color:#ff5050;text-shadow:0 0 6px #f00">04:37</div></div></div><div class="card-body"><h3>Digital</h3><p>Seven-segment digits with a glow, in the timer's colour.</p></div></div>
+  <div class="card" data-choice="bigcentre" onclick="toggleSelect(this)"><div class="card-image"><div class="look"><div style="font-size:54px;font-weight:bold;color:#ffd84a">3</div></div></div><div class="card-body"><h3>Big centre countdown</h3><p>Last 10 s: huge number in the middle that pops each second, then "GO!".</p></div></div>
+  <div class="card" data-choice="bar" onclick="toggleSelect(this)"><div class="card-image"><div class="look"><div style="font-size:10px;margin-bottom:4px">Hold 0:18</div><div style="width:120px;height:10px;border:1px solid #888"><div style="width:60%;height:100%;background:#6aa8ff"></div></div></div></div><div class="card-body"><h3>Bar</h3><p>Shrinking bar with the label and time above it.</p></div></div>
+  <div class="card" data-choice="ring" onclick="toggleSelect(this)"><div class="card-image"><div class="look"><svg width="70" height="70" viewBox="0 0 70 70"><circle cx="35" cy="35" r="28" fill="none" stroke="#333" stroke-width="7"/><circle cx="35" cy="35" r="28" fill="none" stroke="#ff6a6a" stroke-width="7" stroke-dasharray="176" stroke-dashoffset="60" transform="rotate(-90 35 35)"/><text x="35" y="40" fill="#fff" font-size="14" text-anchor="middle" font-family="monospace">0:18</text></svg></div></div><div class="card-body"><h3>Ring</h3><p>Circle that empties; good over a base on the map.</p></div></div>
+  <div class="card" data-choice="banner-pop" onclick="toggleSelect(this)"><div class="card-image"><div class="look"><div style="font-size:16px;font-weight:bold;color:#ffd84a">FLAG CAPTURED!</div></div></div><div class="card-body"><h3>Banner: pop</h3><p>Today's banner, but it scales in then fades out.</p></div></div>
+  <div class="card" data-choice="banner-strip" onclick="toggleSelect(this)"><div class="card-image"><div class="look" style="justify-content:center"><div style="width:150px;background:rgba(255,80,80,.35);border-top:1px solid #f55;border-bottom:1px solid #f55;text-align:center;font-size:13px;padding:6px 0">Red wins the round</div></div></div><div class="card-body"><h3>Banner: strip</h3><p>A full-width team-coloured strip that slides in.</p></div></div>
+</div>
+</div>
+
+<div class="section">
+<h3>3. Timers and boards on the map</h3>
+<p class="subtitle">In the map editor's normal view, drop a timer or a board onto a spot. Pilots see it in the world, moving with the map. "Over a base" follows the base label, so it shows only while that base is being held.</p>
+<div class="map">
+  <div class="tile" style="left:60px;top:40px;width:200px;height:12px"></div>
+  <div class="tile" style="left:60px;top:40px;width:12px;height:200px"></div>
+  <div class="tile" style="left:60px;top:228px;width:200px;height:12px"></div>
+  <div style="position:absolute;left:72px;top:52px;width:188px;height:176px;background:rgba(255,80,80,.08);border:1px dashed #f55"></div>
+  <div style="position:absolute;left:80px;top:58px;font-size:11px;color:#f88;font-family:monospace">Base 1 (label)</div>
+  <div style="position:absolute;left:130px;top:100px"><svg width="70" height="70" viewBox="0 0 70 70"><circle cx="35" cy="35" r="28" fill="none" stroke="#333" stroke-width="7"/><circle cx="35" cy="35" r="28" fill="none" stroke="#ff6a6a" stroke-width="7" stroke-dasharray="176" stroke-dashoffset="90" transform="rotate(-90 35 35)"/><text x="35" y="40" fill="#fff" font-size="13" text-anchor="middle" font-family="monospace">0:14</text></svg></div>
+  <div style="position:absolute;left:400px;top:120px;border:1px solid #555;background:rgba(0,0,0,.6);padding:6px 10px;font-family:monospace;font-size:12px;color:#ddd"><div style="color:#999;font-size:10px">SCORE</div><div><span style="color:#ff6a6a">Red</span> 2</div><div><span style="color:#6aa8ff">Blue</span> 1</div></div>
+  <div style="position:absolute;left:395px;top:200px;font-size:11px;color:#888">a board at a map spot (e.g. mid-field)</div>
+  <div style="position:absolute;left:300px;top:40px;width:10px;height:10px;background:#ffd84a;transform:rotate(45deg)"></div>
+  <div style="position:absolute;left:316px;top:36px;font-size:11px;color:#ffd84a">ship</div>
+</div>
+</div>
+
+<div class="section">
+<h3>Later (not Phase 5)</h3>
+<p class="subtitle">Your idea: owners design their own looks for each item in the Armory's creative suite. Phase 5 keeps the look a choice from a list, so a custom look can slot in later as one more entry.</p>
+</div>

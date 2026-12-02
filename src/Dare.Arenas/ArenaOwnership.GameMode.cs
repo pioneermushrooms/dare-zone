@@ -61,6 +61,7 @@ public sealed partial class ArenaOwnership
         if (_flagRules.TryGetValue(arena, out var rule)) ReadFlagRule(arena, rule);
         ApplyGameModeAttach(arena);
         LoadHudTimers(arena); // before the round starts, so a timer started by round.started sees it
+        LoadHudLayout(arena);
         ApplyRound(arena, cfg, created: action == ArenaAction.Create);
         ApplyRules(arena, cfg);
         ReadKingReward(arena, cfg);

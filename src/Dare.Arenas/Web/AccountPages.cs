@@ -121,13 +121,15 @@ internal sealed partial class WebServer
         ["/account/armory-kit.js"] = "armory-kit.js",
         ["/account/armory-sets.js"] = "armory-sets.js",
         ["/account/armory-icons.js"] = "armory-icons.js",
+        // The eight stock ships nose up, 36x36 each (ships/foundation_ships/style-refs.png): Use a reference's defaults.
+        ["/account/default-ships.png"] = "default-ships.png",
         ["/account/style.css"] = "style.css",
         ["/account/header.css"] = "header.css",
         ["/account/header.js"] = "header.js",
     };
 
     internal static readonly string[] AccountStaticFiles =
-        ["account.html", "account-signup.html", "account-verify.html", "account-login.html", "account-forgot.html", "account-reset.html", "account.js", "profile.html", "profile.js", "inbox.html", "inbox.js", "leaderboard.html", "leaderboard.js", "friends.html", "friends.js", "armory.html", "armory.js", "armory-kit.js", "armory-sets.js", "armory-icons.js"];
+        ["account.html", "account-signup.html", "account-verify.html", "account-login.html", "account-forgot.html", "account-reset.html", "account.js", "profile.html", "profile.js", "inbox.html", "inbox.js", "leaderboard.html", "leaderboard.js", "friends.html", "friends.js", "armory.html", "armory.js", "armory-kit.js", "armory-sets.js", "armory-icons.js", "default-ships.png"];
 
     private static bool IsAccountPath(string path) => path == AccountPrefix || path.StartsWith(AccountPrefix + "/", StringComparison.Ordinal);
 

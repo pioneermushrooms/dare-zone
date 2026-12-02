@@ -25,7 +25,7 @@ internal sealed partial class WebServer
             return method == "GET" ? ArmorySheet(req) : MethodNotAllowed();
         if (method != "POST") return MethodNotAllowed();
         if (AccountPostCheck(req) is { } refused) return refused;
-        var (body, error) = await ReadJsonAsync(req, api is "/armory/add" or "/armory/turn" or "/armory/restyle" ? MaxArmoryJsonBytes : MaxJsonBytes).ConfigureAwait(false);
+        var (body, error) = await ReadJsonAsync(req, api is "/armory/add" or "/armory/turn" or "/armory/restyle" ? MaxArmoryJsonBytes : api == "/armory/generate" ? MaxGuideJsonBytes : MaxJsonBytes).ConfigureAwait(false);
         if (body is null) return error!;
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
         var id = cur.Account.Id;
@@ -137,7 +137,7 @@ internal sealed partial class WebServer
         return r.Ok ? JsonReply(200, new { ok = true, message = r.Message, id = itemId }) : Bad(r.Message);
     }
 
-    /// <summary>{"kind", "mode": "random"|"prompt", "prompt"? | "batch"?}: a new sheet from the ship service, not saved.
+    /// <summary>{"kind", "mode": "random"|"prompt", "prompt"? | "batch"?, GuideFields?}: a new sheet from the ship service, not saved.
     /// "batch" (from an earlier prompted answer) is Try again: a take unlike the ones shown.</summary>
     private async Task<Reply> GenerateWeaponAsync(HttpListenerRequest req, long accountId, JsonElement? body)
     {
@@ -178,6 +178,7 @@ internal sealed partial class WebServer
             var request = LookFields(body); // how a prompt is used (Start clean...), when the page says
             request["kind"] = kind.Name; request["mode"] = serviceMode; request["prompt"] = serviceMode == "prompt" && batch is null ? prompt : null;
             request["batch"] = batch; request["template"] = Convert.ToBase64String(template);
+            if (serviceMode == "prompt" && batch is null) GuideFields(body, request); // Use a reference, a palette
             using var content = JsonContent(request);
             using var res = await ShipService.PostAsync(ShipServiceUrl + "/graphic", content).ConfigureAwait(false);
             var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);

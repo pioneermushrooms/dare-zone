@@ -71,7 +71,7 @@ window.ArmoryKit = (() => {
   // Single pictures: drawn at their game scale (scaleFor), on a canvas of twice the CSS size.
   function drawSprite(c, a) {
     const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height);
-    const k = c.width / BOX, s = scaleFor(a.w, a.h) * k, w = a.w * s, h = a.h * s, f = (a.t ?? 0) % a.n;
+    const k = c.width / BOX, s = Math.min(a.maxScale ?? Infinity, scaleFor(a.w, a.h)) * k, w = a.w * s, h = a.h * s, f = (a.t ?? 0) % a.n;
     g.drawImage(a.img, (f % a.cols) * a.w, Math.floor(f / a.cols) * a.h, a.w, a.h, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
   }
   // The site's rule for saved and shared pictures (as /arena/sprites.js): a still first frame (a ship
@@ -96,7 +96,9 @@ window.ArmoryKit = (() => {
   function animOf(img, kind, row = null) {
     const t = TYPES[kind];
     if (t && row != null) { const n = Math.max(1, Math.floor(img.width / t.w)); return { img, w: t.w, h: t.h, sy: row * t.h, n, cols: n }; }
-    if (kind === "ship") return { img, w: img.width / 10, h: img.height / 4, sy: 0, cols: 10, n: 40 };
+    // A ship is several times a bomb's size in the game: drawn at 3x like the shots it would fill the
+    // card and look bigger than it flies, so it stays at 2x (and 4x at most enlarged).
+    if (kind === "ship") return { img, w: img.width / 10, h: img.height / 4, sy: 0, cols: 10, n: 40, maxScale: 2, zoomMax: 4 };
     const [w, h, r] = CELLS[kind] ?? [img.width, img.height, 1];
     const cols = Math.max(1, Math.floor(img.width / w)), rows = Math.max(1, Math.floor(img.height / h));
     return { img, w, h, sy: 0, cols, n: r ? Math.min(r, cols) : cols * rows };
@@ -104,7 +106,7 @@ window.ArmoryKit = (() => {
   // An enlarged picture: the biggest whole-pixel scale that fits (shrunk only when it can't fit at 1x).
   function drawZoom(c, a) {
     const g = c.getContext("2d"); g.imageSmoothingEnabled = false; g.clearRect(0, 0, c.width, c.height);
-    const fit = Math.min(c.width / a.w, c.height / a.h), s = fit >= 1 ? Math.max(1, Math.floor(fit * 0.92)) : fit;
+    const fit = Math.min(c.width / a.w, c.height / a.h), s = fit >= 1 ? Math.min(a.zoomMax ?? Infinity, Math.max(1, Math.floor(fit * 0.92))) : fit;
     const w = Math.round(a.w * s), h = Math.round(a.h * s), f = (a.t ?? 0) % a.n;
     g.drawImage(a.img, (f % a.cols) * a.w, a.sy + Math.floor(f / a.cols) * a.h, a.w, a.h, (c.width - w) >> 1, (c.height - h) >> 1, w, h);
   }
@@ -118,7 +120,7 @@ window.ArmoryKit = (() => {
 
   /** A single picture (`url`), animated as the game plays it, at its game scale. kind "ship": 40 headings. */
   function sprite(url, kind, label = "") {
-    const c = el("canvas", { class: "aksprite", width: String(BOX * 2), height: String(BOX * 2), role: "img", "aria-label": label || kind });
+    const c = el("canvas", { class: "aksprite" + (kind === "ship" ? " akship" : ""), width: String(BOX * 2), height: String(BOX * 2), role: "img", "aria-label": label || kind });
     (async () => {
       try {
         const img = typeof url === "string" ? await load(url) : url;
@@ -319,6 +321,8 @@ window.ArmoryKit = (() => {
       flip.textContent = raw ? "Show it as it plays" : "Show the sheet"; flip.setAttribute("aria-pressed", String(raw));
     });
     if (plain) { view.hidden = true; sheet.hidden = false; flip.hidden = true; }
+    // A ship's sheet is shown by Realign front (frontChoice), where its frames can be picked.
+    if (kind === "ship") flip.hidden = true;
     host.replaceChildren(view, sheet, flip);
   }
 
@@ -340,17 +344,26 @@ window.ArmoryKit = (() => {
   // explode2 (80 px, 1.25 s); EMP bombs go off as empburst (80 px, 0.5 s). The rocket: the ship
   // flies at the rocket's speed and leaves its trail, each puff playing the sheet once in 0.3 s.
   // Speeds are pixels per 10 seconds, as arena settings give them.
-  const FLIES = new Set(["bullets", "bombs", "rocket", "powerb", "exhaust"]);
+  const FLIES = new Set(["bullets", "bombs", "rocket", "powerb", "exhaust", "ship"]);
   const BOOM = { explode0: [16, 16, 0.4], explode2: [80, 80, 1.25], empburst: [80, 80, 0.5] };
   const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
   const SPEED_KEY = { bullets: ["", "BulletSpeed"], bombs: ["", "BombSpeed"], rocket: ["Rocket", "RocketSpeed"], powerb: ["", "SoccerBallSpeed"], exhaust: ["", "MaximumSpeed"] };
   const DEFAULT_SPEED = { bullets: 2000, bombs: 2000, rocket: 3000, powerb: 2000, exhaust: 3000 };
+  // A ship, flown with the arrow keys or WASD, moving as the game moves it (oss-sim world.rs, fixed.rs):
+  // each second thrust t adds t*10 px/s to its speed, which tops out at InitialSpeed/10 px/s, and it
+  // turns InitialRotation/400 of a circle; it shows the nearest of its 40 headings (0 = up, clockwise).
+  // While thrusting it leaves exhaust, a puff every 1/12 s playing 19 frames in 0.3 s.
+  SPEED_KEY.ship = ["", "InitialSpeed"];
+  DEFAULT_SPEED.ship = 2010;
+  const SHIP_DEFAULTS = { InitialThrust: 15, InitialRotation: 200 };
+  const FLY_KEYS = { arrowleft: "left", a: "left", arrowright: "right", d: "right", arrowup: "fwd", w: "fwd", arrowdown: "back", s: "back" };
   function shots(kind) {
     if (kind === "bullets") return [
       ...[0, 1, 2, 3].map((l) => ({ label: `Level ${l + 1}`, first: l * 4, n: 4, dur: 0.15, w: 5, boom: "explode0" })),
       ...[0, 1, 2, 3].map((l) => ({ label: `Bouncing level ${l + 1}`, first: 20 + l * 4, n: 4, dur: 0.15, w: 5, boom: "explode0" }))];
     // The rocket's trail plays all 26 frames per puff; a ship's exhaust only the first row's 19.
     if (kind === "rocket") return [{ label: "Rocket", trail: true, w: 24, frames: 26, every: 1000 / 30 }];
+    if (kind === "ship") return [{ label: "Fly it", pilot: true }];
     if (kind === "exhaust") return [{ label: "Exhaust", trail: true, w: 16, frames: 19, every: 1000 / 12 }];
     // The ball rolls, playing its row 10 frames a second, and bounces off both ends.
     if (kind === "powerb") return [{ label: "Normal", roll: true, first: 0, n: 10, dur: 1, w: 16 }, { label: "Phased", roll: true, first: 10, n: 10, dur: 1, w: 16 }];
@@ -366,13 +379,13 @@ window.ArmoryKit = (() => {
     if (dlg) return dlg;
     dlg = el("dialog", { class: "akfly", "aria-labelledby": "akflytitle" },
       el("h3", { id: "akflytitle" }),
-      el("div", { class: "akstage" }, el("canvas", { id: "akstage", "aria-label": "The shot at the game's own size" })),
+      el("div", { class: "akstage" }, el("canvas", { id: "akstage", "aria-label": "The shot at the game's own size" }), el("p", { class: "akflyhint", id: "akflyhint", hidden: "" })),
       el("div", { class: "akctl" },
         el("label", { id: "akshotbox" }, "Shot ", el("select", { id: "akshot", "data-dd": "" })),
-        el("label", { id: "akshipbox", hidden: "" }, "Fired by ", el("select", { id: "akship", "data-dd": "" }, ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })))),
+        el("label", { id: "akshipbox", hidden: "" }, el("span", { id: "akshiplabel" }, "Fired by "), el("select", { id: "akship", "data-dd": "" }, ...SHIPS.map((n, i) => el("option", { value: String(i + 1), text: n })))),
         el("label", { class: "akspeedbox", title: "Pixels per 10 seconds, as the arena's setting gives it" },
-          el("span", null, "Speed ", el("b", { id: "akspeedval" })),
-          el("input", { id: "akspeed", type: "range", min: "200", max: "10000", step: "100" })),
+          el("span", null, el("span", { id: "akspeedname" }, "Speed"), " ", el("b", { id: "akspeedval" })),
+          el("input", { id: "akspeed", type: "range", min: "200", max: "10000", step: "10" })),
         el("button", { type: "button", class: "small ghost", id: "akz1", "aria-pressed": "true", title: "One game pixel to one screen pixel, as pilots see it" }, "1×"),
         el("button", { type: "button", class: "small ghost", id: "akz2", "aria-pressed": "false" }, "2×"),
         el("button", { type: "button", class: "small", id: "akagain" }, "Fire again")),
@@ -382,20 +395,52 @@ window.ArmoryKit = (() => {
     const q = (id) => dlg.querySelector("#" + id);
     q("akshot").addEventListener("change", fire);
     q("akspeed").addEventListener("input", () => { q("akspeedval").textContent = q("akspeed").value; });
-    q("akspeed").addEventListener("change", fire);
-    q("akship").addEventListener("change", () => { fillSpeed(); fire(); });
+    // A flown ship keeps flying when its speed or settings change; a shot fires again.
+    const retune = () => {
+      const p = run?.shot;
+      if (!p?.pilot) { fire(); return; }
+      p.pxs = Math.max(100, Math.min(20000, Number(q("akspeed").value) || run.defaultSpeed)) / 10;
+      p.thrust = shipSetting("InitialThrust"); p.turn = shipSetting("InitialRotation");
+    };
+    q("akspeed").addEventListener("change", retune);
+    q("akship").addEventListener("change", () => { fillSpeed(); retune(); });
     q("akagain").addEventListener("click", fire);
     for (const [id, z] of [["akz1", 1], ["akz2", 2]]) q(id).addEventListener("click", () => {
       if (run) run.zoom = z;
       q("akz1").setAttribute("aria-pressed", String(z === 1)); q("akz2").setAttribute("aria-pressed", String(z === 2));
     });
     q("akclose").addEventListener("click", () => dlg.close());
+    // Flying a ship: the keys steer while the space has focus (click it); in the controls they do their own jobs.
+    const stage = q("akstage");
+    stage.tabIndex = 0;
+    stage.addEventListener("pointerdown", () => stage.focus());
+    const key = (e, down) => {
+      const k = FLY_KEYS[e.key.toLowerCase()];
+      if (!k || run?.kind !== "ship" || e.target !== stage || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.preventDefault();
+      if (down) run.keys.add(k); else run.keys.delete(k);
+      showHint();
+    };
+    stage.addEventListener("keydown", (e) => key(e, true));
+    stage.addEventListener("keyup", (e) => key(e, false));
+    stage.addEventListener("blur", () => { run?.keys?.clear(); showHint(); });
+    stage.addEventListener("focus", showHint);
     // "close" arrives a moment later; if the window was opened again meanwhile, that run stays.
     dlg.addEventListener("close", () => { if (dlg.open) return; if (run) cancelAnimationFrame(run.raf); run = null; });
     window.Dropdown?.enhance(q("akshot")); window.Dropdown?.enhance(q("akship"));
     return dlg;
   }
   const $d = (id) => dlg.querySelector("#" + id);
+  function showHint() {
+    const h = $d("akflyhint"), on = run?.kind === "ship";
+    h.hidden = !on || document.activeElement === $d("akstage");
+    h.textContent = "Click here, then fly with the arrow keys or WASD";
+  }
+  /** A ship's setting from the arena (speedFor), else the game's default. */
+  function shipSetting(key) {
+    const v = run.speedFor?.(SHIPS[(Number($d("akship").value) || 1) - 1], key);
+    return v || SHIP_DEFAULTS[key];
+  }
 
   function fillSpeed() {
     const [section, key] = SPEED_KEY[run.kind];
@@ -422,14 +467,22 @@ window.ArmoryKit = (() => {
     $d("akshot").replaceChildren(...list.map((s, i) => el("option", { value: String(i), text: s.label })));
     $d("akshot").value = String(shotFor(opts.kind, opts.row ?? picked(opts.kind)));
     $d("akshotbox").hidden = list.length < 2;
+    const ship = opts.kind === "ship";
     $d("akshipbox").hidden = !opts.speedFor || opts.kind === "rocket";
-    run = { kind: opts.kind, speedFor: opts.speedFor, defaultSpeed: DEFAULT_SPEED[opts.kind] ?? 2000, sheet: null, booms: {}, shot: null, zoom: run?.zoom ?? 1, raf: 0 };
+    $d("akshiplabel").textContent = ship ? "Flies like the arena's " : "Fired by ";
+    $d("akspeedname").textContent = ship ? "Top speed" : "Speed";
+    $d("akagain").textContent = ship ? "Start over" : "Fire again";
+    if (opts.ship) $d("akship").value = String(opts.ship);
+    dlg.classList.toggle("akpilot", ship);
+    run = { kind: opts.kind, speedFor: opts.speedFor, defaultSpeed: DEFAULT_SPEED[opts.kind] ?? 2000, sheet: null, booms: {}, shot: null, zoom: run?.zoom ?? 1, raf: 0, keys: new Set() };
     fillSpeed();
     $d("akmsg").textContent = "";
     dlg.showModal();
+    showHint();
+    if (ship) $d("akstage").focus();
     try {
       const mine = run;
-      const names = [...new Set(list.map((s) => s.boom).filter(Boolean))];
+      const names = [...new Set(list.map((s) => s.boom ?? (s.pilot ? "exhaust" : null)).filter(Boolean))];
       const [sheet, ...booms] = await Promise.all([opts.sheet ?? load(opts.sheetUrl), ...names.map((n) => load(opts.boomUrl(n)))]);
       if (run !== mine) return;
       mine.sheet = sheet; names.forEach((n, i) => { mine.booms[n] = booms[i]; });
@@ -443,6 +496,47 @@ window.ArmoryKit = (() => {
     const s = shots(run.kind)[Number($d("akshot").value) || 0];
     const speed = Math.max(100, Math.min(20000, Number($d("akspeed").value) || run.defaultSpeed));
     run.shot = { ...s, pxs: speed / 10, t0: performance.now(), boomAt: 0, puffs: [], x: 12, dir: 1, last: performance.now() };
+    if (s.pilot) {
+      // starts in the middle, nose up, still
+      Object.assign(run.shot, { x: null, y: null, vx: 0, vy: 0, rot: 0, thrust: shipSetting("InitialThrust"), turn: shipSetting("InitialRotation") });
+      $d("akmsg").textContent = `Thrust ${run.shot.thrust}, rotation ${run.shot.turn} (${+(run.shot.turn / 400).toFixed(2)} of a turn a second)${run.speedFor ? "" : ", the game's defaults"}. 1× is one game pixel to one screen pixel, as pilots see it.`;
+    }
+  }
+
+  /** One frame of a flown ship: steer, thrust, cap the speed, move (wrapping round the space), exhaust, then the ship. */
+  function flyShip(g, s, now, W, H) {
+    const dt = Math.min(0.05, (now - s.last) / 1000); s.last = now;
+    const k = run.keys, sheet = run.sheet, fw = sheet.width / 10, fh = sheet.height / 4;
+    if (s.x == null) { s.x = W / 2; s.y = H / 2; }
+    const turn = s.turn / 400;
+    if (k.has("left")) s.rot -= turn * dt;
+    if (k.has("right")) s.rot += turn * dt;
+    s.rot = ((s.rot % 1) + 1) % 1;
+    const heading = Math.floor(s.rot * 40 + 1e-9) % 40, ang = (heading / 40) * Math.PI * 2;
+    const dx = Math.sin(ang), dy = -Math.cos(ang);
+    const thrusting = k.has("fwd") ? 1 : k.has("back") ? -1 : 0;
+    if (thrusting) { s.vx += dx * s.thrust * 10 * thrusting * dt; s.vy += dy * s.thrust * 10 * thrusting * dt; }
+    const v = Math.hypot(s.vx, s.vy);
+    if (v > s.pxs) { s.vx *= s.pxs / v; s.vy *= s.pxs / v; }
+    s.x = (((s.x + s.vx * dt) % W) + W) % W; s.y = (((s.y + s.vy * dt) % H) + H) % H;
+    const ex = run.booms.exhaust;
+    if (ex) {
+      if (thrusting && (!s.puffs.length || now - s.puffs[s.puffs.length - 1].at > 1000 / 12))
+        s.puffs.push({ x: s.x - dx * thrusting * fw * 0.45, y: s.y - dy * thrusting * fh * 0.45, at: now });
+      s.puffs = s.puffs.filter((p) => now - p.at < 300);
+      const cols = Math.max(1, Math.round(ex.width / 16)), n = Math.min(19, cols * Math.max(1, Math.round(ex.height / 16)));
+      for (const p of s.puffs) {
+        const f = Math.min(n - 1, Math.floor(((now - p.at) / 300) * n));
+        g.drawImage(ex, (f % cols) * 16, Math.floor(f / cols) * 16, 16, 16, Math.round(p.x) - 8, Math.round(p.y) - 8, 16, 16);
+      }
+    }
+    // the ship, and its copies across an edge it is crossing
+    for (const ox of [0, -W, W]) for (const oy of [0, -H, H]) {
+      const x = Math.round(s.x + ox - fw / 2), y = Math.round(s.y + oy - fh / 2);
+      if (x > W || y > H || x + fw < 0 || y + fh < 0) continue;
+      g.drawImage(sheet, (heading % 10) * fw, Math.floor(heading / 10) * fh, fw, fh, x, y, fw, fh);
+    }
+    $d("akspeedval").textContent = `${$d("akspeed").value} · now ${Math.round(Math.hypot(s.vx, s.vy) * 10)}`;
   }
 
   function frame(now) {
@@ -454,7 +548,8 @@ window.ArmoryKit = (() => {
     g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
     for (let i = 0; i < 90; i++) { g.fillStyle = i % 6 ? "#2b3850" : "#8193b3"; g.fillRect((i * 97) % W, (i * 53) % H, 1, 1); }
     const s = run.shot, cy = H >> 1;
-    if (s?.trail) {
+    if (s?.pilot) flyShip(g, s, now, W, H);
+    else if (s?.trail) {
       // A trail: a puff every `every` ms where the ship is; each plays its frames once in 0.3 s.
       const t = (now - s.t0) / 1000, x = 12 + t * s.pxs, w = s.w, cols = Math.round(run.sheet.width / w), n = Math.min(s.frames, cols * Math.round(run.sheet.height / w));
       if (x < W - 12 && (!s.puffs.length || now - s.puffs[s.puffs.length - 1].at > s.every)) s.puffs.push({ x, at: now });
@@ -776,6 +871,10 @@ window.ArmoryKit = (() => {
   }
 
   let cdlg = null, ced = null; // the cell editor and its state
+  // The editors' own buttons (Add to Armory, Use on this arena...): closing with changes runs the Armory one.
+  const armoryButton = (acts) => { const bs = [...acts.querySelectorAll("button")]; return bs.find((b) => /armory/i.test(b.textContent)) ?? bs.find((b) => b.classList.contains("hot")) ?? bs[0]; };
+  const saveAction = (acts) => { armoryButton(acts)?.click(); };
+  const saveLabelOf = (acts) => { const b = armoryButton(acts); return b && !/armory/i.test(b.textContent) ? b.textContent : "Save to Armory"; };
   function cellDialog() {
     if (cdlg) return cdlg;
     cdlg = el("dialog", { class: "akcells", "aria-labelledby": "akcelltitle" },
@@ -805,6 +904,9 @@ window.ArmoryKit = (() => {
       catch { cellNote("That file isn't a picture the browser can read.", false); }
     });
     cdlg.addEventListener("close", () => { if (!cdlg.open) ced = null; });
+    // changed cells not yet saved: closing asks (Save runs the window's Armory action, else its main one)
+    guardDraft(cdlg, { dirty: () => !!(ced && ced.changed.size && !ced.saved), save: () => saveAction(cdlg.querySelector("#akcellacts")),
+      get saveLabel() { return saveLabelOf(cdlg.querySelector("#akcellacts")); } });
     window.Dropdown?.enhance(q("akcellgroup"));
     return cdlg;
   }
@@ -1034,7 +1136,7 @@ window.ArmoryKit = (() => {
           let name = $c("akcellname").value.trim() || opts.name;
           if (icons && !opts.patch && name === opts.name) name = window.ArmoryIcons.suggestName(cells, ced.map.cells.map((c) => c.name));
           const note = await a.run(await savedBytes(icons ? "icons" : "sheet"), name, { cells });
-          cdlg.close(); opts.done?.(note);
+          ced.saved = true; cdlg.close(); opts.done?.(note);
         } catch (e) { cellNote(e.message || "Couldn't save it.", false); for (const x of $c("akcellacts").querySelectorAll("button")) x.disabled = false; }
       });
       return b;
@@ -1064,15 +1166,21 @@ window.ArmoryKit = (() => {
     } catch (e) { cellNote(e.message, false); }
   }
 
-  // ---- how a prompt is used (graphics.Look on the ship service) ----
-  // Start clean: the pilot's subject drawn as described and kept whole in every row. Keep the game's
-  // look: drawn as the sheet's own thing, each row styled as the stock rows are (the old way). Use a
-  // reference: as Start clean, drawn over one of the pilot's own pictures (or the Default).
+  // ---- how a prompt is read: Draw it as (graphics.Look on the ship service; "creative" for ships) ----
+  // What I describe (Start clean): the pilot's subject drawn as described ("a white cat" is a white
+  // cat), kept whole in every row. A bomb / a spaceship... (Keep the game's look): the description
+  // shapes the sheet's own thing, each row styled as the stock rows are; a ship in the stock ships'
+  // style. Use a reference is a separate choice on top of either (guideChoice; in the type editor, a
+  // checkbox over one of the pilot's own pictures), and so is the palette.
   const LOOKS = [
-    ["clean", "Start clean", "Draws what you describe: the picture is the design"],
-    ["game", "Keep the game's look", "Drawn as the game's own, each row styled like the stock ones (EMP crackle, bounce halo, level colours)"],
-    ["reference", "Use a reference", "Drawn over one of your pictures, so it keeps that shape"],
+    ["clean", "What I describe", "Draws just what you describe: \"a white cat\" is a white cat"],
+    ["game", "The game's look", "Drawn as the game's own, each row styled like the stock ones (EMP crackle, bounce halo, level colours)"],
   ];
+  // "The game's look" in words for the kind: what the description is drawn as.
+  const DRAW_AS = { ship: "A spaceship", bullets: "A bullet", bombs: "A bomb", mines: "A mine", shrapnel: "Shrapnel", prizes: "A prize",
+    powerb: "A powerball", flag: "A flag", shield: "A shield", super: "A power-up ring", warppnt: "A warp point", goal: "A goal tile", wall: "A wall brick" };
+  const drawAs = (kind) => [LOOKS[0], ["game", DRAW_AS[kind] ?? LOOKS[1][1], kind === "ship"
+    ? "A spaceship in the game's own style, shaped by your description" : LOOKS[1][2]]];
   // Sheets a drawing is kept whole in (Start clean makes sense): the sprite sheets, not effects or rocks.
   const LOOKABLE = new Set(["bullets", "bombs", "mines", "shrapnel", "prizes", "powerb", "flag", "shield", "super", "warppnt", "goal", "wall"]);
   const takesLook = (kind) => LOOKABLE.has(kind);
@@ -1093,16 +1201,19 @@ window.ArmoryKit = (() => {
   }
 
   /**
-   * Fills `box` with the choice of how a whole-sheet prompt is used (Start clean, the default, or the
-   * game's look) for `kind`, hidden when the kind has no such choice. Returns () => the request fields ({ look }).
+   * Fills `box` with Draw it as: What I describe (the default) or the kind's own thing (A bomb, A spaceship)
+   * for `kind`, hidden when the kind has no such choice (effects, rocks, digits). Returns () => the request
+   * fields: { look } for a sheet; for a ship { creative: true } when drawing just what's described.
    */
   function lookChoice(box, kind) {
+    const ship = isShipKind(kind);
+    kind = ship ? "ship" : kind;
     let look = "clean";
     box.replaceChildren();
-    box.hidden = !takesLook(kind);
+    box.hidden = !ship && !takesLook(kind);
     if (box.hidden) return () => ({});
-    box.append(toggles("Use the prompt", LOOKS.slice(0, 2), look, (v) => { look = v; }));
-    return () => ({ look });
+    box.append(toggles("Draw it as", drawAs(kind), look, (v) => { look = v; }));
+    return () => (ship ? (look === "clean" ? { creative: true } : {}) : { look });
   }
 
   // ---- the type editor: one type, a whole row of them (EMP, every level) or the whole sheet restyled ----
@@ -1135,6 +1246,8 @@ window.ArmoryKit = (() => {
       await restyle({ mode: "picture", picture: await pngB64(placed(img, Math.min(128, img.width), Math.min(128, img.height), false)) }, `${f.name} put in.`);
     });
     tdlg.addEventListener("close", () => { if (!tdlg.open) ted = null; });
+    guardDraft(tdlg, { dirty: () => !!(ted && ted.changed.size && !ted.saved), save: () => saveAction(tdlg.querySelector("#akteacts")),
+      get saveLabel() { return saveLabelOf(tdlg.querySelector("#akteacts")); } });
     return tdlg;
   }
   const $t = (id) => tdlg.querySelector("#" + id);
@@ -1186,11 +1299,21 @@ window.ArmoryKit = (() => {
   async function restyle(body, label) {
     const sel = typeSel();
     if (!ted.restyleUrl) { typeNote("Restyling isn't available here.", false); return; }
-    const req = { ...ted.fields, ...body, base: await pngB64(ted.sheet), look: ted.look === "reference" ? "reference" : ted.look,
+    // Use a reference: with What I describe, drawn over the picture (look "reference", as before); with the
+    // game's look, that picture guides the drawing (one frame of it as "guide", as the new-picture window sends).
+    const req = { ...ted.fields, ...body, base: await pngB64(ted.sheet), look: ted.useRef && ted.look === "clean" ? "reference" : ted.look,
       halo: ted.deco.halo, crackle: ted.deco.crackle, tints: ted.deco.tints };
     if (sel.rows) req.rows = sel.rows;
-    if (body.mode === "prompt" && ted.look === "reference" && ted.ref) {
-      try { req.reference = await pngB64(await load(ted.ref)); } catch { typeNote("Couldn't load that reference.", false); return; }
+    if (body.mode === "prompt" && !body.batch && ted.useRef && ted.ref) {
+      try {
+        const ref = await load(ted.ref);
+        if (ted.look === "clean") req.reference = await pngB64(ref);
+        else {
+          const frame = guideFrame(ref, ted.kind);
+          const blob = await new Promise((done) => frame.toBlob(done, "image/png"));
+          req.guide = toB64(new Uint8Array(await blob.arrayBuffer())); req.guideKind = ted.kind;
+        }
+      } catch { typeNote("Couldn't load that reference.", false); return; }
     }
     const mine = ted, drawing = body.mode === "prompt";
     typeNote("");
@@ -1273,12 +1396,15 @@ window.ArmoryKit = (() => {
     });
     prompt.addEventListener("keydown", (e) => { if (e.key === "Enter") draw.click(); });
     ted.prompts = promptBox(prompt);
-    const use = toggles("Use it", LOOKS, ted.look, (v) => { ted.look = v; decoDefaults(); renderTypes(); });
-    const lookRows = [use];
-    if (ted.look === "reference") {
+    const use = toggles("Draw it as", drawAs(ted.kind), ted.look, (v) => { ted.look = v; decoDefaults(); renderTypes(); });
+    const refOn = el("input", { type: "checkbox" }); refOn.checked = !!ted.useRef;
+    refOn.addEventListener("change", () => { ted.useRef = refOn.checked; renderTypes(); });
+    const refRow = el("div", { class: "turnrow" }, el("label", { class: "akdeco", title: "Start from one of your pictures (or the Default), so it keeps that one's shape" }, refOn, " Use a reference"));
+    const lookRows = [use, refRow];
+    if (ted.useRef) {
       const pick = el("select", { "data-dd": "", "aria-label": "The picture to start from" }, ...ted.refs.map((r) => el("option", { value: r.url, text: r.name })));
       pick.value = ted.ref; pick.addEventListener("change", () => { ted.ref = pick.value; });
-      lookRows.push(el("label", { class: "akcellshow" }, "Start from ", pick));
+      refRow.append(pick);
     }
     // the decorations that apply to the pick, each optional
     const deco = [];
@@ -1344,7 +1470,7 @@ window.ArmoryKit = (() => {
         try {
           const blob = await new Promise((done) => ted.sheet.toBlob(done, "image/png"));
           const note = await a.run(new Uint8Array(await blob.arrayBuffer()), $t("aktename").value.trim() || opts.name);
-          tdlg.close(); opts.done?.(note);
+          ted.saved = true; tdlg.close(); opts.done?.(note);
         } catch (e) { typeNote(e.message || "Couldn't save it.", false); for (const x of $t("akteacts").querySelectorAll("button")) x.disabled = false; }
       });
       return b;
@@ -1361,7 +1487,7 @@ window.ArmoryKit = (() => {
       let group = 0, at = 0;
       t.rows.forEach(([, rows], g) => { const i = rows.indexOf(start); if (i >= 0) { group = g; at = i; } });
       const refs = opts.refs?.length ? opts.refs : [{ name: "This picture", url: opts.sheetUrl }];
-      ted = { kind: opts.kind, t, title: opts.title, sheet, original, keyed: keyBlack(sheet), group, at, scope: "type", look: "clean", ref: refs[0].url, refs,
+      ted = { kind: opts.kind, t, title: opts.title, sheet, original, keyed: keyBlack(sheet), group, at, scope: "type", look: "clean", useRef: false, ref: refs[0].url, refs,
         changed: new Set(), restyleUrl: opts.restyleUrl, fields: opts.fields ?? { kind: opts.kind }, boomUrl: opts.boomUrl, speedFor: opts.speedFor, take: null, draft: "" };
       decoDefaults();
       typeNote("");
@@ -1394,6 +1520,328 @@ window.ArmoryKit = (() => {
   }
   const aborted = (e) => e?.name === "AbortError";
 
+  // ---- unsaved drafts: closing a window that holds one asks first ----
+  // guardDraft(dlg, { dirty, save, saveLabel? }): while dirty() says the window holds a picture that isn't
+  // kept, every way of closing it (Esc, its ✕ or Cancel, a click outside: anything that calls dlg.close())
+  // asks Save to Armory, Discard or Keep editing; leaving the page warns too. save() keeps it and closes the
+  // window itself when that worked (dirty() is false by then, so that close goes through). Code that
+  // means to drop the draft (a Discard button, keeping it) clears its state first, so it isn't asked.
+  const guarded = new Set();
+  // The question is a popup of its own, in front of the window being closed. Its Esc is stopped at the key,
+  // so a browser never treats it as a close request for the whole stack (which would lose the picture).
+  function draftStyles() {
+    if (document.getElementById("akdraftcss")) return;
+    const st = document.createElement("style");
+    st.id = "akdraftcss";
+    st.textContent = `
+dialog.akdraftask { width:min(420px, calc(100vw - 32px)); box-sizing:border-box; padding:18px 20px; background:var(--panel, var(--bg, #0b1119)); color:var(--text, #eef3fa); border:1px solid var(--hot, #f5a524); border-radius:10px; box-shadow:0 16px 60px #000d; }
+dialog.akdraftask::backdrop { background:#000a; }
+.akdraftbox { display:grid; gap:10px; }
+.akdraftbox h3 { margin:0; }
+.akdraftbox p { margin:0; color:var(--dim, #9fb0c3); line-height:1.45; }
+.akdraftacts { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; margin-top:6px; }`;
+    document.head.append(st);
+  }
+  /** Asks in a popup in front of `dlg`: resolves "save", "discard" or "stay" (Esc, a click outside, or Keep editing). */
+  function askDraft(dlg, saveLabel) {
+    draftStyles();
+    let pane = document.getElementById("akdraftask");
+    if (!pane) {
+      pane = el("dialog", { id: "akdraftask", class: "akdraftask", role: "alertdialog", "aria-labelledby": "akdrafttitle" },
+        el("div", { class: "akdraftbox" },
+          el("h3", { id: "akdrafttitle", text: "Keep this picture?" }),
+          el("p", { text: "It isn't in your Armory yet. If you close now, it's gone." }),
+          el("div", { class: "akdraftacts" },
+            el("button", { type: "button", class: "small hot", value: "save" }),
+            el("button", { type: "button", class: "small", value: "discard", text: "Discard" }),
+            el("button", { type: "button", class: "small ghost", value: "stay", text: "Keep editing" }))));
+      document.body.append(pane);
+      pane.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); pane._answer?.("stay"); } });
+      pane.addEventListener("cancel", (e) => { e.preventDefault(); pane._answer?.("stay"); });
+      pane.addEventListener("click", (e) => {
+        if (e.target === pane) { pane._answer?.("stay"); return; } // the backdrop
+        const v = e.target.closest("button")?.value; if (v) pane._answer?.(v);
+      });
+    }
+    pane.querySelector('[value="save"]').textContent = saveLabel || "Save to Armory";
+    const back = document.activeElement && dlg.contains(document.activeElement) ? document.activeElement : null;
+    return new Promise((done) => {
+      pane._answer = (v) => {
+        pane._answer = null;
+        if (pane.open) HTMLDialogElement.prototype.close.call(pane);
+        // focus back inside the window, so the next Esc is still its own
+        (back?.isConnected && !back.closest("[hidden]") ? back : dlg.querySelector("input, button:not([disabled]), [tabindex]") ?? dlg).focus?.();
+        done(v);
+      };
+      if (!pane.open) pane.showModal();
+      pane.querySelector('[value="save"]').focus();
+    });
+  }
+  function guardDraft(dlg, opts) {
+    const had = !!dlg._draftGuard;
+    dlg._draftGuard = opts;
+    if (had) return;
+    const close = HTMLDialogElement.prototype.close.bind(dlg);
+    let asking = false;
+    dlg.close = (v) => {
+      const g = dlg._draftGuard;
+      if (!dlg.open || asking || !g.dirty()) { close(v); return; }
+      asking = true;
+      void askDraft(dlg, g.saveLabel).then(async (choice) => {
+        asking = false;
+        if (choice === "discard") { g.discard?.(); close(v); }
+        else if (choice === "save") await g.save();
+      });
+    };
+    const pane = () => { const p = document.getElementById("akdraftask"); return p?.open ? p : null; };
+    // Esc: stopped at the key (a browser may not let a page cancel the dialog's own cancel), and at cancel
+    // too; while the question shows, Esc means Keep editing.
+    const esc = (e) => {
+      const open = pane();
+      if (open) { e.preventDefault(); open._answer?.("stay"); return true; }
+      if (dlg._draftGuard.dirty()) { e.preventDefault(); dlg.close(); return true; }
+      return false;
+    };
+    dlg.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !e.target.closest?.(".dd-menu")) esc(e); });
+    // Focus can end up outside the window (on the page behind it): Esc there is still this window's.
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented || !dlg.open || e.target.closest?.("dialog, .dd-menu")) return;
+      esc(e);
+    }, true);
+    dlg.addEventListener("cancel", (e) => { esc(e); });
+    guarded.add(dlg);
+  }
+  window.addEventListener("beforeunload", (e) => {
+    for (const d of guarded) if (d.open && d._draftGuard.dirty()) { e.preventDefault(); e.returnValue = ""; return; }
+  });
+
+  /**
+   * Publish from a new-picture window: `from` "armory" | "shipyard" and the `id` just kept there, shared on the
+   * Foundry as a copy (its prompt goes with it). Returns { message, id } (the Foundry entry); throws with the
+   * server's message.
+   */
+  async function publishKept(from, id, kind, name) {
+    const r = await fetch("/account/api/gallery/add", { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "dare-arena" }, body: JSON.stringify({ from, id, kind, name }) });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 401) throw new Error("Sign in to publish to the Foundry.");
+    if (!r.ok || body.ok === false) throw new Error(body.message || "It couldn't be published. Try again.");
+    return { message: body.message || `${name || "It"} is on the Foundry.`, id: body.id };
+  }
+
+  // ---- Use a reference and a palette: what a new picture from a prompt is guided by ----
+  // The ship service (ships/palettes.py) checks the same rules: sprites (ships, weapons, items, map
+  // objects) guide one another; effects take effects and sprites; the goal and wall tiles take tiles and
+  // sprites. Fonts, digits, HUD sheets, palettes and tilesets take no reference. One frame of the chosen
+  // picture is sent ("guide", "guideKind"), never a whole sheet. The palette ("palette") keeps the drawing
+  // to the game's colours, the reference's, or a named scheme; "As drawn" sends none.
+  const GUIDE_SPRITES = ["ship", "bullets", "bombs", "mines", "shrapnel", "prizes", "powerb", "flag", "shield", "super", "warppnt", "over1", "over2", "over3", "over4", "over5"];
+  const GUIDE_EFFECTS = ["explode0", "explode1", "explode2", "empburst", "warp", "repel", "rocket", "exhaust"];
+  const GUIDE_TILES = ["goal", "wall"];
+  /** The kinds whose pictures may guide a new `kind` (its own first); [] when it takes no reference. */
+  function guidedBy(kind) {
+    kind = isShipKind(kind) ? "ship" : kind;
+    const pool = GUIDE_SPRITES.includes(kind) ? GUIDE_SPRITES : GUIDE_EFFECTS.includes(kind) ? [...GUIDE_EFFECTS, ...GUIDE_SPRITES]
+      : GUIDE_TILES.includes(kind) ? [...GUIDE_TILES, ...GUIDE_SPRITES] : [];
+    return pool.length ? [kind, ...pool.filter((k) => k !== kind)] : [];
+  }
+  // The named schemes' key colours (each is shaded dark to light on the server): shown as swatches.
+  const PALETTES = [
+    ["none", "As drawn", "No palette: the colours it comes back with"],
+    ["default", "Default: the game's palette", "Kept to the colours the game's own art uses (544: its reds, blues, greens and greys)",
+      ["#f70303", "#cf5b0e", "#e7b521", "#ffff39", "#9cf77b", "#01ca01", "#104239", "#5252ff", "#5200a5", "#520052", "#632942", "#e7e7ff", "#919191", "#4a4a4a"]],
+    ["reference", "The reference's colours", "Kept to the colours of the picture you chose (otherwise a reference gives only its shape)"],
+    ["ember", "Ember", "", ["#c82818", "#f07818", "#fad250", "#5a4640"]],
+    ["ice", "Ice", "", ["#286ec8", "#78c8f0", "#dcf0ff", "#6e7896"]],
+    ["toxic", "Toxic", "", ["#3cb428", "#b4f03c", "#783ca0", "#465046"]],
+    ["royal", "Royal", "", ["#6e32aa", "#e6b43c", "#3c50b4", "#c8c8dc"]],
+    ["desert", "Desert", "", ["#be965a", "#8c5a32", "#e6d2a0", "#646e50"]],
+    ["steel", "Steel", "", ["#788291", "#b4bec8", "#3c4655", "#dc3c32"]],
+    ["neon", "Neon", "", ["#ff28c8", "#28e6ff", "#fafa5a", "#3c285a"]],
+  ];
+  const BURSTY = new Set(GUIDE_EFFECTS);
+  const DEFAULT_SHIPS = "/account/default-ships.png"; // the eight stock ships nose up, 36x36 each (ships.bm2's frame 0)
+  const guideMemory = { on: false, tab: "defaults", palette: "none" }; // kept between windows on one page
+  let guideLists = null; // { at, promise } of the pilot's Armory and ships, fetched once a minute at most
+
+  function guideStyles() {
+    if (document.getElementById("akguidecss")) return;
+    const st = document.createElement("style");
+    st.id = "akguidecss";
+    st.textContent = `
+.akguide { display:grid; gap:6px; margin:8px 0 2px; font-size:.9rem; }
+.akguide .akguiderow { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+.akguide label.akguideon { display:inline-flex; align-items:center; gap:6px; cursor:pointer; white-space:nowrap; font-size:.9rem; color:inherit; }
+.akguide label.akguideon input { flex:0 0 auto; width:auto; min-width:0; margin:0; accent-color:var(--accent, #f0b43c); }
+.akguide .akguidetabs { display:flex; gap:4px; }
+.akguide .akguidetabs .turnbtn[aria-pressed="true"] { background:var(--accent, #f0b43c); border-color:var(--accent, #f0b43c); color:#10151d; font-weight:600; }
+.akguide .akguidegrid { display:flex; flex-wrap:wrap; gap:4px; max-height:132px; overflow:auto; padding:2px; }
+.akguide button.akguidepick { width:48px; height:48px; min-height:0; padding:2px; display:grid; place-items:center; background:#000; border:1px solid var(--line, #33465a); border-radius:4px; cursor:pointer; box-shadow:none; }
+.akguide button.akguidepick:hover, .akguide button.akguidepick:focus-visible { border-color:var(--line2, #4a6179); }
+.akguide button.akguidepick[aria-pressed="true"] { border-color:var(--accent, #f0b43c); box-shadow:0 0 0 1px var(--accent, #f0b43c); }
+.akguide button.akguidepick canvas { width:40px; height:40px; image-rendering:pixelated; }
+.akguide .akguidenote { margin:0; color:var(--dim, #9fb0c3); font-size:.8rem; }
+.akguide .akswatch { display:inline-flex; gap:2px; vertical-align:middle; }
+.akguide .akswatch i { width:12px; height:12px; border-radius:2px; border:1px solid #0006; }
+.akguide .akguidechosen { display:inline-flex; align-items:center; gap:6px; color:var(--dim, #9fb0c3); }
+.akguide .akguidechosen canvas { width:24px; height:24px; image-rendering:pixelated; background:#000; border-radius:3px; }`;
+    document.head.append(st);
+  }
+
+  /** The pilot's Armory and ships ({ armory, yard }, either null when signed out), fetched at most once a minute. */
+  function guideSources() {
+    if (!guideLists || Date.now() - guideLists.at > 60000) {
+      const get = (u) => fetch(u, { credentials: "same-origin", cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      guideLists = { at: Date.now(), promise: Promise.all([get("/account/api/armory"), get("/account/api/shipyard")]).then(([armory, yard]) => ({ armory, yard })) };
+    }
+    return guideLists.promise;
+  }
+
+  /** The frame of `img` (black see-through) a reference is: a ship's front, an effect at its fullest, else the first drawn frame. */
+  function guideFrame(img, kind, crop) {
+    const [x0, y0, w0, h0] = crop ?? (isShipKind(kind) ? [0, 0, 36, 36] : [0, 0, ...(CELLS[kind] ?? [img.width, img.height])]);
+    const cut = (x, y, w, h) => { const c = el("canvas", { width: String(w), height: String(h) }); c.getContext("2d").drawImage(img, x, y, w, h, 0, 0, w, h); return c; };
+    if (crop || isShipKind(kind) || !CELLS[kind]) return cut(x0, y0, Math.min(w0, img.width), Math.min(h0, img.height));
+    let best = null, most = 0;
+    const g = img.getContext ? img.getContext("2d", { willReadFrequently: true }) : null;
+    for (let y = 0; y + h0 <= img.height; y += h0) {
+      for (let x = 0; x + w0 <= img.width; x += w0) {
+        let n = 0;
+        if (g) { const p = g.getImageData(x, y, w0, h0).data; for (let i = 3; i < p.length; i += 4) if (p[i]) n++; }
+        else n = 1;
+        if (n > most) { best = [x, y]; most = n; }
+        if (n && !BURSTY.has(kind) && n >= (w0 * h0) / 12) return cut(x, y, w0, h0); // the first frame that shows the thing
+      }
+    }
+    return best ? cut(best[0], best[1], w0, h0) : cut(0, 0, w0, h0);
+  }
+
+  /** The ~8 colours a frame shows most, as CSS colours (the reference palette's swatch). */
+  function frameColours(c) {
+    const p = c.getContext("2d").getImageData(0, 0, c.width, c.height).data, n = new Map();
+    for (let i = 0; i < p.length; i += 4) if (p[i + 3]) { const k = ((p[i] >> 4) << 8) | ((p[i + 1] >> 4) << 4) | (p[i + 2] >> 4); n.set(k, (n.get(k) ?? 0) + 1); }
+    return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
+      .map(([k]) => `rgb(${((k >> 8) & 15) * 17}, ${((k >> 4) & 15) * 17}, ${(k & 15) * 17})`);
+  }
+
+  /**
+   * Fills `box` with Use a reference (a toggle that opens a picker: Defaults, the game's own pictures, and
+   * Armory, the pilot's, of `kind` and the kinds that may guide it, one kind at a time) and Palette. Hidden
+   * when `kind` takes neither. Returns async () => the request fields ({ guide?, guideKind?, palette? });
+   * it throws with a message for the pilot when the choice can't be sent (no reference picked).
+   */
+  function guideChoice(box, kind) {
+    guideStyles();
+    kind = isShipKind(kind) ? "ship" : kind;
+    const kinds = guidedBy(kind);
+    box.replaceChildren();
+    box.classList.add("akguide");
+    box.hidden = false;
+    const state = { on: guideMemory.on && kinds.length > 0, tab: guideMemory.tab, show: kind, picked: null, palette: guideMemory.palette };
+    // ---- the palette ----
+    const pal = el("select", { "data-dd": "", "aria-label": "Palette" }, ...PALETTES.map(([v, t, title]) => {
+      const o = el("option", { value: v, text: t }); if (title) o.title = title; return o;
+    }));
+    const swatch = el("span", { class: "akswatch", "aria-hidden": "true" });
+    const paintSwatch = () => {
+      const p = PALETTES.find((x) => x[0] === state.palette);
+      const cols = p?.[3] ?? (state.palette === "reference" && state.picked ? frameColours(state.picked.frame) : []);
+      swatch.replaceChildren(...cols.map((c) => { const i = el("i"); i.style.background = c; return i; }));
+    };
+    const syncPalette = () => {
+      const ref = pal.querySelector('option[value="reference"]');
+      ref.disabled = !state.on;
+      if (!state.on && state.palette === "reference") state.palette = "default";
+      pal.value = state.palette; paintSwatch();
+      window.Dropdown?.enhance?.(pal);
+    };
+    pal.addEventListener("change", () => { state.palette = guideMemory.palette = pal.value; paintSwatch(); });
+    const palRow = el("div", { class: "akguiderow" }, el("span", { class: "turnlabel", text: "Palette" }), pal, swatch);
+    // ---- the reference ----
+    const on = el("input", { type: "checkbox" });
+    const chosen = el("span", { class: "akguidechosen" });
+    const refRow = el("div", { class: "akguiderow" }, el("label", { class: "akguideon", title: "Draw it from one of the game's pictures or one of yours: it keeps that one's shape; your description says the colours (or pick The reference's colours)" }, on, " Use a reference"), chosen);
+    const picker = el("div", { class: "akguidepicker" });
+    if (kinds.length) box.append(refRow, picker);
+    box.append(palRow);
+    if (!kinds.length) box.append(el("p", { class: "akguidenote", text: "This one takes no reference picture, only a palette." }));
+    const label = (k, lists) => (k === "ship" ? "Ships" : lists?.armory?.kinds?.find((x) => x.name === k)?.label ?? k);
+    const showChosen = () => {
+      chosen.replaceChildren();
+      if (!state.on || !state.picked) return;
+      const c = el("canvas", { width: String(state.picked.frame.width), height: String(state.picked.frame.height) });
+      c.getContext("2d").drawImage(state.picked.frame, 0, 0);
+      chosen.append(c, state.picked.name);
+    };
+    async function renderPicker() {
+      picker.hidden = !state.on;
+      showChosen(); syncPalette();
+      if (!state.on) return;
+      const lists = await guideSources();
+      if (!state.on) return;
+      const known = new Set(["ship", ...(lists.armory?.kinds ?? []).map((k) => k.name)]);
+      const shown = kinds.filter((k) => known.has(k) || !lists.armory);
+      if (!shown.includes(state.show)) state.show = shown[0] ?? kind;
+      const tabs = el("div", { class: "akguidetabs", role: "tablist" });
+      for (const [v, t] of [["defaults", "Defaults"], ["armory", "Armory"]]) {
+        const b = el("button", { type: "button", class: "turnbtn", role: "tab", "aria-selected": String(state.tab === v), "aria-pressed": String(state.tab === v), text: t });
+        b.addEventListener("click", () => { state.tab = guideMemory.tab = v; void renderPicker(); });
+        tabs.append(b);
+      }
+      const which = el("select", { "data-dd": "", "aria-label": "Kind of picture" }, ...shown.map((k) =>
+        el("option", { value: k, text: k === kind ? `${label(k, lists)} (this kind)` : label(k, lists) })));
+      which.value = state.show;
+      which.addEventListener("change", () => { state.show = which.value; void renderPicker(); });
+      const grid = el("div", { class: "akguidegrid", role: "group", "aria-label": "Reference pictures" });
+      const entries = [];
+      if (state.tab === "defaults") {
+        if (state.show === "ship") SHIPS.forEach((n, i) => entries.push({ name: `Default ${n}`, url: DEFAULT_SHIPS, crop: [i * 36, 0, 36, 36], kind: "ship" }));
+        else entries.push({ name: `Default ${label(state.show, lists).toLowerCase()}`, url: `/account/api/graphics/image?slot=${encodeURIComponent(state.show)}&stock=1`, kind: state.show });
+      } else if (state.show === "ship") {
+        for (const s of lists.yard?.ships ?? []) entries.push({ name: s.name, url: `/account/api/shipyard/sheet?id=${s.id}`, kind: "ship" });
+      } else {
+        for (const it of lists.armory?.items ?? []) if (it.kind === state.show && !(it.cells && it.cells.length)) entries.push({ name: it.name, url: `/account/api/armory/sheet?id=${it.id}`, kind: it.kind });
+      }
+      const others = shown.filter((k) => k !== kind).map((k) => label(k, lists).toLowerCase());
+      const note = el("p", { class: "akguidenote", text: others.length ? `Also works as a reference here: ${others.join(", ")}.` : "" });
+      if (!entries.length) grid.append(el("p", { class: "akguidenote", text: state.tab === "armory" ? (lists.armory || lists.yard ? "None of yours of this kind yet." : "Sign in to use your own pictures.") : "No default for this kind." }));
+      for (const e of entries) {
+        const key = `${e.url}#${e.crop ?? ""}`;
+        const b = el("button", { type: "button", class: "akguidepick", title: e.name, "aria-label": e.name, "aria-pressed": String(state.picked?.key === key) });
+        const thumb = el("canvas", { width: "40", height: "40" });
+        b.append(thumb);
+        grid.append(b);
+        load(e.url).then((img) => {
+          const frame = guideFrame(img, e.kind, e.crop);
+          const k = Math.min(40 / frame.width, 40 / frame.height), g = thumb.getContext("2d");
+          g.imageSmoothingEnabled = false;
+          g.drawImage(frame, (40 - frame.width * k) / 2, (40 - frame.height * k) / 2, frame.width * k, frame.height * k);
+          b.addEventListener("click", () => {
+            state.picked = { key, frame, kind: e.kind, name: e.name };
+            for (const o of grid.querySelectorAll(".akguidepick")) o.setAttribute("aria-pressed", String(o === b));
+            showChosen(); paintSwatch();
+          });
+        }).catch(() => { b.disabled = true; b.title = `${e.name}: couldn't load it`; });
+      }
+      picker.replaceChildren(el("div", { class: "akguiderow" }, tabs, which), grid, note);
+      window.Dropdown?.enhance?.(which);
+    }
+    on.checked = state.on;
+    on.addEventListener("change", () => { state.on = guideMemory.on = on.checked; void renderPicker(); });
+    void renderPicker();
+    return async () => {
+      const out = {};
+      if (state.palette !== "none") out.palette = state.palette;
+      if (state.on) {
+        if (!state.picked) throw new Error("Pick a reference picture, or turn Use a reference off.");
+        const blob = await new Promise((done) => state.picked.frame.toBlob(done, "image/png"));
+        out.guide = toB64(new Uint8Array(await blob.arrayBuffer()));
+        out.guideKind = state.picked.kind;
+      }
+      return out;
+    };
+  }
+
   // ---- how a new picture turns: a choice shown before it's kept ----
   // Tumbling items and asteroids turn in 3D (a solid made from the first frame; asteroids a ball)
   // one of four ways, or flat (an item's coin, an asteroid's spin in the picture). A ship's headings
@@ -1418,15 +1866,17 @@ window.ArmoryKit = (() => {
     box.replaceChildren();
     box.hidden = !made;
     const cache = new Map([[made, original]]);
+    let strength = 60; // a ship's shine, 0..100
     const turned = async (how) => {
-      if (!cache.has(how)) {
+      const key = how === "relit" ? `relit:${strength}` : how;
+      if (!cache.has(key)) {
         const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: { ...headers, "Content-Type": "application/json" },
-          body: JSON.stringify({ kind, name: kind, sheet: toB64(original), turn: how }) });
+          body: JSON.stringify({ kind, name: kind, sheet: toB64(original), turn: how, ...(how === "relit" ? { strength } : {}) }) });
         const body = await r.json().catch(() => ({}));
         if (!r.ok || body.ok === false || !body.sheet) throw new Error(body.message || "Couldn't turn it that way.");
-        cache.set(how, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
+        cache.set(key, Uint8Array.from(atob(body.sheet), (c) => c.charCodeAt(0)));
       }
-      return cache.get(how);
+      return cache.get(key);
     };
     turned.made = made;
     const buttons = [];
@@ -1448,7 +1898,15 @@ window.ArmoryKit = (() => {
       return row;
     };
     if (ship) {
-      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "A small glint that slides across the hull as the ship turns"]], made, onPick));
+      const slider = el("input", { type: "range", min: "0", max: "100", step: "5", value: String(strength), class: "turnslider", "aria-label": "Shine strength" });
+      const shown = el("span", { class: "turnvalue", text: `${strength}%` });
+      const strong = el("div", { class: "turnrow" }, el("span", { class: "turnlabel", text: "Strength" }), slider, shown);
+      strong.hidden = true;
+      slider.addEventListener("input", () => { shown.textContent = `${slider.value}%`; });
+      slider.addEventListener("change", () => { strength = +slider.value; onPick("relit"); });
+      buttons.push(slider);
+      box.append(group("Shine", [["plain", "Off", "The ship as drawn"], ["relit", "On", "A small glint in the hull's own colours that slides across it as the ship turns"]],
+        made, (value) => { strong.hidden = value !== "relit"; onPick(value); }), strong);
       return turned;
     }
     const rock = kind in { over1: 1, over2: 1, over3: 1 };
@@ -1514,11 +1972,25 @@ window.ArmoryKit = (() => {
     });
     const nudge = (text, label, by) => { const b = el("button", { type: "button", class: "small ghost", text, "aria-label": label }); b.addEventListener("click", () => void pick(by)); return b; };
     draw();
-    box.append(el("p", { class: "dim small", text: "The outlined frame is the front and should point up. If another frame does, click it." }), c,
+    // Closed until Realign front opens it (the sheet, frame picking and the 9° turns); it stays open
+    // while the pilot works on the same window (box.dataset.open), and Done closes it.
+    const panel = el("div", { class: "akfrontpanel" },
+      el("p", { class: "dim small", text: "The outlined frame is the front and should point up. If another frame does, click it." }), c,
       el("div", { class: "akfrontrow" }, el("span", { class: "dim small", text: "Front" }),
         nudge("⟲ 9°", "Turn the front 9 degrees counter-clockwise", 39), nudge("9° ⟳", "Turn the front 9 degrees clockwise", 1)));
+    const toggle = el("button", { type: "button", class: "small ghost akflip", text: "Realign front", title: "Show the ship's 40 frames and pick the one that points up" });
+    const done = el("button", { type: "button", class: "small ghost", text: "Done" });
+    panel.querySelector(".akfrontrow").append(done);
+    const show = (open) => {
+      box.dataset.open = open ? "1" : "";
+      panel.hidden = !open; toggle.hidden = open; toggle.setAttribute("aria-expanded", String(open));
+    };
+    toggle.addEventListener("click", () => show(true));
+    done.addEventListener("click", () => { show(false); toggle.focus(); });
+    show(box.dataset.open === "1");
+    box.append(toggle, panel);
     box.hidden = false;
   }
 
-  return { busy, aborted, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
+  return { busy, aborted, guardDraft, guideChoice, guidedBy, publishKept, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();

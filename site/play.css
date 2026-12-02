@@ -325,7 +325,7 @@ dialog label input, dialog label textarea { font:400 1rem Inter, system-ui, sans
   --text:var(--ink); --dim:var(--muted); --accent:var(--cyan); --accent2:var(--cyan-hi); --sans:Inter, system-ui, sans-serif;
   --panel:var(--bg); --panel2:var(--bg); --hot:#d9a04a; --bad:#e88a93; --red:#c8646e; --white:#eef3fa; color:var(--ink); }
 /* buttons in these windows, as the Armory page's: an outline whose colour says what it does */
-:is(.gfx, dialog.armgen, dialog.akdetail, dialog.akfly, dialog.akcells, dialog.aksetdlg, dialog.akbusy) button:where(:not(.akicon, .akpick, .akcell, .akrowpick, .turnbtn, .dd-btn, .tab)) {
+:is(.gfx, dialog.armgen, dialog.akdetail, dialog.akfly, dialog.akcells, dialog.aksetdlg, dialog.akbusy) button:where(:not(.akicon, .akpick, .akcell, .akrowpick, .turnbtn, .dd-btn, .tab, .akguidepick)) {
   min-height:40px; padding:8px 16px; }
 :is(.gfx, dialog.armgen, dialog.akdetail, dialog.akfly, dialog.akcells, dialog.aksetdlg) button.small {
   min-height:32px; padding:4px 11px; font-size:.88rem; letter-spacing:.1em; color:var(--ink); border-color:var(--line2); }
@@ -597,6 +597,8 @@ dialog.armgen .armname { display:grid; gap:2px; font-size:.78rem; color:var(--di
 /* A new ship's front (armory-kit.js frontChoice): its 40 frames, the front outlined; click the one that points up. */
 .akfrontbox { display:grid; gap:6px; justify-items:center; }
 .akfrontbox p { margin:0; text-align:center; }
+.akfrontpanel { display:grid; gap:6px; justify-items:center; }
+.akfrontpanel[hidden] { display:none; }
 canvas.akfront { justify-self:center; width:min(360px, 100%); image-rendering:pixelated; cursor:crosshair; background:#000; border:1px solid var(--line); border-radius:4px; }
 .akfrontrow { display:flex; align-items:center; gap:6px; }
 /* ---- end of copy ---- */
