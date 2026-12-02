@@ -17,7 +17,7 @@ public sealed partial class ArenaOwnership
     private ScriptTarget ScriptTargetNamed(string? raw)
     {
         var t = ScriptRules.Resolve(raw,
-            d => Store.Draft(d) is not null,
+            Store.IsLiveDraft,
             a => Store.Get(a) is { Status: ArenaStatus.Active },
             a => Store.IsPrivate(a));
         if (t.Name is null) return t;
@@ -116,8 +116,11 @@ public sealed partial class ArenaOwnership
     {
         var mine = ScriptTargetHere(player.Arena).Name;
         if (mine is null || player.Name is null || !player.Flags.Authenticated) return false;
-        var named = ScriptTargetNamed(rawArena).Name;
-        return string.Equals(named, mine, StringComparison.OrdinalIgnoreCase) && Store.RoleIn(mine, player.Name) is not null;
+        if (Store.RoleIn(mine, player.Name) is null) return false;
+        // the typed name is the arena stood in, spelled as its arena or its draft ("?script off foo" inside "foo" with a draft "#foo")
+        var typed = ScriptRequests.PublicName(rawArena);
+        if (typed is not null && string.Equals(typed, DraftRules.PublicOf(mine), StringComparison.OrdinalIgnoreCase)) return true;
+        return string.Equals(ScriptTargetNamed(rawArena).Name, mine, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Staff (cmd_arenaadmin): ?script off <arena> switches any script off and locks it so its owner can't undo it; ?script on <arena> lifts the lock.</summary>

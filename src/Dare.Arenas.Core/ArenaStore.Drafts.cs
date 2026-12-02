@@ -254,6 +254,9 @@ public sealed partial class ArenaStore
 
     // ---- queries ---------------------------------------------------------
 
+    /// <summary>True when "#name" is a draft that still exists (not archived: a promoted draft's row is archived). Scripts and their commands use this.</summary>
+    public bool IsLiveDraft(string name) => Draft(name) is { Status: not DraftStatus.Archived };
+
     /// <summary>The draft named <paramref name="name"/> (with or without '#').</summary>
     public DraftInfo? Draft(string name)
     {

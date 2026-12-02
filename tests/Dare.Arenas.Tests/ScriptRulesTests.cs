@@ -203,4 +203,25 @@ public sealed class ScriptRulesTests : IDisposable
         Assert.Equal("Smod", _s.ScriptStaffLock("#stuck"));
         Assert.Null(_s.ScriptData("stuck", null));
     }
+
+    // The host resolves names with the store's own predicates (a promoted draft's row is Archived, not gone).
+    private ScriptTarget HostResolve(string raw) =>
+        ScriptRules.Resolve(raw, _s.IsLiveDraft, a => _s.Get(a) is { Status: ArenaStatus.Active }, _s.IsPrivate);
+
+    [Fact]
+    public void after_promotion_the_arena_name_means_the_private_arena_not_the_archived_draft()
+    {
+        Promote("race");
+        Assert.False(_s.IsLiveDraft("#race"));
+        Assert.Equal("race", HostResolve("race").Name);
+        Assert.Equal(ScriptProblem.Unknown, HostResolve("#race").Problem);
+    }
+
+    [Fact]
+    public void a_live_draft_still_resolves_to_the_draft()
+    {
+        Assert.True(_s.CreateDraft("dare", "wip", _ => false, () => null).Ok);
+        Assert.True(_s.IsLiveDraft("#wip"));
+        Assert.Equal("#wip", HostResolve("wip").Name);
+    }
 }

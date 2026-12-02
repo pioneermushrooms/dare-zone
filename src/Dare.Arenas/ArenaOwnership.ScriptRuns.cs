@@ -62,7 +62,7 @@ public sealed partial class ArenaOwnership
         var name = arena.BaseName;
         var path = Path.Combine(ArenasDir, name, ScriptFile);
         if (!File.Exists(path)) { ScriptStop(arena, reapply: true, forget: true); return; }
-        if (!ScriptMayRunIn(name)) { ScriptStop(arena, reapply: true, forget: true); return; } // public, or a plain "#anything" that is nobody's
+        if (!ScriptMayRunIn(name)) { ScriptStop(arena, reapply: true, forget: false); return; } // forget: false keeps the log for the owner // public, or a plain "#anything" that is nobody's
         if (!Store.ScriptStateOf(name).On) { ScriptStop(arena, reapply: true, forget: false); return; }
 
         if (!_scripts.TryGetValue(arena, out var run))
@@ -103,7 +103,8 @@ public sealed partial class ArenaOwnership
     private bool ScriptMayRunIn(string baseName)
     {
         var isDraft = DraftRules.IsDraft(baseName);
-        return ScriptRules.MayRun(isDraft, isDraft && Store.Draft(baseName) is not null, !isDraft && Store.IsPrivate(baseName));
+        // a suspended or archived private arena can still be loaded (staff go in): no script there
+        return ScriptRules.MayRun(isDraft, isDraft && Store.IsLiveDraft(baseName), !isDraft && Store.IsPrivate(baseName) && Store.Get(baseName) is { Status: ArenaStatus.Active });
     }
 
     /// <summary>
