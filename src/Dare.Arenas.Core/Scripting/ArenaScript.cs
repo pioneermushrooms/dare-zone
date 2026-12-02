@@ -83,6 +83,8 @@ public sealed partial class ArenaScript : IDisposable
     private readonly List<DateTime> _overruns = [];
 
     private bool _memoryDirty;
+    /// <summary>What the script's calls allocated since the last walk: many small calls that keep a little each add up.</summary>
+    private long _allocatedSinceWalk;
     private DateTime _lastMemoryCheck = DateTime.MinValue, _lastFlush;
     private long _memoryEstimate;
 
@@ -160,7 +162,8 @@ public sealed partial class ArenaScript : IDisposable
         _queue.Clear();
         _queueDropped = false;
         _memoryEstimate = 0;
-        _memoryDirty = st.Budget.Allocated > MemoryCheckAfterBytes;
+        _allocatedSinceWalk = Math.Max(0, st.Budget.Allocated);
+        _memoryDirty = _allocatedSinceWalk > MemoryCheckAfterBytes;
         _lastMemoryCheck = DateTime.MinValue;
         _lastFlush = _clock();
         MaybeCheckMemory();
@@ -464,7 +467,11 @@ public sealed partial class ArenaScript : IDisposable
             broken = true;
             error = $"{where} failed inside the script engine ({e.GetType().Name})";
         }
-        if (!loading && st.Budget.Allocated > MemoryCheckAfterBytes) _memoryDirty = true;
+        if (!loading)
+        {
+            _allocatedSinceWalk += Math.Max(0, st.Budget.Allocated);
+            if (_allocatedSinceWalk > MemoryCheckAfterBytes) _memoryDirty = true;
+        }
         var ms = _callMs?.Invoke() ?? Stopwatch.GetElapsedTime(start).TotalMilliseconds;
 
         var now = _clock();
@@ -506,9 +513,15 @@ public sealed partial class ArenaScript : IDisposable
         var now = _clock();
         if (now - _lastMemoryCheck < MemoryEvery) return;
         _memoryDirty = false;
+        _allocatedSinceWalk = 0;
         _lastMemoryCheck = now;
-        // Handler and timer closures aren't reachable from globals, so they are walked as extra roots.
-        var roots = st.Handlers.Values.SelectMany(l => l).Concat(st.Timers.Select(t => t.Fn)).ToList();
+        // Not reachable from globals, so walked as extra roots: handler and timer closures, the saved-data tables
+        // (arena data, every loaded pilot's: one over 4 KB can't be saved, so it is never let go) and guests' unsaved tables.
+        var roots = st.Handlers.Values.SelectMany(l => l).Concat(st.Timers.Select(t => t.Fn))
+            .Concat(st.ArenaData is { } arena ? [arena.Table] : [])
+            .Concat(st.People.Values.Select(p => p.Table))
+            .Concat(st.Unsaved.Values)
+            .ToList();
         _memoryEstimate = ScriptMemory.Estimate(st.Script, roots, stopAfter: MaxKeptBytes);
         if (_memoryEstimate > MaxKeptBytes) SwitchOff("uses too much memory");
     }

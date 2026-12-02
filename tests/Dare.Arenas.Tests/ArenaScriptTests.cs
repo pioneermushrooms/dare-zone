@@ -279,6 +279,57 @@ public class ArenaScriptTests
     }
 
     [Fact]
+    public void Memory_kept_a_little_at_a_time_still_switches_off()
+    {
+        // Each call keeps one 150,000-character string (about 600 KB allocated): never over 1 MB in one call,
+        // but the kept total passes 16 MB in well under a minute.
+        var s = Loaded(Make(() => 0.1), "t = {} every(1, function() t[#t + 1] = string.rep('x', 150000) .. #t end)");
+        for (var i = 0; i < 120 && s.On; i++)
+        {
+            _now = _now.AddSeconds(1);
+            s.Tick();
+        }
+        Assert.False(s.On);
+        Assert.Equal("uses too much memory", s.OffReason);
+    }
+
+    [Fact]
+    public void Memory_kept_in_pilot_data_counts()
+    {
+        // pilot.data is not reachable from the globals; over 4 KB it can't be saved, so it is never let go either.
+        var host = new FakeScriptHost();
+        host.Pilots.Add(P("Ann"));
+        var s = new ArenaScript("#test", host, new FakeData(), () => _now, () => 0.1);
+        Assert.Null(s.Load("on('k', function(e) local d = e.pilot.data d.junk = d.junk or {} d.junk[#d.junk + 1] = string.rep('x', 150000) .. #d.junk end)"));
+        for (var i = 0; i < 120 && s.On; i++)
+        {
+            _now = _now.AddSeconds(1);
+            s.Raise(GameEvent.Of("k", ("pilot", P("Ann"))));
+            s.Tick();
+        }
+        Assert.False(s.On);
+        Assert.Equal("uses too much memory", s.OffReason);
+    }
+
+    [Fact]
+    public void Memory_kept_in_a_guest_table_counts()
+    {
+        var host = new FakeScriptHost();
+        var guest = new ScriptPilot(5, "Guest", 1, 0, 0, 0, 0, 0, 0, 0, null);
+        host.Pilots.Add(guest);
+        var s = new ArenaScript("#test", host, new FakeData(), () => _now, () => 0.1);
+        Assert.Null(s.Load("on('k', function(e) local d = e.pilot.data d[#d + 1] = string.rep('x', 150000) .. #d end)"));
+        for (var i = 0; i < 120 && s.On; i++)
+        {
+            _now = _now.AddSeconds(1);
+            s.Raise(GameEvent.Of("k", ("pilot", guest)));
+            s.Tick();
+        }
+        Assert.False(s.On);
+        Assert.Equal("uses too much memory", s.OffReason);
+    }
+
+    [Fact]
     public void Log_keeps_200_lines()
     {
         var s = Loaded(Make(), "for i = 1, 250 do log('line', i) end");
