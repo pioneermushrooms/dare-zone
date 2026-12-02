@@ -7,8 +7,10 @@ using Dare.Arenas.Core.Scripting;
 namespace Dare.Arenas;
 
 // ---------------------------------------------------------------------------------------------
-// An arena's script (/api/arena/script...): game.lua in a draft arena. The arena is the draft's name ("#foo", or "foo").
-//  - Reads and the on/off switch: the draft's owner or a co-mod. Saving and wiping the saved data: the owner only.
+// An arena's script (/api/arena/script...): game.lua in a draft or a private arena. The arena is "#foo" (the draft), or "foo":
+// the draft "#foo" if the player has one, else the private arena "foo" (a public arena is refused: scripts don't run there).
+//  - Reads and the on/off switch: the owner or a co-mod. Saving and wiping the saved data: the owner only. Wiping a private
+//    arena's data (the only copy) needs {"confirm": the arena's name}.
 //  - The script engine's log isn't thread safe, so GET goes through the main loop (OnMain) to read it.
 // Spec: docs/superpowers/specs/2026-11-28-arena-scripting-design.md.
 // ---------------------------------------------------------------------------------------------
@@ -36,17 +38,25 @@ internal sealed partial class WebServer
 
     private static string ScriptPath(string draft) => Path.Combine(ArenaOwnership.ArenasDir, draft, ArenaOwnership.ScriptFile);
 
-    /// <summary>The refusal for this player doing <paramref name="action"/> on the draft the request names, or null with the draft's name.</summary>
+    /// <summary>The refusal for this player doing <paramref name="action"/> on the arena the request names, or null with its name (the store's spelling).</summary>
     private Reply? ScriptRole(string player, string? arena, ScriptAction action, bool turningOn, out string draft)
     {
         draft = "";
-        if (ScriptRequests.DraftName(arena) is not { } name)
-            return JsonReply(400, new { ok = false, message = "Send the arena's draft name (\"#name\")." });
-        var pick = Pick(_m.WebRolesFor(player), name);
-        if (pick is null)
-            return JsonReply(403, new { ok = false, message = "You are not an owner or co-mod of that draft." });
-        draft = pick.Value.Arena;
-        if (ScriptRights.Refusal(pick.Value.Role, action, turningOn, _m.WebStore.ScriptStaffLock(draft)) is { } refused)
+        var roles = _m.WebRolesFor(player);
+        var target = ScriptRules.Resolve(arena,
+            d => Pick(roles, d) is not null,
+            a => Pick(roles, a) is not null,
+            a => _m.WebStore.IsPrivate(a));
+        if (target.Name is not { } name)
+            return target.Problem switch
+            {
+                ScriptProblem.Invalid => JsonReply(400, new { ok = false, message = "Send the arena's name (\"#name\" for its draft)." }),
+                ScriptProblem.Public => JsonReply(403, new { ok = false, message = ScriptRules.PublicRefusal }),
+                _ => JsonReply(403, new { ok = false, message = "You are not an owner or co-mod of that draft or private arena." }),
+            };
+        var pick = Pick(roles, name)!.Value; // the name on disk and in the store is the one the store gave, never the typed one
+        draft = pick.Arena;
+        if (ScriptRights.Refusal(pick.Role, action, turningOn, _m.WebStore.ScriptStaffLock(draft)) is { } refused)
             return JsonReply(403, new { ok = false, message = refused });
         return null;
     }
@@ -75,7 +85,7 @@ internal sealed partial class WebServer
         var source = src.GetString()!;
         if (ScriptRequests.SourceProblem(source) is { } problem) return JsonReply(400, new { ok = false, message = problem });
         if (!Directory.Exists(Path.Combine(ArenaOwnership.ArenasDir, draft)))
-            return JsonReply(409, new { ok = false, message = "That draft's folder isn't there; ask staff." });
+            return JsonReply(409, new { ok = false, message = "That arena's folder isn't there; ask staff." });
 
         // one save every 2 s per account, and at most two compile checks at once (each builds a sandbox and a big-stack parse thread)
         if (!_scriptSaves.TryTake(player))
@@ -128,13 +138,15 @@ internal sealed partial class WebServer
         return JsonReply(200, new { ok = true, arena = draft, on = turnOn, message = turnOn ? "Script switched on." : "Script switched off." });
     }
 
-    /// <summary>POST {arena} (owner): deletes the draft's saved script data; the running script forgets it too.</summary>
+    /// <summary>POST {arena[, confirm]} (owner): deletes the arena's saved script data; the running script forgets it too. A private arena's data is its only copy, so the body must carry confirm = its name.</summary>
     private async Task<Reply> ScriptWipeAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: true, out var player) is { } denied) return denied;
         var (body, error) = await ReadJsonAsync(req).ConfigureAwait(false);
         if (body is null) return error!;
         if (ScriptRole(player, Str(body, "arena"), ScriptAction.Wipe, false, out var draft) is { } refused) return refused;
+        if (ScriptRules.WipeConfirmProblem(draft, Str(body, "confirm")) is { } unconfirmed)
+            return JsonReply(400, new { ok = false, confirm = draft, message = unconfirmed });
         await OnMain(() => { _m.WipeScriptData(draft); return true; }).ConfigureAwait(false);
         return JsonReply(200, new { ok = true, arena = draft, message = "Saved script data deleted." });
     }

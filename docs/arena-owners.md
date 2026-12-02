@@ -141,9 +141,22 @@ one-time link, valid 10 minutes). Your hub is <https://subspacefoundation.com/ar
 
 An arena can have a **script**: a small Lua file, `game.lua`, that reacts to what happens in the
 arena (kills, flag captures, a timer) and can show messages, banners and HUD lines, keep scores,
-and save numbers per pilot (credits, streaks). For now scripts run **only in your draft** (`#name`),
-so you can try them out; the live arena runs nothing. Scripts are in testing: the way to save one
+and save numbers per pilot (credits, streaks). Scripts run in your **drafts** (`#name`) and in your
+**private arenas**, never in a public arena. Scripts are in testing: the way to save one
 is the web API (`POST /api/arena/script`), a script page on the arena editor is coming.
+
+How to test one: make the arena private (the *private* switch on the arena page),
+save `game.lua`, enter the arena by its name and watch `?script`. A private arena is left off the
+site's lists but anyone who knows its name can still walk in, so tell your testers the name. When
+you are happy, make the arena public: the script **stops at once** (its HUD lines go and its saved
+data is kept) and it does not run again until the arena is private again; making it private again
+starts it if `game.lua` is there and the script is on. A script in a public arena never runs.
+
+A private arena has **one copy** of saved data: what the script saves while you test is the real data
+(there is no separate draft copy). Deleting it (`POST /api/arena/script/wipe`) asks for the arena's
+name to be typed (`{"arena": "name", "confirm": "name"}`); a draft's data needs no confirmation.
+When a draft becomes a private arena (leftover drafts do, when the zone starts) its saved
+data, on/off state and any staff lock move with it.
 
 What a script can't do, in plain words:
 
@@ -174,7 +187,7 @@ Things that may surprise you:
 - `hud.json` has no supported `"script"` item: a script's HUD lines and timers can't be moved or
   restyled there (an item named `"script"` would put all of them in the same place, on top of each other).
 
-Commands, for owners and co-mods in the draft (or the live arena it belongs to):
+Commands, for owners and co-mods in the draft or the private arena (in a public arena they point you to its draft, if it has one):
 
 | Command | What it does |
 | --- | --- |

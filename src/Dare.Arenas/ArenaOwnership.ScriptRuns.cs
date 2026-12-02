@@ -6,7 +6,8 @@ using SS.Core.ComponentInterfaces;
 
 namespace Dare.Arenas;
 
-// Running arena scripts (S1): arenas/<#draft>/game.lua in a draft arena, run by the Lua engine in Core/Scripting.
+// Running arena scripts (S1): arenas/<arena>/game.lua in a draft arena (#name) or a private arena, never a public one
+// (ScriptRules.MayRun), run by the Lua engine in Core/Scripting. A private arena has one copy of saved data (no draft/live split).
 // Spec: docs/superpowers/specs/2026-11-28-arena-scripting-design.md.
 //  - Lifecycle: Create and ConfChanged call ScriptSync (the file is read, the script loaded, or the running one kept when
 //    game.lua is the same); Destroy calls ScriptStop. ReloadScript (owner API) and SetScriptOn (commands) queue the same.
@@ -51,16 +52,17 @@ public sealed partial class ArenaOwnership
     // ---- lifecycle ----------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Brings the arena's script in line with its folder and switch: loads game.lua when it should run (a draft with the file and
-    /// the script on), keeps the running script when the file hasn't changed, stops it when it shouldn't run. Mainloop only.
+    /// Brings the arena's script in line with its folder and switch: loads game.lua when it should run (a draft or private arena with
+    /// the file and the script on), keeps the running script when the file hasn't changed, stops it when it shouldn't run (no file,
+    /// or the arena is public now). Mainloop only.
     /// </summary>
     private void ScriptSync(Arena arena, bool force)
     {
-        if (_store is null || !DraftRules.IsDraft(arena.Name)) return; // S1: draft arenas only
+        if (_store is null) return;
         var name = arena.BaseName;
         var path = Path.Combine(ArenasDir, name, ScriptFile);
         if (!File.Exists(path)) { ScriptStop(arena, reapply: true, forget: true); return; }
-        if (Store.Draft(name) is null) return; // a plain private arena (?go #anything) is nobody's
+        if (!ScriptMayRunIn(name)) { ScriptStop(arena, reapply: true, forget: true); return; } // public, or a plain "#anything" that is nobody's
         if (!Store.ScriptStateOf(name).On) { ScriptStop(arena, reapply: true, forget: false); return; }
 
         if (!_scripts.TryGetValue(arena, out var run))
@@ -96,6 +98,26 @@ public sealed partial class ArenaOwnership
         Log(LogLevel.Info, $"{{{arena.Name}}} Script: game.lua loaded.");
         LoadScriptLabels(arena, run);
     }
+
+    /// <summary>True when scripts may run in the arena with this base name: a draft the store knows, or a private arena.</summary>
+    private bool ScriptMayRunIn(string baseName)
+    {
+        var isDraft = DraftRules.IsDraft(baseName);
+        return ScriptRules.MayRun(isDraft, isDraft && Store.Draft(baseName) is not null, !isDraft && Store.IsPrivate(baseName));
+    }
+
+    /// <summary>
+    /// An arena was made public or private: a running script in it stops at once (HUD cleared, saved data flushed, its state row
+    /// untouched); a private arena with game.lua and the script on starts. Queued onto the main loop.
+    /// </summary>
+    internal void ScriptVisibilityChanged(string arenaName) =>
+        _mainloop.QueueMainWorkItem(name =>
+        {
+            var arenas = _scripts.Keys.Where(a => string.Equals(a.BaseName, name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (_arenaManager.FindArena(name) is { } found && !arenas.Contains(found)) arenas.Add(found);
+            foreach (var a in arenas)
+                if (a.Status == ArenaState.Running) ScriptSync(a, force: false);
+        }, arenaName);
 
     /// <summary>game.lua's text, or null with the reason: over the limit, or can't be read.</summary>
     private static string? ReadScript(string path, out string? error)

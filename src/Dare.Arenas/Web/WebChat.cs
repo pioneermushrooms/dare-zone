@@ -196,7 +196,11 @@ public sealed partial class ArenaOwnership
     {
         var makePrivate = body.TryGetProperty("private", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.True;
         var r = Store.SetPrivate(arena, player, makePrivate);
-        if (r.Ok) Log(LogLevel.Info, $"(web) {player} made [{arena}] {(makePrivate ? "private" : "public")}.");
+        if (r.Ok)
+        {
+            Log(LogLevel.Info, $"(web) {player} made [{arena}] {(makePrivate ? "private" : "public")}.");
+            ScriptVisibilityChanged(arena); // a script runs in private arenas only: it stops now, or starts
+        }
         return r;
     }
 
