@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Script tab mockup</title>
+<style>
+:root { color-scheme:dark; --bg:#070c15; --panel:#0d1624; --panel2:#09111d; --line:#253246; --text:#f1f6ff; --dim:#aebcd0;
+        --accent:#71e4fa; --hot:#ffcf7a; --ok:#6ee7a8; --bad:#ff8f8f; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.55 Inter, system-ui, sans-serif; }
+.note { max-width:1180px; margin:12px auto; padding:8px 14px; border:1px dashed #344762; border-radius:8px; color:var(--dim); font-size:.85rem; }
+.wrap { display:grid; grid-template-columns:200px 1fr; gap:16px; max-width:1180px; margin:0 auto 24px; padding:0 16px; }
+nav.side { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px; align-self:start; }
+nav.side a { display:block; padding:6px 10px; border-radius:8px; color:var(--dim); text-decoration:none; }
+nav.side a.on { background:#13233a; color:var(--text); font-weight:700; }
+nav.side .arena { color:var(--accent); font-weight:700; padding:6px 10px 10px; border-bottom:1px solid var(--line); margin-bottom:6px; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; min-width:0; }
+.kicker { color:var(--accent); font-size:.75rem; letter-spacing:.16em; text-transform:uppercase; font-weight:700; margin:0; }
+h2 { margin:2px 0 4px; font-size:1.3rem; }
+.dim { color:var(--dim); }
+.status { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:12px 0; padding:10px 12px; background:var(--panel2); border:1px solid var(--line); border-radius:10px; }
+.pill { padding:2px 10px; border-radius:99px; font-weight:700; font-size:.85rem; }
+.pill.ok { background:#0f3324; color:var(--ok); } .pill.bad { background:#3a1616; color:var(--bad); }
+.status .grow { flex:1; color:var(--dim); font-size:.9rem; }
+button { font:inherit; font-weight:700; border-radius:8px; padding:6px 14px; border:1px solid var(--accent); background:var(--accent); color:#07131e; cursor:pointer; }
+button.ghost { background:transparent; color:var(--accent); }
+button.danger { background:transparent; color:var(--bad); border-color:#6b2d2d; }
+.cols { display:grid; grid-template-columns:1fr 300px; gap:14px; }
+.editor { display:grid; grid-template-columns:44px 1fr; background:#060b13; border:1px solid #344762; border-radius:10px; overflow:hidden;
+          font:13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; min-height:360px; }
+.gutter { background:#0a1220; color:#5e7290; text-align:right; padding:10px 8px; user-select:none; white-space:pre; }
+.gutter .err { color:var(--bad); font-weight:700; }
+pre.code { margin:0; padding:10px 12px; white-space:pre; overflow:auto; }
+.line-err { background:#3a1616; display:inline-block; width:100%; }
+.k { color:#c792ea; } .s { color:#c3e88d; } .c { color:#5e7290; font-style:italic; } .n { color:#f78c6c; } .api { color:var(--accent); font-weight:600; }
+.bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0; }
+.bar .grow { flex:1; }
+.err-msg { color:var(--bad); background:#2a1111; border:1px solid #5a2323; border-radius:8px; padding:8px 10px; font:13px ui-monospace, Menlo, monospace; }
+aside .drawer { background:var(--panel2); border:1px solid var(--line); border-radius:10px; margin-bottom:12px; }
+aside summary { padding:10px 12px; cursor:pointer; font-weight:700; }
+aside .body { padding:0 12px 12px; font-size:.9rem; }
+aside ul { list-style:none; margin:0; padding:0; }
+aside li { padding:6px 0; border-top:1px solid var(--line); }
+aside li b { color:var(--text); } aside li span { color:var(--dim); display:block; font-size:.82rem; }
+aside input { width:100%; font:inherit; color:var(--text); background:#060b13; border:1px solid #344762; border-radius:8px; padding:5px 8px; margin-bottom:6px; }
+code.f { color:var(--accent); font-size:.85rem; }
+.log { margin-top:14px; background:#060b13; border:1px solid #344762; border-radius:10px; padding:10px 12px; font:12.5px/1.6 ui-monospace, Menlo, monospace; max-height:170px; overflow:auto; }
+.log .e { color:var(--bad); } .log a { color:var(--bad); }
+.danger-zone { margin-top:14px; padding:12px; border:1px solid #5a2323; border-radius:10px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.danger-zone input { font:inherit; color:var(--text); background:#060b13; border:1px solid #5a2323; border-radius:8px; padding:5px 8px; }
+@media (max-width: 860px) { .wrap { grid-template-columns:1fr; } .cols { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<p class="note">Mockup of the Arena Editor's new <b>Script</b> tab (S2). Static picture: nothing here is live. It shows a private arena "race" whose last Save had an error on line 9.</p>
+<div class="wrap">
+  <nav class="side" aria-label="Your arena">
+    <div class="arena">race · private</div>
+    <a href="#">Overview</a><a href="#">Map</a><a href="#">Graphics</a><a href="#">Rules</a><a href="#">Game mode</a>
+    <a href="#" class="on">Script</a><a href="#">Messages</a><a href="#">Co-mods</a>
+  </nav>
+  <section>
+    <p class="kicker">Script</p>
+    <h2>game.lua</h2>
+    <p class="dim">Your arena's own rules in Lua. Runs in drafts and private arenas. Changes take effect when you save.</p>
+
+    <div class="status">
+      <span class="pill ok">Running</span>
+      <span class="grow">Since 14:02 · 0.4 ms in the last second · 1.2 MB of 16 MB</span>
+      <button class="ghost">Reload</button>
+      <button class="ghost">Switch off</button>
+    </div>
+
+    <div class="cols">
+      <div>
+        <div class="editor" aria-label="Script editor">
+<div class="gutter">1
+2
+3
+4
+5
+6
+7
+8
+<span class="err">9</span>
+10
+11
+12</div>
+<pre class="code"><span class="c">-- Streak bonus: 5 credits a kill, a shout every 5 in a row</span>
+<span class="api">on</span>(<span class="s">"pilot.killed"</span>, <span class="k">function</span>(e)
+  <span class="k">local</span> d = e.killer.data
+  d.credits = (d.credits <span class="k">or</span> <span class="n">0</span>) + <span class="n">5</span>
+  d.streak = (d.streak <span class="k">or</span> <span class="n">0</span>) + <span class="n">1</span>
+  <span class="k">if</span> d.streak % <span class="n">5</span> == <span class="n">0</span> <span class="k">then</span>
+    <span class="api">announce</span>(e.killer.name .. <span class="s">" is on a "</span> .. d.streak .. <span class="s">" streak!"</span>)
+  <span class="k">end</span>
+<span class="line-err">  e.killed.data.streak = = <span class="n">0</span></span>
+<span class="k">end</span>)
+
+<span class="api">every</span>(<span class="n">60</span>, <span class="k">function</span>() <span class="api">text</span>(<span class="s">"top"</span>, <span class="s">"Top streak: "</span> .. top_streak()) <span class="k">end</span>)</pre>
+        </div>
+        <div class="bar">
+          <span class="dim grow">3.1 KB of 64 KB · unsaved changes</span>
+          <button>Save</button>
+        </div>
+        <div class="err-msg">Not saved: game.lua line 9: unexpected symbol near '='</div>
+
+        <div class="log" aria-label="Script log">
+14:02:11 loaded game.lua (3.0 KB)<br>
+14:05:40 Ann is on a 5 streak!<br>
+<span class="e">14:06:02 <a href="#">game.lua line 12</a>: attempt to call a nil value (global 'top_streak')</span><br>
+14:07:02 messages: 10 a second reached, 2 dropped
+        </div>
+        <div class="bar"><span class="dim grow">Log: last 200 lines, refreshes every 5 s</span><button class="ghost">Copy log</button></div>
+
+        <div class="danger-zone">
+          <b>Saved data</b><span class="dim">Credits and other saved values for this arena. This is the only copy.</span>
+          <input placeholder="type race to confirm" aria-label="Type the arena name to confirm"><button class="danger">Wipe saved data</button>
+        </div>
+      </div>
+
+      <aside>
+        <details class="drawer" open>
+          <summary>Examples</summary>
+          <div class="body"><ul>
+            <li><b>Streak bonus</b><span>Credits per kill, a shout every 5 in a row.</span></li>
+            <li><b>Credits and kill rewards</b><span>Bounty pays more; your total on screen.</span></li>
+            <li><b>Weekly season ladder</b><span>Wins this season, top 10 on the HUD, reset weekly.</span></li>
+            <li><b>Last team standing</b><span>Team out = message; the last team wins double.</span></li>
+            <li><b>Capture bonus that grows</b><span>Each capture pays more until someone scores.</span></li>
+          </ul><p class="dim">"Use this" puts it in the editor (asks first if you have changes).</p></div>
+        </details>
+        <details class="drawer" open>
+          <summary>Reference</summary>
+          <div class="body">
+            <input placeholder="Filter: e.g. timer, pilot.killed">
+            <ul>
+              <li><code class="f">on("event", fn)</code><span>Run fn when the game raises that event.</span></li>
+              <li><code class="f">every(sec, fn)</code><span>Run fn every N seconds (at least 1, at most 8).</span></li>
+              <li><code class="f">announce(text)</code><span>Banner in our client + arena message.</span></li>
+              <li><code class="f">text(name, line [, pilot])</code><span>A line that stays on screen.</span></li>
+              <li><code class="f">pilot.killed</code><span>Event: killer, killed, bounty, flags.</span></li>
+            </ul>
+            <p class="dim">Limits: 100,000 steps per call, 20 ms a second, 16 MB, 10 messages a second…</p>
+          </div>
+        </details>
+      </aside>
+    </div>
+  </section>
+</div>
+</body>
+</html>
