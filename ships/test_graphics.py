@@ -185,10 +185,15 @@ class SheetMeanings(unittest.TestCase):
                             self.assertLess(gap(h, frames[0]), 0.07, "one colour family across the row")
                     hues[(row.role, row.level)] = frames[0]
                 levels = [hues[("regular", lv)] for lv in range(1, 4)]
+                looks = [cell(img, kind, lv, 0) for lv in range(3)]
                 with self.subTest(kind=kind, mode=mode, check="levels"):
                     for i in range(len(levels)):
                         for j in range(i + 1, len(levels)):
-                            self.assertGreater(gap(levels[i], levels[j]), 0.04, "weapon levels read apart")
+                            # in colour, or (a drawing's levels stay in its own palette) in light too
+                            self.assertTrue(gap(levels[i], levels[j]) > 0.04 or
+                                            (sprite is not None and gap(levels[i], levels[j]) > 0.01
+                                             and abs(light(looks[i]) - light(looks[j])) > 0.04 * light(looks[i])),
+                                            "weapon levels read apart")
 
     def test_emp_rows_crackle_and_bounce_rows_have_a_halo(self):
         for mode, sprite in [("new", None), ("prompt", gem())]:
@@ -466,7 +471,8 @@ class StartClean(unittest.TestCase):
                 self.assertLess(gap(graphics._hue_of(cell(out, "bombs", row, 0), (0, 0, 16, 16)),
                                     graphics._hue_of(spear(), (0, 0, 64, 64))), 0.06, "its own colours")
         self.assertGreater(ink(cell(game, "bombs", 8, 0)), regular * 1.6, "the game's look: a filled halo")
-        self.assertGreater(ink(cell(game, "bombs", 12, 0)), regular * 1.6, "and the thor orb")
+        # A bomb (the game's look): Thor is the drawing with a spark circling it, not the stock orb
+        self.assertLess(ink(cell(game, "bombs", 12, 0)), regular * 1.4, "thor keeps the drawing's shape")
 
     def test_the_ring_and_the_crackle_are_optional_and_light(self):
         plain = clean_sheet("bombs", graphics.Look.of("clean", tints=False))
@@ -489,7 +495,8 @@ class StartClean(unittest.TestCase):
         self.assertLess(gap(hues[0], drawn), 0.06, "level 1 as drawn")
         for r in (1, 2, 3):
             if gap(stock_hues[r], stock_hues[0]) > 0.08:
-                self.assertGreater(gap(hues[r], hues[0]), 0.05, r)
+                self.assertGreater(gap(hues[r], hues[0]), 0.025, r)
+                self.assertLess(gap(hues[r], hues[0]), 0.25, "varied within the drawing's palette, not replaced")
 
     def test_a_grey_drawing_takes_a_light_wash(self):
         cat = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -497,6 +504,23 @@ class StartClean(unittest.TestCase):
         out = clean_sheet("bombs", graphics.Look.of("clean", rows=[0, 1, 2, 3]), sprite=cat)
         first = cell(out, "bombs", 0, 0).convert("RGB").getcolors(4096)
         self.assertTrue(all(abs(c[0] - c[1]) < 12 and abs(c[1] - c[2]) < 12 for _, c in first), "level 1 stays white")
+
+    def test_a_prompt_colours_win_in_the_games_look_too(self):
+        """Chris's "green and black pulsing" Thor came back the stock purple orb: the game's look
+        recoloured every row to its stock colour, and Thor didn't use the drawing at all."""
+        green = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(green)
+        d.ellipse((8, 8, 56, 56), fill=(40, 200, 60, 255))
+        d.ellipse((22, 22, 42, 42), fill=(20, 30, 20, 255))
+        want = graphics._hue_of(green, (0, 0, 64, 64))
+        tpl = graphics.load_template(stock("bombs"))
+        thor = clean_sheet("bombs", graphics.Look.of("game", rows=[12]), sprite=green)
+        self.assertLess(gap(graphics._hue_of(thor, (0, 192, 160, 208)), want), 0.06, "one type: the prompt's colours")
+        self.assertGreater(gap(graphics._hue_of(thor, (0, 192, 160, 208)), graphics._hue_of(tpl, (0, 192, 160, 208))), 0.15)
+        row = clean_sheet("bombs", graphics.Look.of("game", rows=[4, 5, 6, 7]), sprite=green)
+        hues = [graphics._hue_of(row, (0, r * 16, 160, r * 16 + 16)) for r in (4, 5, 6, 7)]
+        self.assertLess(gap(hues[0], want), 0.06, "a row: its first level as drawn")
+        self.assertGreater(max(gap(h, hues[0]) for h in hues[1:]), 0.08, "the next levels varied from it")
 
     def test_service_takes_the_look_and_an_upload(self):
         tpl = base64.b64encode(stock("bombs")).decode()
