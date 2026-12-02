@@ -1333,3 +1333,25 @@ canvas.akfront { justify-self:center; width:min(360px, 100%); image-rendering:pi
 .akcard .gmart { text-align:left; max-height:150px; overflow:auto; line-height:1.35; }
 .akcard .gmart p { margin:0 0 4px; }
 .akcard .gmart .gmneeds { color:var(--accent); }
+
+/* Script tab editor (script-editor.js): textarea over a highlighted overlay, same font and padding in all three layers */
+.scripted { position:relative; display:flex; height:420px; min-height:200px; resize:vertical; overflow:hidden; background:var(--panel2);
+  border:1px solid var(--line); border-radius:3px; font:13px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size:2; }
+.scripted-nums, .scripted-overlay, .scripted-input { margin:0; font:inherit; letter-spacing:0; tab-size:2; white-space:pre; }
+.scripted-gutter { flex:0 0 auto; min-width:3.2em; padding:0; text-align:right; color:#5e7290; background:var(--panel);
+  border-right:1px solid var(--line); overflow:hidden; user-select:none; font:inherit; }
+.scripted-nums { padding:10px 10px 10px 8px; }
+.scripted-nums .gn { display:inline; }
+.scripted-nums .gn.mark { color:#fff; background:#a02a3a; font-weight:700; }
+.scripted-pane { position:relative; flex:1 1 auto; min-width:0; overflow:hidden; }
+.scripted-overlay, .scripted-input { position:absolute; top:0; left:0; padding:10px 12px; border:0; }
+.scripted-overlay { min-width:100%; pointer-events:none; color:var(--text); will-change:transform; }
+.scripted-overlay .ln { display:inline; }
+.scripted-overlay .ln.mark { background:#a02a3a66; box-shadow:0 0 0 1px #a02a3a66; }
+.scripted-overlay .k { color:#c792ea; } .scripted-overlay .s { color:#c3e88d; } .scripted-overlay .c { color:#5e7290; font-style:italic; }
+.scripted-overlay .n { color:#f78c6c; } .scripted-overlay .api { color:var(--accent); font-weight:600; }
+.scripted-input { width:100%; height:100%; resize:none; overflow:auto; background:transparent; color:transparent; caret-color:var(--text);
+  outline:none; -webkit-text-fill-color:transparent; }
+.scripted-input::selection { background:#71e4fa44; -webkit-text-fill-color:transparent; }
+.scripted:focus-within { border-color:var(--accent); }
+.scripted.ro .scripted-input { cursor:default; }
