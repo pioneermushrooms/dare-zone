@@ -203,8 +203,8 @@ class RestyleShips(EditImage, unittest.TestCase):
         sent = self.sent()
         self.assertFalse(is_grey(sent), "in colour")
         box = sent.getchannel("A").getbbox()
-        self.assertLess(max(box[2] - box[0], box[3] - box[1]), 128 * 0.7, "room around it for themed parts")
-        self.assertGreater(max(box[2] - box[0], box[3] - box[1]), 128 * 0.4)
+        side = max(box[2] - box[0], box[3] - box[1])
+        self.assertTrue(128 * 0.6 < side <= 128 * graphics.RESTYLE_FILL, "filling most of the canvas, which keeps its shape")
         sheet = Image.open(io.BytesIO(base64.b64decode(reply["sheet"]))).convert("RGBA")
         blues = [c for c in colours_in(sheet) if c[2] > max(c[0], c[1]) + 20]
         self.assertTrue(blues, "the drawing's colours reach the sheet, not the reference's grey")

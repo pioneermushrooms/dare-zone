@@ -1263,18 +1263,20 @@ REFERENCE_STRENGTH = 300  # how closely a Use a reference drawing keeps to the p
 # ---- Restyle: one of the game's or the pilot's pictures redrawn in a theme (PixelLab's edit-image) ----
 # Tried 2026-12-02: create-image-pixflux with that picture as its init image hands the picture back at any
 # strength (150-500); edit-image redraws it, keeping the silhouette. It has no strength, only how closely to
-# follow the words. The picture goes in small on the canvas, so themed parts have room to stick out.
+# follow the words. Tried on live: the picture filling the canvas with a plain "themed reskin of this exact
+# spaceship" brief keeps the shape (Permafrost Warbird and Spider); the picture small with room around it and
+# "add parts that stick out" loses the shape entirely (an ice blob, a fish, a beetle).
 EDIT_URL = "https://api.pixellab.ai/v2/edit-image"
 JOB_URL = "https://api.pixellab.ai/v2/background-jobs/{job_id}"
 RESTYLE_PROMPT = (
-    "Restyle this top-down {thing} as: {description}. Keep its exact silhouette{facing}. Repaint its "
-    "colours, materials and patterns to match, and add elaborate themed parts that stick out past the "
-    "outline. It must stay a {thing}, not become an animal or object."
+    "A {description} themed reskin of this exact top-down {thing} sprite. Keep its silhouette{parts} where "
+    "they are{facing}. Change its colours, materials and patterns to the theme, and add a few small themed "
+    "details. Pixel art, crisp dark outline."
 )
 EDIT_MAX = 500  # edit-image refuses a longer description (HTTP 422)
 RESTYLE_MAX = 150  # a Restyle description, so the brief and Another take's words still fit in EDIT_MAX
-RESTYLE_FILL = 0.55  # how much of the canvas the picture takes: the rest is room for themed parts
-RESTYLE_GUIDANCE = 10  # how closely to follow the words (1-10)
+RESTYLE_FILL = 0.85  # how much of the canvas the picture takes (smaller lets PixelLab lose its shape)
+RESTYLE_GUIDANCE = 8  # how closely to follow the words (1-10; edit-image's own default)
 # What a picture of each kind is called in the restyle brief.
 THINGS = {"ship": "spaceship", "bullets": "energy bullet", "bombs": "bomb", "mines": "space mine",
           "shrapnel": "shrapnel shard", "prizes": "power-up item", "powerb": "ball", "flag": "flag",
@@ -1307,7 +1309,9 @@ def _poll(job: str, headers: dict, timeout: float = 120) -> Image.Image:
 
 def restyle_brief(description: str, kind: str = "ship") -> str:
     """The edit-image description for `description`, trimmed (at a word) so it fits EDIT_MAX."""
-    fill = dict(thing=THINGS.get(kind, "game sprite"), facing=", nose up" if kind == "ship" else "")
+    ship = kind == "ship"
+    fill = dict(thing=THINGS.get(kind, "game sprite"), parts=", wings, cockpit and engines" if ship else " and layout",
+                facing=", nose pointing up" if ship else "")
     room = EDIT_MAX - len(RESTYLE_PROMPT.format(description="", **fill))
     text = " ".join(description.split())
     if len(text) > room:
