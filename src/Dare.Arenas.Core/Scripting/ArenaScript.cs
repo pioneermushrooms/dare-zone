@@ -37,8 +37,12 @@ public sealed partial class ArenaScript : IDisposable
         public List<Timer> Timers { get; } = [];
         public int HandlerCount { get; set; }
         public int EveryCount { get; set; }
-        /// <summary>HUD ids by name ("t:" text line, "b:" timer): first come first served from 64, never given back.</summary>
+        /// <summary>HUD ids by name ("t:" text line, "b:" timer): first come first served from 64, never given back (see HudId).</summary>
         public Dictionary<string, byte> HudIds { get; } = new(StringComparer.Ordinal);
+        /// <summary>While loading: the running script's HUD ids, so a name keeps its id across a reload and a new name avoids the old ones.</summary>
+        public Dictionary<string, byte>? PreviousHudIds { get; set; }
+        /// <summary>While loading: the HUD calls the top level made, shown only once the load succeeds (a failed load draws nothing).</summary>
+        public List<(string What, Action Call)>? PendingHud { get; set; }
         public Dictionary<string, HudTimer> HudTimers { get; } = new(StringComparer.Ordinal);
         /// <summary>True once this script was replaced, unloaded or failed to load: its actions then do nothing.</summary>
         public bool Dead { get; set; }
@@ -131,7 +135,11 @@ public sealed partial class ArenaScript : IDisposable
         // The new script reads its saved data as it is built, so the running one's changes go to the store first.
         Flush();
         var budget = new ScriptBudget();
-        var st = new State(ScriptSandbox.Create(budget), budget);
+        var st = new State(ScriptSandbox.Create(budget), budget)
+        {
+            PreviousHudIds = _state == null ? null : new(_state.HudIds, StringComparer.Ordinal),
+            PendingHud = [],
+        };
         InstallGlobals(st);
         var (chunk, parseError) = Parse(st.Script, source);
         if (chunk == null) return parseError;
@@ -144,9 +152,9 @@ public sealed partial class ArenaScript : IDisposable
             // A chunk that raised events before failing must not leave them for the old script.
             _queue.Clear();
             _queueDropped = false;
-            // Its top-level code may have drawn lines or started timers; take them off unless the still-running script owns the id.
+            // What its top level drew was never shown (PendingHud), so the running script's lines and timers are untouched.
             st.Dead = true;
-            ClearHud(st, _state);
+            st.PendingHud = null;
             return error;
         }
 
@@ -156,6 +164,9 @@ public sealed partial class ArenaScript : IDisposable
             _state.Dead = true;
             ClearHud(_state, st);
         }
+        var pending = st.PendingHud;
+        st.PendingHud = null;
+        st.PreviousHudIds = null;
         _state = st;
         _offReason = null;
         _overruns.Clear();
@@ -166,6 +177,8 @@ public sealed partial class ArenaScript : IDisposable
         _memoryDirty = _allocatedSinceWalk > MemoryCheckAfterBytes;
         _lastMemoryCheck = DateTime.MinValue;
         _lastFlush = _clock();
+        // Drawn after the old script's HUD was cleared, so an id that changed kind is never left in the other kind's store.
+        foreach (var (what, call) in pending) Host(what, call);
         MaybeCheckMemory();
         return null;
     }
@@ -347,12 +360,16 @@ public sealed partial class ArenaScript : IDisposable
         }
     }
 
-    /// <summary>Takes a script's text lines and timers off the screen, except the ids that <paramref name="keep"/> uses.</summary>
+    /// <summary>
+    /// Takes a script's text lines and timers off the screen, except where <paramref name="keep"/> uses the same name on the same id
+    /// (it redraws that slot as the same kind). An id <paramref name="keep"/> uses for another name or kind is cleared first: the host
+    /// keeps texts and timers in separate stores, so a slot that changed kind would otherwise keep the old one for late joiners.
+    /// </summary>
     private void ClearHud(State from, State? keep)
     {
         foreach (var (key, id) in from.HudIds)
         {
-            if (keep != null && keep.HudIds.ContainsValue(id)) continue; // one HUD id is one slot, whatever its kind
+            if (keep != null && keep.HudIds.TryGetValue(key, out var kept) && kept == id) continue;
             if (key[0] == 'b') Host("TimerClear", () => _host.TimerClear(id));
             else Host("Text", () => _host.Text(id, null, null));
         }

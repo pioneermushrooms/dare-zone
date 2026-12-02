@@ -417,34 +417,66 @@ public class ScriptApiTests
     }
 
     [Fact]
-    public void Failed_load_clears_what_its_top_level_code_drew()
+    public void Failed_load_draws_nothing()
     {
         var s = Loaded("text('a', 'x')");
         _host.Calls.Clear();
-        var error = s.Load("text('p', 'q') timer('y'):start(5) error('no')");
+        var error = s.Load("text('p', 'q') text('a', 'mine') timer('y'):start(5) error('no')");
         Assert.StartsWith("game.lua line 1:", error);
-        Assert.Contains("TimerClear 65", _host.Calls);       // the failed script's timer
-        Assert.DoesNotContain("Text 64 <clear> all", _host.Calls);   // 64 still belongs to the running script
+        Assert.Empty(_host.Calls);   // what a failed top level drew is never shown, so the running script's lines stay as they were
+        Assert.Equal(new Dictionary<byte, string> { [64] = "x" }, _host.Texts);
+        Assert.Empty(_host.Timers);
         Assert.True(s.On);
     }
 
     [Fact]
-    public void Reload_keeps_an_id_the_new_script_uses_for_a_different_kind()
+    public void Reload_moves_a_new_name_off_an_id_the_old_script_used()
     {
         var s = Loaded("text('a', 'x')");   // text at 64
         _host.Calls.Clear();
-        Assert.Null(s.Load("timer('t'):start(9)"));   // timer at 64: one HUD id is one slot
-        Assert.Equal(["TimerShow 64 t 9"], _host.Calls);
+        Assert.Null(s.Load("timer('t'):start(9)"));   // a new name: 65, and the old line at 64 goes
+        Assert.Equal(["Text 64 <clear> all", "TimerShow 65 t 9"], _host.Calls);
     }
 
     [Fact]
-    public void Failed_load_keeps_an_id_the_running_script_uses_for_a_different_kind()
+    public void Reload_keeps_each_name_on_its_id()
     {
-        var s = Loaded("text('a', 'x')");   // text at 64
+        var s = Loaded("text('a', 'x') text('b', 'y')");
         _host.Calls.Clear();
-        Assert.NotNull(s.Load("timer('t'):start(9) error('no')"));   // the failed chunk's timer is also id 64
-        Assert.DoesNotContain("TimerClear 64", _host.Calls);
-        Assert.DoesNotContain("Text 64 <clear> all", _host.Calls);
+        Assert.Null(s.Load("text('b', 'z') text('c', 'w')"));   // b keeps 65; c avoids 64 while the old script's line is there
+        Assert.Equal(["Text 64 <clear> all", "Text 65 z all", "Text 66 w all"], _host.Calls);
+        Assert.Equal(new Dictionary<byte, string> { [65] = "z", [66] = "w" }, _host.Texts);
+    }
+
+    [Fact]
+    public void Reload_with_other_names_leaves_nothing_stale_in_either_store()
+    {
+        var s = Loaded("text('a', 'x') timer('b'):start(30)");   // text 64, timer 65
+        Assert.Null(s.Load("timer('c'):start(9) text('d', 'y')"));
+        Assert.Equal(["y"], _host.Texts.Values);
+        Assert.Equal(["c"], _host.Timers.Values);
+        Assert.Empty(_host.Texts.Keys.Intersect(_host.Timers.Keys));
+        s.Unload();
+        Assert.Empty(_host.Texts);
+        Assert.Empty(_host.Timers);
+    }
+
+    [Fact]
+    public void Reload_that_must_reuse_an_id_for_another_kind_clears_the_old_kind_first()
+    {
+        // 64 names in the old script: the new one has no free id, so its timer takes 64 from the old text line.
+        var s = Loaded("on('x', function(e) for i = e.a, e.a + 15 do text('n' .. i, 'x') end end)");
+        for (var a = 1; a <= 64; a += 16)
+        {
+            s.Raise(GameEvent.Of("x", ("a", a)));
+            _now = _now.AddSeconds(1);   // HUD actions are limited per second
+        }
+        Assert.Equal(64, _host.Texts.Count);
+        Assert.Null(s.Load("timer('t'):start(9)"));
+        Assert.Equal(new Dictionary<byte, string> { [64] = "t" }, _host.Timers);
+        Assert.Empty(_host.Texts);
+        var clear = _host.Calls.IndexOf("Text 64 <clear> all");
+        Assert.True(clear >= 0 && clear < _host.Calls.IndexOf("TimerShow 64 t 9"));
     }
 
     [Fact]

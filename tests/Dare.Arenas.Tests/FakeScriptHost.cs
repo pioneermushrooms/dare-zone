@@ -13,6 +13,9 @@ internal sealed class FakeScriptHost : IScriptHost
     public int Score1 { get; set; }
     public List<string> LabelList { get; } = [];
     public Dictionary<(string, string), string> Settings { get; } = [];
+    /// <summary>Like the real host, arena-wide text lines and timers are kept in two separate stores (resent to late joiners).</summary>
+    public Dictionary<byte, string> Texts { get; } = [];
+    public Dictionary<byte, string> Timers { get; } = [];
 
     private void Rec(string call)
     {
@@ -25,9 +28,23 @@ internal sealed class FakeScriptHost : IScriptHost
     public void MessageTeam(short team, string text) => Rec($"MessageTeam {team} {text}");
     public void MessageTo(int pilotId, string text) => Rec($"MessageTo {pilotId} {text}");
     public void Banner(int? pilotId, string text, uint rgba) => Rec($"Banner {pilotId?.ToString() ?? "all"} {text} {rgba:X8}");
-    public void Text(byte hudId, string? line, int? pilotId) => Rec($"Text {hudId} {line ?? "<clear>"} {pilotId?.ToString() ?? "all"}");
-    public void TimerShow(byte hudId, string label, int seconds) => Rec($"TimerShow {hudId} {label} {seconds}");
-    public void TimerClear(byte hudId) => Rec($"TimerClear {hudId}");
+    public void Text(byte hudId, string? line, int? pilotId)
+    {
+        Rec($"Text {hudId} {line ?? "<clear>"} {pilotId?.ToString() ?? "all"}");
+        if (pilotId != null) return;
+        if (line == null) Texts.Remove(hudId);
+        else Texts[hudId] = line;
+    }
+    public void TimerShow(byte hudId, string label, int seconds)
+    {
+        Rec($"TimerShow {hudId} {label} {seconds}");
+        Timers[hudId] = label;
+    }
+    public void TimerClear(byte hudId)
+    {
+        Rec($"TimerClear {hudId}");
+        Timers.Remove(hudId);
+    }
     public void Score(short team, int n, string why) => Rec($"Score {team} {n} {why}");
     public void Win(short? team, string text) => Rec($"Win {team?.ToString() ?? "none"} {text}");
     public void EndRound()

@@ -12,6 +12,13 @@ public sealed partial class ArenaScript
         catch (Exception e) when (e is not ScriptBudgetException) { AddLog($"{what} failed ({e.GetType().Name})"); }
     }
 
+    /// <summary>A HUD call: while the script's top level is loading it waits (PendingHud) and is drawn only if the load succeeds.</summary>
+    private void Hud(State st, string what, Action call)
+    {
+        if (st.PendingHud is { } pending) pending.Add((what, call));
+        else Host(what, call);
+    }
+
     private T Host<T>(string what, Func<T> call, T fallback)
     {
         try { return call(); }
@@ -146,7 +153,7 @@ public sealed partial class ArenaScript
             if (clear && !st.HudIds.ContainsKey("t:" + name)) return; // nothing was ever shown under this name
             if (pilot is { } p && !Here(p)) return;
             var id = HudId(st, "t:" + name);
-            Host("Text", () => _host.Text(id, line, pilot));
+            Hud(st, "Text", () => _host.Text(id, line, pilot));
         });
 
         g["timer"] = Fn(a =>
@@ -160,7 +167,7 @@ public sealed partial class ArenaScript
                 if (!st.Dead && st.HudTimers.TryGetValue(name, out var ht) && ht.Running)
                 {
                     ht.Running = false;
-                    Host("TimerClear", () => _host.TimerClear(ht.Id));
+                    Hud(st, "TimerClear", () => _host.TimerClear(ht.Id));
                 }
                 return DynValue.Nil;
             });
@@ -168,7 +175,7 @@ public sealed partial class ArenaScript
             {
                 if (st.Dead) return DynValue.Nil;
                 if (!st.HudTimers.TryGetValue(name, out var ht)) throw new ScriptRuntimeException($"restart: timer \"{name}\" was never started");
-                ShowTimer(ht, ht.Seconds, ht.Label);
+                ShowTimer(st, ht, ht.Seconds, ht.Label);
                 return DynValue.Nil;
             });
             return DynValue.NewTable(t);
@@ -247,12 +254,22 @@ public sealed partial class ArenaScript
         return name;
     }
 
-    /// <summary>The HUD id for a name, from 64 up in order of first use; at most 64 names (texts and timers together).</summary>
+    /// <summary>
+    /// The HUD id for a name: the lowest free id from 64 up, in order of first use; at most 64 names (texts and timers together).
+    /// While loading over a running script, a name it used keeps its id, and a new name avoids the ids it used while any are free.
+    /// </summary>
     private static byte HudId(State st, string key)
     {
         if (st.HudIds.TryGetValue(key, out var id)) return id;
         if (st.HudIds.Count >= ScriptApi.HudLast - ScriptApi.HudFirst + 1) throw new ScriptRuntimeException("too many HUD lines (at most 64 names for texts and timers)");
-        id = (byte)(ScriptApi.HudFirst + st.HudIds.Count);
+        var used = st.HudIds.Values.ToHashSet();
+        var previous = st.PreviousHudIds;
+        if (previous != null && previous.TryGetValue(key, out var prev) && !used.Contains(prev)) id = prev;
+        else
+        {
+            var free = Enumerable.Range(ScriptApi.HudFirst, ScriptApi.HudLast - ScriptApi.HudFirst + 1).Select(i => (byte)i).Where(i => !used.Contains(i)).ToList();
+            id = previous == null ? free[0] : free.FirstOrDefault(i => !previous.ContainsValue(i), free[0]);
+        }
         st.HudIds[key] = id;
         return id;
     }
@@ -266,15 +283,15 @@ public sealed partial class ArenaScript
         var label = b.Count > at + 1 && !b[at + 1].IsNil() ? Text(b, at + 1, "start", ScriptApi.MaxShort) : name;
         if (label.Length > ScriptApi.MaxShort) label = label[..ScriptApi.MaxShort];
         if (!st.HudTimers.TryGetValue(name, out var t)) st.HudTimers[name] = t = new HudTimer(name, HudId(st, "b:" + name));
-        ShowTimer(t, seconds, label);
+        ShowTimer(st, t, seconds, label);
     }
 
-    private void ShowTimer(HudTimer t, int seconds, string label)
+    private void ShowTimer(State st, HudTimer t, int seconds, string label)
     {
         t.Seconds = seconds;
         t.Label = label;
         t.End = _clock().AddSeconds(seconds);
         t.Running = true;
-        Host("TimerShow", () => _host.TimerShow(t.Id, label, seconds));
+        Hud(st, "TimerShow", () => _host.TimerShow(t.Id, label, seconds));
     }
 }
