@@ -928,9 +928,12 @@ function gfxCard(arena, slot, owner) {
   else if (isShipSlot(slot.name)) { art = el("span", { class: "akwait" }); void shipSprite(art, arena, slot); }
   else art = Kit.sprite(imageUrl(arena, slot.name), slot.name, slot.label);
   const buttons = [];
-  if (Kit.flies(slot.name)) {
-    const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: `${slot.label} at the game's own size and speed` });
-    fly.addEventListener("click", () => void Kit.watch({ title: slot.label, kind: slot.name, sheetUrl: imageUrl(arena, slot.name),
+  if (Kit.flies(slot.name) || isShipSlot(slot.name)) {
+    // a ship is flown with the keys, at this arena's speed, thrust and turn rate for it
+    const ship = isShipSlot(slot.name);
+    const fly = el("button", { type: "button", class: "small ghost", text: "Watch it fly", title: ship ? `Fly ${slot.label} at the game's own size and speed` : `${slot.label} at the game's own size and speed` });
+    fly.addEventListener("click", () => void Kit.watch({ title: slot.label, kind: ship ? "ship" : slot.name,
+      ...(ship ? { sheet: shipSheet(arena, slot), ship: Number(slot.name.slice(4)) } : { sheetUrl: imageUrl(arena, slot.name) }),
       boomUrl: (n) => imageUrl(arena, n), speedFor: (section, key) => Number(findSetting(section, key)?.value) || 0 }));
     buttons.push(fly);
   }
@@ -1002,18 +1005,20 @@ async function uploadTileset(f) {
 const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
 
 /** A ship's card picture: the arena's own sheet, or its row of the shared stock ships sheet. */
+/** A ship slot's 40 headings, black see-through (the stock picture holds all eight ships: its own row of them). */
+async function shipSheet(arena, slot) {
+  const r = await fetch(imageUrl(arena, slot.name), { credentials: "same-origin" });
+  if (!r.ok) throw new Error("Couldn't load the ship.");
+  let img = await createImageBitmap(await r.blob());
+  if (r.headers.get("X-Graphic-Source") === "stock") {
+    const n = Number(slot.name.slice(4)), h = img.height / 8, c = el("canvas", { width: String(img.width), height: String(h) });
+    c.getContext("2d").drawImage(img, 0, (n - 1) * h, img.width, h, 0, 0, img.width, h);
+    img = c;
+  }
+  return window.ArmoryKit.keyBlack(img);
+}
 async function shipSprite(holder, arena, slot) {
-  try {
-    const r = await fetch(imageUrl(arena, slot.name), { credentials: "same-origin" });
-    if (!r.ok) return;
-    let img = await createImageBitmap(await r.blob());
-    if (r.headers.get("X-Graphic-Source") === "stock") {
-      const n = Number(slot.name.slice(4)), h = img.height / 8, c = el("canvas", { width: String(img.width), height: String(h) });
-      c.getContext("2d").drawImage(img, 0, (n - 1) * h, img.width, h, 0, 0, img.width, h);
-      img = c;
-    }
-    holder.replaceWith(window.ArmoryKit.sprite(window.ArmoryKit.keyBlack(img), "ship", slot.label));
-  } catch { /* left blank */ }
+  try { holder.replaceWith(window.ArmoryKit.sprite(await shipSheet(arena, slot), "ship", slot.label)); } catch { /* left blank */ }
 }
 
 async function drawGraphic(canvas, arena, slot) {

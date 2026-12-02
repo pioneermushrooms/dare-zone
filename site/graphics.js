@@ -127,6 +127,7 @@ function shipBadge(id) {
 function shipButtons(s) {
   const out = [];
   if ((yard.slots[shipPick - 1] || 0) !== s.id) out.push(button("Wear", () => void act(`Putting ${s.name} on the ${SHIPS[shipPick - 1]}…`, () => putShip(s, shipPick)), "small", `Fly it as the ${SHIPS[shipPick - 1]}`));
+  out.push(flyBtn({ title: s.name, kind: "ship", sheetUrl: shipUrl(s.id), ship: shipPick }));
   out.push(dlBtn(shipUrl(s.id), `${s.name} rotations`), removeBtn(s.name, () => void removeShip(s)));
   return out;
 }
@@ -138,7 +139,7 @@ function defaultShipButtons() {
   const out = [];
   if (yard.slots[shipPick - 1]) out.push(button("Wear", () => void act(`Back to the game's own ${SHIPS[shipPick - 1]}…`, () => putShip(null, shipPick))));
   const sheet = stockShip(shipPick);
-  if (sheet) out.push(dlBtn(sheet, `${SHIPS[shipPick - 1]} rotations`));
+  if (sheet) out.push(flyBtn({ title: `The game's ${SHIPS[shipPick - 1]}`, kind: "ship", sheet, ship: shipPick }), dlBtn(sheet, `${SHIPS[shipPick - 1]} rotations`));
   return out;
 }
 function defaultShipCard() {
