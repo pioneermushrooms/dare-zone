@@ -510,6 +510,7 @@ async function showReview(next) {
   $("gfx-reviewname").value = next.name;
   $("gfx-gentitle").textContent = next.title;
   turnFor(next);
+  $("gfx-frontbox").dataset.open = ""; // a new draft starts with Realign front closed
   frontFor(next);
   $("gfx-again").hidden = !next.again;
   $("gfx-again").textContent = prompted ? "Another take" : "Try again";

@@ -538,6 +538,7 @@
     $("reviewname").value = next.name;
     $("reviewtitle").textContent = next.title;
     next.turned = Kit.turnChoice($("turnbox"), next.source === "uploaded" ? "" : next.kind, next.bytes, ACCT + "/armory/turn", HDR, (how) => void turnTo(next, how));
+    $("frontbox").dataset.open = ""; // a new draft starts with Realign front closed
     showFront(next);
     $("again").hidden = !next.again;
     // A prompt's other takes come from the same drawing run (most are drawn already); Random makes a new one.

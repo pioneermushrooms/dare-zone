@@ -1125,6 +1125,7 @@ async function runGenerator() {
     run.png = Uint8Array.from(atob(body.sheet), (ch) => ch.charCodeAt(0));
     run.turned = turnChoiceFor(run);
     await showGenerated(run.slot, run.png);
+    $("gfxfront").dataset.open = ""; // a new draft starts with Realign front closed
     frontFor(run);
     if (PROMPTED.has(run.mode)) $("gfxdraw").textContent = "Draw again";
     msg($("gfxdlgmsg"), PROMPTED.has(run.mode) ? "Use it on this arena, just add it to your Armory, change the words and Draw again, or get Another take." : "Use it on this arena, just add it to your Armory, or try Again.", true);
@@ -1177,6 +1178,7 @@ async function openUpload(arena, slot, file) {
   $("gfxdlg").showModal();
   try {
     await showGenerated(slot, bytes);
+    $("gfxfront").dataset.open = ""; // a new draft starts with Realign front closed
     frontFor(gen);
     msg($("gfxdlgmsg"), "Use it on this arena, or just add it to your Armory. It must keep the game's size and frame layout.", true);
     $("gfxuse").disabled = false; $("gfxkeep").disabled = $("gfxpublish").disabled = false; showFly();

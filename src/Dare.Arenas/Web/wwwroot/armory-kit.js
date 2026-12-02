@@ -321,6 +321,8 @@ window.ArmoryKit = (() => {
       flip.textContent = raw ? "Show it as it plays" : "Show the sheet"; flip.setAttribute("aria-pressed", String(raw));
     });
     if (plain) { view.hidden = true; sheet.hidden = false; flip.hidden = true; }
+    // A ship's sheet is shown by Realign front (frontChoice), where its frames can be picked.
+    if (kind === "ship") flip.hidden = true;
     host.replaceChildren(view, sheet, flip);
   }
 
@@ -1865,9 +1867,23 @@ window.ArmoryKit = (() => {
     });
     const nudge = (text, label, by) => { const b = el("button", { type: "button", class: "small ghost", text, "aria-label": label }); b.addEventListener("click", () => void pick(by)); return b; };
     draw();
-    box.append(el("p", { class: "dim small", text: "The outlined frame is the front and should point up. If another frame does, click it." }), c,
+    // Closed until Realign front opens it (the sheet, frame picking and the 9° turns); it stays open
+    // while the pilot works on the same window (box.dataset.open), and Done closes it.
+    const panel = el("div", { class: "akfrontpanel" },
+      el("p", { class: "dim small", text: "The outlined frame is the front and should point up. If another frame does, click it." }), c,
       el("div", { class: "akfrontrow" }, el("span", { class: "dim small", text: "Front" }),
         nudge("⟲ 9°", "Turn the front 9 degrees counter-clockwise", 39), nudge("9° ⟳", "Turn the front 9 degrees clockwise", 1)));
+    const toggle = el("button", { type: "button", class: "small ghost akflip", text: "Realign front", title: "Show the ship's 40 frames and pick the one that points up" });
+    const done = el("button", { type: "button", class: "small ghost", text: "Done" });
+    panel.querySelector(".akfrontrow").append(done);
+    const show = (open) => {
+      box.dataset.open = open ? "1" : "";
+      panel.hidden = !open; toggle.hidden = open; toggle.setAttribute("aria-expanded", String(open));
+    };
+    toggle.addEventListener("click", () => show(true));
+    done.addEventListener("click", () => { show(false); toggle.focus(); });
+    show(box.dataset.open === "1");
+    box.append(toggle, panel);
     box.hidden = false;
   }
 
