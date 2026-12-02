@@ -1,10 +1,12 @@
 -- Weekly season ladder
 -- Counts wins for each pilot, shows the top ten on screen, and starts a new season every week.
 -- Pilots must be logged in to have their wins saved. The ladder text refreshes once a minute.
--- Change: LADDER_SIZE = how many pilots the ladder shows (1 to 50).
+-- Change: LADDER_SIZE = how many pilots the ladder shows (1 to 15).
 -- Change: SEASON_DAYS = how long a season lasts, in days.
 
 local LADDER_SIZE = 10
+if LADDER_SIZE > 15 then LADDER_SIZE = 15 end   -- more lines would pass the 20 HUD updates a second
+if LADDER_SIZE < 1 then LADDER_SIZE = 1 end
 local SEASON_DAYS = 7
 
 -- the first time the script runs, a season starts now

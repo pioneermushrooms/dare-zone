@@ -76,3 +76,36 @@ test("byteSize is UTF-8", () => {
   assert.equal(E.byteSize("€😀"), 7);
   assert.equal(E.byteSize(""), 0);
 });
+
+// ---- review fixes ------------------------------------------------------------------------------------------------
+test("a number stops at '..'", () => {
+  assert.deepEqual(E.tokens("1..2").map(x => [x.t, x.v]), [["n", "1"], ["x", ".."], ["n", "2"]]);
+  assert.deepEqual(E.tokens("1.5..x").map(x => x.v), ["1.5", "..x"]);
+  assert.deepEqual(E.tokens("0x1F..1").map(x => [x.t, x.v]), [["n", "0x1F"], ["x", ".."], ["n", "1"]]);
+});
+test("indentEdit: an empty first line is line 1, not line 2", () => {
+  const r = E.indentEdit("\nfoo", 0, 0, false);
+  assert.equal(r.from, 0); assert.equal(r.text.split("\n")[0], "  "); assert.equal(r.to, 0);
+  const s = E.indentEdit("\n  foo", 0, 0, true);  // nothing to remove on the empty first line; line 2 untouched
+  assert.equal(s.from, 0); assert.equal(s.to, 0); assert.equal(s.text, "");
+});
+test("indentEdit: indent every touched line and move the selection", () => {
+  const v = "a\nb\nc";
+  const r = E.indentEdit(v, 0, 3, false);  // selects "a\nb"
+  assert.equal(r.text, "  a\n  b"); assert.equal(r.to, 3);
+  assert.equal(r.selStart, 2); assert.equal(r.selEnd, 7);
+});
+test("indentEdit: Shift+Tab with the caret inside the leading spaces keeps start <= end", () => {
+  const v = "  a\n  b";
+  const r = E.indentEdit(v, 1, 1, true);  // caret between the two spaces
+  assert.equal(r.text, "a"); assert.equal(r.selStart, 0); assert.equal(r.selEnd, 0);
+  const q = E.indentEdit(v, 1, 6, true);  // from inside line 1's spaces to inside line 2's
+  assert.equal(q.text, "a\nb");
+  assert.ok(q.selStart <= q.selEnd); assert.equal(q.selStart, 0); assert.equal(q.selEnd, 2);
+  const one = E.indentEdit(" a", 1, 1, true);  // only one space to remove
+  assert.equal(one.text, "a"); assert.equal(one.selStart, 0);
+});
+test("indentEdit: a selection ending after a newline leaves the next line alone", () => {
+  const r = E.indentEdit("a\nb", 0, 2, false);
+  assert.equal(r.text, "  a"); assert.equal(r.selEnd, 4);
+});

@@ -124,6 +124,11 @@ async function mePage(arena) {
 function route() {
   if (!current) return;
   const want = location.hash.slice(1);
+  // leaving the Script tab with unsaved changes asks first; "stay" puts the address back
+  if (typeof ScriptTab !== "undefined" && ScriptTab.isShown() && want !== "script" && !ScriptTab.canLeave()) {
+    location.hash = "#script";
+    return;
+  }
   const shown = showView(want, current.arena ? "overview" : "make");
   $("arena-context").hidden = !current.arena || shown === "make";
   if (shown === "bots") loadBots(current.arena);
@@ -133,6 +138,10 @@ function route() {
   if (shown === "tiles") openTiles();
   if (shown === "lvz") openLvz();
   if (shown === "gamemode" && typeof GameModeTab !== "undefined") GameModeTab.show();
+  if (typeof ScriptTab !== "undefined") {
+    if (shown === "script" && current.arena) ScriptTab.show({ arena: current.arena, private: !!current.private, role: current.role });
+    else ScriptTab.hide();
+  }
 }
 
 /**
@@ -1913,6 +1922,7 @@ function wireHub() {
     const pick = e.currentTarget;
     const arena = pick.value;
     pick.value = current.arena;
+    if (typeof ScriptTab !== "undefined" && !ScriptTab.canLeave()) return;
     pick.disabled = true;
     try {
       await mePage(arena);

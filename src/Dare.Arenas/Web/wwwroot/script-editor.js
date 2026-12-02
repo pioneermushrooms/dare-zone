@@ -53,14 +53,14 @@
         while (j < n && source[j] !== c && source[j] !== "\n" && source[j] !== "\r") j += source[j] === "\\" && j + 1 < n && source[j + 1] !== "\n" && source[j + 1] !== "\r" ? 2 : 1;
         if (source[j] === c) j++;
         push("s", source.slice(i, j)); i = j;
-      } else if (isDigit(c) || (c === "." && isDigit(source[i + 1] || ""))) {
+      } else if (isDigit(c) || (c === "." && isDigit(source[i + 1] || "") && source[i - 1] !== ".")) {
         let j = i;
         if (c === "0" && /[xX]/.test(source[i + 1] || "")) {
           j += 2;
-          while (j < n && (isHex(source[j]) || source[j] === ".")) j++;
+          while (j < n && (isHex(source[j]) || (source[j] === "." && source[j + 1] !== "."))) j++;
           if (/[pP]/.test(source[j] || "")) { j++; if (/[+-]/.test(source[j] || "")) j++; while (isDigit(source[j] || "")) j++; }
         } else {
-          while (j < n && (isDigit(source[j]) || source[j] === ".")) j++;
+          while (j < n && (isDigit(source[j]) || (source[j] === "." && source[j + 1] !== "."))) j++;
           if (/[eE]/.test(source[j] || "")) { j++; if (/[+-]/.test(source[j] || "")) j++; while (isDigit(source[j] || "")) j++; }
         }
         push("n", source.slice(i, j)); i = j;
@@ -108,6 +108,35 @@
     return b;
   }
 
+  // Tab / Shift+Tab over the lines a selection [a, b] touches in v: {from, to, text, selStart, selEnd}. The block [from, to) is
+  // replaced by text; the selection moves with the text (a caret inside removed leading spaces lands at the line start).
+  function indentEdit(v, a, b, shift) {
+    const from = a === 0 ? 0 : v.lastIndexOf("\n", a - 1) + 1;
+    let to = b > a && v[b - 1] === "\n" ? b - 1 : b;
+    const nl = v.indexOf("\n", to);
+    to = nl < 0 ? v.length : nl;
+    const block = v.slice(from, to).split("\n");
+    const starts = [], changes = [];  // each line's start in v, and how many characters it gains (or loses)
+    let pos = from;
+    const next = block.map(l => {
+      starts.push(pos); pos += l.length + 1;
+      if (!shift) { changes.push(2); return "  " + l; }
+      const r = l.startsWith("  ") ? 2 : l.startsWith(" ") ? 1 : 0;
+      changes.push(-r); return l.slice(r);
+    });
+    const total = changes.reduce((x, y) => x + y, 0);
+    const map = off => {
+      if (off > to) return off + total;
+      let k = 0;
+      while (k + 1 < starts.length && starts[k + 1] <= off) k++;
+      let moved = 0;
+      for (let i = 0; i < k; i++) moved += changes[i];
+      const col = off - starts[k];
+      return off + moved + (shift ? -Math.min(-changes[k], col) : changes[k]);
+    };
+    return { from, to, text: next.join("\n"), selStart: map(a), selEnd: map(b) };
+  }
+
   // ScriptEditor.create(host, { api, readOnly, onChange(text), onSave() }) -> { value, markLine, goToLine, focus, setReadOnly }
   function create(host, opts) {
     opts = opts || {};
@@ -133,7 +162,7 @@
     box.append(gutterBox, pane);
     host.append(box);
 
-    const api = new Set(opts.api || []);
+    let api = new Set(opts.api || []);
     let marked = null, pending = 0, drawnLines = -1, drawnMark = -1;
 
     function render() {
@@ -193,23 +222,15 @@
     ta.addEventListener("keydown", e => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "s" || e.key === "S")) {
         e.preventDefault();
-        if (opts.onSave) opts.onSave();
+        if (opts.onSave && !ta.readOnly) opts.onSave();
         return;
       }
       if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || ta.readOnly) return;
       e.preventDefault();
       const v = ta.value, a = ta.selectionStart, b = ta.selectionEnd;
       if (!e.shiftKey && a === b) { edit(a, b, "  ", a + 2, a + 2); return; }
-      // Indent or dedent every line the selection touches.
-      const from = v.lastIndexOf("\n", a - 1) + 1;
-      let to = b > a && v[b - 1] === "\n" ? b - 1 : b;
-      const nl = v.indexOf("\n", to);
-      to = nl < 0 ? v.length : nl;
-      const block = v.slice(from, to).split("\n");
-      const next = block.map(l => e.shiftKey ? l.replace(/^ {1,2}/, "") : "  " + l).join("\n");
-      const delta = next.length - (to - from);
-      const firstDelta = e.shiftKey ? next.split("\n")[0].length - block[0].length : 2;
-      edit(from, to, next, Math.max(from, a + firstDelta), b + delta);
+      const r = indentEdit(v, a, b, e.shiftKey);
+      edit(r.from, r.to, r.text, r.selStart, r.selEnd);
     });
 
     ta.value = "";
@@ -227,9 +248,10 @@
         sync();
       },
       focus() { ta.focus(); },
+      setApi(names) { api = new Set(names || []); render(); },
       setReadOnly(b) { ta.readOnly = !!b; box.classList.toggle("ro", !!b); },
     };
   }
 
-  return { tokens, lineOf, offsetOfLine, byteSize, ScriptEditor: { create } };
+  return { tokens, lineOf, offsetOfLine, byteSize, indentEdit, ScriptEditor: { create } };
 });

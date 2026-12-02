@@ -102,7 +102,7 @@ public class ScriptExamplesTests
     public void Kill_credits_rise_per_kill_and_are_saved_but_not_for_self_or_team_kills()
     {
         ScriptPilot ann = P("Ann", 1), bo = P("Bo", 2, 1), cy = P("Cy", 3);
-        var (s, host, data, _, _) = Make("kill-credits.lua", ann, bo, cy);
+        var (s, host, _, _, _) = Make("kill-credits.lua", ann, bo, cy);
         Kill(s, ann, bo);
         Kill(s, ann, bo);
         Kill(s, ann, bo);
@@ -114,7 +114,6 @@ public class ScriptExamplesTests
         Kill(s, ann, cy);  // team kill (same team)
         Assert.Equal(before, host.Calls.Count);
         s.Tick();
-        _ = data;
         Assert.Contains(host.Calls, c => c.Contains("(you have 33)"));
         Assert.DoesNotContain(host.Calls, c => c.Contains("(you have 44)"));
     }
