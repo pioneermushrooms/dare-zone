@@ -124,6 +124,11 @@ async function mePage(arena) {
 function route() {
   if (!current) return;
   const want = location.hash.slice(1);
+  // leaving the Script tab with unsaved changes asks first; "stay" puts the address back
+  if (typeof ScriptTab !== "undefined" && ScriptTab.isShown() && want !== "script" && !ScriptTab.canLeave()) {
+    history.replaceState(history.state, "", "#script"); // not location.hash: that would push another history entry
+    return;
+  }
   const shown = showView(want, current.arena ? "overview" : "make");
   $("arena-context").hidden = !current.arena || shown === "make";
   if (shown === "bots") loadBots(current.arena);
@@ -133,6 +138,10 @@ function route() {
   if (shown === "tiles") openTiles();
   if (shown === "lvz") openLvz();
   if (shown === "gamemode" && typeof GameModeTab !== "undefined") GameModeTab.show();
+  if (typeof ScriptTab !== "undefined") {
+    if (shown === "script" && current.arena) ScriptTab.show({ arena: current.arena, private: !!current.private, role: current.role, hasDraft: (current.arenas || []).some((a) => a.name === "#" + current.arena) });
+    else ScriptTab.hide();
+  }
 }
 
 /**
@@ -1896,6 +1905,10 @@ function wireHub() {
     const { body } = await postJson("/visibility", { arena: current.arena, private: want });
     msg($("ownermsg"), body.message, body.ok);
     showPrivacy(body.ok ? want : !want);
+    if (body.ok) {
+      current.private = want;
+      if (typeof ScriptTab !== "undefined" && ScriptTab.isShown()) route(); // the Script view follows the new privacy
+    }
   });
   $("discardform").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1909,10 +1922,12 @@ function wireHub() {
   $("greetclear").addEventListener("click", async () => {
     if (await saveSetting("Misc", "GreetMessage", "", $("msgmsg"))) $("greettext").value = "";
   });
+  window.openArena = (name) => { const p = $("arenapick"); p.value = name; p.dispatchEvent(new Event("change")); }; // the Script tab's "Open its draft"
   $("arenapick").addEventListener("change", async (e) => {
     const pick = e.currentTarget;
     const arena = pick.value;
     pick.value = current.arena;
+    if (typeof ScriptTab !== "undefined" && !ScriptTab.canLeave()) return;
     pick.disabled = true;
     try {
       await mePage(arena);

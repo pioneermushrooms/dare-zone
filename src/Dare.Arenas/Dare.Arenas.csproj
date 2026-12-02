@@ -36,6 +36,8 @@
     <!-- Stock game graphics, shown as an arena's current graphics until it replaces them. -->
     <EmbeddedResource Include="Web/gfx/*.bm2" LogicalName="gfx/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Web/wwwroot/gamemode-art/*.bmp" LogicalName="gamemode-art/%(Filename)%(Extension)" />
+    <!-- Example scripts for the Script tab, served as /arena/script-examples/<file>.lua (plain text). -->
+    <EmbeddedResource Include="Web/wwwroot/script-examples/*.lua" LogicalName="script-examples/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- The voice-menu phrase table (single source: voice/phrases.json). -->

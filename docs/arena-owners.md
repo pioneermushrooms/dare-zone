@@ -142,15 +142,39 @@ one-time link, valid 10 minutes). Your hub is <https://subspacefoundation.com/ar
 An arena can have a **script**: a small Lua file, `game.lua`, that reacts to what happens in the
 arena (kills, flag captures, a timer) and can show messages, banners and HUD lines, keep scores,
 and save numbers per pilot (credits, streaks). Scripts run in your **drafts** (`#name`) and in your
-**private arenas**, never in a public arena. Scripts are in testing: the way to save one
-is the web API (`POST /api/arena/script`), a script page on the arena editor is coming.
+**private arenas**, never in a public arena. Scripts are in testing: you write and run them on the
+**Script** tab of the Arena Editor (`/arena/me#script`).
 
-How to test one: make the arena private (the *private* switch on the arena page),
-save `game.lua`, enter the arena by its name and watch `?script`. A private arena is left off the
+**The Script tab.** It shows `game.lua` in a small editor (colours, line numbers; Tab indents,
+Ctrl/Cmd+S saves). Above it a status line says *Running*, *Off* (with the reason) or *No script*,
+with **Reload** and **Switch off / on**. **Save** checks the script first: a mistake shows its message
+and marks the line, and the script is not saved; a saved script loads at once. Under the editor is the
+**log** (the last 200 lines; it refreshes every 5 seconds while the tab is open): a line that says
+`game.lua line 12` is a link that jumps to that line. Changes you haven't saved stay in this browser, so closing the
+tab doesn't lose them, and leaving the tab asks first. At the side, **Examples** (Streak bonus, Credits
+and kill rewards, Weekly season ladder, Last team standing bonus, Capture bonus that grows): *Use this* puts one in the
+editor (it asks first if you have unsaved changes), and Save runs it. Each starts with comments saying
+what it does and which numbers to change. **Reference** lists every function and event, with a filter,
+and the limits. **Saved data** at the bottom wipes what the script has saved: in a private arena you
+type the arena's name to confirm (it is the only copy). Co-mods see the same tab read-only: they can
+read the script and the log and switch it on and off, but not save, use examples or wipe. A public
+arena shows only a note: make it private (Overview has the switch), or open its draft, to test a script. A script that is
+switched on but whose arena is empty shows *On* and "Runs when someone is in the arena"; the switch then offers
+*Switch off*. If staff switched your script off, the
+switch is locked and shows who did it.
+
+A script runs only while its arena is running, so enter the arena (or have a tester in it) to see it work.
+
+How to test one: make the arena private (the *private* switch on the Overview page; the Script tab
+follows it at once) or work in its draft `#name`, save `game.lua` on the Script tab, enter the arena by its name and watch `?script`. A private arena is left off the
 site's lists but anyone who knows its name can still walk in, so tell your testers the name. When
 you are happy, make the arena public: the script **stops at once** (its HUD lines go and its saved
 data is kept) and it does not run again until the arena is private again; making it private again
 starts it if `game.lua` is there and the script is on. A script in a public arena never runs.
+
+**An arena built from a live draft** runs its draft's script: if the arena `foo` has a live draft `#foo`, the
+Script tab for `foo` says "This arena is built from its draft #foo" and edits, saves and wipes **#foo's** script and
+data (the server resolves the name that way); `?publish` puts the draft live. Wiping then needs no typed name, as for any draft.
 
 A private arena has **one copy** of saved data: what the script saves while you test is the real data
 (there is no separate draft copy). Deleting it (`POST /api/arena/script/wipe`) asks for the arena's

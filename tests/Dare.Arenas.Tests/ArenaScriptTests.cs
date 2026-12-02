@@ -15,7 +15,8 @@ public class ArenaScriptTests
 
     private DateTime _now = new(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
 
-    private ArenaScript Make(Func<double>? callMs = null) => new("#test", new FakeScriptHost(), new FakeData(), () => _now, callMs);
+    // Zero call time by default so a loaded machine cannot trip the per-second time budget; pass callMs or realTime: true to opt in.
+    private ArenaScript Make(Func<double>? callMs = null, bool realTime = false) => new("#test", new FakeScriptHost(), new FakeData(), () => _now, realTime ? null : callMs ?? (() => 0));
 
     private static ScriptPilot P(string name, int id = 1) => new(id, name, 1, 0, 100, 200, 5, 0, 3, 2, 42);
 
@@ -192,7 +193,7 @@ public class ArenaScriptTests
     [Fact]
     public void Real_time_is_measured()
     {
-        var s = Loaded(Make(), "on('a', function() local n = 0 for i = 1, 20000 do n = n + i end end)");
+        var s = Loaded(Make(realTime: true), "on('a', function() local n = 0 for i = 1, 20000 do n = n + i end end)");
         s.Raise(GameEvent.Of("a"));
         Assert.True(s.Stats.MsLastSecond > 0);
     }

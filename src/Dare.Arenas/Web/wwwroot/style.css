@@ -1333,3 +1333,56 @@ canvas.akfront { justify-self:center; width:min(360px, 100%); image-rendering:pi
 .akcard .gmart { text-align:left; max-height:150px; overflow:auto; line-height:1.35; }
 .akcard .gmart p { margin:0 0 4px; }
 .akcard .gmart .gmneeds { color:var(--accent); }
+
+/* Script tab editor (script-editor.js): textarea over a highlighted overlay, same font and padding in all three layers */
+.scripted { position:relative; display:flex; height:420px; min-height:200px; resize:vertical; overflow:hidden; background:var(--panel2);
+  border:1px solid var(--line); border-radius:3px; font:13px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size:2; }
+.scripted-nums, .scripted-overlay, .scripted-input { margin:0; font:inherit; letter-spacing:0; tab-size:2; white-space:pre; }
+.scripted-gutter { flex:0 0 auto; min-width:3.2em; padding:0; text-align:right; color:#5e7290; background:var(--panel);
+  border-right:1px solid var(--line); overflow:hidden; user-select:none; font:inherit; }
+.scripted-nums { padding:10px 10px 10px 8px; }
+.scripted-nums .gn { display:inline; }
+.scripted-nums .gn.mark { color:#fff; background:#a02a3a; font-weight:700; }
+.scripted-pane { position:relative; flex:1 1 auto; min-width:0; overflow:hidden; }
+.scripted-overlay, .scripted-input { position:absolute; top:0; left:0; padding:10px 12px; border:0; }
+.scripted-overlay { min-width:100%; pointer-events:none; color:var(--text); will-change:transform; }
+.scripted-overlay .ln { display:block; }  /* one block per line (each ends in \n), so a marked line spans the editor width */
+.scripted-overlay .ln.mark { background:#a02a3a66; margin:0 -12px; padding:0 12px; }
+.scripted-overlay .k { color:#c792ea; } .scripted-overlay .s { color:#c3e88d; } .scripted-overlay .c { color:#5e7290; font-style:italic; }
+.scripted-overlay .n { color:#f78c6c; } .scripted-overlay .api { color:var(--accent); font-weight:600; }
+.scripted-input { width:100%; height:100%; resize:none; overflow:auto; background:transparent; color:transparent; caret-color:var(--text);
+  outline:none; -webkit-text-fill-color:transparent; }
+.scripted-input::selection { background:#71e4fa44; -webkit-text-fill-color:transparent; }
+.scripted:focus-within { border-color:var(--accent); }
+.scripted.ro .scripted-input { cursor:default; }
+
+/* Script tab (script.js) */
+.scripttab { min-width:0; }
+.scripttab [hidden] { display:none !important; }
+.scripttab-note { margin:12px 0; padding:10px 12px; background:var(--panel2); border:1px solid var(--line); border-radius:3px; color:var(--dim); }
+.scripttab-status { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:12px 0; padding:10px 12px; background:var(--panel2); border:1px solid var(--line); border-radius:3px; }
+.scripttab-status .grow, .scripttab-bar .grow { flex:1 1 12em; min-width:0; }
+.scripttab-pill { padding:2px 10px; border-radius:99px; font-weight:700; font-size:.85rem; }
+.scripttab-pill.ok { background:#0f3324; color:var(--ok); } .scripttab-pill.bad { background:#3a1616; color:var(--bad); }
+.scripttab-cols { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:14px; }
+.scripttab-left, .scripttab-aside { min-width:0; }
+.scripttab-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0; }
+.scripttab-bar .bad { color:var(--bad); }
+.scripttab-err { margin:0 0 8px; color:var(--bad); background:#2a1111; border:1px solid #5a2323; border-radius:3px; padding:8px 10px; font:13px ui-monospace, Menlo, monospace; overflow-wrap:anywhere; }
+.scripttab-log { background:#060b13; border:1px solid #344762; border-radius:3px; padding:10px 12px; font:12.5px/1.6 ui-monospace, Menlo, monospace; max-height:170px; overflow:auto; overflow-wrap:anywhere; }
+.scripttab-log .e { color:var(--bad); }
+.scripttab-link { all:unset; cursor:pointer; text-decoration:underline; color:var(--bad); }
+.scripttab-link:focus-visible { outline:2px solid var(--accent); }
+.scripttab-wipe { margin-top:14px; padding:12px; border:1px solid #5a2323; border-radius:3px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+.scripttab-wipe input { font:inherit; color:var(--text); background:#060b13; border:1px solid #5a2323; border-radius:3px; padding:5px 8px; max-width:100%; }
+.scripttab-drawer { background:var(--panel2); border:1px solid var(--line); border-radius:3px; margin-bottom:12px; }
+.scripttab-drawer summary { padding:10px 12px; cursor:pointer; font-weight:700; }
+.scripttab-body { padding:0 12px 12px; font-size:.9rem; }
+.scripttab-body ul { list-style:none; margin:0; padding:0; }
+.scripttab-body li { padding:6px 0; border-top:1px solid var(--line); }
+.scripttab-body li span { color:var(--dim); display:block; font-size:.82rem; overflow-wrap:anywhere; }
+.scripttab-body li button { float:right; margin-left:6px; }
+.scripttab-body input { width:100%; font:inherit; color:var(--text); background:#060b13; border:1px solid #344762; border-radius:3px; padding:5px 8px; margin-bottom:6px; }
+.scripttab-ref { max-height:260px; overflow:auto; }
+code.f { color:var(--accent); font-size:.85rem; }
+@media (max-width: 860px) { .scripttab-cols { grid-template-columns:minmax(0,1fr); } }

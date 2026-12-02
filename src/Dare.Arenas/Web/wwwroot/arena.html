@@ -31,6 +31,8 @@
 <script src="/arena/elvl.js" defer></script>
 <script src="/arena/labels-layer.js" defer></script>
 <script src="/arena/gamemode.js" defer></script>
+<script src="/arena/script-editor.js" defer></script>
+<script src="/arena/script.js" defer></script>
 <script type="module" src="/arena/chat.js"></script>
 </head>
 <body data-page="me" data-dropdowns="opt-in">
@@ -56,6 +58,7 @@
     <a href="#graphics" data-view="graphics" data-needs="arena">Armory</a>
     <a href="#settings" data-view="settings" data-needs="arena">Settings</a>
     <a href="#gamemode" data-view="gamemode" data-needs="arena">Game mode</a>
+    <a href="#script" data-view="script" data-needs="arena">Script</a>
     <a href="#messages" data-view="messages" data-needs="arena">Messages</a>
     <a href="#bots" id="botnav" data-view="bots" data-needs="arena" hidden>Bots</a>
     <a href="#crew" data-view="crew" data-needs="arena">Crew</a>
@@ -257,6 +260,13 @@
       <p class="dim">Rules you keep on your account and apply to any arena you run. You see every change before it's applied.</p>
       <div id="gamemode" class="gamemode"></div>
       <p class="msg" id="gmmsg" role="status"></p>
+    </section>
+
+    <section data-view="script" hidden>
+      <p class="kicker">Script</p>
+      <h2>game.lua</h2>
+      <p class="dim">Your arena's own rules in Lua. Runs in drafts and private arenas. Changes take effect when you save.</p>
+      <div id="script" class="scripttab"></div>
     </section>
 
     <section data-view="messages" hidden>

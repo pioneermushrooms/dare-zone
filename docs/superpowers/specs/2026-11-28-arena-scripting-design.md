@@ -317,7 +317,7 @@ command("buy", "Buy an item: ?buy <item>", function(pilot, args) ... end)   -- S
 |---|---|---|
 | S0 | **Spike** (throwaway): done 2026-11-30, results below. Runtime: MoonSharp 2.0. | no |
 | S1 | **Engine + API + saved data**, drafts and private arenas only: sandbox, budgets, wrappers, event payloads, the actions above, `arena.data` / `pilot.data` by `person_id`, live reload from `game.lua`, `?script` and staff commands. | **yes** (once) |
-| S2 | **Web Script tab**: editor, examples, reference, log, publish; public arenas enabled. | no (unless S1 left an endpoint out) |
+| S2 | **Web Script tab**: editor, examples, reference, log (design: `2026-12-02-arena-scripting-s2-design.md`). | yes: the Arena Editor files are built into the plugin |
 | S3 | **Arena commands + more actions** (`warp`, `prize`, ...) and examples (economy, seasons). | yes, small |
 
 ## Left to the builder

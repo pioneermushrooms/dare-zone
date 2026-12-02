@@ -81,7 +81,7 @@ public sealed class ScriptSavedDataTests : IDisposable
 
     private ArenaScript Loaded(string source, IScriptDataStore? data = null, string arena = "#test")
     {
-        var s = new ArenaScript(arena, _host, data ?? _data, () => _now);
+        var s = new ArenaScript(arena, _host, data ?? _data, () => _now, () => 0);
         _host.Script = s;
         Assert.Null(s.Load(source));
         return s;
@@ -613,6 +613,7 @@ public sealed class ScriptSavedDataTests : IDisposable
         Assert.DoesNotContain(s.Log, l => l.Contains("stopped") || l.Contains("game.lua"));
         Assert.StartsWith("{\"pad\":", _real.ScriptData("#a", 1234));
         Assert.Contains("\"wins\":0", _real.ScriptData("#a", 2000));
+        // Measured 0.3-0.5 s (2026-12-02); 5 s leaves 10x headroom for a loaded CI runner while still catching a real slowdown.
         Assert.True(watch.ElapsedMilliseconds < 5000, $"took {watch.ElapsedMilliseconds} ms");
     }
 }
