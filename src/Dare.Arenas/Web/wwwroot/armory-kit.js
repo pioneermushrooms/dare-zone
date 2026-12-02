@@ -1643,8 +1643,9 @@ window.ArmoryKit = (() => {
   // The named schemes' key colours (each is shaded dark to light on the server): shown as swatches.
   const PALETTES = [
     ["none", "As drawn", "No palette: the colours it comes back with"],
-    ["default", "Default: the game's palette", "Kept to the colours of the game's own art"],
-    ["reference", "The reference's colours", "Kept to the colours of the picture you chose"],
+    ["default", "Default: the game's palette", "Kept to the colours the game's own art uses (544: its reds, blues, greens and greys)",
+      ["#f70303", "#cf5b0e", "#e7b521", "#ffff39", "#9cf77b", "#01ca01", "#104239", "#5252ff", "#5200a5", "#520052", "#632942", "#e7e7ff", "#919191", "#4a4a4a"]],
+    ["reference", "The reference's colours", "Kept to the colours of the picture you chose (otherwise a reference gives only its shape)"],
     ["ember", "Ember", "", ["#c82818", "#f07818", "#fad250", "#5a4640"]],
     ["ice", "Ice", "", ["#286ec8", "#78c8f0", "#dcf0ff", "#6e7896"]],
     ["toxic", "Toxic", "", ["#3cb428", "#b4f03c", "#783ca0", "#465046"]],
@@ -1754,7 +1755,7 @@ window.ArmoryKit = (() => {
     // ---- the reference ----
     const on = el("input", { type: "checkbox" });
     const chosen = el("span", { class: "akguidechosen" });
-    const refRow = el("div", { class: "akguiderow" }, el("label", { class: "akguideon", title: "Draw it from one of the game's pictures or one of yours: it keeps that one's layout and colours" }, on, " Use a reference"), chosen);
+    const refRow = el("div", { class: "akguiderow" }, el("label", { class: "akguideon", title: "Draw it from one of the game's pictures or one of yours: it keeps that one's shape; your description says the colours (or pick The reference's colours)" }, on, " Use a reference"), chosen);
     const picker = el("div", { class: "akguidepicker" });
     if (kinds.length) box.append(refRow, picker);
     box.append(palRow);

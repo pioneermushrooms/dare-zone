@@ -85,7 +85,7 @@ def _guide_init(guide: Image.Image, size: int = 128) -> dict:
     return {"type": "base64", "base64": base64.b64encode(_encode(canvas, "PNG")).decode()}
 
 
-GUIDE_STRENGTH = 550  # how closely a drawing keeps to the reference it starts from (1-999): close, changed a little
+GUIDE_STRENGTH = 450  # how closely a drawing keeps to the reference's shape (1-999): close, with room for new colours
 
 
 def _pixel_lab_ship(
@@ -111,10 +111,12 @@ def _pixel_lab_ship(
         "no_background": True,
     }
     if creative and guide is not None:
-        # Use a reference: the picture the pilot chose guides the layout and colours.
+        # Use a reference: the picture the pilot chose guides the shape (the description, the colours).
         payload.update(init_image=_guide_init(guide), init_image_strength=GUIDE_STRENGTH)
     if not creative:
-        guide = _ship_plan_reference(description, variation=variation)
+        # A spaceship: from the pilot's reference when there is one, else a plain nose-up hull plan.
+        plan = guide is None
+        guide = _ship_plan_reference(description, variation=variation) if plan else guide
         payload.update(
             description=payload["description"] + (
                 " Preserve the overhead projection of the reference. Apply the requested "
@@ -127,8 +129,8 @@ def _pixel_lab_ship(
             init_image={
                 "type": "base64",
                 "base64": base64.b64encode(_encode(guide, "PNG")).decode(),
-            },
-            init_image_strength=700,
+            } if plan else _guide_init(guide),
+            init_image_strength=700 if plan else GUIDE_STRENGTH,
         )
     response = requests.post(
         API_URL,

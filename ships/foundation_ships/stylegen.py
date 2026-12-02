@@ -32,14 +32,6 @@ STYLE = (
     "invent a new silhouette. Seen from directly above, nose pointing straight up."
 )
 ORIGINAL = "An original design, not a copy of the reference ships. "
-# Use a reference: the pilot's chosen picture is the one style image, and here it should guide the
-# shape and colours too (a ship like this one, changed as described).
-GUIDED_STYLE = (
-    "Stay close to the reference sprite: keep its silhouette, colours, shading, outline and layout, "
-    "changed only a little toward the description. Tiny 36-pixel top-down space shooter art, seen from "
-    "directly above, nose pointing straight up."
-)
-GUIDED = "A spaceship that stays close to the reference sprite, changed a little toward this: "
 # A random brief draws one from each list, so batches differ in silhouette as well as paint.
 HULLS = [
     "agile interceptor", "heavy gunship", "long-range bomber", "stealthy recon scout",
@@ -100,49 +92,21 @@ def _refs(rng: random.Random, count: int) -> list[dict]:
         return out
 
 
-def guide_image(guide: Image.Image) -> dict:
-    """A reference picture as one 36x36 style image: shrunk to fit, or a small one (a 16-pixel bomb)
-    blown up by whole pixels, centred."""
-    img = guide.convert("RGBA")
-    box = img.getchannel("A").getbbox()
-    if box:
-        img = img.crop(box)
-    side = max(img.size)
-    if side > CELL:
-        k = CELL / side
-        img = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.LANCZOS)
-    elif side * 2 <= CELL:
-        k = CELL // side
-        img = img.resize((img.width * k, img.height * k), Image.NEAREST)
-    canvas = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
-    canvas.alpha_composite(img, ((CELL - img.width) // 2, (CELL - img.height) // 2))
-    buffer = io.BytesIO()
-    canvas.save(buffer, "PNG")
-    return {"image": {"type": "base64", "base64": base64.b64encode(buffer.getvalue()).decode()},
-            "width": CELL, "height": CELL}
-
-
 def draw_batch(
-    description: str, *, seed: int | None = None, refs: int | None = None, timeout: float = 420,
-    guide: Image.Image | None = None,
+    description: str, *, seed: int | None = None, refs: int | None = None, timeout: float = 420
 ) -> list[Image.Image]:
     """One PixelLab call: up to ~36 nose-up 36x36 ships for `description`, in the stock style.
 
     `refs` is how many stock ships to show as the style guide (1 or 2 by default, at random).
-    `guide` (Use a reference) is the pilot's chosen picture, shown alone and followed closely.
     """
     rng = random.Random(seed)
     headers = {"Authorization": f"Bearer {_key()}"}
-    if guide is not None:
-        body = {"style_images": [guide_image(guide)], "description": GUIDED + description,
-                "style_description": GUIDED_STYLE, "no_background": True}
-    else:
-        body = {
-            "style_images": _refs(rng, refs or rng.choice((1, 1, 2))),
-            "description": ORIGINAL + description,
-            "style_description": STYLE,
-            "no_background": True,
-        }
+    body = {
+        "style_images": _refs(rng, refs or rng.choice((1, 1, 2))),
+        "description": ORIGINAL + description,
+        "style_description": STYLE,
+        "no_background": True,
+    }
     response = requests.post(STYLE_URL, json=body, headers=headers, timeout=(10, 60))
     if response.status_code == 402:
         raise RuntimeError("PixelLab is out of credits.")

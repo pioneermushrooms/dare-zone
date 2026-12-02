@@ -204,18 +204,18 @@ def generate(body: dict) -> dict:
     guide = _guide(body, "ship")
     palette = _palette(body, guide)
 
-    if not creative:
-        # A spacecraft: drawn in the stock ships' style, in batches (a reference: in its style).
-        if guide is None and palette[0] is None:
+    if not creative and guide is None:
+        # A spacecraft: drawn in the stock ships' style, in batches.
+        if palette[0] is None:
             tries = designer.Tries(prompt=prompt)
         else:
-            tries = designer.Tries(
-                prompt=prompt, draw_fn=lambda brief: designer.draw(brief, guide=guide),
-                files_fn=lambda sprite: _snap_ship(designer.sheet_files(sprite), palette),
-            )
+            tries = designer.Tries(prompt=prompt, files_fn=lambda sprite: _snap_ship(designer.sheet_files(sprite), palette))
         return _next(tries, _keep(tries))
 
-    # Any subject: Maigent's PixelLab path (the stock ships are no style guide for a dragon).
+    # Any subject (Maigent's PixelLab path: the stock ships are no style guide for a dragon), or a spacecraft
+    # over a reference: one drawing that starts from the reference. The reference gives the shape and
+    # shading; the description the colours (the reference's own only when they are the palette asked for).
+    drawn_from = guide if guide is None or body.get("palette") == "reference" else palettes.shape_only(guide)
     if not _paid.acquire(blocking=False):
         raise Refused(429, "Another ship is being drawn. Try again in a few seconds.")
     try:
@@ -225,7 +225,7 @@ def generate(body: dict) -> dict:
         _next_paid = time.monotonic() + PAID_GAP_SECONDS
         try:
             files, _ = shipgen.generate_ship(
-                prompt, variation=body.get("variation") is True, creative=creative, guide=guide
+                prompt, variation=body.get("variation") is True, creative=creative, guide=drawn_from
             )
             files = _snap_ship(files, palette)
         except (ValueError, RuntimeError) as exc:
@@ -366,6 +366,8 @@ def graphic(body: dict) -> dict:
             reference = graphics.reference_cell(kind, graphics.load_template(ref) if ref else tpl, look.rows)
         guide = _guide(body, kind)
         palette = _palette(body, guide, tpl)
+        if guide is not None and body.get("palette") != "reference":
+            guide = palettes.shape_only(guide)  # its shape and shading; the description says the colours
         tries = _graphic_tries(kind, prompt, template, look, reference, guide, palette)
         return _next_graphic(tries, _keep(tries))
     except graphics.GraphicError as exc:

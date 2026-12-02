@@ -1229,9 +1229,9 @@ CLEAN_PROMPT = (
     "No text, no frame, no grid, no scenery, no shadow."
 )
 REFERENCE_STRENGTH = 300  # how closely a Use a reference drawing keeps to the picture it starts from (1-999)
-# The new-picture window's Use a reference: the reference is the base and the description changes it a
-# little, so the result stays close to the reference ("a white cat" over a red ship: that ship, cat-like).
-GUIDE_STRENGTH = 550
+# The new-picture window's Use a reference: the reference gives the shape and shading (sent without its
+# colours unless they are the palette), the description changes it and says the colours.
+GUIDE_STRENGTH = 450
 
 
 def reference_cell(kind: str, sheet: Image.Image, rows=None) -> Image.Image:
