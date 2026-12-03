@@ -9,11 +9,11 @@
 | `bash deploy/test-live-guard.sh` | The deploy guard: no rollback of live commits, hand-changed files, lock |
 | `bash tools/check-site.sh` | Site install list, font links, client cache buster |
 | `bash tools/test-sync-tutorial-vectors.sh` | `tools/sync-tutorial-vectors.sh` only copies into a dare-client task worktree |
+| `cd ships && python -m unittest` | Ship, tile and graphics generators (`pip install -r requirements.txt`) |
 
-Checkout needs the submodule: `git submodule update --init --recursive`. CI uses .NET 9 and Node 24.
+Checkout needs the submodule: `git submodule update --init --recursive`. CI uses .NET 9, Node 24 and Python 3.12.
 
-Not yet in CI (run them when you touch these folders): `cd ships && python3 -m unittest`
-(`pip install -r requirements.txt`), `cd voice && python3 -m pytest`.
+Not yet in CI (run it when you touch that folder): `cd voice && python3 -m pytest`.
 
 ## Writing tests
 
