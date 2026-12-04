@@ -148,7 +148,8 @@ run rule); each part keeps today's single-`game.lua` arenas working.
   another sees, and an overrun switches off only the script that overran.
 - [ ] Saved data is keyed by (arena, script, pilot), with per-script and per-arena caps; tests show two
   scripts can't read or overwrite each other's data. Existing rows (data, state, lock) migrate to the
-  script `game`, and the draft-becomes-arena move (`MoveScriptRows`) works per script.
+  script `game` (idempotent: safe to run at every start), and the draft-becomes-arena move
+  (`MoveScriptRows`) works per script.
 - [ ] Messages, HUD, banners, `pay()` and script time are one budget per arena, held by a shared object
   (today each `ArenaScript` counts its own); tested with two scripts. An overrun is charged to the
   script whose own call went over its per-call budget, or, for the per-second total, to the script
@@ -160,7 +161,8 @@ run rule); each part keeps today's single-`game.lua` arenas working.
   that needs a typed confirmation when the arena isn't a draft or the data is over 4 KB or 10 pilots:
   `<arena>/<script>` (for example `skyrace/game`), so the arena's name is always part of it.
 - [ ] Deleted data and a daily copy of each script's data are kept 7 days; a staff command restores
-  either into the script (tested).
+  either into the script (tested); a restore that would go over the script's or the arena's cap is
+  refused with the sizes, never cut short.
 - [ ] Data export: one JSON per script (arena data and every pilot's).
 - [ ] Publish carries every script with the Save compile check and a hash record per script; the public
   run rule, public limits, `PublicScripts` and the ranked-arena rule as above.
