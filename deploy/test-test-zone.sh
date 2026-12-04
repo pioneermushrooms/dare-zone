@@ -231,6 +231,11 @@ check "dry run changed nothing on the server" '[ "$(srv_snapshot)" = "$before" ]
 printf '%s\tfailure\n' "test (ubuntu-latest)" > "$H/ci/$SRV1"
 expect refused "WOULD REFUSE: CI check 'test (ubuntu-latest)' did not pass" "dry run reports a red CI" -- "${DT[@]}" --by t1 --dry-run
 expect refused "did not pass" "red CI refused"                    -- "${DT[@]}" --by t1 --first-deploy
+printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (windows-latest)" docs deny > "$H/ci/$SRV1"; printf 'test (macos-latest)\tcancelled\n' >> "$H/ci/$SRV1"
+expect ok "note (not required): CI check 'test (macos-latest)' did not pass" "a cancelled macOS job is reported, not required" -- "${DT[@]}" --by t1 --dry-run
+check "and not also reported as passed" '! sed -n "/checks: oss-server/,/DRY RUN/p" <<<"$LAST_OUT" | grep -q "macos-latest.* passed"'
+printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (windows-latest)" docs > "$H/ci/$SRV1"
+expect refused "WOULD REFUSE: CI check 'deny' has not run" "a missing required check still refuses" -- "${DT[@]}" --by t1 --dry-run
 rm "$H/ci/$SRV1"
 expect refused "no live record" "no record and no --first-deploy" -- "${DT[@]}" --by t1
 echo 10.9.9.9 > "$FAKE/dns"
