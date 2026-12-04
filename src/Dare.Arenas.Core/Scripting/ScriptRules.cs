@@ -39,6 +39,11 @@ public static class ScriptRules
         return forRead ? new(pub, ScriptProblem.None, ReadOnly: true) : new(null, ScriptProblem.Public);
     }
 
+    /// <summary>Resolve for one action: only a read may see a public arena (read-only); saving, switching and wiping are refused there.</summary>
+    public static ScriptTarget ResolveFor(ScriptAction action, string? raw, Func<string, bool> hasDraft, Func<string, bool> hasArena,
+        Func<string, bool> isPrivate) =>
+        Resolve(raw, hasDraft, hasArena, isPrivate, forRead: action == ScriptAction.Read);
+
     /// <summary>
     /// Wiping a draft's saved data needs nothing more; wiping a private arena's (its real data: there is no other copy) needs the
     /// arena's name typed. Null when it may go ahead.

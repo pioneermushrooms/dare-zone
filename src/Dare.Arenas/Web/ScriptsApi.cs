@@ -49,11 +49,10 @@ internal sealed partial class WebServer
         draft = "";
         publicArena = false;
         var roles = _m.WebRolesFor(player);
-        var target = ScriptRules.Resolve(arena,
+        var target = ScriptRules.ResolveFor(action, arena,
             d => Pick(roles, d) is not null,
             a => Pick(roles, a) is not null,
-            a => _m.WebStore.IsPrivate(a),
-            forRead: action == ScriptAction.Read);
+            a => _m.WebStore.IsPrivate(a));
         if (target.Name is not { } name)
             return target.Problem switch
             {
