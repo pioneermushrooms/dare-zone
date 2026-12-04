@@ -38,6 +38,8 @@ jobs:
         run: node --test tests/js/*.test.js
       - name: Deploy guard tests
         run: bash deploy/test-live-guard.sh
+      - name: Test zone deploy tests
+        run: bash deploy/test-test-zone.sh
       - name: Site checks
         run: bash tools/check-site.sh
       - name: Tutorial vector sync guard

@@ -1,0 +1,407 @@
+#!/bin/bash
+# Installs the Open SubSpace template test zone ("Wormhole") and its browser page on the Foundation
+# server, beside the Dare zone. Runs ON the server as root; deploy/deploy-test-zone.sh copies a staging
+# folder there and calls this script. Safe to re-run.
+#
+#   remote-install-test-zone.sh <stageDir> --host <name> [--name <zone name>] [--ship-visual "<spec>"]...
+#   remote-install-test-zone.sh <stageDir> --host <name> --print-config
+#       prints the Caddy block and the units it would install, and changes nothing (any machine)
+#
+# <stageDir> holds bin/oss-server (Linux x86-64 release build), kit/ (oss-server's deploy/test-zone at
+# the deployed commit), packs/ (the pack zips to offer), play/ (the browser page with its config.json)
+# and deploy/ (this folder).
+#
+# It owns only these, and touches nothing of the Dare zone (unit subspace, UDP 5000/5001, its gateway
+# on UDP 4443, 127.0.0.1:8088, /opt/subspace, /var/www/foundation):
+#   /opt/oss-test-zone/bin/oss-server, /opt/oss-test-zone/gateway/   the binary, the gateway and its venv
+#   /var/lib/oss-test-zone/zone                                        the zone (settings, scores, keys)
+#   /var/www/oss-test-zone/play                                        the page (and the live record)
+#   /etc/systemd/system/oss-test-zone{,-gateway}.service               the two units
+#   the block between "# BEGIN oss-test-zone ..." and "# END oss-test-zone" in the Caddyfile
+#
+# What it does, in order:
+#  0. preflight: --host resolves only to addresses of this machine (DNS first, DNS-only: a proxied
+#     record carries no UDP, and Caddy gets no certificate); UDP 5400, 5401, 4543 and TCP 5400 are free
+#     or held by the test zone's own units; no other Caddy site block for --host; python3 3.10+; the
+#     staged files are complete; notes the Dare zone's process (unit subspace) and whether it answers
+#  1. backs up everything it may change to /root/backup-test-zone-<utc timestamp>/
+#  2. the binary, the user oss-test-zone, the zone: on first install the kit's prepare-zone.sh writes
+#     it (port 5400, the packs offered, --name, --ship-visual); afterwards only the pack zips are added
+#     and [Packs] Optional is set to the staged packs (settings, passwords, data, ship visuals kept)
+#  3. the page, the gateway files (a new venv only when requirements.txt changed)
+#  4. Caddy: the marked block for --host (from the kit's Caddyfile) added or replaced; nothing else in
+#     the Caddyfile changes (checked); validated before it is installed, then caddy reloaded; waits for
+#     Caddy's certificate for --host (the gateway serves WebTransport with it)
+#  5. the units (the gateway's with that certificate and https://<host> filled in), restarts both and
+#     requires: both active, the zone answering pings on 5401, the gateway on UDP 4543, the page and
+#     config.json served; and the Dare zone still the same process, answering as before.
+#     Otherwise (or on any error from step 2 on) it rolls everything back.
+#
+# Never deletes the zone directory. Keeps the 3 newest staging folders (test-zone-deploy-*).
+#
+# Test seams (production defaults): DEPLOY_LOCK_CHECK, OPT, VARLIB, WWW, UNIT_DIR, CADDYFILE, CADDY_DATA,
+# BACKUP_ROOT, ZONE_PING_CMD, DARE_PING_CMD, GATEWAY_VENV_CMD, HEALTH_TRIES, HEALTH_SLEEP, CERT_WAIT,
+# ZONE_USER, PROC.
+set -Eeuo pipefail
+
+usage() { sed -n '6,8p' "$0" >&2; exit 2; }
+[ $# -ge 1 ] || usage
+STAGE=$(cd "$1" && pwd); shift
+HOST="" NAME="Wormhole" PRINT=0
+VISUALS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --host) [ $# -ge 2 ] || usage; HOST=$2; shift 2 ;;
+    --name) [ $# -ge 2 ] || usage; NAME=$2; shift 2 ;;
+    --ship-visual) [ $# -ge 2 ] || usage; VISUALS+=("$2"); shift 2 ;;
+    --print-config) PRINT=1; shift ;;
+    *) echo "unknown option $1" >&2; usage ;;
+  esac
+done
+die() { echo "ERROR: $*" >&2; exit 1; }
+step() { echo; echo "== $*"; }
+# a plain DNS name, lower case: it goes into the Caddyfile and a unit file
+[[ $HOST =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "--host '$HOST' is not a plain host name"
+
+# Only a guarded deploy may install (it holds the deploy lock: deploy/live-guard.sh).
+DEPLOY_LOCK_FILE=${DEPLOY_LOCK_FILE:-/var/lock/foundation-deploy.lock}
+if [ "$PRINT" = 0 ] && [ "${DEPLOY_LOCK_CHECK:-1}" = 1 ] && flock -n "$DEPLOY_LOCK_FILE" true; then
+  echo "Refused: no deploy holds $DEPLOY_LOCK_FILE. Deploy from your Mac with deploy/deploy-test-zone.sh (see deploy/README.md)." >&2
+  exit 1
+fi
+
+OPT=${OPT:-/opt/oss-test-zone}
+VARLIB=${VARLIB:-/var/lib/oss-test-zone}
+WWW=${WWW:-/var/www/oss-test-zone}
+UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
+CADDYFILE=${CADDYFILE:-/etc/caddy/Caddyfile}
+CADDY_DATA=${CADDY_DATA:-/var/lib/caddy}
+BACKUP_ROOT=${BACKUP_ROOT:-/root}
+ZONE_USER=${ZONE_USER:-oss-test-zone}
+PROC=${PROC:-/proc}
+HEALTH_TRIES=${HEALTH_TRIES:-30}
+HEALTH_SLEEP=${HEALTH_SLEEP:-2}
+CERT_WAIT=${CERT_WAIT:-120}
+GAME_PORT=5400 PING_PORT=5401 GATEWAY_PORT=4543
+UNIT=oss-test-zone GW_UNIT=oss-test-zone-gateway
+DARE_UNIT=subspace
+BEGIN="# BEGIN oss-test-zone (dare-zone deploy/remote-install-test-zone.sh; do not edit by hand)"
+END="# END oss-test-zone"
+KIT=$STAGE/kit
+
+# ---- what it installs (also printed by --print-config, and so by the deploy's --dry-run) --
+# caddy_block: the kit's Caddyfile for --host, between the markers; / goes to /play/
+caddy_block() {
+  echo "$BEGIN"
+  awk -v host="$HOST" -v www="$WWW/play" '
+    /^[ \t]*#/ || /^[ \t]*$/ { next }
+    { gsub(/test\.example\.org/, host); gsub(/\/var\/www\/oss-test-zone\/play/, www) }
+    !opened && $1 == host && $2 == "{" { print; print "\tredir / /play/ 302"; opened = 1; next }
+    { print }' "$KIT/Caddyfile"
+  echo "$END"
+}
+# gateway_unit <cert path>: the kit's unit with the certificate and the page's origin filled in
+gateway_unit() {
+  local crt=$1
+  awk -v crt="$crt" -v key="${crt%.crt}.key" -v origin="https://$HOST" -v opt="$OPT" '
+    /^LoadCredential=cert\.pem:/ { print "LoadCredential=cert.pem:" crt; next }
+    /^LoadCredential=key\.pem:/ { print "LoadCredential=key.pem:" key; next }
+    /^Environment=GATEWAY_ORIGIN=/ { print "Environment=GATEWAY_ORIGIN=" origin; next }
+    { gsub(/\/opt\/oss-test-zone/, opt); print }' "$KIT/gateway/oss-test-zone-gateway.service"
+}
+zone_unit() { sed -e "s#/opt/oss-test-zone#$OPT#g" -e "s#/var/lib/oss-test-zone#$VARLIB#g" "$KIT/oss-test-zone.service"; }
+CERT_GLOB="$CADDY_DATA/.local/share/caddy/certificates/*/$HOST/$HOST.crt"
+
+for f in Caddyfile oss-test-zone.service gateway/oss-test-zone-gateway.service gateway/gateway.py gateway/requirements.txt prepare-zone.sh; do
+  [ -f "$KIT/$f" ] || die "the staged kit has no $f"
+done
+grep -q 'test\.example\.org {' "$KIT/Caddyfile" || die "the kit's Caddyfile has no 'test.example.org {' block to fill in"
+gw=$KIT/gateway/oss-test-zone-gateway.service
+[ "$(grep -c '^LoadCredential=\(cert\|key\)\.pem:' "$gw")" = 2 ] && grep -q '^Environment=GATEWAY_ORIGIN=' "$gw" &&
+  grep -qx "Environment=GATEWAY_ZONE=127.0.0.1:$GAME_PORT" "$gw" && grep -qx "Environment=GATEWAY_PORT=$GATEWAY_PORT" "$gw" ||
+  die "the kit's gateway unit is not the shape this script fills in (2 LoadCredential, GATEWAY_ORIGIN, zone 127.0.0.1:$GAME_PORT, port $GATEWAY_PORT)"
+
+if [ "$PRINT" = 1 ]; then
+  echo "---- Caddyfile: this block, appended (an older marked block is replaced; nothing else changes)"; caddy_block
+  echo "---- $UNIT_DIR/$UNIT.service"; zone_unit
+  echo "---- $UNIT_DIR/$GW_UNIT.service (the certificate is the one Caddy gets for $HOST)"
+  gateway_unit "$CERT_GLOB"
+  exit 0
+fi
+
+TS=$(date -u +%Y%m%d-%H%M%S)
+BACKUP=$BACKUP_ROOT/backup-test-zone-$TS
+n=2; while [ -e "$BACKUP" ]; do BACKUP=$BACKUP_ROOT/backup-test-zone-$TS-$n; n=$((n + 1)); done
+
+# ---- helpers ------------------------------------------------------------------------------
+udp_ping() { # <port>: the zone's player count, or "unknown"
+  python3 - "$1" <<'EOF' 2>/dev/null || echo unknown
+import socket, struct, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+s.sendto(struct.pack("<I", 4242), ("127.0.0.1", int(sys.argv[1])))
+print(struct.unpack("<I", s.recv(64)[:4])[0])
+EOF
+}
+zone_ping() { if [ -n "${ZONE_PING_CMD:-}" ]; then bash -c "$ZONE_PING_CMD"; else udp_ping "$PING_PORT"; fi; }
+dare_ping() { if [ -n "${DARE_PING_CMD:-}" ]; then bash -c "$DARE_PING_CMD"; else udp_ping 5001; fi; }
+main_pid() { systemctl show -p MainPID --value "$1" 2>/dev/null || echo 0; }
+# port_holders <tcp|udp> <port>: pids listening there, one per line
+port_holders() {
+  local flag=-Hlunp; [ "$1" = tcp ] && flag=-Hltnp
+  { ss "$flag" "sport = :$2" 2>/dev/null || true; } | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true
+}
+# cgroup_unit <pid>: the systemd unit a process belongs to ("" if none)
+cgroup_unit() { sed -n 's#.*/\([^/]*\.service\)$#\1#p' "$PROC/$1/cgroup" 2>/dev/null | head -1; }
+# caddy_without_block <file>: the file without the marked block, other lines byte for byte
+caddy_without_block() {
+  awk -v b="$BEGIN" -v e="$END" '$0 == b { skip = 1; next } skip && $0 == e { skip = 0; next } !skip' "$1"
+}
+# trim_end: drops trailing blank lines
+trim_end() { awk '/^[ \t]*$/ { held = held $0 "\n"; next } { printf "%s", held; held = ""; print }'; }
+find_cert() { local c; for c in $CERT_GLOB; do [ -s "$c" ] && [ -s "${c%.crt}.key" ] && { echo "$c"; return 0; }; done; return 1; }
+
+FIRST=1; [ -f "$VARLIB/zone/conf/global.conf" ] && FIRST=0
+HAD_BIN=0; [ -f "$OPT/bin/oss-server" ] && HAD_BIN=1
+HAD_UNITS=0; [ -f "$UNIT_DIR/$UNIT.service" ] && HAD_UNITS=1
+HAD_PLAY=0; [ -d "$WWW/play" ] && HAD_PLAY=1
+HAD_GATEWAY=0; [ -d "$OPT/gateway" ] && HAD_GATEWAY=1
+STARTED=$(date '+%Y-%m-%d %H:%M:%S')
+
+restore_commands() {
+  cat >&2 <<EOF
+  Backup: $BACKUP
+  Restore by hand (on this server), then: systemctl daemon-reload && systemctl restart $UNIT $GW_UNIT
+    cat $BACKUP/Caddyfile > $CADDYFILE && caddy validate --config $CADDYFILE --adapter caddyfile && systemctl reload caddy
+    [ -f $BACKUP/oss-server ] && install -m 0755 $BACKUP/oss-server $OPT/bin/oss-server
+    [ -d $BACKUP/play ] && { rm -rf $WWW/play && cp -a $BACKUP/play $WWW/play; }
+    [ -d $BACKUP/gateway ] && { rm -rf $OPT/gateway && cp -a $BACKUP/gateway $OPT/gateway; }
+    [ -d $BACKUP/units ] && cp -a $BACKUP/units/. $UNIT_DIR/
+    [ -f $BACKUP/global.conf ] && cat $BACKUP/global.conf > $VARLIB/zone/conf/global.conf
+  This install does not touch the Dare zone; check it anyway: systemctl status $DARE_UNIT
+EOF
+}
+
+rollback() {
+  trap - ERR
+  echo >&2
+  echo "!!!! THE TEST ZONE DID NOT COME UP - rolling back: $*" >&2
+  cat "$BACKUP/Caddyfile" > "$CADDYFILE"
+  if caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1 && systemctl reload caddy; then
+    echo "restored the Caddyfile and reloaded caddy" >&2
+  else
+    echo "!!!! could not validate/reload the restored Caddyfile - check $CADDYFILE by hand NOW (the Dare site uses it)" >&2
+  fi
+  if [ "$HAD_BIN" = 1 ]; then install -m 0755 "$BACKUP/oss-server" "$OPT/bin/oss-server"; else rm -f "$OPT/bin/oss-server"; fi
+  rm -rf "$WWW/play"; if [ "$HAD_PLAY" = 1 ]; then cp -a "$BACKUP/play" "$WWW/play"; fi
+  rm -rf "$OPT/gateway"; if [ "$HAD_GATEWAY" = 1 ]; then cp -a "$BACKUP/gateway" "$OPT/gateway"; fi
+  if [ -f "$BACKUP/global.conf" ]; then cat "$BACKUP/global.conf" > "$VARLIB/zone/conf/global.conf"; fi
+  if [ "$HAD_UNITS" = 1 ]; then
+    cp -a "$BACKUP/units/." "$UNIT_DIR/"
+    systemctl daemon-reload
+    systemctl restart "$UNIT" "$GW_UNIT" || true
+    echo "restored the previous binary, page, gateway, units and pack settings; restarted both units" >&2
+    echo "  $UNIT: $(systemctl is-active "$UNIT" || true), $GW_UNIT: $(systemctl is-active "$GW_UNIT" || true), pings: $(zone_ping)" >&2
+  else
+    systemctl disable --now "$GW_UNIT" "$UNIT" >/dev/null 2>&1 || true
+    rm -f "$UNIT_DIR/$UNIT.service" "$UNIT_DIR/$GW_UNIT.service"
+    systemctl daemon-reload
+    echo "first install: stopped and removed both units, the binary, the page and the gateway." >&2
+    echo "  The zone directory $VARLIB/zone is kept (the next install reuses it)." >&2
+  fi
+  journalctl -u "$UNIT" -u "$GW_UNIT" --since "$STARTED" --no-pager -o cat 2>/dev/null | tail -30 >&2 || true
+  restore_commands
+  exit 1
+}
+on_err() {
+  local code=$? line=$1
+  trap - ERR
+  echo "!!!! remote-install-test-zone.sh failed (exit $code, line $line)" >&2
+  rollback "error at line $line"
+}
+
+# ---- 0. preflight -------------------------------------------------------------------------
+step "preflight"
+[ -x "$STAGE/bin/oss-server" ] || die "$STAGE/bin/oss-server is missing or not executable"
+[ -f "$STAGE/play/index.html" ] && [ -f "$STAGE/play/config.json" ] || die "$STAGE/play is incomplete"
+compgen -G "$STAGE/packs/*.zip" >/dev/null || die "$STAGE/packs has no pack zips"
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || die "the gateway needs python3 3.10 or newer"
+command -v caddy >/dev/null || die "no caddy"
+command -v unzip >/dev/null || die "no unzip (the packs are read with it)"
+# DNS: the name must point here, unproxied (UDP and Caddy's certificate)
+addrs=$(getent ahosts "$HOST" | awk '{print $1}' | sort -u || true)
+[ -n "$addrs" ] || die "$HOST does not resolve. Add its DNS record first (A to this server, DNS only)."
+local_addrs=$(ip -o addr show | awk '{sub(/\/.*/, "", $4); print $4}')
+for a in $addrs; do
+  grep -qxF "$a" <<<"$local_addrs" || die "$HOST resolves to $a, which is not an address of this machine (a proxied record carries no UDP: make it DNS only)"
+done
+echo "DNS: $HOST -> $(tr '\n' ' ' <<<"$addrs")(this machine)"
+for p in "udp $GAME_PORT" "udp $PING_PORT" "udp $GATEWAY_PORT" "tcp $GAME_PORT"; do
+  # shellcheck disable=SC2086  # $p is "<proto> <port>", two arguments
+  for pid in $(port_holders $p); do
+    u=$(cgroup_unit "$pid")
+    case "$u" in
+      "$UNIT.service"|"$GW_UNIT.service") ;;
+      *) die "${p% *} port ${p#* } is in use by pid $pid (${u:-no unit}), not by the test zone; it must not share a port with another service" ;;
+    esac
+  done
+done
+echo "ports: UDP $GAME_PORT, $PING_PORT, $GATEWAY_PORT and TCP $GAME_PORT are free or the test zone's own"
+nb=$(grep -cxF "$BEGIN" "$CADDYFILE" || true); ne=$(grep -cxF "$END" "$CADDYFILE" || true)
+[ "$nb" = "$ne" ] && [ "$nb" -le 1 ] || die "$CADDYFILE has the test zone's markers more than once or unpaired; fix it by hand"
+if caddy_without_block "$CADDYFILE" | awk -v h="$HOST" '{ for (i = 1; i <= NF; i++) { t = $i; sub(/,$/, "", t); sub(/^https?:\/\//, "", t); if (t == h) f = 1 } } END { exit !f }'; then
+  die "$CADDYFILE already names $HOST outside the test zone's block; that block is not this script's to replace"
+fi
+DARE_PID=$(main_pid "$DARE_UNIT")
+DARE_PING=$(dare_ping)
+echo "Dare zone: $DARE_UNIT pid ${DARE_PID:-0}, pings: $DARE_PING (checked again at the end)"
+echo "first install: $([ "$FIRST" = 1 ] && echo yes || echo "no (the zone in $VARLIB/zone is kept)")"
+
+# ---- 1. backup ----------------------------------------------------------------------------
+step "backup to $BACKUP"
+mkdir -p "$BACKUP"
+cp -a "$CADDYFILE" "$BACKUP/Caddyfile"
+if [ "$HAD_BIN" = 1 ]; then cp -a "$OPT/bin/oss-server" "$BACKUP/oss-server"; fi
+if [ "$HAD_PLAY" = 1 ]; then cp -a "$WWW/play" "$BACKUP/play"; fi
+if [ "$HAD_GATEWAY" = 1 ]; then cp -a "$OPT/gateway" "$BACKUP/gateway"; fi
+if [ "$HAD_UNITS" = 1 ]; then
+  mkdir -p "$BACKUP/units"
+  for u in "$UNIT" "$GW_UNIT"; do if [ -f "$UNIT_DIR/$u.service" ]; then cp -a "$UNIT_DIR/$u.service" "$BACKUP/units/"; fi; done
+fi
+if [ "$FIRST" = 0 ]; then cp -a "$VARLIB/zone/conf/global.conf" "$BACKUP/global.conf"; fi
+echo "$BACKUP" > "$BACKUP_ROOT/backup-test-zone-latest"
+ls "$BACKUP" | sed 's/^/  /'
+
+trap 'on_err $LINENO' ERR
+
+# ---- 2. binary, user, zone ----------------------------------------------------------------
+step "binary and zone"
+install -d -m 0755 "$OPT/bin"
+install -m 0755 "$STAGE/bin/oss-server" "$OPT/bin/oss-server.new"
+mv -f "$OPT/bin/oss-server.new" "$OPT/bin/oss-server"
+echo "installed $OPT/bin/oss-server"
+if ! id -u "$ZONE_USER" >/dev/null 2>&1; then
+  useradd --system --home-dir "$VARLIB" --shell /usr/sbin/nologin "$ZONE_USER"
+  echo "created the user $ZONE_USER"
+fi
+install -d -m 0750 "$VARLIB"
+if [ "$FIRST" = 1 ]; then
+  args=(--server "$OPT/bin/oss-server" --packs "$STAGE/packs" --name "$NAME" --port "$GAME_PORT")
+  for v in ${VISUALS[@]+"${VISUALS[@]}"}; do args+=(--ship-visual "$v"); done
+  bash "$KIT/prepare-zone.sh" "${args[@]}" "$VARLIB/zone"
+else
+  # the zone keeps its settings; only the offered packs follow the deploy
+  offered=""
+  mkdir -p "$VARLIB/zone/packs"
+  for zip in "$STAGE/packs/"*.zip; do
+    m=$(unzip -p "$zip" manifest.toml)
+    id=$(sed -n 's/^pack_id = "\([a-z0-9.-]*\)"$/\1/p' <<<"$m")
+    ver=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' <<<"$m")
+    [ -n "$id" ] && [ -n "$ver" ] || { echo "no pack_id or version in $zip" >&2; false; }
+    cp "$zip" "$VARLIB/zone/packs/$id-$ver.zip"
+    offered="${offered:+$offered, }$id $ver"
+  done
+  conf=$VARLIB/zone/conf/global.conf
+  awk -v v="$offered" '
+    /^\[/ { s = $0; gsub(/^\[[ \t]*|[ \t]*\].*$/, "", s); sec = tolower(s) }
+    sec == "packs" && /^Optional[ \t]*=/ { print "Optional = " v; done = 1; next }
+    { print }
+    END { if (!done) exit 3 }' "$conf" > "$conf.new" || { rm -f "$conf.new"; echo "no [Packs] Optional in $conf" >&2; false; }
+  cat "$conf.new" > "$conf"; rm -f "$conf.new"
+  echo "zone kept; [Packs] Optional = $offered"
+  [ ${#VISUALS[@]} -eq 0 ] || echo "note: --ship-visual applies on first install only; the zone's arena.conf is kept"
+fi
+chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"
+
+# ---- 3. page and gateway files ------------------------------------------------------------
+step "page ($WWW/play) and gateway files ($OPT/gateway)"
+install -d -m 0755 "$WWW"
+rm -rf "$WWW/play.new" "$WWW/play.old"
+cp -R "$STAGE/play" "$WWW/play.new"; chmod -R a+rX "$WWW/play.new"
+if [ -d "$WWW/play" ]; then mv "$WWW/play" "$WWW/play.old"; fi
+mv "$WWW/play.new" "$WWW/play"; rm -rf "$WWW/play.old"
+echo "page installed ($(find "$WWW/play" -type f | wc -l | tr -d ' ') files)"
+install -d -m 0755 "$OPT/gateway"
+install -m 0644 "$KIT/gateway/gateway.py" "$OPT/gateway/gateway.py"
+if [ -x "$OPT/gateway/.venv/bin/python" ] && cmp -s "$KIT/gateway/requirements.txt" "$OPT/gateway/requirements.txt"; then
+  echo "gateway venv kept (requirements.txt unchanged)"
+else
+  rm -rf "$OPT/gateway/.venv.new"
+  if [ -n "${GATEWAY_VENV_CMD:-}" ]; then bash -c "$GATEWAY_VENV_CMD" _ "$OPT/gateway/.venv.new" "$KIT/gateway/requirements.txt"
+  else
+    python3 -m venv "$OPT/gateway/.venv.new"
+    "$OPT/gateway/.venv.new/bin/pip" install -q -r "$KIT/gateway/requirements.txt"
+  fi
+  rm -rf "$OPT/gateway/.venv"; mv "$OPT/gateway/.venv.new" "$OPT/gateway/.venv"
+  echo "gateway venv made from requirements.txt ($(tr '\n' ' ' < "$KIT/gateway/requirements.txt"))"
+fi
+install -m 0644 "$KIT/gateway/requirements.txt" "$OPT/gateway/requirements.txt"
+
+# ---- 4. caddy -----------------------------------------------------------------------------
+step "caddy ($CADDYFILE)"
+tmp=$(mktemp)
+{ caddy_without_block "$CADDYFILE" | trim_end; echo; caddy_block; } > "$tmp"
+# nothing outside the block may change
+cmp -s <(caddy_without_block "$CADDYFILE" | trim_end) <(caddy_without_block "$tmp" | trim_end) ||
+  { rm -f "$tmp"; echo "the new Caddyfile changes lines outside the test zone's block; not installed" >&2; false; }
+if ! caddy validate --config "$tmp" --adapter caddyfile >/dev/null 2>&1; then
+  caddy validate --config "$tmp" --adapter caddyfile || true; rm -f "$tmp"
+  echo "new Caddyfile does not validate; not installed" >&2; false
+fi
+cat "$tmp" > "$CADDYFILE"; rm -f "$tmp"
+systemctl reload caddy
+echo "caddy reloaded with the block for $HOST: $(systemctl is-active caddy || true)"
+CERT=""
+for ((i = 0; i < CERT_WAIT; i += 2)); do
+  CERT=$(find_cert) && break
+  curl -s -o /dev/null --max-time 5 --resolve "$HOST:443:127.0.0.1" "https://$HOST/play/" || true   # makes Caddy ask for it
+  sleep 2
+done
+[ -n "$CERT" ] || rollback "no certificate for $HOST from Caddy after ${CERT_WAIT}s (DNS record missing or proxied? ports 80/443 closed?)"
+echo "certificate: $CERT"
+
+# ---- 5. units, restart, health ------------------------------------------------------------
+step "units and restart"
+zone_unit > "$UNIT_DIR/$UNIT.service"
+gateway_unit "$CERT" > "$UNIT_DIR/$GW_UNIT.service"
+chmod 644 "$UNIT_DIR/$UNIT.service" "$UNIT_DIR/$GW_UNIT.service"
+systemctl daemon-reload
+systemctl enable "$UNIT" "$GW_UNIT" >/dev/null 2>&1
+systemctl restart "$UNIT"
+systemctl restart "$GW_UNIT"
+trap - ERR
+
+healthy=0
+for ((i = 0; i < HEALTH_TRIES; i++)); do
+  if [ "$(systemctl is-active "$UNIT" || true)" = active ] && [ "$(systemctl is-active "$GW_UNIT" || true)" = active ] &&
+     [ "$(zone_ping)" != unknown ] && [ -n "$(port_holders udp "$GATEWAY_PORT")" ]; then healthy=1; break; fi
+  sleep "$HEALTH_SLEEP"
+done
+[ "$healthy" = 1 ] || rollback "$UNIT $(systemctl is-active "$UNIT" || true), $GW_UNIT $(systemctl is-active "$GW_UNIT" || true), pings $(zone_ping), UDP $GATEWAY_PORT $([ -n "$(port_holders udp "$GATEWAY_PORT")" ] && echo listening || echo closed)"
+echo "zone: active, answers pings ($(zone_ping) players); gateway: active, UDP $GATEWAY_PORT listening"
+for path in /play/ /play/config.json; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$HOST:443:127.0.0.1" "https://$HOST$path" || true)
+  echo "https://$HOST$path (from here): $code"
+  [ "$code" = 200 ] || rollback "https://$HOST$path answered '$code', not 200"
+done
+
+# the Dare zone must not have noticed
+dare_pid_now=$(main_pid "$DARE_UNIT")
+if [ "$dare_pid_now" != "$DARE_PID" ] || { [ "$DARE_PING" != unknown ] && [ "$(dare_ping)" = unknown ]; }; then
+  echo "!!!! THE DARE ZONE CHANGED DURING THIS INSTALL: $DARE_UNIT pid $DARE_PID -> $dare_pid_now, pings $(dare_ping)." >&2
+  echo "!!!! This install does not touch it; check it NOW: systemctl status $DARE_UNIT" >&2
+  rollback "the Dare zone changed"
+fi
+echo "Dare zone untouched: $DARE_UNIT pid $dare_pid_now, pings $(dare_ping)"
+[ "$FIRST" = 0 ] || echo "the zone password: journalctl -u $UNIT | grep password=  (players log in with any name and it)"
+
+# ---- staging cleanup: keep the 3 newest test-zone-deploy-* beside this stage --------------
+parent=$(dirname "$STAGE")
+case "$(basename "$STAGE")" in
+  test-zone-deploy-*)
+    stages=("$parent"/test-zone-deploy-*)
+    for ((i = 0; i + 3 < ${#stages[@]}; i++)); do
+      d=${stages[$i]}
+      if [ "$d" != "$STAGE" ]; then rm -rf -- "$d"; echo "removed old staging folder $d"; fi
+    done ;;
+esac
+echo; echo "done. backup: $BACKUP"

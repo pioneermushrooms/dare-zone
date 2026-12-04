@@ -1,0 +1,332 @@
+#!/bin/bash
+# Test harness for deploy/deploy-test-zone.sh and deploy/remote-install-test-zone.sh. No server, no
+# network, no root: throwaway git repos stand in for oss-server (with a fake test-zone kit), oss-core
+# and oss-client (pack zips), temp dirs for the server, a fake ssh runs the server side locally, and
+# stubs stand in for systemctl, ss, caddy, getent, ip, useradd, curl and the build.
+#   deploy/test-test-zone.sh        (exit 0 = all cases passed)
+set -uo pipefail
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+H=$(mktemp -d "${TMPDIR:-/tmp}/test-zone-test.XXXXXX")
+trap 'rm -rf "$H"' EXIT
+SRV=$H/server
+export FAKE=$H/fake
+mkdir -p "$SRV"/{opt,varlib,www,units,caddy,root,lock,proc/4242,proc/777,proc/778,proc/999,etc} "$FAKE" "$H/stubs" "$H/lstubs"
+fail=0 n=0
+
+# ---- the server's Caddyfile: Dare's site block, which must never change
+cat > "$SRV/etc/Caddyfile" <<'EOF'
+{
+	email ops@example.invalid
+}
+
+subspacefoundation.com {
+	root * /var/www/foundation
+	file_server
+	handle_path /arena/* {
+		reverse_proxy 127.0.0.1:8088
+	}
+}
+EOF
+cp "$SRV/etc/Caddyfile" "$H/Caddyfile.orig"
+printf '0::/system.slice/subspace.service\n' > "$SRV/proc/4242/cgroup"
+printf '0::/system.slice/oss-test-zone.service\n' > "$SRV/proc/777/cgroup"
+printf '0::/system.slice/oss-test-zone-gateway.service\n' > "$SRV/proc/778/cgroup"
+printf '0::/system.slice/something-else.service\n' > "$SRV/proc/999/cgroup"
+
+# ---- stubs (server side)
+cat > "$H/stubs/systemctl" <<'S'
+#!/bin/bash
+echo "systemctl $*" >> "$FAKE/calls"
+st() { cat "$FAKE/state-$1" 2>/dev/null || echo inactive; }
+case "$1" in
+  is-active) for u in "${@:2}"; do st "$u"; done ;;
+  show) # show -p MainPID --value <unit>
+    u=${*: -1}
+    case $u in subspace) cat "$FAKE/dare-pid" ;; oss-test-zone) [ "$(st oss-test-zone)" = active ] && echo 777 || echo 0 ;;
+      oss-test-zone-gateway) [ "$(st oss-test-zone-gateway)" = active ] && echo 778 || echo 0 ;; *) echo 0 ;; esac ;;
+  restart|start)
+    for u in "${@:2}"; do
+      if [ -e "$FAKE/break-$u" ]; then echo failed > "$FAKE/state-$u"; else echo active > "$FAKE/state-$u"; fi
+      [ "$u" = oss-test-zone ] && [ -e "$FAKE/dare-restarts" ] && echo 5555 > "$FAKE/dare-pid"
+    done ;;
+  disable) for u in "${@:2}"; do [ "$u" = --now ] || echo inactive > "$FAKE/state-$u"; done ;;
+  reload) [ "${2:-}" = caddy ] && [ ! -e "$FAKE/no-cert" ] && {
+      d=$CADDY_DATA/.local/share/caddy/certificates/acme/$(cat "$FAKE/host")
+      mkdir -p "$d"; echo crt > "$d/$(cat "$FAKE/host").crt"; echo key > "$d/$(cat "$FAKE/host").key"; } ;;
+esac
+exit 0
+S
+cat > "$H/stubs/ss" <<'S'
+#!/bin/bash
+# ss -Hlunp|-Hltnp "sport = :<port>"
+p=${2##*:}
+[ -f "$FAKE/busy-$p" ] && echo "UNCONN 0 0 0.0.0.0:$p 0.0.0.0:* users:((\"x\",pid=$(cat "$FAKE/busy-$p"),fd=3))"
+[ "$1" = -Hlunp ] && [ "$p" = 4543 ] && [ "$(cat "$FAKE/state-oss-test-zone-gateway" 2>/dev/null)" = active ] &&
+  echo "UNCONN 0 0 0.0.0.0:4543 0.0.0.0:* users:((\"python\",pid=778,fd=6))"
+exit 0
+S
+cat > "$H/stubs/caddy" <<'S'
+#!/bin/bash
+[ -e "$FAKE/caddy-bad" ] && { echo "Error: bad config"; exit 1; }
+echo "Valid configuration"
+S
+printf '#!/bin/bash\ncat "$FAKE/dns" 2>/dev/null | sed "s/$/ STREAM x/"\n' > "$H/stubs/getent"
+printf '#!/bin/bash\necho "2: eth0    inet 10.0.0.1/24 brd 10.0.0.255 scope global eth0"\necho "1: lo    inet 127.0.0.1/8 scope host lo"\n' > "$H/stubs/ip"
+printf '#!/bin/bash\n[ -e "$FAKE/user" ]\n' > "$H/stubs/id"
+printf '#!/bin/bash\ntouch "$FAKE/user"; echo "useradd $*" >> "$FAKE/calls"\n' > "$H/stubs/useradd"
+printf '#!/bin/bash\nexit 0\n' > "$H/stubs/chown"
+printf '#!/bin/bash\nexit 0\n' > "$H/stubs/journalctl"
+cat > "$H/stubs/curl" <<'S'
+#!/bin/bash
+for a; do [ "$a" = -w ] && { [ -e "$FAKE/page-down" ] && printf 502 || printf 200; exit 0; }; done
+exit 0
+S
+cat > "$H/stubs/flock" <<'EOF'
+#!/bin/bash
+[ "$1" = -n ] && shift
+if [[ "$1" =~ ^[0-9]+$ ]]; then
+  exec python3 -c 'import fcntl,sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX|fcntl.LOCK_NB)' "$1" 2>/dev/null
+fi
+f=$1; shift
+exec python3 -c '
+import fcntl,os,subprocess,sys
+fd=os.open(sys.argv[1], os.O_WRONLY|os.O_CREAT|os.O_APPEND, 0o644)
+try: fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)
+except OSError: sys.exit(1)
+sys.exit(subprocess.call(sys.argv[2:]))' "$f" "$@"
+EOF
+if command -v sha256sum >/dev/null; then ln -s "$(command -v sha256sum)" "$H/stubs/sha256sum"
+else printf '#!/bin/bash\nexec shasum -a 256 "$@"\n' > "$H/stubs/sha256sum"; fi
+# local side: `file` says the fake build is a Linux executable unless $FAKE/bad-build
+printf '#!/bin/bash\n[ -e "$FAKE/bad-build" ] && echo "Mach-O 64-bit executable arm64" || echo "ELF 64-bit LSB pie executable, x86-64, dynamically linked"\n' > "$H/lstubs/file"
+chmod +x "$H/stubs/"* "$H/lstubs/"*
+
+cat > "$H/fakessh" <<EOF
+#!/bin/bash
+shift   # host
+export PATH="$H/stubs:\$PATH" TMPDIR="$H/srvtmp" DEPLOY_LOCK_FILE="$SRV/lock/deploy.lock" \
+  OPT="$SRV/opt" VARLIB="$SRV/varlib" WWW="$SRV/www" UNIT_DIR="$SRV/units" CADDYFILE="$SRV/etc/Caddyfile" \
+  CADDY_DATA="$SRV/caddy" BACKUP_ROOT="$SRV/root" PROC="$SRV/proc" HEALTH_TRIES=2 HEALTH_SLEEP=0 CERT_WAIT=4 \
+  ZONE_PING_CMD='[ "\$(cat \$FAKE/state-oss-test-zone 2>/dev/null)" = active ] && echo 0 || echo unknown' \
+  DARE_PING_CMD='echo 3' \
+  GATEWAY_VENV_CMD='mkdir -p "\$1/bin" && printf "#!/bin/sh\n" > "\$1/bin/python" && chmod +x "\$1/bin/python"'
+mkdir -p "\$TMPDIR"
+exec bash -c "\$1"
+EOF
+chmod +x "$H/fakessh"
+echo 4242 > "$FAKE/dare-pid"
+echo 10.0.0.1 > "$FAKE/dns"
+echo wormhole.example.org > "$FAKE/host"
+
+# fake GitHub CI: every required check passed, unless $H/ci/<sha> says otherwise
+mkdir -p "$H/ci"
+printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny > "$H/ci/default"
+cat > "$H/fakegh" <<EOF
+#!/bin/bash
+p=\$2; sha=\${p#*/commits/}; sha=\${sha%%/*}
+case \$p in */status) exit 0 ;; esac
+f="$H/ci/\$sha"; [ -f "\$f" ] || f="$H/ci/default"; cat "\$f"
+EOF
+chmod +x "$H/fakegh"
+
+export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock DEPLOY_BACKUP_ROOT=$SRV/root \
+  DEPLOY_LOCK_WAIT=5 DEPLOY_PUBLIC_CHECK=0 DEPLOY_GH=$H/fakegh TEST_ZONE_PLAY_DIR=$SRV/www/play \
+  TEST_ZONE_PACKS="alpha big-ship" \
+  TEST_ZONE_BUILD_CMD='printf "oss-server %s\n" "$(git -C "$1" rev-parse HEAD)" > "$3"; chmod +x "$3"' \
+  TEST_ZONE_FETCH_CMD='mkdir -p "$1" && echo page > "$1/index.html" && echo "{}" > "$1/config.json"' \
+  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+export PATH="$H/lstubs:$PATH"
+
+# ---- fake repositories: oss-core, oss-server (with the kit), oss-client (packs), each with a bare origin
+mkrepo() { git init -q --bare "$H/$1.git"; git init -q -b main "$H/src/$1"; git -C "$H/src/$1" remote add origin "$H/$1.git"; }
+push() { git -C "$H/src/$1" add -A && git -C "$H/src/$1" commit -qm "$2" && git -C "$H/src/$1" push -q origin main; git -C "$H/src/$1" rev-parse HEAD; }
+mkdir -p "$H/src"
+mkrepo oss-core; echo core > "$H/src/oss-core/f"; CORE1=$(push oss-core core)
+mkrepo oss-server; S=$H/src/oss-server; K=$S/deploy/test-zone
+mkdir -p "$K/gateway" "$K/play" "$S/crates" "$S/zone"
+printf '%s\n# comment line\n' "$CORE1" > "$S/oss-core.rev"
+echo 1 > "$S/crates/v"
+cat > "$K/Caddyfile" <<'EOF'
+# comment
+test.example.org {
+	handle_path /play/* {
+		root * /var/www/oss-test-zone/play
+		file_server
+	}
+	redir /play /play/ 308
+}
+EOF
+cat > "$K/oss-test-zone.service" <<'EOF'
+[Service]
+ExecStart=/opt/oss-test-zone/bin/oss-server --zone /var/lib/oss-test-zone/zone
+EOF
+cat > "$K/gateway/oss-test-zone-gateway.service" <<'EOF'
+[Service]
+LoadCredential=cert.pem:/var/lib/caddy/x/test.example.org.crt
+LoadCredential=key.pem:/var/lib/caddy/x/test.example.org.key
+Environment=GATEWAY_ZONE=127.0.0.1:5400
+Environment=GATEWAY_PORT=4543
+Environment=GATEWAY_ORIGIN=https://test.example.org
+ExecStart=/opt/oss-test-zone/gateway/.venv/bin/python -u /opt/oss-test-zone/gateway/gateway.py
+EOF
+echo 'print("gateway")' > "$K/gateway/gateway.py"; echo 'aioquic==1.3.0' > "$K/gateway/requirements.txt"
+cat > "$K/prepare-zone.sh" <<'EOF'
+#!/bin/bash
+# fake: records its arguments, writes a zone
+echo "$*" > "$FAKE/prepare-args"
+zone=${*: -1}; [ -e "$zone/conf/global.conf" ] && { echo "already a zone" >&2; exit 1; }
+mkdir -p "$zone/conf" "$zone/packs"; printf '[Listen]\nPort = 5400\n\n[Packs]\nDirectory = packs\nOptional = from-prepare\n' > "$zone/conf/global.conf"
+EOF
+printf '#!/bin/bash\nexit 1\n' > "$K/fetch-play.sh"
+echo '{"name": "x", "zone": "test.example.org:5400", "gateway": "", "certHash": "abc"}' > "$K/play/config.json"
+SRV1=$(push oss-server s1)
+ln -s "$H/src/oss-core" "$H/src/oss-core-link" 2>/dev/null   # oss-core is already the sibling ../oss-core
+mkrepo oss-client; C=$H/src/oss-client; mkdir -p "$C/examples"
+mkzip() { python3 - "$C/examples/$1.zip" "$2" "$3" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("manifest.toml", f'pack_id = "{sys.argv[2]}"\nversion = "{sys.argv[3]}"\n')
+PY
+}
+readme() { { echo '| Pack | pack_id | Version | SHA-256 |'; echo '|---|---|---|---|'
+  for p in alpha big-ship; do
+    h=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$C/examples/$p.zip")
+    echo "| [${p}](${p}) | \`example.$p\` | 1.0.0 | \`$h\` |"; done; } > "$C/examples/README.md"; }
+mkzip alpha example.alpha 1.0.0; mkzip big-ship example.big-ship 1.0.0; readme
+P1=$(push oss-client p1)
+
+# expect <ok|refused> <grep pattern or ""> <name> -- command...
+expect() {
+  local want=$1 pat=$2 name=$3; shift 4
+  n=$((n + 1))
+  local out rc
+  out=$("$@" 2>&1); rc=$?
+  local got=ok; [ $rc -eq 0 ] || got=refused
+  if [ "$got" = "$want" ] && { [ -z "$pat" ] || grep -q -- "$pat" <<<"$out"; }; then
+    echo "ok   $n $name"
+  else
+    echo "FAIL $n $name (wanted $want${pat:+ + /$pat/}, got $got rc=$rc)"; sed 's/^/     | /' <<<"$out"; fail=1
+  fi
+  LAST_OUT=$out
+}
+check() { n=$((n + 1)); if eval "$2"; then echo "ok   $n $1"; else echo "FAIL $n $1 ($2)"; fail=1; fi; }
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
+# the Caddyfile without the test zone's block, trailing blank lines dropped, equals the original
+dare_block_same() {
+  diff <(awk '/^# BEGIN oss-test-zone/ { s = 1; next } s && /^# END oss-test-zone$/ { s = 0; next } !s' "$SRV/etc/Caddyfile" | awk 'NF { printf "%s", h; h = ""; print; next } { h = h $0 "\n" }') "$H/Caddyfile.orig" >/dev/null
+}
+srv_snapshot() { (cd "$SRV" && find . -type f -not -path './lock/*' | sort | xargs cat | shasum -a 256); }
+DT=("$REPO/deploy/deploy-test-zone.sh" --server "$S" --client "$C" --host wormhole.example.org)
+
+echo "## dry run and refusals before anything changes"
+before=$(srv_snapshot)
+expect refused "say who deploys" "no --by"                        -- "${DT[@]}"
+expect ok "DRY RUN: the checks pass" "dry run passes"             -- "${DT[@]}" --by t1 --dry-run
+check "dry run names both commits" 'grep -q "$SRV1" <<<"$LAST_OUT" && grep -q "$P1" <<<"$LAST_OUT"'
+check "dry run prints the Caddy block for the host" 'grep -q "^wormhole.example.org {" <<<"$LAST_OUT" && grep -q "BEGIN oss-test-zone" <<<"$LAST_OUT"'
+check "dry run prints the gateway origin" 'grep -q "GATEWAY_ORIGIN=https://wormhole.example.org$" <<<"$LAST_OUT"'
+check "dry run prints config.json for the host" 'grep -q "\"zone\": \"wormhole.example.org:5400\"" <<<"$LAST_OUT" && grep -q "wormhole.example.org:4543/play/transport" <<<"$LAST_OUT"'
+check "dry run carries the ship visual" 'grep -q "Javelin 28 example.big-ship:1" <<<"$LAST_OUT"'
+check "dry run changed nothing on the server" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/calls" ]'
+printf '%s\tfailure\n' "test (ubuntu-latest)" > "$H/ci/$SRV1"
+expect refused "WOULD REFUSE: CI check 'test (ubuntu-latest)' did not pass" "dry run reports a red CI" -- "${DT[@]}" --by t1 --dry-run
+expect refused "did not pass" "red CI refused"                    -- "${DT[@]}" --by t1 --first-deploy
+rm "$H/ci/$SRV1"
+expect refused "no live record" "no record and no --first-deploy" -- "${DT[@]}" --by t1
+echo 10.9.9.9 > "$FAKE/dns"
+expect refused "not an address of this machine" "DNS elsewhere (or proxied)" -- "${DT[@]}" --by t1 --first-deploy
+echo 10.0.0.1 > "$FAKE/dns"
+echo 999 > "$FAKE/busy-5400"
+expect refused "port 5400 is in use by pid 999" "port held by another service" -- "${DT[@]}" --by t1 --first-deploy
+rm "$FAKE/busy-5400"
+touch "$FAKE/bad-build"
+expect refused "not a Linux x86-64" "a build for the wrong system"  -- "${DT[@]}" --by t1 --first-deploy
+rm "$FAKE/bad-build"
+check "refusals changed nothing on the server" 'dare_block_same && [ ! -e "$SRV/units/oss-test-zone.service" ] && [ ! -e "$SRV/www/play/DEPLOYED.json" ]'
+check "lock released" '! [ -s "$SRV/lock/deploy.lock.who" ]'
+
+echo "## first deploy"
+expect ok "Dare zone untouched: subspace pid 4242" "first deploy" -- "${DT[@]}" --by t1 --first-deploy
+check "Dare's Caddy block unchanged" dare_block_same
+check "one test-zone block for the host" '[ "$(grep -c "^# BEGIN oss-test-zone" "$SRV/etc/Caddyfile")" = 1 ] && grep -q "^wormhole.example.org {" "$SRV/etc/Caddyfile" && grep -q "redir / /play/ 302" "$SRV/etc/Caddyfile"'
+check "the block serves the page folder" 'grep -q "root \* $SRV/www/play" "$SRV/etc/Caddyfile"'
+check "units installed with paths and certificate" 'grep -q "$SRV/opt/bin/oss-server --zone $SRV/varlib/zone" "$SRV/units/oss-test-zone.service" && grep -q "^LoadCredential=cert.pem:$SRV/caddy/.*/wormhole.example.org.crt$" "$SRV/units/oss-test-zone-gateway.service" && grep -q "^LoadCredential=key.pem:.*/wormhole.example.org.key$" "$SRV/units/oss-test-zone-gateway.service"'
+check "gateway origin is the host" 'grep -qx "Environment=GATEWAY_ORIGIN=https://wormhole.example.org" "$SRV/units/oss-test-zone-gateway.service"'
+check "prepare-zone got the packs, name, port and ship visual" 'grep -q -- "--name Wormhole --port 5400 --ship-visual Javelin 28 example.big-ship:1" "$FAKE/prepare-args"'
+check "binary is the build of s1" 'grep -q "$SRV1" "$SRV/opt/bin/oss-server"'
+check "page has config.json for the host" '[ "$(field "$SRV/www/play/config.json" zone)" = wormhole.example.org:5400 ] && [ -z "$(field "$SRV/www/play/config.json" certHash)" ]'
+check "record names s1, the core pin and the packs" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV1" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" core_commit)" = "$CORE1" ] && [ "$(field "$SRV/www/play/deploy.json" packs_commit)" = "$P1" ]'
+check "the Dare unit was never restarted, stopped or changed" '! grep -Eq "systemctl (restart|start|stop|reload|enable|disable).* subspace( |$)" "$FAKE/calls" && grep -q "show -p MainPID --value subspace" "$FAKE/calls"'
+check "the user was created" 'grep -q "useradd --system" "$FAKE/calls"'
+expect refused "exists" "--first-deploy again"                    -- "${DT[@]}" --by t1 --first-deploy
+
+echo "## redeploy"
+echo 2 > "$S/crates/v"; SRV2=$(push oss-server s2)
+expect ok "keeps everything live" "redeploy a newer commit"      -- "${DT[@]}" --by t2
+check "still one block, Dare's unchanged" '[ "$(grep -c "^# BEGIN oss-test-zone" "$SRV/etc/Caddyfile")" = 1 ] && dare_block_same'
+check "zone kept, packs offered from the deploy" 'grep -qx "Optional = example.alpha 1.0.0, example.big-ship 1.0.0" "$SRV/varlib/zone/conf/global.conf" && [ -f "$SRV/varlib/zone/packs/example.alpha-1.0.0.zip" ]'
+check "binary is s2, record says s2 after s1" 'grep -q "$SRV2" "$SRV/opt/bin/oss-server" && [ "$(field "$SRV/www/play/DEPLOYED.json" previous_commit)" = "$SRV1" ]'
+
+echo "## refusals on redeploy"
+git -C "$S" switch -q --detach "$SRV1"
+expect refused "is not the pushed tip" "an older oss-server checkout" -- "${DT[@]}" --by t3
+git -C "$S" switch -q main
+echo changed > "$SRV/www/play/index.html"
+expect refused "changed since the last recorded deploy" "page changed by hand" -- "${DT[@]}" --by t3
+echo page > "$SRV/www/play/index.html"
+mkzip alpha example.alpha 1.0.1; P2=$(push oss-client "alpha changed, README not updated")
+expect refused "but examples/README.md lists" "pack hash not the listed one" -- "${DT[@]}" --by t3
+readme; P3=$(push oss-client "README updated")
+git -C "$C" switch -q --detach "$P1"
+expect refused "is not the pushed tip" "an older oss-client checkout" -- "${DT[@]}" --by t3
+git -C "$C" switch -q main
+echo x > "$S/crates/v"
+expect refused "uncommitted" "dirty oss-server"                   -- "${DT[@]}" --by t3
+git -C "$S" checkout -q -- crates/v
+echo 3 > "$H/src/oss-core/f"; git -C "$H/src/oss-core" commit -qam moved
+expect refused "but oss-server pins" "oss-core not at the pin"   -- "${DT[@]}" --by t3
+git -C "$H/src/oss-core" switch -q --detach "$CORE1"
+
+echo "## failed install rolls back"
+echo 4 > "$S/crates/v"; SRV4=$(push oss-server s4)
+touch "$FAKE/break-oss-test-zone"
+expect refused "rolling back" "the zone does not come up"        -- "${DT[@]}" --by t4
+check "previous binary back" 'grep -q "$SRV2" "$SRV/opt/bin/oss-server"'
+check "record still s2" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV2" ]'
+check "Caddyfile as before" 'dare_block_same && [ "$(grep -c "^# BEGIN oss-test-zone" "$SRV/etc/Caddyfile")" = 1 ]'
+rm "$FAKE/break-oss-test-zone"
+touch "$FAKE/dare-restarts"
+expect refused "THE DARE ZONE CHANGED" "Dare zone restarted during the install" -- "${DT[@]}" --by t4
+rm "$FAKE/dare-restarts"; echo 4242 > "$FAKE/dare-pid"
+touch "$FAKE/caddy-bad"
+expect refused "does not validate" "Caddyfile that does not validate" -- "${DT[@]}" --by t4
+rm "$FAKE/caddy-bad"
+check "Caddyfile still as before" 'dare_block_same && grep -q "^wormhole.example.org {" "$SRV/etc/Caddyfile"'
+expect ok "healthy\|keeps everything live" "then it deploys"     -- "${DT[@]}" --by t4
+check "record s4" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV4" ]'
+git -C "$C" switch -q --detach "$P1"; git -C "$C" push -q -f origin HEAD:main
+expect refused "does not contain" "packs older than live"         -- "${DT[@]}" --by t5
+git -C "$C" switch -q main; git -C "$C" push -q -f origin main
+
+echo "## server side alone"
+expect refused "no deploy holds" "install without the deploy lock" -- \
+  env DEPLOY_LOCK_CHECK=1 DEPLOY_LOCK_FILE="$SRV/lock/other.lock" PATH="$H/stubs:$PATH" bash "$REPO/deploy/remote-install-test-zone.sh" "$H" --host wormhole.example.org
+expect refused "not a plain host name" "host with a space"      -- bash "$REPO/deploy/remote-install-test-zone.sh" "$H" --host 'a b.org'
+# a first install that fails leaves no unit, no block, no page (the zone dir is kept)
+F=$H/first; mkdir -p "$F"/{opt,varlib,www,units,caddy,root,etc,stage/bin,stage/packs}
+cp "$H/Caddyfile.orig" "$F/etc/Caddyfile"; cp -R "$K" "$F/stage/kit"
+printf 'x\n' > "$F/stage/bin/oss-server"; chmod +x "$F/stage/bin/oss-server"; cp "$C/examples/alpha.zip" "$F/stage/packs/"
+mkdir -p "$F/stage/play"; echo page > "$F/stage/play/index.html"; echo '{}' > "$F/stage/play/config.json"
+touch "$FAKE/break-oss-test-zone-gateway"; rm -f "$FAKE/state-oss-test-zone" "$FAKE/state-oss-test-zone-gateway"
+expect refused "first install: stopped and removed both units" "failed first install" -- \
+  env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$F/opt" VARLIB="$F/varlib" WWW="$F/www" UNIT_DIR="$F/units" \
+  CADDYFILE="$F/etc/Caddyfile" CADDY_DATA="$F/caddy" BACKUP_ROOT="$F/root" PROC="$SRV/proc" HEALTH_TRIES=1 HEALTH_SLEEP=0 CERT_WAIT=4 \
+  ZONE_PING_CMD='echo 0' DARE_PING_CMD='echo 3' GATEWAY_VENV_CMD='mkdir -p "$1/bin"' \
+  bash "$REPO/deploy/remote-install-test-zone.sh" "$F/stage" --host wormhole.example.org
+check "no units, no page, no binary, Caddyfile as it was" '[ -z "$(ls "$F/units")" ] && [ ! -e "$F/www/play" ] && [ ! -e "$F/opt/bin/oss-server" ] && cmp -s "$F/etc/Caddyfile" "$H/Caddyfile.orig"'
+check "the zone directory is kept" '[ -f "$F/varlib/zone/conf/global.conf" ]'
+rm "$FAKE/break-oss-test-zone-gateway"
+
+echo
+if [ "$fail" = 0 ]; then echo "all $n cases passed"; else echo "FAILED"; fi
+exit "$fail"
