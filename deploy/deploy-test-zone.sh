@@ -27,7 +27,8 @@
 #   DEPLOY_HOST      ssh target (default root@5.161.238.245)
 #
 # Refuses: a checkout that is not clean and the pushed tip of main; an oss-core that is not the pinned
-# commit; a commit whose CI did not pass (oss-server and oss-client: test on three systems, docs, deny);
+# commit; a commit whose CI did not pass (oss-server and oss-client: test on Linux and Windows, docs,
+# deny; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
 # a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a deploy that drops
 # live commits (server or packs) or overwrites files changed by hand; a deploy while another one runs
 # (the same server lock as the Dare deploys).
@@ -54,7 +55,10 @@ DRY=0 FIRST=0
 PACKS=${TEST_ZONE_PACKS:-arena-clock chimes voice-menu big-ship kill-streak lighting}
 PLAY_DIR=${TEST_ZONE_PLAY_DIR:-/var/www/oss-test-zone/play}
 RECORD=$PLAY_DIR/DEPLOYED.json
-CHECKS=("test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny)
+CHECKS=("test (ubuntu-latest)" "test (windows-latest)" docs deny)
+# Reported, not required: GitHub's macOS runners keep cancelling jobs, so macOS CI is non-blocking for
+# now (product owner, 2026-12-03). The zone runs on Linux. Move it back into CHECKS once they are stable.
+ADVISORY=("test (macos-latest)")
 BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
 FETCH_CMD=${TEST_ZONE_FETCH_CMD:-}   # test seam: replaces "bash kit/fetch-play.sh <dir>"
 GUARD_BRANCHES=main
@@ -90,6 +94,14 @@ check_ci() {
   guard_check_ci "$@" > "$STAGE/ci.out"
   if [ "$REFUSALS" = "$before" ]; then cat "$STAGE/ci.out"; fi
 }
+# advisory_ci: each ADVISORY check's state on $GUARD_COMMIT, printed; it never refuses
+advisory_ci() {
+  local name out
+  for name in ${ADVISORY[@]+"${ADVISORY[@]}"}; do
+    out=$( guard_die() { echo "note (not required): ${*%%;*}"; }; guard_check_ci "$name" )
+    if grep -q '^note' <<<"$out"; then grep '^note' <<<"$out"; else echo "note (not required): '$name' passed"; fi
+  done
+}
 guard_need_by
 [[ $TZ_HOST =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || guard_die "--host '$TZ_HOST' is not a plain host name"
 case $TZ_NAME in *[\;\[\]\\]* | '') guard_die "--name: not empty, and no ; [ ] or \\" ;; esac
@@ -103,6 +115,7 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -
 echo "== checks: packs ($CLIENT)"
 guard_check_tree "$CLIENT" origin examples
 check_ci "${CHECKS[@]}"
+advisory_ci
 PACKS_COMMIT=$GUARD_COMMIT PACKS_URL=$GUARD_REPO_URL PACKS_CI=$GUARD_CI
 offered=()
 for p in $PACKS; do
@@ -129,6 +142,7 @@ elif [ -n "$(git -C "$CORE" status --porcelain --untracked-files=no)" ]; then
 fi
 GUARD_CORE=$want_core
 check_ci "${CHECKS[@]}"
+advisory_ci
 GUARD_CI="oss-server $GUARD_CI; packs (oss-client $PACKS_COMMIT) $PACKS_CI"
 
 # the kit at exactly this commit, and the remote installer

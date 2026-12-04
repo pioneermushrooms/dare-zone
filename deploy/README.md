@@ -98,7 +98,8 @@ deploy/deploy-test-zone.sh --by '<label>' --first-deploy     # the first time on
 `--dry-run` runs every local check (checkouts, pin, CI, pack hashes) and prints what it would build,
 the `config.json`, the Caddy block and both units; it builds and downloads nothing and does not
 contact the server. The deploy refuses the same things as the others (not the pushed tip of main,
-CI not green on that exact commit for oss-server and for oss-client, a pack zip whose SHA-256 is not
+CI not green on that exact commit for oss-server and for oss-client (macOS is reported but not
+required for now: GitHub's macOS runners keep cancelling jobs), a pack zip whose SHA-256 is not
 the one in oss-client's `examples/README.md`, dropping live commits or files changed by hand). It
 builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
 `~/.cache/oss-linux/`), takes the page that oss-server's kit pins (`fetch-play.sh`:
