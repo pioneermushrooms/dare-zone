@@ -3,7 +3,10 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # Task branches too: GitHub delivers no pull_request events for PRs from some
+    # accounts, and the required `ci` check is per commit, so a push run satisfies it.
+    # Remove `t/**` once those events arrive.
+    branches: [main, "t/**"]
   merge_group:
 
 concurrency:
