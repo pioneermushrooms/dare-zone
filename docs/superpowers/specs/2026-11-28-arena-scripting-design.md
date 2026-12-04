@@ -319,6 +319,7 @@ command("buy", "Buy an item: ?buy <item>", function(pilot, args) ... end)   -- S
 | S1 | **Engine + API + saved data**, drafts and private arenas only: sandbox, budgets, wrappers, event payloads, the actions above, `arena.data` / `pilot.data` by `person_id`, live reload from `game.lua`, `?script` and staff commands. | **yes** (once) |
 | S2 | **Web Script tab**: editor, examples, reference, log (design: `2026-12-02-arena-scripting-s2-design.md`). | yes: the Arena Editor files are built into the plugin |
 | S3 | **Arena commands + more actions** (`warp`, `prize`, ...) and examples (economy, seasons). | yes, small |
+| P1-P3 | **Scripts in public arenas**: only a published, pinned copy; players see and can read it; owner, staff and zone-wide off switches; tighter public limits. Design: `2026-12-04-public-scripts-design.md`, ADR 6. | yes |
 
 ## Left to the builder
 
