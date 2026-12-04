@@ -19,7 +19,7 @@ An arena can run several scripts (up to 8), each with its own on/off toggle, its
 saved data and its own published, pinned copy; events reach them in the arena's script order, and
 messages, HUD, `pay()` and script time are one budget per arena. Switching a script off, by any path,
 never deletes its saved data: switching it on again resumes with it. Deleting a script's data is a
-separate action that warns what goes, needs the script's name typed when the data is the only copy or
+separate action that warns what goes, needs `<arena>/<script>` typed when the data is the only copy or
 large, offers a download first, and is backed by a 7-day copy staff can restore.
 Details and phases: `docs/superpowers/specs/2026-12-04-public-scripts-design.md`.
 

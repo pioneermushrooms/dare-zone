@@ -17,48 +17,62 @@ it. So the public rules are about **what** runs (only something that was tested)
 
 ## The model
 
+Everything below is **per script**: an arena has up to 8 (rule 6), and an arena that has only
+`game.lua` today has one script, named `game`.
+
 1. **Only a published script runs in public.** Publishing is the path settings and maps already take:
-   `?publish` (or Publish on the web) copies the draft `#foo` to the live arena `foo`. P1 adds
-   `game.lua` to what is copied, with a check first:
-   - the draft's script compiles (the same check as Save), and it is switched on and not staff-locked
-     in the draft, so it has run there;
-   - the zone records the published copy: arena, SHA-256 of the text, who, when.
-   The live arena runs `game.lua` only when the file's hash is the recorded one. A file changed any
-   other way (by hand on the server, an old copy) doesn't run, and the owner is told why. The web
-   Script tab never saves a public arena's script (it is read-only there once #44 lands; P3 builds on it).
-   - A draft with no `game.lua` publishes "no script": the live one is removed and stops.
-   - An arena with no draft (made private and tested in place): its owner publishes from the
-     Script tab while it is private ("Publish script for public play"), which records the hash; the
-     script then keeps running when the arena goes public. Without that, going public stops it, as now.
-   - The hash is checked whenever the script loads (arena start, recycle, reload, switch on). A running
+   `?publish` (or Publish on the web) copies the draft `#foo` to the live arena `foo`. P1 adds the
+   draft's scripts to what is copied, each with a check first:
+   - the script compiles (the same check as Save), and it is switched on and not staff-locked in the
+     draft, so it has run there. A script that fails the check isn't published (the live copy, if
+     any, stays as it was) and the owner is told which one and why; the others publish;
+   - the zone records each published copy: arena, script name, SHA-256 of the text, who, when.
+   The live arena runs a script only when its file's hash is the recorded one for that name. A file
+   changed any other way (by hand on the server, an old copy) doesn't run, and the owner is told why.
+   The web Script tab never saves a public arena's scripts (read-only there once #44 lands; P3 builds
+   on it).
+   - A script that is in the live arena but no longer in the draft is removed by the publish and
+     stops; **its saved data is kept** (rule 7). A draft with no scripts publishes "no scripts".
+   - An arena with no draft (made private and tested in place): its owner publishes from the Script
+     tab while it is private ("Publish scripts for public play"), the same check and hash record per
+     script; those scripts then keep running when the arena goes public. Without that, going public
+     stops them, as now (their data is kept).
+   - The hash is checked whenever a script loads (arena start, recycle, reload, switch on). A running
      script keeps the text it loaded: a file changed by hand is noticed at the next load and then
-     doesn't run. A re-publish recycles the live arena (as publishing does today), so the new copy
-     loads with the new hash; the old script stops first and its saved data is flushed.
+     doesn't run. A re-publish recycles the live arena (as publishing does today), so the new copies
+     load with the new hashes; the old scripts stop first and their saved data is flushed and kept.
 2. **Players can see it and read it.**
-   - Entering an arena whose script runs: one line, "This arena runs a script by Ann. ?script to
-     read about it."
-   - `?script` in a public arena, for anyone: who published it, when, whether it runs, and a link to
-     read it.
-   - A read-only page anyone can open, signed in or not, showing the published `game.lua` (never a
-     draft's). The design always said "everyone can read any public arena's script".
+   - Entering an arena with at least one running script: one line, "This arena runs 2 scripts by
+     Ann: streak-bonus, ladder. ?script to read about them."
+   - `?script` in a public arena, for anyone: one line per script (name, who published it, when,
+     running or not), and a link to read them. `?script <name>` gives that script's line and link.
+   - A read-only page anyone can open, signed in or not, listing the arena's published scripts and
+     showing each one's text (never a draft's). The design always said "everyone can read any public
+     arena's script".
    - The arena list on the site marks arenas that run a script.
 3. **Kill switches.**
-   - Owner (and co-mods, as now): *Switch off* on the Script tab or `?script off`; it stops at once.
-     Switching back on runs the published copy again.
-   - Staff: the existing staff lock (`?script off <arena>` by staff) works in public arenas too; only
-     staff can lift it.
+   - Owner (and co-mods, as now): each script's toggle on the Script tab, or `?script off <name>`
+     (`?script off` alone switches off all of them); it stops at once and its data is kept. Switching
+     back on runs that script's published copy again.
+   - Staff: the existing staff lock works in public arenas too, per script (`?script off <arena>
+     <name>`) or for all of an arena's scripts (`?script off <arena>`); only staff can lift it.
    - Staff, all at once: `[DareArenas] PublicScripts = 0` in the zone config, and a staff command
      to flip it while the zone runs. Off means no public arena runs a script; drafts and private
      arenas are untouched.
 4. **Tighter limits in public** (on top of every S1 limit, which stay as they are):
-   - messages: 3 a second (10 in drafts and private arenas); banners and HUD as now;
-   - `pay()`: 25,000 points a minute (100,000 elsewhere);
+   - messages: 3 a second for the whole arena (10 in drafts and private arenas); banners and HUD as
+     now;
+   - `pay()`: 25,000 points a minute for the whole arena (100,000 elsewhere);
    - no script in an arena that is part of a ranked playlist (`ranked_arenas`): ratings stay fair.
-   The time, memory and step budgets are already per call and per second; three overruns in a minute
-   still switch the script off, in public too, with a message to the owner.
-5. **Saved data stays per arena** (and per script, below). The draft `#foo` and the live `foo` keep
-   separate data, as now; publishing copies scripts, never data.
-6. **Several scripts per arena, each with its own toggle** (Chris, 2026-12-04). An arena can run, for
+   The step and memory budgets stay per call; three overruns in a minute still switch a script off,
+   in public too, with a message to the owner.
+5. **Saved data stays per arena and per script.** The draft `#foo` and the live `foo` keep separate
+   data: `?publish` copies scripts, never data. One case moves data today and keeps doing so: when a
+   draft **becomes** its arena (leftover drafts turn into private arenas at zone start,
+   `ArenaStore.MoveScriptRows`), its saved data, on/off state and staff lock move with it so nothing is
+   lost; P1 does that per script. Discarding or archiving an arena keeps its scripts' data (staff can
+   bring the arena back); no path deletes it except *Delete saved data* (rule 7).
+6. **Several scripts per arena, each with its own toggle** (product owner, 2026-12-04). An arena can run, for
    example, a streak bonus, a credits economy and a season ladder side by side, and switch each one
    on or off on its own, instead of one `game.lua` with one switch.
    - **Files and names.** Each script is `scripts/<name>.lua` in the arena's folder; a name is 1-24
@@ -88,7 +102,7 @@ it. So the public rules are about **what** runs (only something that was tested)
      payouts. Script time: 20 ms a second for the whole arena; the script that runs over is the one
      counted (three overruns in a minute switch **that** script off). Memory: 16 MB per script and
      32 MB per arena. Timers: 8 `every()` per script.
-7. **Switching a script off never deletes its saved data** (Chris, 2026-12-04).
+7. **Switching a script off never deletes its saved data** (product owner, 2026-12-04).
    - Off means: its handlers and timers stop and its HUD lines go; its arena and pilot data are kept
      exactly as they were. Switching it back on resumes with that data (a season ladder picks up
      where it stopped). This holds for every way a script stops: the owner's toggle, a co-mod, a staff
@@ -99,7 +113,8 @@ it. So the public rules are about **what** runs (only something that was tested)
    - **Deleting a script's data is its own action**, never a side effect: *Delete saved data* on that
      script, with a warning saying what goes (size, number of pilots). In a draft that is one confirm.
      In a live or private arena (the only copy), or whenever the data is large (more than 4 KB or more
-     than 10 pilots), the owner types **the script's name** to confirm, as for deleting an arena.
+     than 10 pilots), the owner types `<arena>/<script>` (for example `skyrace/ladder`) to confirm, so the arena's name is
+     always in it, as for deleting an arena.
      Co-mods can't delete data.
    - **Export first.** The Script tab offers *Download saved data* (one JSON file: the arena data and
      every pilot's) for each script, and the delete dialog links to it.
@@ -132,12 +147,20 @@ run rule); each part keeps today's single-`game.lua` arenas working.
 - [ ] Events reach running scripts in the arena's order; tests show one script can't change the event
   another sees, and an overrun switches off only the script that overran.
 - [ ] Saved data is keyed by (arena, script, pilot), with per-script and per-arena caps; tests show two
-  scripts can't read or overwrite each other's data.
-- [ ] Messages, HUD, banners, `pay()` and script time are one budget per arena (tested with two scripts).
+  scripts can't read or overwrite each other's data. Existing rows (data, state, lock) migrate to the
+  script `game`, and the draft-becomes-arena move (`MoveScriptRows`) works per script.
+- [ ] Messages, HUD, banners, `pay()` and script time are one budget per arena, held by a shared object
+  (today each `ArenaScript` counts its own); tested with two scripts. An overrun is charged to the
+  script whose own call went over its per-call budget, or, for the per-second total, to the script
+  that used the most time in that second, never simply to the one that ran last.
 - [ ] Switching a script off, by any path, keeps its saved data; switching on resumes with it (tested
-  for the toggle, staff lock, zone switch, overrun, going public, removal by publish).
-- [ ] Deleting a script's data is a separate request that needs the script's name when the arena isn't
-  a draft or the data is over 4 KB or 10 pilots; deleted data and daily copies are kept 7 days.
+  for the toggle, staff lock, zone switch, overrun, going public, removal by publish, and the arena
+  being discarded, archived or joining a ranked playlist).
+- [ ] Deleting a script's data is a separate, owner-only request (co-mods can't wipe today either)
+  that needs a typed confirmation when the arena isn't a draft or the data is over 4 KB or 10 pilots:
+  `<arena>/<script>` (for example `skyrace/game`), so the arena's name is always part of it.
+- [ ] Deleted data and a daily copy of each script's data are kept 7 days; a staff command restores
+  either into the script (tested).
 - [ ] Data export: one JSON per script (arena data and every pilot's).
 - [ ] Publish carries every script with the Save compile check and a hash record per script; the public
   run rule, public limits, `PublicScripts` and the ranked-arena rule as above.
@@ -147,7 +170,7 @@ run rule); each part keeps today's single-`game.lua` arenas working.
 - A script runs in a public arena only if its exact text was published (hash match).
 - Turning off `PublicScripts` stops every public arena's script and none starts until it is on.
 - A staff lock can't be lifted by the owner, in public as elsewhere.
-- Switching a script off never deletes its saved data; only *Delete saved data* does, and it needs the
-  script's name typed when the data is the only copy or large.
+- Switching a script off never deletes its saved data; only *Delete saved data* does, and it needs
+  `<arena>/<script>` typed when the data is the only copy or large.
 - One script can't read or overwrite another script's saved data, and adding scripts never raises an
   arena's message, HUD or `pay()` limits.
