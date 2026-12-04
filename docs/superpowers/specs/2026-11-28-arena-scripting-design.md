@@ -58,7 +58,7 @@ time and size limits. It can't touch files, the network, other arenas or the ser
 4. **Live reload.** Publishing a new script reloads it in that arena with no zone restart.
    The draft arena `#name` and private arenas run the script, so owners test before going public.
    (Chris, 2026-12-01: drafts become private arenas at each zone start, so scripts run in private
-   arenas too; public arenas wait for S2. A private arena has one copy of saved data.)
+   arenas too. A private arena has one copy of saved data. Public arenas: P1-P3, `2026-12-04-public-scripts-design.md`.)
 5. **Safe by construction.** Every limit is enforced by the server, not by trusting the script.
    A bad script hurts only its own arena, and only until it is switched off automatically.
 6. **Learnable.** The web editor has examples you can copy, a short API reference, and an error

@@ -24,11 +24,15 @@ it. So the public rules are about **what** runs (only something that was tested)
    - the zone records the published copy: arena, SHA-256 of the text, who, when.
    The live arena runs `game.lua` only when the file's hash is the recorded one. A file changed any
    other way (by hand on the server, an old copy) doesn't run, and the owner is told why. The web
-   Script tab never saves a public arena's script (it is read-only there since #44).
+   Script tab never saves a public arena's script (it is read-only there once #44 lands; P3 builds on it).
    - A draft with no `game.lua` publishes "no script": the live one is removed and stops.
    - An arena with no draft (made private and tested in place): its owner publishes from the
      Script tab while it is private ("Publish script for public play"), which records the hash; the
      script then keeps running when the arena goes public. Without that, going public stops it, as now.
+   - The hash is checked whenever the script loads (arena start, recycle, reload, switch on). A running
+     script keeps the text it loaded: a file changed by hand is noticed at the next load and then
+     doesn't run. A re-publish recycles the live arena (as publishing does today), so the new copy
+     loads with the new hash; the old script stops first and its saved data is flushed.
 2. **Players can see it and read it.**
    - Entering an arena whose script runs: one line, "This arena runs a script by Ann. ?script to
      read about it."
