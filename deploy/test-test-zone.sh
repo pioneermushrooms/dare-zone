@@ -326,6 +326,26 @@ expect refused "first install: stopped and removed both units" "failed first ins
 check "no units, no page, no binary, Caddyfile as it was" '[ -z "$(ls "$F/units")" ] && [ ! -e "$F/www/play" ] && [ ! -e "$F/opt/bin/oss-server" ] && cmp -s "$F/etc/Caddyfile" "$H/Caddyfile.orig"'
 check "the zone directory is kept" '[ -f "$F/varlib/zone/conf/global.conf" ]'
 rm "$FAKE/break-oss-test-zone-gateway"
+# hand-edited markers in the wrong order, a kit with a second site, a listener without a pid: refused, nothing changed
+G=$H/guard; mkdir -p "$G"; cp -R "$F/stage" "$G/stage"; rm -rf "$F/varlib/zone"
+RI=(env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$F/opt" VARLIB="$F/varlib" WWW="$F/www" UNIT_DIR="$F/units"
+  CADDYFILE="$F/etc/Caddyfile" CADDY_DATA="$F/caddy" BACKUP_ROOT="$F/root" PROC="$SRV/proc" HEALTH_TRIES=1 HEALTH_SLEEP=0 CERT_WAIT=4
+  ZONE_PING_CMD='echo 0' DARE_PING_CMD='echo 3' GATEWAY_VENV_CMD='mkdir -p "$1/bin"' bash "$REPO/deploy/remote-install-test-zone.sh")
+{ echo "# END oss-test-zone"; cat "$H/Caddyfile.orig"; echo "# BEGIN oss-test-zone (dare-zone deploy/remote-install-test-zone.sh; do not edit by hand)"; } > "$F/etc/Caddyfile"
+cp "$F/etc/Caddyfile" "$G/Caddyfile.swapped"
+expect refused "before" "markers in the wrong order"            -- "${RI[@]}" "$G/stage" --host wormhole.example.org
+check "Caddyfile untouched" 'cmp -s "$F/etc/Caddyfile" "$G/Caddyfile.swapped"'
+cp "$H/Caddyfile.orig" "$F/etc/Caddyfile"
+printf 'other.example.org {\n\tfile_server\n}\n' >> "$G/stage/kit/Caddyfile"
+expect refused "exactly one site" "kit Caddyfile with a second site" -- "${RI[@]}" "$G/stage" --host wormhole.example.org
+cp "$K/Caddyfile" "$G/stage/kit/Caddyfile"
+cat > "$H/stubs/ss" <<'S2'
+#!/bin/bash
+p=${2##*:}; [ "$p" = 4543 ] && echo "UNCONN 0 0 0.0.0.0:4543 0.0.0.0:*"
+exit 0
+S2
+expect refused "port 4543 is in use by pid unknown" "listener without a pid" -- "${RI[@]}" "$G/stage" --host wormhole.example.org
+check "nothing installed" '[ -z "$(ls "$F/units")" ] && [ ! -e "$F/opt/bin/oss-server" ] && cmp -s "$F/etc/Caddyfile" "$H/Caddyfile.orig"'
 
 echo
 if [ "$fail" = 0 ]; then echo "all $n cases passed"; else echo "FAILED"; fi

@@ -115,7 +115,8 @@ CERT_GLOB="$CADDY_DATA/.local/share/caddy/certificates/*/$HOST/$HOST.crt"
 for f in Caddyfile oss-test-zone.service gateway/oss-test-zone-gateway.service gateway/gateway.py gateway/requirements.txt prepare-zone.sh; do
   [ -f "$KIT/$f" ] || die "the staged kit has no $f"
 done
-grep -q 'test\.example\.org {' "$KIT/Caddyfile" || die "the kit's Caddyfile has no 'test.example.org {' block to fill in"
+sites=$(grep -vE '^[[:space:]]*(#|$)' "$KIT/Caddyfile" | grep -E '^[^[:space:]}]' || true)
+[ "$sites" = "test.example.org {" ] || die "the kit's Caddyfile must hold exactly one site, 'test.example.org {' (found: $(tr '\n' ' ' <<<"$sites"))"
 gw=$KIT/gateway/oss-test-zone-gateway.service
 [ "$(grep -c '^LoadCredential=\(cert\|key\)\.pem:' "$gw")" = 2 ] && grep -q '^Environment=GATEWAY_ORIGIN=' "$gw" &&
   grep -qx "Environment=GATEWAY_ZONE=127.0.0.1:$GAME_PORT" "$gw" && grep -qx "Environment=GATEWAY_PORT=$GATEWAY_PORT" "$gw" ||
@@ -148,10 +149,16 @@ main_pid() { systemctl show -p MainPID --value "$1" 2>/dev/null || echo 0; }
 # port_holders <tcp|udp> <port>: pids listening there, one per line
 port_holders() {
   local flag=-Hlunp; [ "$1" = tcp ] && flag=-Hltnp
-  { ss "$flag" "sport = :$2" 2>/dev/null || true; } | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true
+  local out line
+  out=$(ss "$flag" "sport = :$2" 2>/dev/null || true)
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    # a listener ss shows without its process is held by someone, not free
+    grep -o 'pid=[0-9]*' <<<"$line" | cut -d= -f2 || echo unknown
+  done <<<"$out" | sort -u
 }
 # cgroup_unit <pid>: the systemd unit a process belongs to ("" if none)
-cgroup_unit() { sed -n 's#.*/\([^/]*\.service\)$#\1#p' "$PROC/$1/cgroup" 2>/dev/null | head -1; }
+cgroup_unit() { { sed -n 's#.*/\([^/]*\.service\)$#\1#p' "$PROC/$1/cgroup" 2>/dev/null || true; } | head -1; }
 # caddy_without_block <file>: the file without the marked block, other lines byte for byte
 caddy_without_block() {
   awk -v b="$BEGIN" -v e="$END" '$0 == b { skip = 1; next } skip && $0 == e { skip = 0; next } !skip' "$1"
@@ -183,6 +190,7 @@ EOF
 
 rollback() {
   trap - ERR
+  set +e   # restore as much as possible: one failed step must not stop the rest
   echo >&2
   echo "!!!! THE TEST ZONE DID NOT COME UP - rolling back: $*" >&2
   cat "$BACKUP/Caddyfile" > "$CADDYFILE"
@@ -248,6 +256,11 @@ done
 echo "ports: UDP $GAME_PORT, $PING_PORT, $GATEWAY_PORT and TCP $GAME_PORT are free or the test zone's own"
 nb=$(grep -cxF "$BEGIN" "$CADDYFILE" || true); ne=$(grep -cxF "$END" "$CADDYFILE" || true)
 [ "$nb" = "$ne" ] && [ "$nb" -le 1 ] || die "$CADDYFILE has the test zone's markers more than once or unpaired; fix it by hand"
+BLOCK_FROM="" BLOCK_TO=""
+if [ "$nb" = 1 ]; then
+  BLOCK_FROM=$(grep -nxF "$BEGIN" "$CADDYFILE" | cut -d: -f1); BLOCK_TO=$(grep -nxF "$END" "$CADDYFILE" | cut -d: -f1)
+  [ "$BLOCK_FROM" -lt "$BLOCK_TO" ] || die "$CADDYFILE has '$END' before '$BEGIN'; fix it by hand"
+fi
 if caddy_without_block "$CADDYFILE" | awk -v h="$HOST" '{ for (i = 1; i <= NF; i++) { t = $i; sub(/,$/, "", t); sub(/^https?:\/\//, "", t); if (t == h) f = 1 } } END { exit !f }'; then
   die "$CADDYFILE already names $HOST outside the test zone's block; that block is not this script's to replace"
 fi
@@ -341,7 +354,8 @@ step "caddy ($CADDYFILE)"
 tmp=$(mktemp)
 { caddy_without_block "$CADDYFILE" | trim_end; echo; caddy_block; } > "$tmp"
 # nothing outside the block may change
-cmp -s <(caddy_without_block "$CADDYFILE" | trim_end) <(caddy_without_block "$tmp" | trim_end) ||
+outside() { if [ -n "$BLOCK_FROM" ]; then sed "${BLOCK_FROM},${BLOCK_TO}d" "$CADDYFILE"; else cat "$CADDYFILE"; fi; }
+cmp -s <(outside | trim_end) <(caddy_without_block "$tmp" | trim_end) ||
   { rm -f "$tmp"; echo "the new Caddyfile changes lines outside the test zone's block; not installed" >&2; false; }
 if ! caddy validate --config "$tmp" --adapter caddyfile >/dev/null 2>&1; then
   caddy validate --config "$tmp" --adapter caddyfile || true; rm -f "$tmp"
