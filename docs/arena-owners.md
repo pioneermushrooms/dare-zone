@@ -157,16 +157,20 @@ editor (it asks first if you have unsaved changes), and Save runs it. Each start
 what it does and which numbers to change. **Reference** lists every function and event, with a filter,
 and the limits. **Saved data** at the bottom wipes what the script has saved: in a private arena you
 type the arena's name to confirm (it is the only copy). Co-mods see the same tab read-only: they can
-read the script and the log and switch it on and off, but not save, use examples or wipe. A public
-arena shows only a note: make it private (Overview has the switch), or open its draft, to test a script. A script that is
+read the script and the log and switch it on and off, but not save, use examples or wipe. **A public
+arena** (one with no draft) shows its `game.lua` read-only with *Not running*: the examples say *Read* and show
+an example in the editor (*Show game.lua again* puts the arena's own back), and the reference is there too. Its
+owner gets the **privacy switch** right in the tab (the same switch as Overview's *Privacy*): switch it to
+private and the editor opens for saving; switch it back to public when you're done. A co-mod is told to ask
+the owner. Zone arenas run by staff say scripts don't run there. A script that is
 switched on but whose arena is empty shows *On* and "Runs when someone is in the arena"; the switch then offers
 *Switch off*. If staff switched your script off, the
 switch is locked and shows who did it.
 
 A script runs only while its arena is running, so enter the arena (or have a tester in it) to see it work.
 
-How to test one: make the arena private (the *private* switch on the Overview page; the Script tab
-follows it at once) or work in its draft `#name`, save `game.lua` on the Script tab, enter the arena by its name and watch `?script`. A private arena is left off the
+How to test one: make the arena private (the switch on the Script tab, or *Privacy* on the Overview page;
+both do the same) or work in its draft `#name`, save `game.lua` on the Script tab, enter the arena by its name and watch `?script`. A private arena is left off the
 site's lists but anyone who knows its name can still walk in, so tell your testers the name. When
 you are happy, make the arena public: the script **stops at once** (its HUD lines go and its saved
 data is kept) and it does not run again until the arena is private again; making it private again

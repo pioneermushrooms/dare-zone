@@ -56,6 +56,21 @@ public sealed class ScriptRulesTests : IDisposable
     }
 
     [Fact]
+    public void a_public_arena_can_be_read_but_only_read()
+    {
+        var t = ScriptRules.Resolve("foo", d => false, a => true, a => false, forRead: true);
+        Assert.Equal("foo", t.Name);
+        Assert.Equal(ScriptProblem.None, t.Problem);
+        Assert.True(t.ReadOnly);
+        // a draft or a private arena is never read-only, read or not
+        Assert.False(ScriptRules.Resolve("foo", d => true, a => true, a => false, forRead: true).ReadOnly);
+        Assert.False(ScriptRules.Resolve("foo", d => false, a => true, a => true, forRead: true).ReadOnly);
+        // an arena the player has no role in stays unknown
+        Assert.Equal(ScriptProblem.Unknown, ScriptRules.Resolve("foo", d => false, a => false, a => false, forRead: true).Problem);
+        Assert.Equal(ScriptProblem.Unknown, ScriptRules.Resolve("#foo", d => false, a => true, a => false, forRead: true).Problem);
+    }
+
+    [Fact]
     public void a_hash_name_means_the_draft_only_and_unknown_names_are_unknown()
     {
         Assert.Equal(ScriptProblem.Unknown, Resolve("#foo", draft: false, arena: true, priv: true).Problem);

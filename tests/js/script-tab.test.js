@@ -37,11 +37,50 @@ test("resolved name: an arena built from its draft is shown and wiped as the dra
   assert.equal(T.wipeNeedsConfirm(T.resolvedName("foo", { arena: "#foo" })), false);
   assert.equal(T.wipeNeedsConfirm(T.resolvedName("foo", { arena: "foo" })), true);
 });
-test("publicNote points at the draft and the privacy switch", () => {
-  assert.match(T.publicNote("foo", true), /Open its draft #foo to test a script/);
-  assert.match(T.publicNote("foo", true), /private/);
-  assert.match(T.publicNote("foo", false), /Make this arena private to test a script, or make a draft with \?draft foo/);
-  assert.doesNotMatch(T.publicNote("foo", false), /Open its draft/);
+test("publicNote: the owner is pointed at the switch, a co-mod at the owner, a zone arena is only readable", () => {
+  const own = T.publicNote("foo", { canPrivacy: true });
+  assert.match(own, /public: its script doesn't run here, and it's read-only/);
+  assert.match(own, /make the arena private with the switch below/);
+  assert.match(own, /back to public when you're done; the script stops then/);
+  assert.doesNotMatch(own, /\?draft/); // an existing arena can't get a draft: never suggest one
+  assert.match(T.publicNote("foo", { canPrivacy: false, owner: "Ann" }), /ask the owner \(Ann\) to make it private/);
+  assert.match(T.publicNote("foo", {}), /ask the owner to make it private/);
+  assert.match(T.publicNote("turf", { zoneArena: true }), /Scripts don't run in zone arenas\. You can read turf's game\.lua, the examples and the reference/);
+  assert.doesNotMatch(T.publicNote("turf", { zoneArena: true, canPrivacy: false }), /private/);
+});
+test("the zone's answer decides the public view; before it, a public arena without a draft is public", () => {
+  const info = { arena: "race", private: false };
+  assert.equal(T.publicView(info, null), true);
+  assert.equal(T.publicView({ ...info, hasDraft: true }, null), false); // "race" means its draft #race
+  assert.equal(T.publicView(info, { arena: "race", publicArena: true }), true);
+  assert.equal(T.publicView(info, { arena: "#race", publicArena: false }), false);
+  assert.equal(T.publicView({ arena: "race", private: true }, { arena: "race" }), false);
+});
+test("noteKind: public view, the owner's private arena (with the switch), nothing for drafts and co-mods", () => {
+  assert.equal(T.noteKind({ arena: "race", private: false, canPrivacy: true }, { arena: "race", publicArena: true }), "public");
+  assert.equal(T.noteKind({ arena: "race", private: true, canPrivacy: true }, { arena: "race" }), "private");
+  assert.equal(T.noteKind({ arena: "race", private: true, canPrivacy: false }, { arena: "race" }), "");
+  assert.equal(T.noteKind({ arena: "#race", private: false, canPrivacy: false }, { arena: "#race" }), "");
+  assert.equal(T.noteKind({ arena: "race", private: false, hasDraft: true, canPrivacy: true }, { arena: "#race" }), "");
+  assert.match(T.privateNote, /private, so its script runs.*public when you're done testing; the script stops then/);
+});
+test("privacyText says what the arena is now and what the switch does", () => {
+  assert.deepEqual(T.privacyText(false), { label: "Public", note: "Scripts don't run. Switch on to make it private and test a script." });
+  assert.equal(T.privacyText(true).label, "Private");
+  assert.match(T.privacyText(true).note, /its script runs\. Switch off to make it public/);
+});
+test("examples: 'Use this' where you can save, 'Read' where you can't", () => {
+  assert.equal(T.exampleButton(false), "Use this");
+  assert.equal(T.exampleButton(true), "Read");
+});
+test("canChangePrivacy: the real owner only, never staff running someone else's arena, a zone arena or a draft", () => {
+  const me = (o) => Object.assign({ arena: "race", role: "owner", owner: "Ann", arenas: [{ name: "race", role: "owner", staff: false }] }, o);
+  assert.equal(T.canChangePrivacy(me({})), true);
+  assert.equal(T.canChangePrivacy(me({ role: "comod" })), false);
+  assert.equal(T.canChangePrivacy(me({ arenas: [{ name: "race", role: "owner", staff: true }] })), false); // staff admin
+  assert.equal(T.canChangePrivacy(me({ arena: "(public)", owner: null, arenas: [{ name: "(public)", role: "owner", staff: true }] })), false);
+  assert.equal(T.canChangePrivacy(me({ arena: "#race", arenas: [{ name: "#race", role: "owner", staff: false }] })), false);
+  assert.equal(T.canChangePrivacy(null), false);
 });
 test("normalizeSource turns CRLF into LF", () => {
   assert.equal(T.normalizeSource("a\r\nb\r\n"), "a\nb\n");
@@ -80,8 +119,9 @@ test("sizeText, draftKey, wipeNeedsConfirm", () => {
   assert.equal(T.wipeNeedsConfirm("#race"), false);
   assert.equal(T.wipeNeedsConfirm("race"), true);
 });
-test("public arenas get only the note; drafts and private arenas get the tab", () => {
+test("isPublic: a public arena with no draft; drafts, private arenas and arenas with a draft are not", () => {
   assert.equal(T.isPublic({ arena: "race", private: false }), true);
+  assert.equal(T.isPublic({ arena: "race", private: false, hasDraft: true }), false);
   assert.equal(T.isPublic({ arena: "race", private: true }), false);
   assert.equal(T.isPublic({ arena: "#race", private: false }), false);
 });

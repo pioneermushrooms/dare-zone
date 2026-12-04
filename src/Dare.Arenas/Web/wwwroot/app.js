@@ -139,7 +139,11 @@ function route() {
   if (shown === "lvz") openLvz();
   if (shown === "gamemode" && typeof GameModeTab !== "undefined") GameModeTab.show();
   if (typeof ScriptTab !== "undefined") {
-    if (shown === "script" && current.arena) ScriptTab.show({ arena: current.arena, private: !!current.private, role: current.role, hasDraft: (current.arenas || []).some((a) => a.name === "#" + current.arena) });
+    if (shown === "script" && current.arena) ScriptTab.show({
+      arena: current.arena, private: !!current.private, role: current.role, owner: current.owner,
+      hasDraft: (current.arenas || []).some((a) => a.name === "#" + current.arena),
+      canPrivacy: canChangePrivacy(current), zoneArena: !current.owner,
+    });
     else ScriptTab.hide();
   }
 }
@@ -180,6 +184,9 @@ function renderNoArena(body) {
   }
 }
 
+// Whether the signed-in pilot may switch this arena public/private and discard it (script.js has the rule and its tests).
+const canChangePrivacy = (body) => typeof ScriptTabCore !== "undefined" ? ScriptTabCore.canChangePrivacy(body) : body?.role === "owner";
+
 function renderArena(body) {
   const owner = body.role === "owner";
   $("arenatitle").textContent = arenaLabel(body.arena);
@@ -203,7 +210,7 @@ function renderArena(body) {
   renderMake(body);
 
   // owner: public/private switch and discard
-  $("ownerbox").hidden = !owner;
+  $("ownerbox").hidden = !canChangePrivacy(body);
   showPrivacy(!!body.private);
 
   // map
@@ -1895,21 +1902,28 @@ function showPrivacy(isPrivate) {
   $("privacy").checked = isPrivate;
   $("privacylabel").textContent = isPrivate ? "Private" : "Public";
   $("privacynote").textContent = isPrivate
-    ? "Left off the site's lists. Anyone who knows the name can still enter."
-    : "Listed on the site for everyone.";
+    ? "Left off the site's lists; its script runs. Anyone who knows the name can still enter."
+    : "Listed on the site for everyone. Scripts don't run in public arenas.";
+}
+
+/** Overview's switch and the Script tab's: one request, and both show the result. Resolves to the reply ({ok, message}). */
+async function setArenaPrivate(want) {
+  const arena = current.arena;
+  const { body } = await postJson("/visibility", { arena, private: want });
+  const ok = !!(body && body.ok);
+  msg($("ownermsg"), body && body.message, ok);
+  if (current?.arena !== arena) return body || { ok: false };
+  showPrivacy(ok ? want : !!current.private);
+  if (ok) {
+    current.private = want;
+    if (typeof ScriptTab !== "undefined" && ScriptTab.isShown()) route(); // the Script view follows the new privacy
+  }
+  return body || { ok: false };
 }
 
 function wireHub() {
-  $("privacy").addEventListener("change", async (e) => {
-    const want = e.target.checked;
-    const { body } = await postJson("/visibility", { arena: current.arena, private: want });
-    msg($("ownermsg"), body.message, body.ok);
-    showPrivacy(body.ok ? want : !want);
-    if (body.ok) {
-      current.private = want;
-      if (typeof ScriptTab !== "undefined" && ScriptTab.isShown()) route(); // the Script view follows the new privacy
-    }
-  });
+  $("privacy").addEventListener("change", (e) => setArenaPrivate(e.target.checked));
+  window.setArenaPrivate = setArenaPrivate; // the Script tab's own switch
   $("discardform").addEventListener("submit", async (e) => {
     e.preventDefault();
     const { body } = await postJson("/discard", { arena: current.arena, confirm: $("discardname").value.trim() });
@@ -1922,7 +1936,6 @@ function wireHub() {
   $("greetclear").addEventListener("click", async () => {
     if (await saveSetting("Misc", "GreetMessage", "", $("msgmsg"))) $("greettext").value = "";
   });
-  window.openArena = (name) => { const p = $("arenapick"); p.value = name; p.dispatchEvent(new Event("change")); }; // the Script tab's "Open its draft"
   $("arenapick").addEventListener("change", async (e) => {
     const pick = e.currentTarget;
     const arena = pick.value;

@@ -2,8 +2,11 @@ namespace Dare.Arenas.Core.Scripting;
 
 public enum ScriptProblem { None, Invalid, Unknown, Public }
 
-/// <summary>The arena a script request means: its name (a draft "#name" or a private arena's name), or why not.</summary>
-public readonly record struct ScriptTarget(string? Name, ScriptProblem Problem);
+/// <summary>
+/// The arena a script request means: its name (a draft "#name" or a private arena's name), or why not. ReadOnly: a public arena
+/// asked for with forRead, whose script may be read but never saved, switched or wiped there.
+/// </summary>
+public readonly record struct ScriptTarget(string? Name, ScriptProblem Problem, bool ReadOnly = false);
 
 /// <summary>Where scripts run, which arena a request means, and when a wipe needs a typed confirmation. Pure.</summary>
 public static class ScriptRules
@@ -21,7 +24,10 @@ public static class ScriptRules
     /// player owns or co-mods). "#foo" means the draft only; "foo" means the draft "#foo" if there is one, else the arena "foo" if it
     /// is private. The name returned is built from the validated input: callers take the store's spelling from it before touching files.
     /// </summary>
-    public static ScriptTarget Resolve(string? raw, Func<string, bool> hasDraft, Func<string, bool> hasArena, Func<string, bool> isPrivate)
+    /// <param name="forRead">A read (the Script tab showing the arena's game.lua): a public arena resolves to itself, ReadOnly,
+    /// instead of being refused. Saving, switching and wiping never pass it.</param>
+    public static ScriptTarget Resolve(string? raw, Func<string, bool> hasDraft, Func<string, bool> hasArena, Func<string, bool> isPrivate,
+        bool forRead = false)
     {
         var pub = ScriptRequests.PublicName(raw);
         if (pub is null) return new(null, ScriptProblem.Invalid);
@@ -29,7 +35,8 @@ public static class ScriptRules
         var draftOnly = DraftRules.IsDraft(raw!.Trim());
         if (hasDraft(draft)) return new(draft, ScriptProblem.None);
         if (draftOnly || !hasArena(pub)) return new(null, ScriptProblem.Unknown);
-        return isPrivate(pub) ? new(pub, ScriptProblem.None) : new(null, ScriptProblem.Public);
+        if (isPrivate(pub)) return new(pub, ScriptProblem.None);
+        return forRead ? new(pub, ScriptProblem.None, ReadOnly: true) : new(null, ScriptProblem.Public);
     }
 
     /// <summary>
