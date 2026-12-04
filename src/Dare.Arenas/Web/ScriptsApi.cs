@@ -8,7 +8,8 @@ namespace Dare.Arenas;
 
 // ---------------------------------------------------------------------------------------------
 // An arena's script (/api/arena/script...): game.lua in a draft or a private arena. The arena is "#foo" (the draft), or "foo":
-// the draft "#foo" if the player has one, else the private arena "foo" (a public arena is refused: scripts don't run there).
+// the draft "#foo" if the player has one, else the private arena "foo". A public arena's script can be read (GET, with
+// "publicArena": true) but not saved, switched or wiped there: scripts don't run in public arenas.
 //  - Reads and the on/off switch: the owner or a co-mod. Saving and wiping the saved data: the owner only. Wiping a private
 //    arena's data (the only copy) needs {"confirm": the arena's name}.
 //  - The script engine's log isn't thread safe, so GET goes through the main loop (OnMain) to read it.
@@ -39,11 +40,16 @@ internal sealed partial class WebServer
     private static string ScriptPath(string draft) => Path.Combine(ArenaOwnership.ArenasDir, draft, ArenaOwnership.ScriptFile);
 
     /// <summary>The refusal for this player doing <paramref name="action"/> on the arena the request names, or null with its name (the store's spelling).</summary>
-    private Reply? ScriptRole(string player, string? arena, ScriptAction action, bool turningOn, out string draft)
+    private Reply? ScriptRole(string player, string? arena, ScriptAction action, bool turningOn, out string draft) =>
+        ScriptRole(player, arena, action, turningOn, out draft, out _);
+
+    /// <param name="publicArena">True when a read resolved to a public arena (read-only: its script doesn't run there).</param>
+    private Reply? ScriptRole(string player, string? arena, ScriptAction action, bool turningOn, out string draft, out bool publicArena)
     {
         draft = "";
+        publicArena = false;
         var roles = _m.WebRolesFor(player);
-        var target = ScriptRules.Resolve(arena,
+        var target = ScriptRules.ResolveFor(action, arena,
             d => Pick(roles, d) is not null,
             a => Pick(roles, a) is not null,
             a => _m.WebStore.IsPrivate(a));
@@ -56,16 +62,18 @@ internal sealed partial class WebServer
             };
         var pick = Pick(roles, name)!.Value; // the name on disk and in the store is the one the store gave, never the typed one
         draft = pick.Arena;
+        publicArena = target.ReadOnly;
         if (ScriptRights.Refusal(pick.Role, action, turningOn, _m.WebStore.ScriptStaffLock(draft)) is { } refused)
             return JsonReply(403, new { ok = false, message = refused });
         return null;
     }
 
-    /// <summary>GET ?arena=: {ok, arena, source, on, enabled, offReason, log, role, staffLock: {by}|null, stats: {msLastSecond, memory}|null}. The log is the script's last 200 lines (and why a load failed).</summary>
+    /// <summary>GET ?arena=: {ok, arena, source, on, enabled, offReason, log, role, publicArena, staffLock: {by}|null, stats: {msLastSecond, memory}|null}.
+    /// The log is the script's last 200 lines (and why a load failed). publicArena: read-only, the script doesn't run there.</summary>
     private async Task<Reply> ScriptGetAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: false, out var player) is { } denied) return denied;
-        if (ScriptRole(player, req.QueryString["arena"], ScriptAction.Read, false, out var draft) is { } refused) return refused;
+        if (ScriptRole(player, req.QueryString["arena"], ScriptAction.Read, false, out var draft, out var publicArena) is { } refused) return refused;
         string source;
         try { source = File.Exists(ScriptPath(draft)) ? await File.ReadAllTextAsync(ScriptPath(draft), Encoding.UTF8).ConfigureAwait(false) : ""; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { source = ""; }
@@ -76,6 +84,7 @@ internal sealed partial class WebServer
         {
             ok = true, arena = draft, source, on = info.Running, enabled = info.State.On, offReason = info.State.OffReason, log = info.Log,
             role,
+            publicArena,
             staffLock = staffLock is null ? null : new { by = staffLock },
             stats = info.Stats is { } st ? new { msLastSecond = st.MsLastSecond, memory = st.MemoryEstimate } : null,
         });

@@ -56,6 +56,37 @@ public sealed class ScriptRulesTests : IDisposable
     }
 
     [Fact]
+    public void a_public_arena_can_be_read_but_only_read()
+    {
+        var t = ScriptRules.Resolve("foo", d => false, a => true, a => false, forRead: true);
+        Assert.Equal("foo", t.Name);
+        Assert.Equal(ScriptProblem.None, t.Problem);
+        Assert.True(t.ReadOnly);
+        // a draft or a private arena is never read-only, read or not
+        Assert.False(ScriptRules.Resolve("foo", d => true, a => true, a => false, forRead: true).ReadOnly);
+        Assert.False(ScriptRules.Resolve("foo", d => false, a => true, a => true, forRead: true).ReadOnly);
+        // an arena the player has no role in stays unknown
+        Assert.Equal(ScriptProblem.Unknown, ScriptRules.Resolve("foo", d => false, a => false, a => false, forRead: true).Problem);
+        Assert.Equal(ScriptProblem.Unknown, ScriptRules.Resolve("#foo", d => false, a => true, a => false, forRead: true).Problem);
+    }
+
+    [Theory]
+    [InlineData(ScriptAction.Save)]
+    [InlineData(ScriptAction.Switch)]
+    [InlineData(ScriptAction.Wipe)]
+    public void only_a_read_sees_a_public_arena(ScriptAction action)
+    {
+        var refused = ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => false);
+        Assert.Null(refused.Name);
+        Assert.Equal(ScriptProblem.Public, refused.Problem);
+        var read = ScriptRules.ResolveFor(ScriptAction.Read, "foo", d => false, a => true, a => false);
+        Assert.Equal(("foo", true), (read.Name, read.ReadOnly));
+        // a private arena is writable for every action, never read-only
+        Assert.Equal(("foo", false), (ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => true).Name,
+            ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => true).ReadOnly));
+    }
+
+    [Fact]
     public void a_hash_name_means_the_draft_only_and_unknown_names_are_unknown()
     {
         Assert.Equal(ScriptProblem.Unknown, Resolve("#foo", draft: false, arena: true, priv: true).Problem);
