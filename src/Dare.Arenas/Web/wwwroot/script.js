@@ -33,10 +33,41 @@
     const r = resolvedName(arena, reply);
     return r !== arena ? `This arena is built from its draft ${r}: this is ${r}'s script; ?publish puts it live.` : "";
   }
-  /** What a public arena's tab says instead of the editor. */
-  const publicNote = (arena, hasDraft) => "Scripts run in drafts and private arenas. " + (hasDraft
-    ? `Open its draft #${arena} to test a script, or make this arena private.`
-    : `Make this arena private to test a script, or make a draft with ?draft ${arena}.`);
+  /**
+   * What a public arena's tab says above its read-only script. who: {zoneArena: staff-run, no player owner; canPrivacy: the
+   * signed-in pilot owns it (the switch is shown right under the note); owner: the owner's name}.
+   */
+  function publicNote(arena, who) {
+    const w = who || {};
+    if (w.zoneArena) return `Scripts don't run in zone arenas. You can read ${arena}'s game.lua, the examples and the reference here.`;
+    const lead = "This arena is public: its script doesn't run here, and it's read-only. ";
+    if (w.canPrivacy) return lead + "To write and test a script, make the arena private with the switch below. Switch it back to public when you're done; the script stops then.";
+    return lead + `To test a script, ask the owner${w.owner ? ` (${w.owner})` : ""} to make it private.`;
+  }
+  /**
+   * Whether the signed-in pilot may switch an arena public/private (and discard it): its real owner, from the /me reply. Staff
+   * running an arena they don't own get the "owner" role for editing, but the store refuses them these; a draft has no privacy.
+   * (Overview's switch uses this too.)
+   */
+  function canChangePrivacy(me) {
+    if (!me || me.role !== "owner" || !me.owner || String(me.arena || "").startsWith("#")) return false;
+    const mine = (me.arenas || []).find(a => a.name === me.arena);
+    return !!mine && !mine.staff;
+  }
+  /** The note over a private arena's script for its owner, with the same switch: going public stops the script. */
+  const privateNote = "This arena is private, so its script runs while someone is in it. Switch it to public when you're done testing; the script stops then.";
+  /** Which note the tab shows: "public" (read-only view), "private" (its owner, with the switch), or "" (a draft, or nothing to say). */
+  function noteKind(info, reply) {
+    if (publicView(info, reply)) return "public";
+    const name = reply && typeof reply.arena === "string" ? reply.arena : (info && info.arena) || "";
+    return info && info.canPrivacy && info.private && !name.startsWith("#") ? "private" : "";
+  }
+  /** The tab's privacy switch, like Overview's: what the arena is now, and what that means for its script. */
+  const privacyText = isPrivate => isPrivate
+    ? { label: "Private", note: "Off the site's lists; its script runs. Switch off to make it public." }
+    : { label: "Public", note: "Scripts don't run. Switch on to make it private and test a script." };
+  /** An example's button: "Use this" puts it in the editor to save; where nothing can be saved, "Read" just shows it. */
+  const exampleButton = readOnly => readOnly ? "Read" : "Use this";
   /** The server's text with CRLF turned into LF, so the editor and "saved" agree and a CRLF file isn't "changed". */
   const normalizeSource = s => String(s == null ? "" : s).replace(/\r\n/g, "\n");
   function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
@@ -64,8 +95,10 @@
   const draftKey = arena => "script-draft:" + arena;
   /** A private arena's saved data is its only copy: wiping asks for its name. A draft's wipe is one click and a confirm. */
   const wipeNeedsConfirm = arena => !arena.startsWith("#");
-  /** Scripts run in drafts and private arenas only. */
-  const isPublic = info => !!info && !info.private && !String(info.arena || "").startsWith("#");
+  /** Scripts run in drafts and private arenas only. Until the zone answers, a public arena without a draft is taken as public. */
+  const isPublic = info => !!info && !info.private && !info.hasDraft && !String(info.arena || "").startsWith("#");
+  /** Whether the tab shows the public (read-only) view: the zone's answer when there is one, else the guess from the arena. */
+  const publicView = (info, reply) => reply ? !!reply.publicArena : isPublic(info);
   /** A reply is wanted only while the view it was asked for is still the one shown (same arena, same visit). */
   const fresh = (state, gen, arena) => state.shown && state.gen === gen && state.arena === arena;
   /** The log refreshes only while the Script view is shown and the page is visible. */
@@ -149,8 +182,24 @@
     const host = doc().getElementById("script");
     const u = st.ui;
     u.host = host;
-    u.note = h("p", "scripttab-note");
+    u.note = h("div", "scripttab-note");
     u.note.hidden = true;
+    u.noteText = h("p", "");
+    u.privacy = h("label", "switch scripttab-privacy");
+    u.privacyInput = h("input", "");
+    u.privacyInput.type = "checkbox";
+    u.privacyInput.setAttribute("role", "switch");
+    u.privacyInput.id = "scriptprivacy";
+    const track = h("span", "track");
+    track.setAttribute("aria-hidden", "true");
+    u.privacyLabel = h("span", "", "");
+    u.privacy.append(u.privacyInput, track, u.privacyLabel);
+    u.privacyMsg = h("p", "msg");
+    u.privacyMsg.setAttribute("role", "status");
+    u.showSource = h("button", "ghost small", "Show game.lua again");
+    u.showSource.type = "button";
+    u.showSource.hidden = true;
+    u.note.append(u.noteText, u.privacy, u.privacyMsg);
     u.main = h("div", "scripttab-main");
 
     // status
@@ -194,7 +243,8 @@
     u.wipeBtn = h("button", "danger", "Wipe saved data");
     u.wipeBtn.type = "button";
     u.wipe.append(u.wipeText, u.wipeInput, u.wipeBtn);
-    left.append(u.editor, u.bar, u.err, u.msg, u.log, logBar, u.wipe);
+    u.logBar = logBar;
+    left.append(u.editor, u.bar, u.err, u.msg, u.showSource, u.log, logBar, u.wipe);
 
     // drawers
     const aside = h("aside", "scripttab-aside");
@@ -214,7 +264,8 @@
       li.append(b, use, h("span", "", e.blurb));
       exList.append(li);
     }
-    exBody.append(exList, h("p", "dim", "\"Use this\" puts it in the editor (asks first if you have changes). Save to run it."));
+    u.exHint = h("p", "dim", "");
+    exBody.append(exList, u.exHint);
     ex.append(exBody);
 
     const ref = h("details", "scripttab-drawer");
@@ -244,6 +295,8 @@
     u.toggle.addEventListener("click", () => setState(toggleView(st.reply).send, false));
     u.copy.addEventListener("click", copyLog);
     u.wipeInput.addEventListener("input", updateWipe);
+    u.privacyInput.addEventListener("change", changePrivacy);
+    u.showSource.addEventListener("click", showSource);
     u.wipeBtn.addEventListener("click", wipe);
     root.addEventListener("pagehide", flushDraft);
     root.addEventListener("beforeunload", e => { flushDraft(); if (st.shown && dirty()) { e.preventDefault(); e.returnValue = ""; } });
@@ -272,16 +325,20 @@
     u.pill.className = "scripttab-pill " + (s.kind === "running" || s.kind === "idle" ? "ok" : "bad");
     const extra = s.kind === "running" ? statsText(r.stats) : s.text;
     u.stext.textContent = extra;
-    const comod = r && r.role !== "owner";
+    const pub = !!(r && r.publicArena);
+    if (pub) { u.pill.textContent = "Not running"; u.pill.className = "scripttab-pill bad"; u.stext.textContent = "Public arena: scripts run in drafts and private arenas"; }
+    const comod = (r && r.role !== "owner") || pub;
     const tv = toggleView(r);
-    u.reload.hidden = !r || !tv.reload;
+    u.reload.hidden = !r || !tv.reload || pub;
     u.toggle.textContent = tv.label;
-    u.toggle.hidden = !r || (s.kind === "none" && !r.source);
+    u.toggle.hidden = !r || (s.kind === "none" && !r.source) || pub;
     u.toggle.disabled = s.kind === "staff";
     u.reload.disabled = s.kind === "staff";
     u.toggle.title = s.kind === "staff" ? s.text : "";
     u.save.hidden = !r || !!comod;
     u.wipe.hidden = !r || !!comod;
+    u.bar.hidden = pub;
+    u.log.hidden = u.logBar.hidden = pub;
     u.draft.textContent = draftNote(st.arena || "", r);
     u.draft.hidden = !u.draft.textContent;
   }
@@ -367,7 +424,7 @@
       return;
     }
     st.reply = body;
-    st.readOnly = body.role !== "owner";
+    st.readOnly = body.role !== "owner" || !!body.publicArena;
     st.editor.setReadOnly(st.readOnly);
     applyVisibility();
     if (!st.loaded) {
@@ -386,7 +443,7 @@
     updateWipe(); // the name it confirms is the one the zone resolved
     renderLog();
   }
-  function refresh() { if (st.shown && st.arena && !isPublic(st.info) && !st.loading) load(false); }
+  function refresh() { if (st.shown && st.arena && !st.loading) load(false); }
 
   async function save() {
     if (st.readOnly || st.busy || !st.loaded) return;
@@ -455,7 +512,7 @@
   }
 
   async function useExample(e) {
-    if (st.readOnly || !st.loaded) return;
+    if (!st.loaded) return;
     const gen = st.gen, arena = st.arena;
     let text;
     try {
@@ -464,11 +521,42 @@
       text = await r.text();
     } catch { if (fresh(st, gen, arena)) setMsg("Couldn't load that example.", false); return; }
     if (!fresh(st, gen, arena)) return;
+    if (st.readOnly) { // nothing can be saved here: show it, and offer the arena's own script back
+      st.editor.value = text.replace(/\r\n/g, "\n");
+      st.editor.markLine(null);
+      setErr(""); setMsg(`Showing the example "${e.title}" (read-only here).`, true);
+      st.ui.showSource.hidden = false;
+      return;
+    }
     if (dirty() && !root.confirm("Replace what's in the editor with this example? Your unsaved changes will be lost.")) return;
     st.editor.value = text.replace(/\r\n/g, "\n");
     st.editor.markLine(null);
+    st.ui.showSource.hidden = true;
     setErr(""); setMsg(`"${e.title}" is in the editor. Save to run it.`, true);
     onEdit();
+  }
+
+  function showSource() {
+    st.editor.value = st.saved;
+    st.editor.markLine(null);
+    st.ui.showSource.hidden = true;
+    setMsg("", true);
+  }
+
+  /** The tab's own privacy switch: the same request as Overview's (app.js's setArenaPrivate), so both stay in step. */
+  async function changePrivacy() {
+    const u = st.ui, want = u.privacyInput.checked;
+    if (typeof root.setArenaPrivate !== "function") return;
+    u.privacyInput.disabled = true;
+    let r;
+    try { r = await root.setArenaPrivate(want); } catch { r = { ok: false, message: "Couldn't reach the site." }; }
+    u.privacyInput.disabled = false;
+    if (!r || !r.ok) { u.privacyInput.checked = !want; u.privacyMsg.textContent = (r && r.message) || "Couldn't change that."; u.privacyMsg.className = "msg bad"; return; }
+    u.privacyMsg.textContent = "";
+    const example = want && !u.showSource.hidden; // an example read on the public view stays in the editor, now unsaved
+    setMsg(!want ? "The arena is public again: its script stopped."
+      : example ? "The arena is private. The example is in the editor, not saved yet: Save to run it."
+      : "The arena is private: the script can be edited and runs while someone is in it.", true);
   }
 
   async function copyLog() {
@@ -483,7 +571,7 @@
     if (!st.built) build();
     const same = st.arena === info.arena && st.shown;
     st.info = info;
-    if (same) { applyVisibility(); refresh(); if (!isPublic(info)) startTimer(); return; }
+    if (same) { applyVisibility(); refresh(); startTimer(); return; }
     if (st.arena !== info.arena) {
       flushDraft();
       st.gen++;
@@ -493,6 +581,7 @@
       st.editor.setReadOnly(true);
       st.editor.value = ""; st.editor.markLine(null);
       st.ui.wipeInput.value = "";
+      st.ui.showSource.hidden = true;
       updateWipe();
       setMsg("", true); setErr("");
       renderStatus(); renderLog();
@@ -500,27 +589,23 @@
     st.shown = true;
     applyVisibility();
     loadRef(); renderRef();
-    if (!isPublic(info)) { load(!st.loaded); startTimer(); }
+    load(!st.loaded); startTimer();
   }
   function applyVisibility() {
-    const u = st.ui, pub = isPublic(st.info);
-    u.note.hidden = !pub;
-    u.note.replaceChildren();
-    if (pub) {
-      u.note.append(publicNote(st.info.arena, !!st.info.hasDraft) + " ");
-      if (st.info.hasDraft && root.openArena) {
-        const d = h("button", "ghost small", `Open its draft #${st.info.arena}`);
-        d.type = "button";
-        const name = "#" + st.info.arena;
-        d.addEventListener("click", () => root.openArena(name));
-        u.note.append(d, " ");
-      }
-      const a = h("a", "", "Open Overview to change privacy");
-      a.href = "#overview";
-      u.note.append(a, ".");
+    const u = st.ui, info = st.info || {}, kind = noteKind(info, st.reply);
+    u.note.hidden = !kind;
+    if (kind) {
+      u.noteText.textContent = kind === "public" ? publicNote(info.arena, info) : privateNote;
+      u.privacy.hidden = !info.canPrivacy;
+      u.privacyInput.checked = !!info.private;
+      const pt = privacyText(!!info.private);
+      u.privacyLabel.replaceChildren(h("b", "", pt.label), " ", h("span", "dim", pt.note));
     }
-    u.main.hidden = pub;
-    for (const b of u.useBtns) b.hidden = st.readOnly;
+    u.privacyMsg.textContent = "";
+    u.exHint.textContent = st.readOnly
+      ? "\"Read\" shows an example in the editor. Nothing is saved here."
+      : "\"Use this\" puts it in the editor (asks first if you have changes). Save to run it.";
+    for (const b of u.useBtns) b.textContent = exampleButton(st.readOnly);
   }
   function startTimer() {
     stopTimer();
@@ -545,6 +630,6 @@
 
   return {
     statusOf, errorLine, logLines, lineRef, sizeText, draftKey, wipeNeedsConfirm, isPublic, fresh, shouldPoll, startText, filterRef, statsText, logKey,
-    toggleView, resolvedName, draftNote, publicNote, normalizeSource, EXAMPLES, EVENTS, LIMITS, ScriptTab: { show, hide, canLeave, isShown },
+    toggleView, resolvedName, draftNote, publicNote, privateNote, canChangePrivacy, privacyText, noteKind, exampleButton, publicView, normalizeSource, EXAMPLES, EVENTS, LIMITS, ScriptTab: { show, hide, canLeave, isShown },
   };
 });

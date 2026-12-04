@@ -18,6 +18,8 @@ Many sessions work at once; whoever deploys last must never roll back anyone els
    - `deploy/deploy.sh --by <label>`: plugin + site + zone config.
    - `deploy/publish-site-from-mac.sh --by <label> <full sha>`: static site only.
    - `deploy/deploy-client.sh --by <label>`: the browser game at `/play/` (builds `~/oss-src/deploy`).
+   - `deploy/deploy-test-zone.sh --by <label>`: the Open SubSpace test zone and its browser page on
+     its own subdomain (see "The Open SubSpace test zone" below).
    - `deploy/live-record.sh`: shows what is live and who holds the deploy lock.
 4. **Never copy files to the server by hand**, and deploy only when the product owner asks for it.
 
@@ -48,6 +50,80 @@ Tests: `deploy/test-live-guard.sh`.
 The zone's bot program (`oss-bot`, used by arena bots and the tutorial) is updated only by a zone deploy
 that bundles a Linux build: `OSS_BOT_LINUX=<path> deploy/deploy.sh ...`. A client deploy alone leaves the
 old bot running, so a client change that touches `oss-bot` ships in two steps: client, then zone.
+
+## The Open SubSpace test zone
+
+`deploy/deploy-test-zone.sh` runs the Open SubSpace template zone ("Wormhole") beside the Dare zone
+on the same server, so the template can be played through the browser. It is built from the
+organisation's repositories, not from this one: oss-server (the zone and its kit,
+`deploy/test-zone/`, runbook `docs/test-zone.md`), its pinned oss-core, and oss-client's example
+packs. This repository only holds the guarded deploy.
+
+| | Dare zone | Test zone |
+|---|---|---|
+| units | `subspace`, `foundation-browser-public` | `oss-test-zone`, `oss-test-zone-gateway` |
+| game, ping | UDP 5000, 5001 | UDP 5400, 5401 (TCP 5400 chat: keep closed) |
+| browser gateway | UDP 4443 | UDP 4543 |
+| page | `https://subspacefoundation.com/play/` | `https://<host>/play/` (default host `wormhole.subspacefoundation.com`) |
+| files | `/opt/subspace`, `/var/www/foundation` | `/opt/oss-test-zone`, `/var/lib/oss-test-zone`, `/var/www/oss-test-zone` |
+| Caddy | the `subspacefoundation.com` block | its own block between `# BEGIN oss-test-zone` and `# END oss-test-zone` |
+| live record | `/DEPLOYED.json`, `/play/DEPLOYED.json` | `https://<host>/play/DEPLOYED.json` (+ `deploy.json`: core, packs) |
+
+The install never touches the Dare zone: it refuses a port another service holds, changes no line of
+the Caddyfile outside its own block (checked before installing), and at the end requires the Dare
+zone to be the same process as before and still answering, or it rolls itself back. Both kinds of
+deploy share the one deploy lock.
+
+**Before the first deploy** (once, by the product owner):
+- DNS: an `A` record for the host (default `wormhole`) pointing at the server, **DNS only**: a
+  proxied record carries no UDP and the gateway needs the real certificate. There is no wildcard
+  record; the install refuses until the name resolves to the server.
+- Firewall (host and provider): open **UDP 5400, 5401 and 4543** inbound. TCP 80/443 are already open
+  for Caddy. Leave TCP 5400 closed.
+
+**Checkouts.** Like the client's, the deploy builds from checkouts at the pushed tip of `main`, kept
+apart from anyone's working tree (oss-core beside oss-server, at the commit in `oss-core.rev`):
+```bash
+git -C ~/open-subspace/oss-server worktree add --detach ~/open-subspace/deploy/oss-server origin/main
+git -C ~/open-subspace/oss-core worktree add --detach ~/open-subspace/deploy/oss-core "$(head -1 ~/open-subspace/deploy/oss-server/oss-core.rev)"
+git -C ~/open-subspace/oss-client worktree add --detach ~/open-subspace/deploy/oss-client origin/main
+```
+Later: `git fetch origin && git switch --detach origin/main` in each (oss-core: the pinned commit).
+
+**Deploy:** always look first, then deploy the same commits:
+```bash
+deploy/deploy-test-zone.sh --by '<label>' --dry-run
+deploy/deploy-test-zone.sh --by '<label>' --first-deploy     # the first time only; afterwards without it
+```
+`--dry-run` runs every local check (checkouts, pin, CI, pack hashes) and prints what it would build,
+the `config.json`, the Caddy block and both units; it builds and downloads nothing and does not
+contact the server. The deploy refuses the same things as the others (not the pushed tip of main,
+CI not green on that exact commit for oss-server and for oss-client, a pack zip whose SHA-256 is not
+the one in oss-client's `examples/README.md`, dropping live commits or files changed by hand). It
+builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
+`~/.cache/oss-linux/`), takes the page that oss-server's kit pins (`fetch-play.sh`:
+subspace-browser-client's release, checked against its SHA-256; oss-client has no browser build
+yet), and offers Arena Clock, Chimes, Voice Menu, Big Ship, Kill Streak and Lighting. The first
+install also sets `--ship-visual "Javelin 28 example.big-ship:1"` and `--name Wormhole`; later
+deploys keep the zone's settings, passwords and data and only update the binary, page, gateway and
+offered packs.
+
+**Players:** browser `https://<host>/play/` (desktop Chrome or Edge); desktop clients `<host>:5400`.
+Everyone logs in with the zone password: `journalctl -u oss-test-zone | grep password=` on the
+server. The browser page is the classic-protocol client, so browser players fly without packs.
+
+**Rollback:** a failed install rolls itself back (previous binary, page, gateway, units, Caddyfile;
+on a first install it removes both units and the block and keeps only `/var/lib/oss-test-zone`). By
+hand: the newest `/root/backup-test-zone-*` holds what an install replaced, and the install prints
+the restore commands; or deploy an older commit with `--force-rollback` (only when the product owner
+says so). To remove it: `systemctl disable --now oss-test-zone-gateway oss-test-zone`, delete the two
+units and the marked Caddy block, reload Caddy; keep `/var/lib/oss-test-zone` until it is surely
+unneeded.
+
+**Certificates:** the gateway reads Caddy's certificate for the host when it starts; restart
+`oss-test-zone-gateway` after Caddy renews it (about every 60 days), as with the Dare gateway.
+
+Tests: `deploy/test-test-zone.sh`.
 
 ## Shipping the in-game tutorial
 
