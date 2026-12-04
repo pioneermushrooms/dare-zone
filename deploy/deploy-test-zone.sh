@@ -1,0 +1,286 @@
+#!/bin/bash
+# Deploys the Open SubSpace template test zone ("Wormhole") and its browser page to the Foundation
+# server, beside the Dare zone, at https://<host>/play/. Run from your Mac. See deploy/README.md,
+# "The Open SubSpace test zone".
+#
+#   deploy/deploy-test-zone.sh --by '<session or branch label>' [--dry-run] [--first-deploy]
+#       [--host <name>] [--name <zone name>] [--ship-visual "<spec>"]... [--no-ship-visual]
+#       [--server <oss-server checkout>] [--client <oss-client checkout>] [--force-rollback]
+#
+#   --by              who deploys; published in /play/DEPLOYED.json on --host (required)
+#   --dry-run         runs the local checks and prints exactly what the deploy would build, ship and
+#                     install; builds nothing, downloads nothing, does not contact the server
+#   --first-deploy    there is no live record yet: allowed only when the server has none
+#   --host            the test zone's own host name (default wormhole.subspacefoundation.com); its DNS
+#                     record must point at the server, DNS only (not proxied)
+#   --name            the zone's name (default Wormhole; first install only)
+#   --ship-visual     prepare-zone.sh's --ship-visual (default "Javelin 28 example.big-ship:1"; first
+#                     install only); --no-ship-visual for none
+#   --server DIR      oss-server checkout at the pushed tip of origin/main, with its oss-core beside
+#                     it at oss-core.rev (default $OSS_SERVER_DIR or ~/open-subspace/deploy/oss-server)
+#   --client DIR      oss-client checkout at the pushed tip of origin/main: the example packs
+#                     (default $OSS_CLIENT_DIR or ~/open-subspace/deploy/oss-client)
+#   --force-rollback  deploy even if the live test zone has commits this one lacks (lists them first)
+#
+#   TEST_ZONE_PACKS  the example packs offered (folders of oss-client examples/; default
+#                    "arena-clock chimes voice-menu big-ship kill-streak lighting")
+#   DEPLOY_HOST      ssh target (default root@5.161.238.245)
+#
+# Refuses: a checkout that is not clean and the pushed tip of main; an oss-core that is not the pinned
+# commit; a commit whose CI did not pass (oss-server and oss-client: test on three systems, docs, deny);
+# a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a deploy that drops
+# live commits (server or packs) or overwrites files changed by hand; a deploy while another one runs
+# (the same server lock as the Dare deploys).
+# Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm), takes the kit (oss-server
+# deploy/test-zone) and the browser page it pins (fetch-play.sh: subspace-browser-client's release,
+# checked against its SHA-256), copies all of it to /root/test-zone-deploy-<utc ts>/ and runs
+# deploy/remote-install-test-zone.sh there, which installs it beside the Dare zone without touching it,
+# health-checks it and rolls back by itself on failure (see that script). Then writes the live record.
+# Rollback by hand: the newest /root/backup-test-zone-* on the server holds what the install replaced
+# (remote-install-test-zone.sh prints the restore commands); or deploy an older commit with
+# --force-rollback.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=deploy/live-guard.sh
+. "$HERE/live-guard.sh"
+
+SERVER=${OSS_SERVER_DIR:-$HOME/open-subspace/deploy/oss-server}
+CLIENT=${OSS_CLIENT_DIR:-$HOME/open-subspace/deploy/oss-client}
+TZ_HOST=wormhole.subspacefoundation.com
+TZ_NAME=Wormhole
+VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
+DRY=0 FIRST=0
+PACKS=${TEST_ZONE_PACKS:-arena-clock chimes voice-menu big-ship kill-streak lighting}
+PLAY_DIR=${TEST_ZONE_PLAY_DIR:-/var/www/oss-test-zone/play}
+RECORD=$PLAY_DIR/DEPLOYED.json
+CHECKS=("test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny)
+BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
+FETCH_CMD=${TEST_ZONE_FETCH_CMD:-}   # test seam: replaces "bash kit/fetch-play.sh <dir>"
+GUARD_BRANCHES=main
+usage() { sed -n '6,8p' "$0" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --by) [ $# -ge 2 ] || usage; GUARD_BY=$2; shift 2 ;;
+    --dry-run) DRY=1; shift ;;
+    --first-deploy) FIRST=1; shift ;;
+    --host) [ $# -ge 2 ] || usage; TZ_HOST=$2; shift 2 ;;
+    --name) [ $# -ge 2 ] || usage; TZ_NAME=$2; shift 2 ;;
+    --ship-visual) [ $# -ge 2 ] || usage; [ "$visuals_given" = 1 ] || VISUALS=(); visuals_given=1; VISUALS+=("$2"); shift 2 ;;
+    --no-ship-visual) VISUALS=(); visuals_given=1; shift ;;
+    --server) [ $# -ge 2 ] || usage; SERVER=$2; shift 2 ;;
+    --client) [ $# -ge 2 ] || usage; CLIENT=$2; shift 2 ;;
+    --force-rollback) GUARD_FORCE_ROLLBACK=1; shift ;;
+    *) echo "unknown option $1" >&2; usage ;;
+  esac
+done
+
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$STAGE/packs" "$STAGE/bin" "$STAGE/deploy"
+
+# A dry run reports every refusal and goes on, so one run shows all that stands in the way.
+REFUSALS=0
+if [ "$DRY" = 1 ]; then
+  guard_die() { echo "WOULD REFUSE: $*" >&2; REFUSALS=$((REFUSALS + 1)); return 0; }
+fi
+# check_ci: guard_check_ci, whose "CI passed" line is left out when a dry run noted a refusal
+check_ci() {
+  local before=$REFUSALS
+  guard_check_ci "$@" > "$STAGE/ci.out"
+  if [ "$REFUSALS" = "$before" ]; then cat "$STAGE/ci.out"; fi
+}
+guard_need_by
+[[ $TZ_HOST =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || guard_die "--host '$TZ_HOST' is not a plain host name"
+case $TZ_NAME in *[\;\[\]\\]* | '') guard_die "--name: not empty, and no ; [ ] or \\" ;; esac
+[ -f "$SERVER/deploy/test-zone/prepare-zone.sh" ] || { echo "DEPLOY REFUSED: $SERVER is not an oss-server checkout with deploy/test-zone" >&2; exit 1; }
+[ -d "$CLIENT/examples" ] || { echo "DEPLOY REFUSED: $CLIENT is not an oss-client checkout (no examples/)" >&2; exit 1; }
+SERVER=$(cd "$SERVER" && pwd); CLIENT=$(cd "$CLIENT" && pwd)
+CORE=$(cd "$SERVER/.." && pwd)/oss-core
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
+
+echo "== checks: packs ($CLIENT)"
+guard_check_tree "$CLIENT" origin examples
+check_ci "${CHECKS[@]}"
+PACKS_COMMIT=$GUARD_COMMIT PACKS_URL=$GUARD_REPO_URL PACKS_CI=$GUARD_CI
+offered=()
+for p in $PACKS; do
+  zip=$CLIENT/examples/$p.zip
+  [ -f "$zip" ] || { guard_die "no examples/$p.zip in $CLIENT"; continue; }
+  want=$(sed -n "s#^| \[[^]]*\]($p) | \`[a-z0-9.-]*\` | [0-9.]* | \`\([0-9a-f]\{64\}\)\` |\$#\1#p" "$CLIENT/examples/README.md")
+  have=$(sha256 "$zip")
+  [ -n "$want" ] && [ "$want" = "$have" ] || { guard_die "examples/$p.zip is $have, but examples/README.md lists ${want:-no hash} for it"; continue; }
+  cp "$zip" "$STAGE/packs/"
+  offered+=("$p")
+  echo "pack $p: $have"
+done
+
+echo "== checks: oss-server ($SERVER)"
+guard_check_tree "$SERVER" origin crates deploy zone Cargo.toml Cargo.lock
+SERVER_COMMIT=$GUARD_COMMIT
+want_core=$(head -1 "$SERVER/oss-core.rev" | tr -d '[:space:]')
+have_core=$(git -C "$CORE" rev-parse HEAD 2>/dev/null || echo none)
+if [ "$have_core" != "$want_core" ]; then
+  guard_die "$CORE is at $have_core, but oss-server pins $want_core (oss-core.rev).
+  Run: git -C $CORE fetch && git -C $CORE switch --detach $want_core"
+elif [ -n "$(git -C "$CORE" status --porcelain --untracked-files=no)" ]; then
+  guard_die "uncommitted changes in $CORE"
+fi
+GUARD_CORE=$want_core
+check_ci "${CHECKS[@]}"
+GUARD_CI="oss-server $GUARD_CI; packs (oss-client $PACKS_COMMIT) $PACKS_CI"
+
+# the kit at exactly this commit, and the remote installer
+mkdir -p "$STAGE/kit"
+git -C "$SERVER" archive "$SERVER_COMMIT" deploy/test-zone | tar -x -C "$STAGE/kit" --strip-components 2
+cp "$HERE/remote-install-test-zone.sh" "$STAGE/deploy/"
+
+# config.json for the page (from the kit's template) and deploy.json (what this deploy is made of)
+mkdir -p "$STAGE/play-config"
+python3 - "$STAGE/kit/play/config.json" "$TZ_HOST" "$TZ_NAME" > "$STAGE/play-config/config.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))
+host, name = sys.argv[2], sys.argv[3]
+c["name"] = name
+c["zone"] = f"{host}:5400"
+c["gateway"] = f"https://{host}:4543/play/transport"
+c["certHash"] = ""
+print(json.dumps(c, indent=2))
+PY
+python3 - "$SERVER_COMMIT" "$GUARD_CORE" "$PACKS_COMMIT" "$PACKS_URL" "$TZ_HOST" "${offered[*]:-}" ${VISUALS[@]+"${VISUALS[@]}"} > "$STAGE/play-config/deploy.json" <<'PY'
+import json, sys
+server, core, packs, packs_url, host, offered = sys.argv[1:7]
+print(json.dumps({"oss_server_commit": server, "oss_core_commit": core, "packs_repo": packs_url,
+                  "packs_commit": packs, "packs": offered.split(), "host": host,
+                  "ship_visual": sys.argv[7:]}, indent=2))
+PY
+
+remote_args=(--host "$TZ_HOST" --name "$TZ_NAME")
+for v in ${VISUALS[@]+"${VISUALS[@]}"}; do remote_args+=(--ship-visual "$v"); done
+build_desc="docker run --rm --platform linux/amd64 rust:1-bookworm cargo build --release --locked -p oss-server  (oss-server and oss-core mounted read-only; target ${TEST_ZONE_LINUX_TARGET:-$HOME/.cache/oss-linux/target})"
+
+if [ "$DRY" = 1 ]; then
+  cat <<EOF
+
+== DRY RUN: nothing was built, downloaded, copied or installed; the server was not contacted.
+oss-server  $SERVER_COMMIT  ($SERVER)
+oss-core    $GUARD_CORE  (pinned; $CORE)
+packs       oss-client $PACKS_COMMIT: ${offered[*]:-none}
+host        https://$TZ_HOST/play/   zone $TZ_HOST:5400 (UDP 5400/5401)   gateway UDP 4543
+by          $GUARD_BY
+
+It would:
+ 1. build: $build_desc
+    and refuse a binary that is not Linux x86-64
+ 2. fetch the page: kit/fetch-play.sh (subspace-browser-client release pinned in oss-server
+    $SERVER_COMMIT, checked against its SHA-256), then write config.json and deploy.json (below) into it
+ 3. read the live record $GUARD_HOST:$RECORD and refuse unless this deploy keeps what is live
+    ($([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if a record exists" || echo "server commit and packs commit")); refuse files changed by hand
+ 4. take the deploy lock $GUARD_HOST:$GUARD_LOCK_FILE (shared with the Dare deploys), check again
+ 5. copy bin/ kit/ packs/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
+ 6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
+    (preflight: DNS, ports, Caddyfile, Dare zone noted; backup to /root/backup-test-zone-<ts>; zone,
+     page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
+ 7. write the live record $GUARD_HOST:$RECORD (commit $SERVER_COMMIT, by '$GUARD_BY'), release the lock
+ 8. public check: https://$TZ_HOST/play/ and /play/DEPLOYED.json name $SERVER_COMMIT
+
+---- play/config.json
+$(cat "$STAGE/play-config/config.json")
+---- play/deploy.json
+$(cat "$STAGE/play-config/deploy.json")
+EOF
+  bash "$HERE/remote-install-test-zone.sh" "$STAGE" "${remote_args[@]}" --print-config
+  echo
+  if [ "$REFUSALS" -gt 0 ]; then echo "DRY RUN: the deploy would be REFUSED ($REFUSALS reason(s) above)."; exit 1; fi
+  echo "DRY RUN: the checks pass; the deploy would go ahead as above."
+  exit 0
+fi
+
+# the live record: the deploy must keep what is live (server commit and packs commit)
+check_live() {
+  if [ "$FIRST" = 1 ]; then
+    guard_read_record "$RECORD"
+    [ -z "$GUARD_LIVE_JSON" ] || guard_die "--first-deploy, but $GUARD_HOST:$RECORD exists:
+$GUARD_LIVE_JSON"
+    echo "first deploy: no live record yet"
+    return 0
+  fi
+  guard_check_ancestry "$RECORD"
+  local live_packs
+  # shellcheck disable=SC2016  # runs on the server
+  live_packs=$(guard_remote bash -c 'cat "$1" 2>/dev/null || true' _ "$PLAY_DIR/deploy.json" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin).get("packs_commit",""))' 2>/dev/null || true)
+  [ -n "$live_packs" ] || { echo "packs: no live packs commit recorded"; return 0; }
+  git -C "$CLIENT" cat-file -e "$live_packs^{commit}" 2>/dev/null || git -C "$CLIENT" fetch -q origin "$live_packs" 2>/dev/null || true
+  if git -C "$CLIENT" merge-base --is-ancestor "$live_packs" "$PACKS_COMMIT" 2>/dev/null; then
+    echo "packs: keep the live oss-client $live_packs"
+  elif [ "$GUARD_FORCE_ROLLBACK" = 1 ]; then
+    echo "WARNING: --force-rollback given; the packs go back from oss-client $live_packs to $PACKS_COMMIT" >&2
+  else
+    guard_die "the live packs come from oss-client $live_packs, which $PACKS_COMMIT does not contain.
+  Deploy from an oss-client main that has it, or pass --force-rollback if going back is intended."
+  fi
+}
+check_live   # early, so a refused deploy does not wait for a build
+
+echo "== build oss-server $SERVER_COMMIT (Linux x86-64)"
+if [ -n "$BUILD_CMD" ]; then bash -c "$BUILD_CMD" _ "$SERVER" "$CORE" "$STAGE/bin/oss-server"
+else
+  T=${TEST_ZONE_LINUX_TARGET:-$HOME/.cache/oss-linux/target} R=${TEST_ZONE_LINUX_REGISTRY:-$HOME/.cache/oss-linux/registry}
+  mkdir -p "$T" "$R"
+  docker run --rm --platform linux/amd64 -v "$SERVER:/w/oss-server:ro" -v "$CORE:/w/oss-core:ro" \
+    -v "$T:/target" -v "$R:/usr/local/cargo/registry" -e CARGO_TARGET_DIR=/target -w /w/oss-server \
+    rust:1-bookworm cargo build --release --locked -p oss-server
+  install -m 0755 "$T/release/oss-server" "$STAGE/bin/oss-server"
+fi
+file -b "$STAGE/bin/oss-server" | grep -Eq '^ELF 64-bit.*x86-64' || guard_die "the build is not a Linux x86-64 executable: $(file -b "$STAGE/bin/oss-server")"
+[ "$(git -C "$SERVER" rev-parse HEAD)" = "$SERVER_COMMIT" ] && [ -z "$(git -C "$SERVER" status --porcelain --untracked-files=no)" ] ||
+  guard_die "$SERVER changed during the build"
+[ "$(git -C "$CORE" rev-parse HEAD)" = "$GUARD_CORE" ] || guard_die "$CORE moved during the build"
+
+echo "== page"
+if [ -n "$FETCH_CMD" ]; then bash -c "$FETCH_CMD" _ "$STAGE/play"; else bash "$STAGE/kit/fetch-play.sh" "$STAGE/play"; fi
+[ -s "$STAGE/play/index.html" ] || guard_die "the page has no index.html"
+cp "$STAGE/play-config/config.json" "$STAGE/play-config/deploy.json" "$STAGE/play/"
+rm -rf "$STAGE/play-config"
+
+echo "== lock and re-check"
+guard_lock "test zone $TZ_HOST"
+check_live
+
+TS=$(date -u +%Y%m%d-%H%M%S)
+REMOTE=$GUARD_BACKUP_ROOT/test-zone-deploy-$TS
+echo "== copy to $GUARD_HOST:$REMOTE"
+# shellcheck disable=SC2016  # runs on the server
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$STAGE" -cz bin kit packs play deploy |
+  guard_remote bash -c 'mkdir -p "$1" && tar -C "$1" -xz --no-same-owner' _ "$REMOTE"
+
+echo "== install"
+guard_remote bash "$REMOTE/deploy/remote-install-test-zone.sh" "$REMOTE" "${remote_args[@]}"
+GUARD_SHIPPED_DIR=$STAGE/play
+guard_write_record "$RECORD" test-zone
+guard_unlock
+
+if [ "${DEPLOY_PUBLIC_CHECK:-1}" = 1 ]; then
+  echo "== public check"
+  base=https://$TZ_HOST/play
+  unhealthy=""
+  for f in "" config.json; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' "$base/$f")
+    printf '%-60s %s\n' "$base/$f" "$code"
+    case $code in 2??) ;; *) unhealthy="$unhealthy /play/$f=$code" ;; esac
+  done
+  live=$(curl -s "$base/DEPLOYED.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)
+  [ "$live" = "$SERVER_COMMIT" ] || unhealthy="$unhealthy DEPLOYED.json=${live:-unreadable}"
+  if [ -n "$unhealthy" ]; then
+    echo "UNHEALTHY after deploy:$unhealthy" >&2
+    echo "Tell the product owner now. What the install replaced is in the newest /root/backup-test-zone-*" >&2
+    echo "on the server (remote-install-test-zone.sh printed the restore commands)." >&2
+    exit 1
+  fi
+  echo "healthy: https://$TZ_HOST/play/ serves oss-server $SERVER_COMMIT"
+fi
+echo
+echo "Players: browser https://$TZ_HOST/play/ (desktop Chrome or Edge); desktop clients $TZ_HOST:5400."
+echo "The zone password (first install): ssh $GUARD_HOST journalctl -u oss-test-zone | grep password="
