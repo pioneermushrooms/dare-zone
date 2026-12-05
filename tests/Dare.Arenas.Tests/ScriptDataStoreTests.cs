@@ -83,7 +83,7 @@ public sealed class ScriptDataStoreTests : IDisposable
         _s.SaveScriptData("#a", 1, "p1", "{}");
         _s.SaveScriptData("#a", null, null, "{}");
         _s.SaveScriptData("b", 1, "p1", "{}");
-        _s.WipeScriptData("#a");
+        _s.DeleteScriptData("#a", "game", "test");
         Assert.Null(_s.ScriptData("#a", 1));
         Assert.Null(_s.ScriptData("#a", null));
         Assert.Empty(_s.ScriptDataPersons("#a"));
@@ -101,7 +101,7 @@ public sealed class ScriptDataStoreTests : IDisposable
         Assert.False(_s.ScriptStateOf("#foo").On);
         _s.SetScriptState("#foo", true, null);
         Assert.True(_s.ScriptStateOf("#FOO").On);
-        _s.WipeScriptData("#fOO");
+        _s.DeleteScriptData("#fOO", "game", "test");
         Assert.Null(_s.ScriptData("#Foo", 1));
     }
 

@@ -9,6 +9,8 @@ namespace Dare.Arenas.Core.Scripting;
 public static class ScriptValues
 {
     public const int MaxArenaBytes = 64 * 1024, MaxPilotBytes = 4 * 1024;
+    /// <summary>The per-arena caps over all of an arena's scripts (ADR 6): arena data together, and one pilot's data together.</summary>
+    public const int MaxArenaTotalBytes = 256 * 1024, MaxPilotTotalBytes = 16 * 1024;
     private const int MaxDepth = 32;
 
     private sealed class Fail(string message) : Exception(message);

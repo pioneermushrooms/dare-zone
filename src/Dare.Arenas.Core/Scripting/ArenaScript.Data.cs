@@ -230,6 +230,15 @@ public sealed partial class ArenaScript
                 s.LastError = null;
                 return true;
             }
+            // the arena's other scripts count too: 256 KB of arena data and 16 KB per pilot over all of them (ADR 6)
+            var total = s.Person == null ? ScriptValues.MaxArenaTotalBytes : ScriptValues.MaxPilotTotalBytes;
+            var others = _data.OtherScriptsBytes(_arena, s.Person);
+            if (others > 0 && others + System.Text.Encoding.UTF8.GetByteCount(j) > total)
+            {
+                s.Clean = false;
+                Fail(s, $"the arena's scripts together would keep more than {total / 1024} KB {(s.Person == null ? "of arena data" : "for this pilot")} (the others keep {(others + 1023) / 1024} KB)");
+                return false;
+            }
             json = j;
             return true;
         }

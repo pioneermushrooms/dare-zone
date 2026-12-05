@@ -374,7 +374,7 @@ public sealed partial class ArenaOwnership
     internal void WipeScriptData(string arenaName)
     {
         var key = _arenaManager.FindArena(arenaName)?.BaseName ?? arenaName;
-        Store.WipeScriptData(key);
+        Store.DeleteScriptData(key, Dare.Arenas.Core.Scripting.ScriptRules.DefaultScript, "owner");
         DiscardNow(arenaName);
         Log(LogLevel.Info, $"{{{arenaName}}} Script data wiped.");
     }

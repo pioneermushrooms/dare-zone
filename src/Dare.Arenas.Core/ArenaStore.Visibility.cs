@@ -106,9 +106,9 @@ public sealed partial class ArenaStore
     }
 
     /// <summary>
-    /// The script rows (saved data, on/off state, staff lock) of the draft <paramref name="from"/> become the arena's
-    /// <paramref name="to"/>, inside the caller's transaction, so saved data carries on and a staff lock is not lost. Where the arena
-    /// already has a row it keeps it (data per row, the lock); a state that is off wins over one that is on.
+    /// The script rows (saved data, on/off state, staff lock and order, per script) of the draft <paramref name="from"/> become the
+    /// arena's <paramref name="to"/>, inside the caller's transaction, so saved data carries on and a staff lock is not lost. Where the
+    /// arena already has a row for that script it keeps it (data per row, the lock, the order); a state that is off wins over one that is on.
     /// </summary>
     private void MoveScriptRows(string from, string to)
     {
@@ -116,13 +116,15 @@ public sealed partial class ArenaStore
         Run("UPDATE OR IGNORE arena_script_data SET arena = $t WHERE arena = $f", p);
         Run("DELETE FROM arena_script_data WHERE arena = $f", ("$f", from));
         Run("""
-            INSERT INTO arena_script_state(arena, enabled, off_reason, changed)
-            SELECT $t, enabled, off_reason, changed FROM arena_script_state WHERE arena = $f AND true
-            ON CONFLICT(arena) DO UPDATE SET enabled = excluded.enabled, off_reason = excluded.off_reason, changed = excluded.changed
+            INSERT INTO arena_script_state(arena, script, enabled, off_reason, changed)
+            SELECT $t, script, enabled, off_reason, changed FROM arena_script_state WHERE arena = $f AND true
+            ON CONFLICT(arena, script) DO UPDATE SET enabled = excluded.enabled, off_reason = excluded.off_reason, changed = excluded.changed
               WHERE excluded.enabled = 0 AND arena_script_state.enabled <> 0
             """, p);
         Run("DELETE FROM arena_script_state WHERE arena = $f", ("$f", from));
         Run("UPDATE OR IGNORE arena_script_lock SET arena = $t WHERE arena = $f", p);
         Run("DELETE FROM arena_script_lock WHERE arena = $f", ("$f", from));
+        Run("UPDATE OR IGNORE arena_script_order SET arena = $t WHERE arena = $f", p);
+        Run("DELETE FROM arena_script_order WHERE arena = $f", ("$f", from));
     }
 }

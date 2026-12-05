@@ -9,6 +9,11 @@ public interface IScriptDataStore
     IReadOnlyList<long> Persons(string arena);
     /// <summary>Every pilot with saved data and the name saved with it (one query, not one per pilot).</summary>
     IReadOnlyList<(long Person, string? Name)> People(string arena) => Persons(arena).Select(p => (p, (string?)null)).ToList();
+    /// <summary>
+    /// Bytes the arena's other scripts keep for the arena (person null) or this pilot, for the per-arena caps (256 KB of arena data,
+    /// 16 KB per pilot over all scripts). A store with one script per arena keeps nothing else: 0.
+    /// </summary>
+    long OtherScriptsBytes(string arena, long? person) => 0;
     /// <summary>Several rows at once. A real store does it in one transaction; the default saves one by one.</summary>
     void SaveMany(string arena, IReadOnlyList<(long? Person, string? Name, string Json)> rows)
     {
