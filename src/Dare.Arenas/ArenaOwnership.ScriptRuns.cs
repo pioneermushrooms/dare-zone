@@ -6,8 +6,8 @@ using SS.Core.ComponentInterfaces;
 
 namespace Dare.Arenas;
 
-// Running arena scripts (S1): arenas/<arena>/game.lua in a draft arena (#name) or a private arena, run by the Lua engine in
-// Core/Scripting. A private arena has one copy of saved data (no draft/live split).
+// Running arena scripts (S1; several per arena since ADR 6): arenas/<arena>/game.lua (the script "game") and scripts/<name>.lua, up
+// to 8, in a draft arena (#name) or a private arena, each its own engine (Core/Scripting/ArenaScriptSet) sharing the arena's limits. A private arena has one copy of saved data (no draft/live split).
 // Public arenas (ADR 6, P1): only a published copy runs, pinned by the hash ?publish recorded, while its switch is on, staff
 // haven't locked it, the zone's PublicScripts switch is on and the arena is in no ranked playlist (ScriptRules.Decide); the
 // tighter public limits apply (ScriptLimits.Public). Stopping a script never touches its saved data.
@@ -26,15 +26,24 @@ public sealed partial class ArenaOwnership
     internal const string ScriptFile = DraftRules.ScriptFile;
     private const byte FirstScriptHudId = 64;
 
-    private sealed class ScriptRun(ArenaScript script, ArenaScriptHost host)
+    /// <summary>One arena's scripts: their engines (in order, sharing the arena's limits and HUD ids) and what the plugin knows of each.</summary>
+    private sealed class ScriptRun(ArenaScriptSet set, ArenaScriptHost host)
     {
-        public ArenaScript Script { get; } = script;
+        public ArenaScriptSet Set { get; } = set;
         public ArenaScriptHost Host { get; } = host;
-        /// <summary>The game.lua text last given to Load (loaded or not).</summary>
+        public Dictionary<string, OneScript> Each { get; } = new(StringComparer.Ordinal);
+        public int LabelLoads;
+        /// <summary>The scripts over the limit of 8 already reported.</summary>
+        public string? ReportedTooMany;
+        public OneScript Of(string name) => Each.TryGetValue(name, out var o) ? o : Each[name] = new OneScript();
+    }
+
+    private sealed class OneScript
+    {
+        /// <summary>The text last given to Load (loaded or not).</summary>
         public string? Source;
         /// <summary>Why the last read or Load failed (null when it loaded).</summary>
         public string? LoadError;
-        public int LabelLoads;
         /// <summary>The file (length, last write) whose read failure was already reported.</summary>
         public string? ReportedUnreadable;
         /// <summary>The public run rule's block (and file hash) already told to the owner, so each reason is said once.</summary>
@@ -46,77 +55,133 @@ public sealed partial class ArenaOwnership
     /// <summary>?script on / reload and the web switch: one full load per arena every 2 s at most.</summary>
     internal ScriptReloadLimiter ScriptReloads { get; } = new(() => DateTime.UtcNow);
 
-    private void StartScripting() => _mainloopTimer.SetTimer(TickScripts, 250, 250, null);
+    private void StartScripting()
+    {
+        _mainloopTimer.SetTimer(TickScripts, 250, 250, null);
+        _mainloopTimer.SetTimer(KeepScriptCopies, 60_000, 3_600_000, null);
+    }
 
     private void StopScripting()
     {
         _mainloopTimer.ClearTimer(TickScripts, null);
+        _mainloopTimer.ClearTimer(KeepScriptCopies, null);
         foreach (var arena in _scripts.Keys.ToList()) ScriptStop(arena, reapply: false, forget: true);
     }
+
+    /// <summary>The safety net: once an hour, every script whose data has no copy from the last day gets one (kept 7 days). Off the main loop.</summary>
+    private bool KeepScriptCopies()
+    {
+        if (_store is null) return true;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var made = Store.KeepDailyScriptCopies();
+                if (made > 0) Log(LogLevel.Info, $"Scripts: kept {made} daily cop{(made == 1 ? "y" : "ies")} of saved data (7 days).");
+            }
+            catch (Exception ex) { Log(LogLevel.Error, $"Scripts: daily copies of saved data failed: {ex.Message}"); }
+        });
+        return true;
+    }
+
+    /// <summary>The arena's scripts in running order (the owner's order, then game, then by name), from its folder.</summary>
+    private List<string> ScriptNamesOf(string baseName) =>
+        ScriptNames.Ordered(ScriptNames.InFolder(Path.Combine(ArenasDir, baseName)), Store.ScriptOrder(baseName)).ToList();
 
     // ---- lifecycle ----------------------------------------------------------------------------------------
 
     /// <summary>
-    /// Brings the arena's script in line with its folder and switch: loads game.lua when it should run (a draft or private arena with
-    /// the file and the script on), keeps the running script when the file hasn't changed, stops it when it shouldn't run (no file,
-    /// or the arena is public now). Mainloop only.
+    /// Brings the arena's scripts in line with its folder and switches: loads each script that should run (a draft or private arena
+    /// with the script on; a public arena by the run rule), keeps one that is running when its file hasn't changed, stops one that
+    /// shouldn't run. <paramref name="force"/> reloads (only <paramref name="only"/> when given). Mainloop only.
     /// </summary>
-    private void ScriptSync(Arena arena, bool force)
+    private void ScriptSync(Arena arena, bool force, string? only = null)
     {
         if (_store is null) return;
         var name = arena.BaseName;
-        var path = Path.Combine(ArenasDir, name, ScriptFile);
-        if (!File.Exists(path)) { ScriptStop(arena, reapply: true, forget: true); return; }
+        var names = ScriptNamesOf(name);
+        if (names.Count == 0) { ScriptStop(arena, reapply: true, forget: true); return; }
         var kind = ScriptKindOf(name);
-        if (kind == ArenaKind.None) { ScriptStop(arena, reapply: true, forget: false); return; } // forget: false keeps the log for the owner // a plain "#anything" that is nobody's, or an arena that isn't active
-        if (kind != ArenaKind.Public && !Store.ScriptStateOf(name).On) { ScriptStop(arena, reapply: true, forget: false); return; }
+        if (kind == ArenaKind.None) { ScriptStop(arena, reapply: true, forget: false); return; } // keeps the logs for the owner
 
         if (!_scripts.TryGetValue(arena, out var run))
         {
             var host = new ArenaScriptHost(this, arena);
-            var script = new ArenaScript(name, host, new ArenaStoreScriptData(Store), () => DateTime.UtcNow);
-            _scripts[arena] = run = new ScriptRun(script, host);
-            script.SwitchedOff += reason => ScriptSwitchedOff(arena, reason);
+            var set = new ArenaScriptSet(name, host, script => new ArenaStoreScriptData(Store, script), () => DateTime.UtcNow);
+            _scripts[arena] = run = new ScriptRun(set, host);
         }
+        var running = names.Take(ScriptNames.MaxScripts).ToList();
+        if (names.Count > ScriptNames.MaxScripts)
+        {
+            var extra = string.Join(", ", names.Skip(ScriptNames.MaxScripts));
+            if (run.ReportedTooMany != extra)
+            {
+                run.ReportedTooMany = extra;
+                TellScriptStaff(arena, $"Scripts: at most {ScriptNames.MaxScripts} run in an arena; not running {extra}.");
+            }
+        }
+        foreach (var gone in run.Set.Scripts.Select(s => s.Name).Where(n => !running.Contains(n)).ToList())
+        {
+            run.Set.Remove(gone); // its saved data is flushed and kept
+            run.Each.Remove(gone);
+        }
+        run.Set.Budget.Limits = ScriptLimits.For(kind); // a private arena that went public keeps running with the public limits
+        foreach (var script in running)
+        {
+            if (run.Set.Get(script) is null)
+                run.Set.GetOrAdd(script).SwitchedOff += reason => ScriptSwitchedOff(arena, script, reason);
+            SyncOne(arena, run, kind, script, force && (only is null || only == script));
+        }
+        run.Set.SetOrder(running);
+        if (!run.Set.AnyOn && _scriptArenas.TryRemove(arena, out _)) ReapplyRules(arena); // the ledger made for the scripts goes
+    }
 
-        var source = ReadScript(path, out var readError);
+    private void SyncOne(Arena arena, ScriptRun run, ArenaKind kind, string script, bool force)
+    {
+        var name = arena.BaseName;
+        var engine = run.Set.Get(script)!;
+        var one = run.Of(script);
+        var file = ScriptRules.FileOf(script);
+        var path = Path.Combine(ArenasDir, name, file);
+        if (kind != ArenaKind.Public && !Store.ScriptStateOf(name, script).On) { run.Set.Stop(engine); return; }
+
+        var source = ReadScript(path, file, out var readError);
         if (source is null)
         {
-            // an old script keeps running; the same bad file is reported once, not at every ConfChanged
+            // an old copy keeps running; the same bad file is reported once, not at every ConfChanged
             var info = new FileInfo(path);
             var key = $"{(info.Exists ? info.Length : -1)}/{(info.Exists ? info.LastWriteTimeUtc.Ticks : 0)}";
-            run.LoadError = readError;
-            if (run.ReportedUnreadable != key) { run.ReportedUnreadable = key; ScriptLoadFailed(arena, run, readError!); }
+            one.LoadError = readError;
+            if (one.ReportedUnreadable != key) { one.ReportedUnreadable = key; ScriptLoadFailed(arena, readError!); }
             return;
         }
         if (kind == ArenaKind.Public)
         {
             // the hash is checked at every load (start, recycle, reload, switch on) and every sync: a file changed by hand doesn't run
-            var decision = ScriptRules.Decide(kind, PublicRunFactsOf(name, source));
+            var decision = ScriptRules.Decide(kind, PublicRunFactsOf(name, script, source));
             if (!decision.Runs)
             {
-                ScriptStop(arena, reapply: true, forget: false);
-                run.Source = null; // load again once the rule lets it run (the same text may be fine then)
-                run.LoadError = null;
-                ScriptBlocked(arena, run, decision.Block, source);
+                run.Set.Stop(engine);
+                one.Source = null; // load again once the rule lets it run (the same text may be fine then)
+                one.LoadError = null;
+                ScriptBlocked(arena, one, script, decision.Block, source);
                 return;
             }
-            run.ReportedBlock = null;
+            one.ReportedBlock = null;
         }
-        run.Script.Limits = ScriptLimits.For(kind); // a private arena that went public keeps running with the public limits
-        if (!force && run.Source == source && (run.Script.On || run.LoadError is not null))
+        if (!force && one.Source == source && (engine.On || one.LoadError is not null))
         {
-            if (run.Script.On) _scriptArenas.TryAdd(arena, 0);
-            return; // the same game.lua (running, or it failed and still would): nothing to do
+            if (engine.On) _scriptArenas.TryAdd(arena, 0);
+            return; // the same text (running, or it failed and still would): nothing to do
         }
 
-        run.Source = source;
-        _scriptArenas.TryAdd(arena, 0); // before Load: its top-level code can score, and events the arena raises meanwhile wait for it
-        ReapplyRules(arena);
-        var error = run.Script.Load(source);
-        run.LoadError = error;
-        if (error is not null) { ScriptLoadFailed(arena, run, error); return; }
-        Log(LogLevel.Info, $"{{{arena.Name}}} Script: game.lua loaded.");
+        one.Source = source;
+        var first = _scriptArenas.TryAdd(arena, 0); // before Load: its top-level code can score, and events raised meanwhile wait for it
+        if (first) ReapplyRules(arena);
+        var error = engine.Load(source);
+        one.LoadError = error;
+        if (error is not null) { ScriptLoadFailed(arena, error); return; }
+        Log(LogLevel.Info, $"{{{arena.Name}}} Script: {file} loaded.");
         LoadScriptLabels(arena, run);
     }
 
@@ -132,12 +197,12 @@ public sealed partial class ArenaOwnership
         return ScriptRules.KindOf(false, false, Store.IsPrivate(baseName));
     }
 
-    /// <summary>The run rule's facts for the arena's script (today one per arena, <see cref="ScriptRules.DefaultScript"/>) with this file text.</summary>
-    private PublicRunFacts PublicRunFactsOf(string baseName, string source) => new(
-        Store.PublishedScript(baseName, ScriptRules.DefaultScript)?.Sha256,
+    /// <summary>The run rule's facts for one script of the arena with this file text.</summary>
+    private PublicRunFacts PublicRunFactsOf(string baseName, string script, string source) => new(
+        Store.PublishedScript(baseName, script)?.Sha256,
         ScriptHash.Of(source),
-        Store.ScriptStateOf(baseName).On,
-        Store.ScriptStaffLock(baseName),
+        Store.ScriptStateOf(baseName, script).On,
+        Store.ScriptStaffLock(baseName, script),
         PublicScriptsOn,
         RankedArenas.IsRanked(baseName, _accounts is { } accounts ? accounts.RankedPlaylist : null, QueueArenas));
 
@@ -157,13 +222,13 @@ public sealed partial class ArenaOwnership
         }
     }
 
-    /// <summary>The public run rule stopped the script: log it and tell the owner and co-mods in the arena why, once per reason and file.</summary>
-    private void ScriptBlocked(Arena arena, ScriptRun run, ScriptBlock block, string source)
+    /// <summary>The public run rule stopped a script: log it and tell the owner and co-mods in the arena why, once per reason and file.</summary>
+    private void ScriptBlocked(Arena arena, OneScript one, string script, ScriptBlock block, string source)
     {
         var key = $"{block}/{ScriptHash.Of(source)}";
-        if (run.ReportedBlock == key) return;
-        run.ReportedBlock = key;
-        var text = ScriptRules.BlockText(block, ScriptRules.DefaultScript);
+        if (one.ReportedBlock == key) return;
+        one.ReportedBlock = key;
+        var text = ScriptRules.BlockText(block, script);
         Log(LogLevel.Info, $"{{{arena.Name}}} Script not run: {text}");
         if (block is not ScriptBlock.SwitchedOff) TellScriptStaff(arena, text); // the owner switched it off themselves: nothing to tell
     }
@@ -229,8 +294,8 @@ public sealed partial class ArenaOwnership
                 if (a.Status == ArenaState.Running) ScriptSync(a, force: false);
         }, arenaName);
 
-    /// <summary>game.lua's text, or null with the reason: over the limit, or can't be read.</summary>
-    private static string? ReadScript(string path, out string? error)
+    /// <summary>A script's text, or null with the reason: over the limit, or can't be read.</summary>
+    private static string? ReadScript(string path, string file, out string? error)
     {
         error = null;
         try
@@ -238,49 +303,47 @@ public sealed partial class ArenaOwnership
             var length = new FileInfo(path).Length;
             if (length > ArenaScript.MaxSourceBytes)
             {
-                error = $"game.lua is over the {ArenaScript.MaxSourceBytes / 1024} KB limit";
+                error = $"{file} is over the {ArenaScript.MaxSourceBytes / 1024} KB limit";
                 return null;
             }
             return File.ReadAllText(path, Encoding.UTF8);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            error = $"game.lua can't be read ({ex.GetType().Name})";
+            error = $"{file} can't be read ({ex.GetType().Name})";
             return null;
         }
     }
 
-    private void ScriptLoadFailed(Arena arena, ScriptRun run, string error)
+    private void ScriptLoadFailed(Arena arena, string error)
     {
-        run.LoadError = error;
         Log(LogLevel.Warn, $"{{{arena.Name}}} Script: {error}");
         TellScriptStaff(arena, $"Script: {error}");
-        if (!run.Script.On)
-        {
-            _scriptArenas.TryRemove(arena, out _);
+        if (_scripts.TryGetValue(arena, out var run) && !run.Set.AnyOn && _scriptArenas.TryRemove(arena, out _))
             ReapplyRules(arena); // the ledger made for the failed script goes
-        }
     }
 
-    /// <summary>The script went off by itself (too slow, too much memory, ...): remember it, say so, take its ledger away.</summary>
-    private void ScriptSwitchedOff(Arena arena, string reason)
+    /// <summary>A script went off by itself (too slow, too much memory, ...): remember it, say so; the arena's ledger goes with its last script.</summary>
+    private void ScriptSwitchedOff(Arena arena, string script, string reason)
     {
-        _scriptArenas.TryRemove(arena, out _);
-        try { Store.SetScriptState(arena.BaseName, false, reason); }
+        try { Store.SetScriptState(arena.BaseName, false, reason, script); }
         catch (Exception ex) { Log(LogLevel.Error, $"{{{arena.Name}}} Script: could not save the off state: {ex.Message}"); }
-        Log(LogLevel.Warn, $"{{{arena.Name}}} Script switched off: {reason}");
-        TellScriptStaff(arena, $"Script switched off: {reason}. Fix game.lua, then turn it on again.");
-        ReapplyRules(arena);
+        Log(LogLevel.Warn, $"{{{arena.Name}}} Script {script} switched off: {reason}");
+        TellScriptStaff(arena, $"Script {script} switched off: {reason}. Fix {ScriptRules.FileOf(script)}, then turn it on again (its saved data is kept).");
+        if (_scripts.TryGetValue(arena, out var run) && !run.Set.AnyOn && _scriptArenas.TryRemove(arena, out _)) ReapplyRules(arena);
     }
 
-    /// <summary>Unloads the script (saving its data, clearing its HUD) and drops it from the arena. <paramref name="forget"/> also drops its log.</summary>
+    /// <summary>Unloads every script of the arena (saving their data, clearing their HUD). <paramref name="forget"/> also drops their logs.</summary>
     private void ScriptStop(Arena arena, bool reapply, bool forget)
     {
         var had = _scriptArenas.TryRemove(arena, out _);
         if (_scripts.TryGetValue(arena, out var run))
         {
-            try { run.Script.Unload(); }
-            catch (Exception ex) { Log(LogLevel.Error, $"{{{arena.Name}}} Script: unloading failed ({ex.GetType().Name}): {ex.Message}"); }
+            foreach (var s in run.Set.Scripts)
+            {
+                try { run.Set.Stop(s); }
+                catch (Exception ex) { Log(LogLevel.Error, $"{{{arena.Name}}} Script {s.Name}: unloading failed ({ex.GetType().Name}): {ex.Message}"); }
+            }
             if (forget) _scripts.Remove(arena);
         }
         if (had && reapply) ReapplyRules(arena);
@@ -312,72 +375,123 @@ public sealed partial class ArenaOwnership
     private bool TickScripts()
     {
         var loads = new List<(string, double)>();
+        var now = DateTime.UtcNow;
         foreach (var (arena, run) in _scripts.ToList())
         {
-            if (!run.Script.On) continue;
-            try { run.Script.Tick(); }
+            if (!run.Set.AnyOn) continue;
+            try { run.Set.Tick(); }
             catch (Exception ex) { Log(LogLevel.Error, $"{{{arena.Name}}} Script: tick failed ({ex.GetType().Name}): {ex.Message}"); }
-            if (run.Script.On) loads.Add((arena.Name, run.Script.Stats.MsLastSecond));
+            if (run.Set.AnyOn) loads.Add((arena.Name, run.Set.Budget.MsLastSecond(now)));
         }
-        if (_scriptZoneLoad.Check(DateTime.UtcNow, loads) is { } warning) Log(LogLevel.Warn, warning);
+        if (_scriptZoneLoad.Check(now, loads) is { } warning) Log(LogLevel.Warn, warning);
         return true;
     }
 
-    // ---- for the owner API and commands (Task 10) -----------------------------------------------------------
+    // ---- for the owner API and commands -----------------------------------------------------------------------
 
-    /// <summary>The owner API wrote game.lua (or asked for a reload): load it again if the arena is running. Queued onto the main loop.</summary>
-    internal void ReloadScript(string arenaName) =>
-        _mainloop.QueueMainWorkItem(name => { if (_arenaManager.FindArena(name) is { } a && a.Status == ArenaState.Running) ScriptSync(a, force: true); }, arenaName);
+    /// <summary>The owner API wrote a script (or asked for a reload): load it again (all of them with null) if the arena is running. Queued.</summary>
+    internal void ReloadScript(string arenaName, string? script = null) =>
+        _mainloop.QueueMainWorkItem(s => { if (_arenaManager.FindArena(s.arenaName) is { } a && a.Status == ArenaState.Running) ScriptSync(a, force: true, s.script); }, (arenaName, script));
+
+    /// <summary>One script as the owner sees it: whether it runs, its saved switch, its log (and why the last load failed) and its numbers.</summary>
+    internal sealed record ScriptView(string Name, string File, bool HasFile, bool Running, ScriptState State, IReadOnlyList<string> Log, ScriptStats? Stats);
 
     /// <summary>
-    /// The arena's script: whether it runs, the saved on/off state, the log (last 200 lines, then why the last load failed) and its numbers.
-    /// Main loop only (the engine's log isn't thread safe): web callers queue it first.
+    /// One script of the arena (game by default). Main loop only (the engine's log isn't thread safe): web callers queue it first.
     /// </summary>
-    internal (bool Running, ScriptState State, IReadOnlyList<string> Log, ScriptStats? Stats) ScriptInfo(string arenaName)
+    internal (bool Running, ScriptState State, IReadOnlyList<string> Log, ScriptStats? Stats) ScriptInfo(string arenaName, string script = ScriptRules.DefaultScript)
     {
-        var arena = _arenaManager.FindArena(arenaName);
-        var state = Store.ScriptStateOf(arena?.BaseName ?? arenaName);
-        if (arena is null || !_scripts.TryGetValue(arena, out var run)) return (false, state, [], null);
-        var log = run.Script.Log.ToList();
-        if (run.LoadError is { } err) log.Add($"load failed: {err}");
-        return (run.Script.On, state, log, run.Script.On ? run.Script.Stats : null);
+        var v = ScriptViewOf(arenaName, script);
+        return (v.Running, v.State, v.Log, v.Stats);
     }
 
-    /// <summary>Switches the script on or off (saved); the arena's script loads or unloads on the main loop. <paramref name="by"/> names who did it.</summary>
-    internal void SetScriptOn(string arenaName, bool on, string by)
+    private ScriptView ScriptViewOf(string arenaName, string script)
+    {
+        var arena = _arenaManager.FindArena(arenaName);
+        var key = arena?.BaseName ?? arenaName;
+        var state = Store.ScriptStateOf(key, script);
+        var file = ScriptRules.FileOf(script);
+        var hasFile = File.Exists(Path.Combine(ArenasDir, key, file));
+        if (arena is null || !_scripts.TryGetValue(arena, out var run) || run.Set.Get(script) is not { } engine)
+            return new(script, file, hasFile, false, state, [], null);
+        var log = engine.Log.ToList();
+        if (run.Each.TryGetValue(script, out var one) && one.LoadError is { } err) log.Add($"load failed: {err}");
+        return new(script, file, hasFile, engine.On, state, log, engine.On ? engine.Stats : null);
+    }
+
+    /// <summary>Every script of the arena (in order), then any removed script that still has saved data. Main loop only.</summary>
+    internal List<ScriptView> ScriptViews(string arenaName)
     {
         var key = _arenaManager.FindArena(arenaName)?.BaseName ?? arenaName;
-        Store.SetScriptState(key, on, on ? null : $"switched off by {by}");
-        Log(LogLevel.Info, $"{{{arenaName}}} Script switched {(on ? "on" : "off")} by {by}.");
+        var names = ScriptNamesOf(key);
+        names.AddRange(Store.ScriptsWithData(key).Where(n => !names.Contains(n, StringComparer.OrdinalIgnoreCase)));
+        return names.Select(n => ScriptViewOf(arenaName, n)).ToList();
+    }
+
+    /// <summary>One row of the Script tab's list: the script, whether it runs, its switch, why not, its lock, publish record and data.</summary>
+    internal sealed record ScriptRow(string Name, string File, bool HasFile, bool Running, bool Enabled, bool SwitchOn, string? Why,
+        string? StaffLock, bool Published, long DataBytes, int DataPilots);
+
+    /// <summary>The Script tab's list for the arena, in order, with removed scripts that still have data. Main loop only.</summary>
+    internal List<ScriptRow> ScriptRows(string arenaName)
+    {
+        var key = _arenaManager.FindArena(arenaName)?.BaseName ?? arenaName;
+        var kind = ScriptKindOf(key);
+        var rows = new List<ScriptRow>();
+        foreach (var v in ScriptViews(arenaName))
+        {
+            var staffLock = Store.ScriptStaffLock(key, v.Name);
+            var block = ScriptBlock.None;
+            if (kind == ArenaKind.Public && v.HasFile && ReadScript(Path.Combine(ArenasDir, key, v.File), v.File, out _) is { } source)
+                block = ScriptRules.PublicRun(PublicRunFactsOf(key, v.Name, source));
+            var loadError = v.Log.LastOrDefault(l => l.StartsWith("load failed: ", StringComparison.Ordinal))?["load failed: ".Length..];
+            var size = Store.ScriptDataSizeOf(key, v.Name);
+            rows.Add(new(v.Name, v.File, v.HasFile, v.Running, v.State.On, ScriptRules.SwitchShowsOn(kind, v.State, staffLock, block),
+                ScriptRules.WhyNotRunning(kind, v.Name, v.HasFile, v.Running, v.State, staffLock, block, loadError),
+                staffLock, Store.PublishedScript(key, v.Name) is not null, size.Bytes, size.Pilots));
+        }
+        return rows;
+    }
+
+    /// <summary>
+    /// Switches one script (or every script of the arena, with null) on or off (saved); they load or unload on the main loop.
+    /// Switching off keeps the saved data. <paramref name="by"/> names who did it.
+    /// </summary>
+    internal void SetScriptOn(string arenaName, bool on, string by, string? script = ScriptRules.DefaultScript)
+    {
+        var key = _arenaManager.FindArena(arenaName)?.BaseName ?? arenaName;
+        var targets = script is null ? ScriptNamesOf(key) : [script];
+        foreach (var t in targets) Store.SetScriptState(key, on, on ? null : $"switched off by {by}", t);
+        Log(LogLevel.Info, $"{{{arenaName}}} Script {(script ?? "(all)")} switched {(on ? "on" : "off")} by {by}.");
         _mainloop.QueueMainWorkItem(s =>
         {
             if (_arenaManager.FindArena(s.arenaName) is not { } a) return;
             if (s.on && a.Status != ArenaState.Running) return; // gone or going: nothing to load (a destroyed arena must not get a run)
-            if (s.on) ScriptSync(a, force: true);
-            else ScriptStop(a, reapply: true, forget: false);
-        }, (arenaName, on));
+            ScriptSync(a, force: s.on, s.script);
+        }, (arenaName, on, script));
     }
 
-    /// <summary>After the store's wipe of the arena's saved data: the running script forgets what it had loaded. Queued onto the main loop.</summary>
-    internal void DiscardScriptData(string arenaName) =>
-        _mainloop.QueueMainWorkItem(DiscardNow, arenaName);
-
-    private void DiscardNow(string arenaName)
+    private void DiscardNow(string arenaName, string script)
     {
-        if (_arenaManager.FindArena(arenaName) is { } a && _scripts.TryGetValue(a, out var run)) run.Script.DiscardSavedData();
+        if (_arenaManager.FindArena(arenaName) is { } a && _scripts.TryGetValue(a, out var run) && run.Set.Get(script) is { } s) s.DiscardSavedData();
     }
 
     /// <summary>
-    /// Wipes the arena's saved script data (the owner API). Main loop only: the rows go and the running script forgets what it
-    /// had loaded in the same turn, so it can't flush them back.
+    /// Deletes one script's saved data (kept 7 days for staff to restore). Main loop only: the rows go and the running script forgets
+    /// what it had loaded in the same turn, so it can't flush them back.
     /// </summary>
-    internal void WipeScriptData(string arenaName)
+    internal long? DeleteScriptData(string arenaName, string script, string by)
     {
         var key = _arenaManager.FindArena(arenaName)?.BaseName ?? arenaName;
-        Store.DeleteScriptData(key, Dare.Arenas.Core.Scripting.ScriptRules.DefaultScript, "owner");
-        DiscardNow(arenaName);
-        Log(LogLevel.Info, $"{{{arenaName}}} Script data wiped.");
+        var id = Store.DeleteScriptData(key, script, by);
+        DiscardNow(arenaName, script);
+        Log(LogLevel.Info, $"{{{arenaName}}} Script {script}: saved data deleted by {by}" + (id is { } i ? $" (kept as copy {i} for 7 days)." : " (there was none)."));
+        return id;
     }
+
+    /// <summary>Staff restored a kept copy: the running script drops what it had loaded (without saving) and reads the restored data.</summary>
+    internal void ScriptDataRestored(string arenaName, string script) =>
+        _mainloop.QueueMainWorkItem(s => DiscardNow(s.arenaName, s.script), (arenaName, script));
 
     /// <summary>The map's label names for labels(), read off the main loop.</summary>
     private void LoadScriptLabels(Arena arena, ScriptRun run)

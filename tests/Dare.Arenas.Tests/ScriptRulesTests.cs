@@ -62,19 +62,31 @@ public sealed class ScriptRulesTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ScriptAction.Save)]
+    [InlineData(ScriptAction.Read)]
     [InlineData(ScriptAction.Switch)]
     [InlineData(ScriptAction.Wipe)]
-    public void only_a_read_sees_a_public_arena(ScriptAction action)
+    public void only_saving_is_refused_in_a_public_arena(ScriptAction action)
     {
-        var refused = ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => false);
+        var refused = ScriptRules.ResolveFor(ScriptAction.Save, "foo", d => false, a => true, a => false);
         Assert.Null(refused.Name);
         Assert.Equal(ScriptProblem.Public, refused.Problem);
-        var read = ScriptRules.ResolveFor(ScriptAction.Read, "foo", d => false, a => true, a => false);
-        Assert.Equal(("foo", true), (read.Name, read.ReadOnly));
+        var seen = ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => false);
+        Assert.Equal(("foo", true), (seen.Name, seen.ReadOnly));
         // a private arena is writable for every action, never read-only
         Assert.Equal(("foo", false), (ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => true).Name,
             ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => true).ReadOnly));
+    }
+
+    [Fact]
+    public void switching_on_in_public_pins_the_owners_copy_and_a_published_one_just_runs()
+    {
+        var text = "on('x', function() end)";
+        Assert.Equal((false, (string?)null), ScriptRules.PublicSwitchOn("comod", ScriptHash.Of(text), text, null)); // published: just on
+        Assert.Equal((true, (string?)null), ScriptRules.PublicSwitchOn("owner", null, text, null));                 // the owner's On publishes
+        Assert.Equal((true, (string?)null), ScriptRules.PublicSwitchOn("owner", ScriptHash.Of("old"), text, null)); // changed: pinned again
+        Assert.Contains("owner", ScriptRules.PublicSwitchOn("comod", null, text, null).Problem);
+        Assert.Contains("doesn't compile", ScriptRules.PublicSwitchOn("owner", null, text, "game.lua line 1: x").Problem);
+        Assert.NotNull(ScriptRules.PublicSwitchOn("owner", null, null, null).Problem);
     }
 
     [Fact]

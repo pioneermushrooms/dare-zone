@@ -34,10 +34,24 @@ public static class ScriptRules
         return forRead ? new(pub, ScriptProblem.None, ReadOnly: true) : new(null, ScriptProblem.Public);
     }
 
-    /// <summary>Resolve for one action: only a read may see a public arena (read-only); saving, switching and wiping are refused there.</summary>
+    /// <summary>Resolve for one action: saving is refused in a public arena (it runs only a published copy); reading, switching and deleting data see it (ReadOnly: no saving).</summary>
     public static ScriptTarget ResolveFor(ScriptAction action, string? raw, Func<string, bool> hasDraft, Func<string, bool> hasArena,
         Func<string, bool> isPrivate) =>
-        Resolve(raw, hasDraft, hasArena, isPrivate, forRead: action == ScriptAction.Read);
+        Resolve(raw, hasDraft, hasArena, isPrivate, forRead: action != ScriptAction.Save);
+
+    /// <summary>
+    /// Switching a script on in a public arena (the owner turns it on when it's ready, 2026-12-05): when its file is the published
+    /// copy it just switches on; otherwise the owner's On publishes the copy the arena has (the same check as ?publish: it compiles)
+    /// and runs it. A co-mod can switch on only a published copy. Pin: record the file's hash first.
+    /// </summary>
+    public static (bool Pin, string? Problem) PublicSwitchOn(string? role, string? publishedHash, string? text, string? compileError)
+    {
+        if (text is null) return (false, "The script can't be read.");
+        if (publishedHash is not null && string.Equals(publishedHash, ScriptHash.Of(text), StringComparison.OrdinalIgnoreCase)) return (false, null);
+        if (role != "owner") return (false, "This copy of the script isn't published: only the arena's owner can switch it on (that publishes it).");
+        if (compileError is not null) return (false, "Not switched on: it doesn't compile: " + compileError);
+        return (true, null);
+    }
 
     // ---- public scripts (ADR 6, P1) ----------------------------------------------------------------------------
 
@@ -94,10 +108,31 @@ public static class ScriptRules
         ScriptBlock.Ranked => "This arena is in a ranked playlist: no script runs in a ranked arena, so ratings stay fair.",
         ScriptBlock.StaffLocked => $"Script {script} was switched off by staff.",
         ScriptBlock.SwitchedOff => $"Script {script} is switched off.",
-        ScriptBlock.NotPublished => $"Script {script} isn't published, so it doesn't run in this public arena: ?publish it from the draft (or ?script publish while the arena is private).",
-        ScriptBlock.Changed => $"Script {script} changed since it was published, so it doesn't run in this public arena: publish it again.",
+        ScriptBlock.NotPublished => $"Script {script} isn't published, so it doesn't run in this public arena: its owner switches it on to publish it (or ?publish from the draft).",
+        ScriptBlock.Changed => $"Script {script} changed since it was published, so it doesn't run in this public arena: its owner switches it on again to publish this copy.",
         _ => $"Script {script} runs.",
     };
+
+    /// <summary>
+    /// The Script tab's status for one script, in plain words: why it isn't running (null when it is). Never says scripts run only in
+    /// drafts or private arenas: a public arena runs a script its owner switched on (published).
+    /// </summary>
+    public static string? WhyNotRunning(ArenaKind kind, string script, bool hasFile, bool running, ScriptState state, string? staffLock,
+        ScriptBlock publicBlock, string? loadError)
+    {
+        if (running) return null;
+        if (!hasFile) return "Removed: its saved data is kept until it is deleted.";
+        if (staffLock is not null) return $"Switched off by staff ({staffLock}): ask them to switch it on.";
+        if (kind == ArenaKind.None) return BlockText(ScriptBlock.NotHere, script);
+        if (kind == ArenaKind.Public && publicBlock is not (ScriptBlock.None or ScriptBlock.SwitchedOff)) return BlockText(publicBlock, script);
+        if (!state.On) return state.OffReason is { Length: > 0 } r ? char.ToUpperInvariant(r[0]) + r[1..] + "." : "Switched off.";
+        if (loadError is not null) return "It didn't load: " + loadError;
+        return "On: it runs while someone is in the arena.";
+    }
+
+    /// <summary>Whether the Script tab's switch shows On: switched on, no staff lock, and in a public arena not waiting to be published.</summary>
+    public static bool SwitchShowsOn(ArenaKind kind, ScriptState state, string? staffLock, ScriptBlock publicBlock) =>
+        state.On && staffLock is null && !(kind == ArenaKind.Public && publicBlock is ScriptBlock.NotPublished or ScriptBlock.Changed);
 
     /// <summary>Why a draft's script can't be published (null: it can): it must be on, not staff-locked, and pass the Save compile check.</summary>
     public static string? PublishProblem(ScriptPublishItem item)

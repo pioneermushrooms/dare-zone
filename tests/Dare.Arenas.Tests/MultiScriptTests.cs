@@ -380,4 +380,71 @@ public sealed class MultiScriptTests : IDisposable
         Assert.StartsWith("scripts/ladder.lua line 1:", set.GetOrAdd("ladder").Load("x = = 1"));
         Assert.StartsWith("game.lua line 1:", set.GetOrAdd("game").Load("x = = 1"));
     }
+
+    // ---- commands and the Script tab's words -------------------------------------------------------------------
+
+    [Fact]
+    public void script_on_off_words_mean_a_script_here_your_arena_or_staffs_arena()
+    {
+        Func<string, bool> mine = a => a == "race";
+        Assert.Equal((false, (string?)null, (string?)null), ScriptCommands.OnOffTarget([], ["game"], mine));
+        Assert.Equal((false, (string?)null, "ladder"), ScriptCommands.OnOffTarget(["Ladder"], ["game", "ladder"], mine));
+        Assert.Equal((false, (string?)null, "ladder"), ScriptCommands.OnOffTarget(["race", "ladder"], ["game", "ladder"], mine));
+        Assert.Equal((true, "other", (string?)null), ScriptCommands.OnOffTarget(["other"], ["game"], mine));
+        Assert.Equal((true, "other", "ladder"), ScriptCommands.OnOffTarget(["other", "ladder"], null, mine));
+        Assert.Equal((true, "ladder", (string?)null), ScriptCommands.OnOffTarget(["ladder"], null, mine)); // no role here: staff form
+    }
+
+    [Fact]
+    public void wiping_in_game_asks_for_yes_in_a_small_draft_and_the_typed_name_otherwise()
+    {
+        Assert.Contains("yes", ScriptCommands.WipeInGameProblem("#race", "ladder", 100, 1, null));
+        Assert.Null(ScriptCommands.WipeInGameProblem("#race", "ladder", 100, 1, "yes"));
+        Assert.Contains("race/ladder", ScriptCommands.WipeInGameProblem("race", "ladder", 100, 1, "yes"));
+        Assert.Null(ScriptCommands.WipeInGameProblem("race", "ladder", 100, 1, "race/ladder"));
+        Assert.Contains("race/ladder", ScriptCommands.WipeInGameProblem("#race", "ladder", 9000, 1, "yes"));
+    }
+
+    [Fact]
+    public void private_publish_names_the_scripts_file()
+    {
+        Assert.Contains("scripts/ladder.lua", ScriptCommands.PrivatePublish("race", true, null, "ladder").Message);
+        var item = new ScriptPublishItem("ladder", "scripts/ladder.lua", "x = 1", null, true, null);
+        var (plan, _) = ScriptCommands.PrivatePublish("race", true, item, "ladder");
+        Assert.Equal("ladder", Assert.Single(plan!.Record).Item1);
+    }
+
+    [Fact]
+    public void the_status_says_plainly_why_a_script_isnt_running()
+    {
+        var on = new ScriptState(true, null, null);
+        var off = new ScriptState(false, "switched off by Ann", null);
+        Assert.Null(ScriptRules.WhyNotRunning(ArenaKind.Public, "game", true, true, on, null, ScriptBlock.None, null));
+        Assert.Equal("Switched off by Ann.", ScriptRules.WhyNotRunning(ArenaKind.Public, "game", true, false, off, null, ScriptBlock.SwitchedOff, null));
+        Assert.Contains("staff (Dare)", ScriptRules.WhyNotRunning(ArenaKind.Draft, "game", true, false, on, "Dare", ScriptBlock.None, null));
+        Assert.Contains("changed since it was published", ScriptRules.WhyNotRunning(ArenaKind.Public, "game", true, false, on, null, ScriptBlock.Changed, null));
+        Assert.Contains("PublicScripts", ScriptRules.WhyNotRunning(ArenaKind.Public, "game", true, false, on, null, ScriptBlock.ZoneOff, null));
+        Assert.Contains("ranked", ScriptRules.WhyNotRunning(ArenaKind.Public, "game", true, false, on, null, ScriptBlock.Ranked, null));
+        Assert.Contains("switches it on to publish", ScriptRules.WhyNotRunning(ArenaKind.Public, "game", true, false, on, null, ScriptBlock.NotPublished, null));
+        Assert.Contains("line 3", ScriptRules.WhyNotRunning(ArenaKind.Private, "game", true, false, on, null, ScriptBlock.None, "game.lua line 3: x"));
+        Assert.Contains("saved data is kept", ScriptRules.WhyNotRunning(ArenaKind.Private, "old", false, false, on, null, ScriptBlock.None, null));
+        Assert.Equal("On: it runs while someone is in the arena.", ScriptRules.WhyNotRunning(ArenaKind.Public, "game", true, false, on, null, ScriptBlock.None, null));
+        foreach (var block in Enum.GetValues<ScriptBlock>())
+        {
+            var why = ScriptRules.WhyNotRunning(ArenaKind.Public, "game", true, false, on, null, block, null) ?? "";
+            Assert.DoesNotContain("only in drafts", why);
+        }
+    }
+
+    [Fact]
+    public void the_switch_shows_on_only_when_the_script_would_run_as_far_as_its_owner_can_tell()
+    {
+        var on = new ScriptState(true, null, null);
+        Assert.True(ScriptRules.SwitchShowsOn(ArenaKind.Public, on, null, ScriptBlock.None));
+        Assert.True(ScriptRules.SwitchShowsOn(ArenaKind.Public, on, null, ScriptBlock.ZoneOff)); // the owner's switch is on; staff's isn't
+        Assert.False(ScriptRules.SwitchShowsOn(ArenaKind.Public, on, null, ScriptBlock.NotPublished)); // On publishes it
+        Assert.False(ScriptRules.SwitchShowsOn(ArenaKind.Public, on, null, ScriptBlock.Changed));
+        Assert.False(ScriptRules.SwitchShowsOn(ArenaKind.Draft, on, "Dare", ScriptBlock.None));
+        Assert.False(ScriptRules.SwitchShowsOn(ArenaKind.Draft, new ScriptState(false, null, null), null, ScriptBlock.None));
+    }
 }

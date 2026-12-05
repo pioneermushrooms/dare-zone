@@ -38,11 +38,12 @@ public static class ScriptCommands
     /// ?script publish in <paramref name="arena"/> (a private arena with no draft, tested in place): the plan to apply, or null with why
     /// not. <paramref name="item"/> is the arena's script as a publish sees it (null: no game.lua).
     /// </summary>
-    public static (ScriptPublishPlan? Plan, string Message) PrivatePublish(string arena, bool isPrivate, ScriptPublishItem? item)
+    public static (ScriptPublishPlan? Plan, string Message) PrivatePublish(string arena, bool isPrivate, ScriptPublishItem? item,
+        string script = ScriptRules.DefaultScript)
     {
-        if (DraftRules.IsDraft(arena)) return (null, "A draft's script is published with ?publish, with the rest of the draft.");
+        if (DraftRules.IsDraft(arena)) return (null, "A draft's scripts are published with ?publish, with the rest of the draft.");
         if (!isPrivate) return (null, "This arena is public: change the script in its draft, then ?publish.");
-        if (item is null) return (null, $"{arena} has no game.lua to publish.");
+        if (item is null) return (null, $"{arena} has no {ScriptRules.FileOf(script)} to publish.");
         if (ScriptRules.PublishProblem(item) is { } why) return (null, $"Script {item.Name} was not published: {why}.");
         var plan = ScriptRules.PlanPublish([item], []);
         return (plan, $"Script {item.Name} published: it keeps running when {arena} is made public. Change it later and it stops in public until you publish again.");
@@ -59,4 +60,39 @@ public static class ScriptCommands
             return new(pub, ScriptProblem.None);
         return ScriptRules.Resolve(raw, hasDraft, hasArena, isPrivate);
     }
+
+    // ---- several scripts per arena (ADR 6) ----------------------------------------------------------------------
+
+    /// <summary>
+    /// Who a ?script on|off with words means. No words: the pilot's own arena, every script. One word that is a script of the arena
+    /// the pilot stands in (with a role there): that script. A word naming the pilot's own arena: that arena (then an optional
+    /// script). Anything else is staff's ?script on|off &lt;arena&gt; [script].
+    /// </summary>
+    public static (bool Staff, string? Arena, string? Script) OnOffTarget(IReadOnlyList<string> words, IReadOnlyCollection<string>? scriptsHere,
+        Func<string, bool> isOwnArena)
+    {
+        if (words.Count == 0) return (false, null, null);
+        if (scriptsHere is not null && words.Count == 1 && scriptsHere.Contains(words[0], StringComparer.OrdinalIgnoreCase))
+            return (false, null, words[0].ToLowerInvariant());
+        if (isOwnArena(words[0])) return (false, null, words.Count > 1 ? words[1].ToLowerInvariant() : null);
+        return (true, words[0], words.Count > 1 ? words[1].ToLowerInvariant() : null);
+    }
+
+    /// <summary>
+    /// ?script wipe &lt;script&gt; [confirm] in game: the typed "&lt;arena&gt;/&lt;script&gt;" when the data is the only copy or large, else
+    /// "yes" (one confirm). Null when it may go ahead.
+    /// </summary>
+    public static string? WipeInGameProblem(string arena, string script, long bytes, int pilots, string? confirm)
+    {
+        var typed = (confirm ?? "").Trim();
+        var want = ScriptRules.DeleteConfirmText(arena, script);
+        if (ScriptRules.DeleteNeedsTyping(arena, bytes, pilots))
+            return ScriptRules.DeleteConfirmProblem(arena, script, bytes, pilots, typed) is { } p ? $"{p} (?script wipe {script} {want})" : null;
+        if (typed.Equals("yes", StringComparison.OrdinalIgnoreCase) || ScriptRules.DeleteConfirmProblem(arena, script, long.MaxValue, 0, typed) is null)
+            return null;
+        return $"This deletes the saved data of script {script} in {arena} ({ArenaStore.Kb(bytes)}, {pilots} pilot{(pilots == 1 ? "" : "s")}). Type ?script wipe {script} yes to go on.";
+    }
+
+    public const string ScriptUsage =
+        "Usage: ?script | on|off [script] | reload [script] | publish [script] | order <scripts...> | wipe <script> <confirm>";
 }
