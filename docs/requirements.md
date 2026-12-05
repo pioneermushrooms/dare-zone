@@ -25,6 +25,9 @@ Tests run in CI on every pull request and every push to `main`: `dotnet test Dar
 | NR12 | Arena owners cannot change zone-level settings. | `SettingsPolicyTests` |
 | NR13 | The header is the same on every page and does not shift on navigation. | needs test |
 | NR14 | Entering the game from the home page takes one press for a signed-in pilot, and nothing downloads before it. | needs test |
+| NR15 | A script runs in a public arena only if its exact text was published (hash match). | `PublicScriptsTests` (run rule, publish plan, hash record), `DraftFilesTests` (a refused script keeps the live copy) |
+| NR16 | Turning off `PublicScripts` stops every public arena's script and none starts until it is on. | `PublicScriptsTests` (zone switch wins over every other fact; the staff flip overrides the config and is kept across restarts) |
+| NR17 | A staff lock can't be lifted by the owner, in public as elsewhere. | `ScriptRightsTests`, `PublicScriptsTests` (a staff lock stops a public script even with its switch on) |
 
 ## Site and play flow
 
@@ -66,6 +69,7 @@ Tests run in CI on every pull request and every push to `main`: `dotnet test Dar
 ## Game modes and scripting
 
 - A game mode wizard offers a quick start with simple toggles, and sandboxed Lua for advanced owners. — `ArenaScriptTests` and the `Script*Tests` suite
+- Public arenas run a script only as a published, hash-pinned copy, with owner, staff and zone-wide off switches, no scripts in ranked arenas, and lower message and `pay()` limits (ADR 6). — `PublicScriptsTests`, `ScriptApiTests` (public limits)
 - Timers are programmable from game events (flag taken, all flags held, and so on), run end actions, and can be placed on the map or the player's screen through a screen designer. — `gamemode-timers.test.js`, `HudTimersTests`, `hud-layer.test.js`
 - Game modes can be published and kept like other shared items. — `GalleryGameModesTests`
 - Matchmaking with a visible queue, ratings, and a balancer that keeps teams as even as possible; a friends list. — `TeamBalancerTests`, `MatchRatingTests`, `FriendsTests`

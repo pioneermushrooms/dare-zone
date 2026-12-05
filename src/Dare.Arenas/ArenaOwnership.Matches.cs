@@ -295,5 +295,6 @@ public sealed partial class ArenaOwnership
         var res = accounts.SetRankedArena(words[0], words[1].Equals("off", StringComparison.OrdinalIgnoreCase) ? null : words[1], player.Name ?? "?");
         Reply(player, "Ranked: " + res.Message);
         if (res.Ok) Log(LogLevel.Info, $"Ranked arenas: {player.Name}: {res.Message}");
+        if (res.Ok) ScriptVisibilityChanged(words[0]); // no script runs in a ranked arena (ADR 6): it stops, or starts again
     }
 }

@@ -1,7 +1,7 @@
 # Arena scripts in public arenas (P1-P3)
 
 Status: proposed (2026-12-04; amended the same day: several scripts per arena, and saved data is never
-deleted by switching off). Decision record: `docs/adr/0006-public-arena-scripts.md`.
+deleted by switching off; amended 2026-12-05: no player notice, public scripts on by default). Decision record: `docs/adr/0006-public-arena-scripts.md`.
 Builds on `2026-11-28-arena-scripting-design.md` (S0-S2, the sandbox and limits) and
 `2026-12-02-arena-scripting-s2-design.md` (the Script tab). "S3" there stays arena commands and
 more actions; this is a separate track, named P so the two don't get confused.
@@ -12,8 +12,11 @@ Today a script runs only in a draft `#name` and in a private arena. Owners build
 scripts (credits, streaks, ladders) and want them in real public matches. The sandbox (MoonSharp,
 budgets, host calls that only *request* actions) already makes a bad script hurt only its own arena.
 What public play adds is other people: pilots who didn't write the script and didn't choose to test
-it. So the public rules are about **what** runs (only something that was tested), **who knows**
-(players can see it and read it), and **who can stop it** (owner, staff, and staff for all at once).
+it. So the public rules are about **what** runs (only something that was tested) and **who can stop
+it** (owner, staff, and staff for all at once). Players aren't told that a script runs (product owner,
+2026-12-05: "players don't need to know a script is running or not; they should just be interested in
+playing"). An owner drafts a script, works on it, publishes it and switches it on when it's ready; if
+it breaks, they switch it off and fix it.
 
 ## The model
 
@@ -41,23 +44,18 @@ Everything below is **per script**: an arena has up to 8 (rule 6), and an arena 
      script keeps the text it loaded: a file changed by hand is noticed at the next load and then
      doesn't run. A re-publish recycles the live arena (as publishing does today), so the new copies
      load with the new hashes; the old scripts stop first and their saved data is flushed and kept.
-2. **Players can see it and read it.**
-   - Entering an arena with at least one running script: one line, "This arena runs 2 scripts by
-     Ann: streak-bonus, ladder. ?script to read about them."
-   - `?script` in a public arena, for anyone: one line per script (name, who published it, when,
-     running or not), and a link to read them. `?script <name>` gives that script's line and link.
-   - A read-only page anyone can open, signed in or not, listing the arena's published scripts and
-     showing each one's text (never a draft's). The design always said "everyone can read any public
-     arena's script".
-   - The arena list on the site marks arenas that run a script.
+2. **No player notice** (product owner, 2026-12-05). Players aren't told on entry that an arena runs a
+   script, and no player-facing view is required for public scripts to run. The ideas first planned
+   for P2 (an entry line, `?script` for anyone, a public read page, a marker on the site's arena list)
+   are optional extras, not requirements; any of them can be built later if wanted.
 3. **Kill switches.**
    - Owner (and co-mods, as now): each script's toggle on the Script tab, or `?script off <name>`
      (`?script off` alone switches off all of them); it stops at once and its data is kept. Switching
      back on runs that script's published copy again.
    - Staff: the existing staff lock works in public arenas too, per script (`?script off <arena>
      <name>`) or for all of an arena's scripts (`?script off <arena>`); only staff can lift it.
-   - Staff, all at once: `[DareArenas] PublicScripts = 0` in the zone config, and a staff command
-     to flip it while the zone runs. Off means no public arena runs a script; drafts and private
+   - Staff, all at once: `[DareArenas] PublicScripts = 0` in the zone config (it is on by default:
+     staff decide), and a staff command to flip it while the zone runs. Off means no public arena runs a script; drafts and private
      arenas are untouched.
 4. **Tighter limits in public** (on top of every S1 limit, which stay as they are):
    - messages: 3 a second for the whole arena (10 in drafts and private arenas); banners and HUD as
@@ -133,10 +131,10 @@ The sandbox, the host API, the event list, the per-call budgets, the staff lock 
 | # | What | Where |
 |---|---|---|
 | P1 (#47) | Several scripts per arena (`scripts/<name>.lua`, `game.lua` becomes `game`), each its own sandbox, toggle, order and saved data; shared per-arena limits; publish carries every script (compile check, hash record per script); the public run rule (published hash, the script's toggle, staff lock, zone switch, not ranked); public limits; switching off keeps data; deleting data is its own action with a typed name, export and a 7-day safety net; `?publicscripts` for staff. | Core (`ScriptRules`, `DraftRules`, `ArenaScript`, store) + plugin |
-| P2 (#48) | Players: the entry line, `?script` for anyone in a public arena, the public read page, the site's marker. | plugin, web, site |
+| P2 (#48) | Optional since 2026-12-05 (no player notice): `?script` for anyone in a public arena, a public read page, the site's marker. Not a prerequisite for public scripts. | plugin, web, site |
 | P3 (#49) | Owners: the Script tab lists the arena's scripts, each with its toggle (and the "data is kept" note), order, *Download saved data* and *Delete saved data* (typed name); on a public arena it shows each published copy and whether it runs; "Publish scripts" from a private arena; the draft's tab shows which scripts differ from what's published. | web |
 
-P1 is the safety core and must land before P2 and P3 make anything visible. P1 is big enough to split
+P1 is the safety core: public scripts can run once it lands, without P2 (2026-12-05). P1 is big enough to split
 when it is built (for example: several scripts and per-script data first, then publish and the public
 run rule); each part keeps today's single-`game.lua` arenas working.
 

@@ -6,9 +6,12 @@ using SS.Core.ComponentInterfaces;
 
 namespace Dare.Arenas;
 
-// Running arena scripts (S1): arenas/<arena>/game.lua in a draft arena (#name) or a private arena, never a public one
-// (ScriptRules.MayRun), run by the Lua engine in Core/Scripting. A private arena has one copy of saved data (no draft/live split).
-// Spec: docs/superpowers/specs/2026-11-28-arena-scripting-design.md.
+// Running arena scripts (S1): arenas/<arena>/game.lua in a draft arena (#name) or a private arena, run by the Lua engine in
+// Core/Scripting. A private arena has one copy of saved data (no draft/live split).
+// Public arenas (ADR 6, P1): only a published copy runs, pinned by the hash ?publish recorded, while its switch is on, staff
+// haven't locked it, the zone's PublicScripts switch is on and the arena is in no ranked playlist (ScriptRules.Decide); the
+// tighter public limits apply (ScriptLimits.Public). Stopping a script never touches its saved data.
+// Specs: docs/superpowers/specs/2026-11-28-arena-scripting-design.md, 2026-12-04-public-scripts-design.md.
 //  - Lifecycle: Create and ConfChanged call ScriptSync (the file is read, the script loaded, or the running one kept when
 //    game.lua is the same); Destroy calls ScriptStop. ReloadScript (owner API) and SetScriptOn (commands) queue the same.
 //  - Threads: EVERYTHING that touches an ArenaScript runs on the main loop: Raise (DeliverScriptEvent, queued by ScriptEvent),
@@ -34,6 +37,8 @@ public sealed partial class ArenaOwnership
         public int LabelLoads;
         /// <summary>The file (length, last write) whose read failure was already reported.</summary>
         public string? ReportedUnreadable;
+        /// <summary>The public run rule's block (and file hash) already told to the owner, so each reason is said once.</summary>
+        public string? ReportedBlock;
     }
 
     private readonly Dictionary<Arena, ScriptRun> _scripts = new();
@@ -62,8 +67,9 @@ public sealed partial class ArenaOwnership
         var name = arena.BaseName;
         var path = Path.Combine(ArenasDir, name, ScriptFile);
         if (!File.Exists(path)) { ScriptStop(arena, reapply: true, forget: true); return; }
-        if (!ScriptMayRunIn(name)) { ScriptStop(arena, reapply: true, forget: false); return; } // forget: false keeps the log for the owner // public, or a plain "#anything" that is nobody's
-        if (!Store.ScriptStateOf(name).On) { ScriptStop(arena, reapply: true, forget: false); return; }
+        var kind = ScriptKindOf(name);
+        if (kind == ArenaKind.None) { ScriptStop(arena, reapply: true, forget: false); return; } // forget: false keeps the log for the owner // a plain "#anything" that is nobody's, or an arena that isn't active
+        if (kind != ArenaKind.Public && !Store.ScriptStateOf(name).On) { ScriptStop(arena, reapply: true, forget: false); return; }
 
         if (!_scripts.TryGetValue(arena, out var run))
         {
@@ -83,6 +89,21 @@ public sealed partial class ArenaOwnership
             if (run.ReportedUnreadable != key) { run.ReportedUnreadable = key; ScriptLoadFailed(arena, run, readError!); }
             return;
         }
+        if (kind == ArenaKind.Public)
+        {
+            // the hash is checked at every load (start, recycle, reload, switch on) and every sync: a file changed by hand doesn't run
+            var decision = ScriptRules.Decide(kind, PublicRunFactsOf(name, source));
+            if (!decision.Runs)
+            {
+                ScriptStop(arena, reapply: true, forget: false);
+                run.Source = null; // load again once the rule lets it run (the same text may be fine then)
+                run.LoadError = null;
+                ScriptBlocked(arena, run, decision.Block, source);
+                return;
+            }
+            run.ReportedBlock = null;
+        }
+        run.Script.Limits = ScriptLimits.For(kind); // a private arena that went public keeps running with the public limits
         if (!force && run.Source == source && (run.Script.On || run.LoadError is not null))
         {
             if (run.Script.On) _scriptArenas.TryAdd(arena, 0);
@@ -99,17 +120,105 @@ public sealed partial class ArenaOwnership
         LoadScriptLabels(arena, run);
     }
 
-    /// <summary>True when scripts may run in the arena with this base name: a draft the store knows, or a private arena.</summary>
-    private bool ScriptMayRunIn(string baseName)
+    /// <summary>
+    /// The kind of arena for scripts: a draft the store knows, an active private or public arena the store knows, or None (a plain
+    /// "#anything", a zone arena nobody owns, or a suspended or archived arena that staff can still load: no script there).
+    /// </summary>
+    private ArenaKind ScriptKindOf(string baseName)
     {
         var isDraft = DraftRules.IsDraft(baseName);
-        // a suspended or archived private arena can still be loaded (staff go in): no script there
-        return ScriptRules.MayRun(isDraft, isDraft && Store.IsLiveDraft(baseName), !isDraft && Store.IsPrivate(baseName) && Store.Get(baseName) is { Status: ArenaStatus.Active });
+        if (isDraft) return ScriptRules.KindOf(true, Store.IsLiveDraft(baseName), false);
+        if (Store.Get(baseName) is not { Status: ArenaStatus.Active }) return ArenaKind.None;
+        return ScriptRules.KindOf(false, false, Store.IsPrivate(baseName));
+    }
+
+    /// <summary>The run rule's facts for the arena's script (today one per arena, <see cref="ScriptRules.DefaultScript"/>) with this file text.</summary>
+    private PublicRunFacts PublicRunFactsOf(string baseName, string source) => new(
+        Store.PublishedScript(baseName, ScriptRules.DefaultScript)?.Sha256,
+        ScriptHash.Of(source),
+        Store.ScriptStateOf(baseName).On,
+        Store.ScriptStaffLock(baseName),
+        PublicScriptsOn,
+        RankedArenas.IsRanked(baseName, _accounts is { } accounts ? accounts.RankedPlaylist : null, QueueArenas));
+
+    private Dictionary<string, string>? _queueArenas;
+
+    /// <summary>The matchmaking queues' arenas (ArenaBaseName → playlist), read once from TeamVersusMatch.conf: ranked like ranked_arenas.</summary>
+    private Dictionary<string, string> QueueArenas
+    {
+        get
+        {
+            if (_queueArenas is null)
+            {
+                try { _queueArenas = MatchmakingStats.ReadArenaPlaylists(_configManager); }
+                catch (Exception ex) { Log(LogLevel.Warn, $"Scripts: can't read the matchmaking queues ({ex.Message}); trying again next time."); return []; }
+            }
+            return _queueArenas;
+        }
+    }
+
+    /// <summary>The public run rule stopped the script: log it and tell the owner and co-mods in the arena why, once per reason and file.</summary>
+    private void ScriptBlocked(Arena arena, ScriptRun run, ScriptBlock block, string source)
+    {
+        var key = $"{block}/{ScriptHash.Of(source)}";
+        if (run.ReportedBlock == key) return;
+        run.ReportedBlock = key;
+        var text = ScriptRules.BlockText(block, ScriptRules.DefaultScript);
+        Log(LogLevel.Info, $"{{{arena.Name}}} Script not run: {text}");
+        if (block is not ScriptBlock.SwitchedOff) TellScriptStaff(arena, text); // the owner switched it off themselves: nothing to tell
+    }
+
+    // ---- the zone-wide PublicScripts switch -----------------------------------------------------------------------
+
+    /// <summary>Staff's flip of PublicScripts while the zone runs (kept in the store); null: the config decides. Loaded on first use.</summary>
+    private bool? _publicScriptsFlip;
+    private bool _publicScriptsFlipLoaded;
+
+    /// <summary>[DareArenas] PublicScripts (default 1), unless staff flipped it with ?publicscripts.</summary>
+    private bool PublicScriptsConfig => _configManager.GetInt(_configManager.Global, ConfigSection, "PublicScripts", 1) != 0;
+
+    private bool PublicScriptsOn
+    {
+        get
+        {
+            if (!_publicScriptsFlipLoaded)
+            {
+                try { _publicScriptsFlip = Store.PublicScriptsSwitch(); }
+                catch (Exception ex) { Log(LogLevel.Error, $"PublicScripts: can't read the staff switch ({ex.Message}); public scripts stay off."); return false; }
+                _publicScriptsFlipLoaded = true;
+            }
+            return ScriptRules.PublicScriptsOn(PublicScriptsConfig, _publicScriptsFlip);
+        }
+    }
+
+    /// <summary>Staff flipped PublicScripts (null: back to the config). Every public arena's script stops or starts at once. Main loop.</summary>
+    private void SetPublicScripts(bool? on, string by)
+    {
+        Store.SetPublicScriptsSwitch(on, by);
+        _publicScriptsFlip = on;
+        _publicScriptsFlipLoaded = true;
+        Log(LogLevel.Info, $"PublicScripts {(on is null ? "back to the config" : on.Value ? "switched on" : "switched off")} by {by}: public arena scripts are {(PublicScriptsOn ? "on" : "off")}.");
+        ResyncAllScripts();
+    }
+
+    /// <summary>Brings every running arena's script in line with the rules now (the zone switch changed). Main loop.</summary>
+    private void ResyncAllScripts()
+    {
+        var running = new List<Arena>();
+        _arenaManager.Lock();
+        try
+        {
+            foreach (var a in _arenaManager.Arenas)
+                if (a.Status == ArenaState.Running) running.Add(a);
+        }
+        finally { _arenaManager.Unlock(); }
+        foreach (var a in running) ScriptSync(a, force: false);
     }
 
     /// <summary>
-    /// An arena was made public or private: a running script in it stops at once (HUD cleared, saved data flushed, its state row
-    /// untouched); a private arena with game.lua and the script on starts. Queued onto the main loop.
+    /// An arena was made public or private (or put in or out of a ranked playlist): its script is checked again at once. Made public,
+    /// it keeps running only if its exact text was published; otherwise it stops (HUD cleared, saved data flushed and kept, its state
+    /// row untouched). A private arena with game.lua and the script on starts. Queued onto the main loop.
     /// </summary>
     internal void ScriptVisibilityChanged(string arenaName) =>
         _mainloop.QueueMainWorkItem(name =>

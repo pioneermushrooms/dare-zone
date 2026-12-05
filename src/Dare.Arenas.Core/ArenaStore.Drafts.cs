@@ -105,6 +105,7 @@ public sealed partial class ArenaStore
             return Fail(AtLimit(owner, you: false));
         if (folderExists(arena) || folderExists(DraftRules.DraftOf(arena)))
             return Fail($"A folder named '{arena}' already exists on the server; cannot create.");
+        ForgetPublishedScripts(arena); // before createFolder: it pins the scripts it copies
         var folderError = createFolder();
         if (folderError is not null)
             return Fail($"Creating arenas/{arena}/ failed ({folderError}); nothing was created.");

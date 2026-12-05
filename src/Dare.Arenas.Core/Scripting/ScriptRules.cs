@@ -8,16 +8,11 @@ public enum ScriptProblem { None, Invalid, Unknown, Public }
 /// </summary>
 public readonly record struct ScriptTarget(string? Name, ScriptProblem Problem, bool ReadOnly = false);
 
-/// <summary>Where scripts run, which arena a request means, and when a wipe needs a typed confirmation. Pure.</summary>
+/// <summary>Where scripts run (drafts, private arenas, and public arenas only as a published copy), which arena a request means, and when a wipe needs a typed confirmation. Pure.</summary>
 public static class ScriptRules
 {
-    public const string PublicRefusal = "Scripts run in drafts and private arenas only (make the arena private to test a script).";
-
-    /// <summary>
-    /// A script runs in a draft the store knows and in a private arena, never in a public one. (A "#name" arena nobody owns is not a
-    /// draft; a private arena has one copy of saved data, with no draft/live split.)
-    /// </summary>
-    public static bool MayRun(bool isDraft, bool draftKnown, bool isPrivate) => isDraft ? draftKnown : isPrivate;
+    /// <summary>Saving, switching or wiping a public arena's script from the web, or a command that can't act on one: it runs only as published (ADR 6).</summary>
+    public const string PublicRefusal = "A public arena's script can't be changed here: it runs only as published. Change it in the arena's draft and ?publish, or make the arena private to edit it.";
 
     /// <summary>
     /// Resolves the arena a request names ("foo" or "#foo"). The predicates say what the caller can see (for the web: what the
@@ -43,6 +38,99 @@ public static class ScriptRules
     public static ScriptTarget ResolveFor(ScriptAction action, string? raw, Func<string, bool> hasDraft, Func<string, bool> hasArena,
         Func<string, bool> isPrivate) =>
         Resolve(raw, hasDraft, hasArena, isPrivate, forRead: action == ScriptAction.Read);
+
+    // ---- public scripts (ADR 6, P1) ----------------------------------------------------------------------------
+
+    /// <summary>The script every arena has had so far: game.lua. More scripts per arena (scripts/&lt;name&gt;.lua) come with ADR 6's multi-script part.</summary>
+    public const string DefaultScript = "game";
+
+    /// <summary>The file of a script in the arena's folder: "game" is game.lua, any other name scripts/&lt;name&gt;.lua.</summary>
+    public static string FileOf(string script) =>
+        string.Equals(script, DefaultScript, StringComparison.OrdinalIgnoreCase) ? DraftRules.ScriptFile : $"scripts/{script}.lua";
+
+    /// <summary>The kind of arena from the store's facts. A "#name" nobody owns is None.</summary>
+    public static ArenaKind KindOf(bool isDraft, bool draftKnown, bool isPrivate) =>
+        isDraft ? (draftKnown ? ArenaKind.Draft : ArenaKind.None) : isPrivate ? ArenaKind.Private : ArenaKind.Public;
+
+    /// <summary>The zone-wide PublicScripts switch: a staff flip made while the zone runs (kept in the store) wins over the config.</summary>
+    public static bool PublicScriptsOn(bool config, bool? staff) => staff ?? config;
+
+    /// <summary>
+    /// The public run rule: a public arena runs a script only if the zone switch is on, the arena is in no ranked playlist, staff
+    /// haven't locked it, its owner's switch is on, it was published, and the file's hash is the one the publish recorded.
+    /// </summary>
+    public static ScriptBlock PublicRun(PublicRunFacts f)
+    {
+        if (!f.ZoneOn) return ScriptBlock.ZoneOff;
+        if (f.Ranked) return ScriptBlock.Ranked;
+        if (f.StaffLock is not null) return ScriptBlock.StaffLocked;
+        if (!f.On) return ScriptBlock.SwitchedOff;
+        if (f.PublishedHash is null) return ScriptBlock.NotPublished;
+        if (!string.Equals(f.PublishedHash, f.FileHash, StringComparison.OrdinalIgnoreCase)) return ScriptBlock.Changed;
+        return ScriptBlock.None;
+    }
+
+    /// <summary>
+    /// Whether a script runs in an arena of this kind. Drafts and private arenas run whatever text their owner saved (only the switch
+    /// and the staff lock count there); public arenas apply <see cref="PublicRun"/>. A private arena that goes public therefore keeps
+    /// its script only if that exact text was published.
+    /// </summary>
+    public static RunDecision Decide(ArenaKind kind, PublicRunFacts f)
+    {
+        var block = kind switch
+        {
+            ArenaKind.Public => PublicRun(f),
+            ArenaKind.Draft or ArenaKind.Private => f.StaffLock is not null ? ScriptBlock.StaffLocked : !f.On ? ScriptBlock.SwitchedOff : ScriptBlock.None,
+            _ => ScriptBlock.NotHere,
+        };
+        return new(block == ScriptBlock.None, block);
+    }
+
+    /// <summary>Why the script doesn't run, for its owner (log line and in-game message).</summary>
+    public static string BlockText(ScriptBlock block, string script) => block switch
+    {
+        ScriptBlock.NotHere => "Scripts run in drafts, private arenas and, once published, public arenas.",
+        ScriptBlock.ZoneOff => "Scripts in public arenas are switched off zone-wide by staff (PublicScripts).",
+        ScriptBlock.Ranked => "This arena is in a ranked playlist: no script runs in a ranked arena, so ratings stay fair.",
+        ScriptBlock.StaffLocked => $"Script {script} was switched off by staff.",
+        ScriptBlock.SwitchedOff => $"Script {script} is switched off.",
+        ScriptBlock.NotPublished => $"Script {script} isn't published, so it doesn't run in this public arena: ?publish it from the draft (or ?script publish while the arena is private).",
+        ScriptBlock.Changed => $"Script {script} changed since it was published, so it doesn't run in this public arena: publish it again.",
+        _ => $"Script {script} runs.",
+    };
+
+    /// <summary>Why a draft's script can't be published (null: it can): it must be on, not staff-locked, and pass the Save compile check.</summary>
+    public static string? PublishProblem(ScriptPublishItem item)
+    {
+        if (item.StaffLock is not null) return $"it was switched off by staff ({item.StaffLock})";
+        if (!item.On) return "it is switched off in the draft (switch it on and test it there first)";
+        if (item.Text is null) return "it can't be read";
+        if (item.CompileError is { } error) return "it doesn't compile: " + error;
+        return null;
+    }
+
+    /// <summary>
+    /// What a publish does with the draft's scripts: each one that passes <see cref="PublishProblem"/> is pinned with its hash; one
+    /// that fails keeps the live copy (and its record) as it was; a published script no longer in the draft is removed.
+    /// <paramref name="livePublished"/> names the live arena's scripts that have a publish record.
+    /// </summary>
+    public static ScriptPublishPlan PlanPublish(IReadOnlyList<ScriptPublishItem> draftScripts, IReadOnlyCollection<string> livePublished)
+    {
+        var record = new List<(string, string)>();
+        var keep = new List<string>();
+        var refused = new List<string>();
+        foreach (var item in draftScripts)
+        {
+            if (PublishProblem(item) is { } why)
+            {
+                keep.Add(item.File);
+                refused.Add($"Script {item.Name} was not published: {why}. The live arena keeps the copy it had.");
+            }
+            else record.Add((item.Name, ScriptHash.Of(item.Text!)));
+        }
+        var remove = livePublished.Where(n => !draftScripts.Any(i => string.Equals(i.Name, n, StringComparison.OrdinalIgnoreCase))).ToList();
+        return new(record, keep, remove, refused);
+    }
 
     /// <summary>
     /// Wiping a draft's saved data needs nothing more; wiping a private arena's (its real data: there is no other copy) needs the

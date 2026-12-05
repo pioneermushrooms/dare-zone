@@ -1,4 +1,5 @@
 using Dare.Arenas.Core;
+using Dare.Arenas.Core.Scripting;
 using SS.Core;
 using SS.Core.ComponentInterfaces;
 
@@ -127,18 +128,46 @@ public sealed partial class ArenaOwnership
 
         var draft = DraftRules.DraftOf(d.Name);
         var files = DraftRules.PublishFilesFromConf(ReadOwnConf(draft));
-        var error = DraftFiles.Publish(ArenasDir, draft, d.Name, files, DateTimeOffset.UtcNow);
+        // ADR 6: each script is checked like a save (on, not staff-locked, compiles); one that fails keeps the live copy
+        var scripts = ScriptRules.PlanPublish(ScriptsForPublish(draft), Store.PublishedScripts(d.Name).Select(r => r.Script).ToList());
+        var error = DraftFiles.Publish(ArenasDir, draft, d.Name, files, DateTimeOffset.UtcNow, scripts.KeepLive);
         if (error is not null)
         {
             Log(LogLevel.Error, $"Publish of {draft} to {d.Name} failed: {error}");
             return new Result(false, "Publishing failed and the live arena is unchanged; staff can see the details in the log.");
         }
+        ApplyScriptPublish(d.Name, scripts, owner);
         var result = Store.Published(d.Name, owner);
-        Log(LogLevel.Info, $"{owner} published {draft} to {d.Name} ({files.Count} files).");
+        Log(LogLevel.Info, $"{owner} published {draft} to {d.Name} ({files.Count} files; scripts: "
+            + $"{scripts.Record.Count} published, {scripts.Refused.Count} refused, {scripts.Remove.Count} removed).");
         var (recycled, notRecycled) = RecycleRunning(d.Name);
         var note = recycled.Count > 0 ? " The live arena restarted with it."
             : notRecycled.Count > 0 ? " It applies when the arena restarts (?recyclearena there)." : "";
-        return new Result(result.Ok, result.Message + note);
+        var scriptNote = scripts.Refused.Count > 0 ? " " + string.Join(" ", scripts.Refused) : "";
+        return new Result(result.Ok, result.Message + note + scriptNote);
+    }
+
+    /// <summary>
+    /// The arena's scripts as a publish sees them: today its game.lua (the script "game"), with the Save compile check's result, its
+    /// switch and staff lock. The compile check runs the top level in a throwaway sandbox, as saving does.
+    /// </summary>
+    private List<ScriptPublishItem> ScriptsForPublish(string arena)
+    {
+        var list = new List<ScriptPublishItem>();
+        var file = ScriptRules.FileOf(ScriptRules.DefaultScript);
+        var path = Path.Combine(ArenasDir, arena, file);
+        if (!File.Exists(path)) return list;
+        var text = ReadScript(path, out _);
+        var compileError = text is null ? null : ScriptRequests.Check(text).Message;
+        list.Add(new ScriptPublishItem(ScriptRules.DefaultScript, file, text, compileError, Store.ScriptStateOf(arena).On, Store.ScriptStaffLock(arena)));
+        return list;
+    }
+
+    /// <summary>Pins the scripts a publish carried (hash, who, when) and drops the records of those no longer in the draft (their saved data stays).</summary>
+    private void ApplyScriptPublish(string live, ScriptPublishPlan plan, string by)
+    {
+        foreach (var (name, hash) in plan.Record) Store.SetPublishedScript(live, name, hash, by);
+        foreach (var name in plan.Remove) Store.RemovePublishedScript(live, name);
     }
 
     // ---- approval folders ------------------------------------------------------------------
@@ -153,15 +182,22 @@ public sealed partial class ArenaOwnership
         var draft = DraftRules.DraftOf(name);
         if (Store.IsDraftRequest(name))
         {
-            var error = DraftFiles.CopyArena(ArenasDir, draft, name, DraftRules.PublishFilesFromConf(ReadOwnConf(draft)));
+            // going public is the first publish (ADR 6): a script that passes the check is pinned; one that doesn't isn't copied
+            var scripts = ScriptRules.PlanPublish(ScriptsForPublish(draft), []);
+            var files = DraftRules.PublishFilesFromConf(ReadOwnConf(draft))
+                .Where(f => !scripts.KeepLive.Contains(f, StringComparer.OrdinalIgnoreCase)).ToList();
+            var error = DraftFiles.CopyArena(ArenasDir, draft, name, files);
             if (error is null && ArenaConfigFile.OwnPath(ArenasDir, name) is null)
                 error = $"the draft has no {ArenaConfigFile.FileName}";
             if (error is not null)
             {
                 RemoveFolder(name);
                 Log(LogLevel.Error, $"Copying draft {draft} to '{name}' failed: {error}");
+                return error;
             }
-            return error;
+            ApplyScriptPublish(name, scripts, Store.Draft(draft)?.Owner ?? "approval");
+            foreach (var refused in scripts.Refused) Log(LogLevel.Info, $"{{{name}}} {refused}");
+            return null;
         }
 
         // A new arena is just its own folder now: no draft copy to publish from.

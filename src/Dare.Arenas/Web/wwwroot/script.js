@@ -40,8 +40,8 @@
   function publicNote(arena, who) {
     const w = who || {};
     if (w.zoneArena) return `Scripts don't run in zone arenas. You can read ${arena}'s game.lua, the examples and the reference here.`;
-    const lead = "This arena is public: its script doesn't run here, and it's read-only. ";
-    if (w.canPrivacy) return lead + "To write and test a script, make the arena private with the switch below. Switch it back to public when you're done; the script stops then.";
+    const lead = "This arena is public: it runs only a published copy of its script, and it's read-only here. ";
+    if (w.canPrivacy) return lead + "To write and test a script, make the arena private with the switch below, then type ?script publish there. Switch it back to public when you're done; an unpublished script stops then.";
     return lead + `To test a script, ask the owner${w.owner ? ` (${w.owner})` : ""} to make it private.`;
   }
   /**
@@ -65,7 +65,7 @@
   /** The tab's privacy switch, like Overview's: what the arena is now, and what that means for its script. */
   const privacyText = isPrivate => isPrivate
     ? { label: "Private", note: "Off the site's lists; its script runs. Switch off to make it public." }
-    : { label: "Public", note: "Scripts don't run. Switch on to make it private and test a script." };
+    : { label: "Public", note: "Runs only a published script. Switch on to make it private and test a script." };
   /** An example's button: "Use this" puts it in the editor to save; where nothing can be saved, "Read" just shows it. */
   const exampleButton = readOnly => readOnly ? "Read" : "Use this";
   /** The server's text with CRLF turned into LF, so the editor and "saved" agree and a CRLF file isn't "changed". */
@@ -95,7 +95,7 @@
   const draftKey = arena => "script-draft:" + arena;
   /** A private arena's saved data is its only copy: wiping asks for its name. A draft's wipe is one click and a confirm. */
   const wipeNeedsConfirm = arena => !arena.startsWith("#");
-  /** Scripts run in drafts and private arenas only. Until the zone answers, a public arena without a draft is taken as public. */
+  /** Scripts are edited in drafts and private arenas; a public arena runs only its published copy (read-only here). Until the zone answers, a public arena without a draft is taken as public. */
   const isPublic = info => !!info && !info.private && !info.hasDraft && !String(info.arena || "").startsWith("#");
   /** Whether the tab shows the public (read-only) view: the zone's answer when there is one, else the guess from the arena. */
   const publicView = (info, reply) => reply ? !!reply.publicArena : isPublic(info);
@@ -326,7 +326,8 @@
     const extra = s.kind === "running" ? statsText(r.stats) : s.text;
     u.stext.textContent = extra;
     const pub = !!(r && r.publicArena);
-    if (pub) { u.pill.textContent = "Not running"; u.pill.className = "scripttab-pill bad"; u.stext.textContent = "Public arena: scripts run in drafts and private arenas"; }
+    if (pub && s.kind !== "running") { u.pill.textContent = "Not running"; u.pill.className = "scripttab-pill bad"; }
+    if (pub) u.stext.textContent = "Public arena: only a published copy runs (?script in the arena says why it doesn't)";
     const comod = (r && r.role !== "owner") || pub;
     const tv = toggleView(r);
     u.reload.hidden = !r || !tv.reload || pub;

@@ -81,6 +81,37 @@ public sealed class DraftFilesTests : IDisposable
     }
 
     [Fact]
+    public void publish_keeps_the_live_copy_of_a_script_that_was_not_published()
+    {
+        DraftAndLive();
+        Write("#sky", "game.lua", "draft script (does not compile)");
+        Write("sky", "game.lua", "live script v1");
+        var files = Files.Append("game.lua").ToArray();
+        Assert.Null(DraftFiles.Publish(_root, "#sky", "sky", files, _now, keepLive: ["game.lua"]));
+        Assert.Equal("live script v1", File.ReadAllText(P("sky", "game.lua")));
+        Assert.Equal("draft conf", File.ReadAllText(P("sky", "arena.conf")));
+        Assert.Equal("live script v1", File.ReadAllText(P("_published", "sky", "20261124T120000Z", "game.lua"))); // backed up as well
+    }
+
+    [Fact]
+    public void publish_keeping_a_script_the_live_arena_never_had_leaves_none()
+    {
+        DraftAndLive();
+        Write("#sky", "game.lua", "draft script (switched off)");
+        Assert.Null(DraftFiles.Publish(_root, "#sky", "sky", Files.Append("game.lua").ToArray(), _now, keepLive: ["game.lua"]));
+        Assert.False(File.Exists(P("sky", "game.lua")));
+    }
+
+    [Fact]
+    public void publish_without_the_script_in_the_draft_removes_the_live_one()
+    {
+        DraftAndLive();
+        Write("sky", "game.lua", "live script v1");
+        Assert.Null(DraftFiles.Publish(_root, "#sky", "sky", Files.Append("game.lua").ToArray(), _now));
+        Assert.False(File.Exists(P("sky", "game.lua")));
+    }
+
+    [Fact]
     public void publish_keeps_three_backups()
     {
         DraftAndLive();

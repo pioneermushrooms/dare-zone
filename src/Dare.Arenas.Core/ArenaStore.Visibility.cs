@@ -45,6 +45,7 @@ public sealed partial class ArenaStore
         if (a.Status == ArenaStatus.Archived) return Fail($"'{arena}' is already gone.");
         var now = Now();
         Run("UPDATE arenas SET status = 'Archived' WHERE name = $a", ("$a", arena));
+        ForgetPublishedScripts(arena);
         ArchiveLiveDraft(arena);
         AddPendingMove(arena, now);
         AddEvent(now, arena, owner, "discard", "by its owner");
@@ -87,6 +88,7 @@ public sealed partial class ArenaStore
                 }
                 var error = moveFolder(d.Name);
                 if (error is not null) return Fail(error);
+                ForgetPublishedScripts(d.Name);
                 Run("INSERT INTO arenas(name, owner, status, created, last_entered, private) VALUES($a, $o, 'Active', $c, $t, 1)",
                     ("$a", d.Name), ("$o", d.Owner), ("$c", d.Created), ("$t", d.Touched));
                 Run("UPDATE comods SET arena = $a WHERE arena = $d AND player NOT IN (SELECT player FROM comods WHERE arena = $a)",

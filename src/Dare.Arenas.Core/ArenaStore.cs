@@ -107,6 +107,7 @@ public sealed partial class ArenaStore : IDisposable
         EnsureSettingSetTable();
         EnsureGameModeTable();
         EnsureScriptTables();
+        EnsurePublishedScriptTables();
         // after the rebuild above, which keeps only the columns it knows
         if (Scalar("SELECT COUNT(*) FROM pragma_table_info('arenas') WHERE name = 'private'") == 0)
             Exec("ALTER TABLE arenas ADD COLUMN private INTEGER NOT NULL DEFAULT 0;");
@@ -197,6 +198,7 @@ public sealed partial class ArenaStore : IDisposable
             return Fail($"Arena '{arena}' is already taken.");
         var fromDraft = IsDraftRequestId(req.Id);
         var existingDraft = LoadDraft(arena);
+        ForgetPublishedScripts(arena); // before createFolder: it pins the scripts it copies
         var folderError = createFolder();
         if (folderError is not null)
             return Fail($"Creating arenas/{arena}/ failed ({folderError}); nothing was approved and the request is still pending.");
@@ -322,6 +324,7 @@ public sealed partial class ArenaStore : IDisposable
         if (a.Status == ArenaStatus.Archived) return Fail($"Arena '{arena}' is already archived.");
         var now = Now();
         Run("UPDATE arenas SET status='Archived' WHERE name=$a", ("$a", arena));
+        ForgetPublishedScripts(arena);
         ArchiveLiveDraft(arena);
         AddPendingMove(arena, now);
         AddEvent(now, arena, staff, "archive", $"by staff (was {a.Status})");
@@ -352,6 +355,7 @@ public sealed partial class ArenaStore : IDisposable
             {
                 if (skip(n)) continue;
                 Run("UPDATE arenas SET status='Archived' WHERE name=$a", ("$a", n));
+                ForgetPublishedScripts(n);
                 ArchiveLiveDraft(n);
                 AddPendingMove(n, now);
                 AddEvent(now, n, "system", "archive", $"idle more than {(int)idle.TotalDays} days");

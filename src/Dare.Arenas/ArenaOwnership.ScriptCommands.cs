@@ -6,9 +6,9 @@ using SS.Core.ComponentInterfaces;
 
 namespace Dare.Arenas;
 
-// ?script (owner and co-mods, in the arena or its draft; smod and up: ?script off <arena>) and ?scriptinfo (smod and up).
-// Scripts run in drafts and private arenas (ScriptRules), so every command works on the draft "#<name>" or the private arena
-// the pilot is in. The name always comes from the store, never from what was typed.
+// ?script (owner and co-mods, in the arena or its draft; smod and up: ?script off <arena>), ?scriptinfo and ?publicscripts
+// (smod and up). Every command works on the draft "#<name>", the private arena or the public arena the pilot is in (a public
+// arena runs only its published copy: ADR 6). The name always comes from the store, never from what was typed.
 public sealed partial class ArenaOwnership
 {
     private const int ScriptInfoLogLines = 10;
@@ -25,25 +25,44 @@ public sealed partial class ArenaOwnership
     }
 
     /// <summary>
-    /// The arena a script command means for a pilot standing in <paramref name="arena"/>: a draft is itself; a private arena is itself
-    /// (even if it also has a draft: it is the arena the pilot is in); a public one means its draft, if any.
+    /// The arena a script command means for a pilot standing in <paramref name="arena"/>: a draft is itself; an active private or
+    /// public arena is itself (even if it also has a draft: it is the arena the pilot is in, and since ADR 6 a public arena runs its
+    /// published script, which its owner can switch).
     /// </summary>
     private ScriptTarget ScriptTargetHere(Arena? arena)
     {
         if (arena is null) return new(null, ScriptProblem.Unknown);
         var name = arena.BaseName;
-        if (!DraftRules.IsDraft(name) && Store.IsPrivate(name) && Store.Get(name) is { Status: ArenaStatus.Active } mine)
+        if (!DraftRules.IsDraft(name) && Store.Get(name) is { Status: ArenaStatus.Active } mine)
             return new(mine.Name, ScriptProblem.None);
         return ScriptTargetNamed(name);
     }
 
+    /// <summary>
+    /// The arena a staff command names: "#foo" is the draft; "foo" is the public arena itself when it is public (where its published
+    /// script runs), else what owners' commands resolve ("#foo" if there is a draft, else the private arena).
+    /// </summary>
+    private ScriptTarget ScriptTargetForStaff(string raw)
+    {
+        var t = ScriptCommands.ResolveForStaff(raw,
+            Store.IsLiveDraft,
+            a => Store.Get(a) is { Status: ArenaStatus.Active },
+            a => Store.IsPrivate(a));
+        if (t.Name is null) return t;
+        // the store's spelling, never the typed one
+        return t with { Name = DraftRules.IsDraft(t.Name) ? DraftRules.DraftOf(Store.Draft(t.Name)!.Name) : Store.Get(t.Name)!.Name };
+    }
+
     [CommandHelp(
         Targets = CommandTarget.None,
-        Args = "[on | off | reload] | on|off <arena>",
+        Args = "[on | off | reload | publish] | on|off <arena>",
         Description = """
-            Your arena's script (game.lua; runs in drafts and private arenas, not public ones). ?script shows whether it runs, its last error and what it
-            used; on / off switch it; reload reads game.lua again. Owners and co-mods only, in the arena or its draft.
-            Smod and up: ?script off <arena> switches any arena's script off for good (the owner can't undo it); ?script on <arena> lifts that.
+            Your arena's script (game.lua). It runs in drafts and private arenas, and in a public arena only as the copy ?publish published.
+            ?script shows whether it runs (and why not), its last error and what it used; on / off switch it (off keeps its saved data);
+            reload reads game.lua again; publish (owner, in a private arena) pins the script so it keeps running when the arena goes public.
+            Owners and co-mods only, in the arena or its draft.
+            Smod and up: ?script off <arena> switches any arena's script off for good, public arenas too (the owner can't undo it);
+            ?script on <arena> lifts that. "<arena>" is the live arena; "#<arena>" its draft.
             """)]
     private void Command_script(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
     {
@@ -58,9 +77,9 @@ public sealed partial class ArenaOwnership
             return;
         }
         if (verb is "off" or "on" && rest.Length > 0) rest = "";
-        if (verb is not ("" or "on" or "off" or "reload") || rest.Length > 0)
+        if (verb is not ("" or "on" or "off" or "reload" or "publish") || rest.Length > 0)
         {
-            Reply(player, "Usage: ?script   or   ?script on | off | reload");
+            Reply(player, "Usage: ?script   or   ?script on | off | reload | publish");
             return;
         }
         if (!player.Flags.Authenticated)
@@ -76,7 +95,8 @@ public sealed partial class ArenaOwnership
                 : "Use this in your draft or your private arena.");
             return;
         }
-        var action = verb == "" ? ScriptAction.Read : ScriptAction.Switch;
+        // publishing pins what runs in public: the owner's, like saving
+        var action = verb == "" ? ScriptAction.Read : verb == "publish" ? ScriptAction.Save : ScriptAction.Switch;
         if (ScriptRights.Refusal(Store.RoleIn(draft, player.Name), action, turningOn: verb == "on", Store.ScriptStaffLock(draft)) is { } refused)
         {
             Reply(player, refused);
@@ -108,7 +128,25 @@ public sealed partial class ArenaOwnership
                 ReloadScript(draft);
                 Reply(player, "Reloading game.lua.");
                 break;
+            case "publish":
+                Reply(player, Latin1(PublishPrivateScript(draft, hasFile, player.Name)));
+                break;
         }
+    }
+
+    /// <summary>
+    /// ?script publish in a private arena (one with no draft, tested in place): the same check as ?publish (on, not staff-locked, it
+    /// compiles), then the zone records its hash, so the script keeps running when the arena is made public.
+    /// </summary>
+    private string PublishPrivateScript(string arena, bool hasFile, string by)
+    {
+        var isPrivate = !DraftRules.IsDraft(arena) && Store.IsPrivate(arena);
+        var item = isPrivate && hasFile ? ScriptsForPublish(arena).FirstOrDefault() : null;
+        var (plan, message) = ScriptCommands.PrivatePublish(arena, isPrivate, item);
+        if (plan is null) return message;
+        ApplyScriptPublish(arena, plan, by);
+        Log(LogLevel.Info, $"{by} published the script of private arena {arena}.");
+        return message;
     }
 
     /// <summary>True when <paramref name="rawArena"/> names the draft or private arena the pilot is in and has a role in.</summary>
@@ -131,7 +169,7 @@ public sealed partial class ArenaOwnership
             Reply(player, "Only zone staff (smod and up) can switch another arena's script.");
             return;
         }
-        var target = ScriptTargetNamed(rawArena);
+        var target = ScriptTargetForStaff(rawArena);
         if (target.Name is not { } name)
         {
             Reply(player, ScriptProblemText(target.Problem, rawArena));
@@ -144,7 +182,7 @@ public sealed partial class ArenaOwnership
 
     private static string ScriptProblemText(ScriptProblem problem, string raw) => problem == ScriptProblem.Public
         ? ScriptRules.PublicRefusal
-        : $"There is no draft or private arena '{raw}'.";
+        : $"There is no draft, private or player-owned public arena '{raw}'.";
 
     /// <summary>The ?script lines: state, last error, time used, handlers and kept memory.</summary>
     private List<string> ScriptStatusLines(string draft, bool hasFile)
@@ -154,6 +192,7 @@ public sealed partial class ArenaOwnership
         if (!hasFile) { lines.Add($"{draft}: no game.lua."); return lines; }
         var state = info.Running ? "ON (running)" : info.State.On ? "on, not running" : "OFF" + (info.State.OffReason is { } why ? $" ({why})" : "");
         lines.Add($"Script of {draft}: {state}.");
+        if (!DraftRules.IsDraft(draft)) lines.AddRange(PublishedLines(draft, info.Running));
         if (info.Stats is { } s)
             lines.Add(string.Create(CultureInfo.InvariantCulture, $"  {s.MsLastSecond:0.0} ms in the last second (limit {Dare.Arenas.Core.Scripting.ArenaScript.MsPerSecond:0}), {s.Handlers} handlers, about {s.MemoryEstimate / 1024.0 / 1024.0:0.0} MB kept, {s.Overruns} overruns in the last minute."));
         var last = info.Log.LastOrDefault(l => l.StartsWith("load failed:", StringComparison.Ordinal) || l.Contains("error", StringComparison.OrdinalIgnoreCase));
@@ -161,12 +200,55 @@ public sealed partial class ArenaOwnership
         return lines;
     }
 
+    /// <summary>For a private or public arena: who published its script and when (or that it isn't published), and in a public arena why it doesn't run.</summary>
+    private List<string> PublishedLines(string arena, bool running)
+    {
+        var lines = new List<string>();
+        var rec = Store.PublishedScript(arena, ScriptRules.DefaultScript);
+        var isPublic = ScriptKindOf(arena) == ArenaKind.Public;
+        lines.Add(rec is null
+            ? isPublic ? "  Not published: it doesn't run in public." : "  Not published (?script publish keeps it running if the arena goes public)."
+            : $"  Published by {rec.By}, {When(rec.At)}.");
+        if (!isPublic || running) return lines;
+        var source = ReadScript(Path.Combine(ArenasDir, arena, ScriptFile), out _);
+        if (source is null) return lines;
+        var decision = ScriptRules.Decide(ArenaKind.Public, PublicRunFactsOf(arena, source));
+        if (!decision.Runs) lines.Add("  " + ScriptRules.BlockText(decision.Block, ScriptRules.DefaultScript));
+        return lines;
+    }
+
+    [CommandHelp(
+        Targets = CommandTarget.None,
+        Args = "[on | off | config]",
+        Description = """
+            Staff: the zone-wide switch for scripts in public arenas ([DareArenas] PublicScripts). ?publicscripts shows it; off stops every
+            public arena's script at once (drafts and private arenas keep theirs; saved data is kept); on starts them again; config goes
+            back to the zone config. The switch is kept across restarts.
+            """)]
+    private void Command_publicscripts(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
+    {
+        if (player.Name is null) return;
+        if (!_capabilityManager.HasCapability(player, AdminCapability))
+        {
+            Reply(player, "Only zone staff (smod and up) can use ?publicscripts.");
+            return;
+        }
+        var verb = ScriptCommands.ParsePublicScripts(parameters.ToString());
+        if (verb == PublicScriptsVerb.Usage) { Reply(player, ScriptCommands.PublicScriptsUsage); return; }
+        var (changes, to) = ScriptCommands.PublicScriptsChange(verb);
+        if (changes) SetPublicScripts(to, player.Name);
+        _ = PublicScriptsOn; // loads the staff switch if this is its first use
+        Reply(player, _publicScriptsFlipLoaded
+            ? ScriptCommands.PublicScriptsStatus(PublicScriptsConfig, _publicScriptsFlip)
+            : "Scripts in public arenas: OFF (the staff switch can't be read; see the log).");
+    }
+
     [CommandHelp(
         Targets = CommandTarget.None,
         Args = "[arena]",
         Description = """
             Staff: an arena script's numbers (time used, handlers, memory, overruns) and its last 10 log lines. With no arena,
-            the arena you are in (a draft or a private arena; for a public arena, its draft).
+            the arena you are in (a draft, a private or a public arena). "<arena>" is the live arena; "#<arena>" its draft.
             """)]
     private void Command_scriptinfo(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
     {
@@ -177,7 +259,7 @@ public sealed partial class ArenaOwnership
             return;
         }
         var raw = parameters.Trim().ToString();
-        var resolved = raw.Length > 0 ? ScriptTargetNamed(raw) : ScriptTargetHere(player.Arena);
+        var resolved = raw.Length > 0 ? ScriptTargetForStaff(raw) : ScriptTargetHere(player.Arena);
         if (resolved.Name is not { } draft)
         {
             Reply(player, raw.Length > 0 ? ScriptProblemText(resolved.Problem, raw) : "Usage: ?scriptinfo <arena>  (or use it inside a draft or a private arena)");

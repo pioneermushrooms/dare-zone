@@ -39,9 +39,9 @@ test("resolved name: an arena built from its draft is shown and wiped as the dra
 });
 test("publicNote: the owner is pointed at the switch, a co-mod at the owner, a zone arena is only readable", () => {
   const own = T.publicNote("foo", { canPrivacy: true });
-  assert.match(own, /public: its script doesn't run here, and it's read-only/);
-  assert.match(own, /make the arena private with the switch below/);
-  assert.match(own, /back to public when you're done; the script stops then/);
+  assert.match(own, /public: it runs only a published copy of its script, and it's read-only here/);
+  assert.match(own, /make the arena private with the switch below, then type \?script publish there/);
+  assert.match(own, /back to public when you're done; an unpublished script stops then/);
   assert.doesNotMatch(own, /\?draft/); // an existing arena can't get a draft: never suggest one
   assert.match(T.publicNote("foo", { canPrivacy: false, owner: "Ann" }), /ask the owner \(Ann\) to make it private/);
   assert.match(T.publicNote("foo", {}), /ask the owner to make it private/);
@@ -65,7 +65,7 @@ test("noteKind: public view, the owner's private arena (with the switch), nothin
   assert.match(T.privateNote, /private, so its script runs.*public when you're done testing; the script stops then/);
 });
 test("privacyText says what the arena is now and what the switch does", () => {
-  assert.deepEqual(T.privacyText(false), { label: "Public", note: "Scripts don't run. Switch on to make it private and test a script." });
+  assert.deepEqual(T.privacyText(false), { label: "Public", note: "Runs only a published script. Switch on to make it private and test a script." });
   assert.equal(T.privacyText(true).label, "Private");
   assert.match(T.privacyText(true).note, /its script runs\. Switch off to make it public/);
 });
