@@ -31,6 +31,12 @@ are on as the zone's staff choose (`PublicScripts` stays on by default), and an 
 same way they build anything else: draft it, work on it, publish it and switch it on when it's ready;
 if it breaks, switch it off and fix it. P2 (#48) is no longer a prerequisite for public scripts.
 
+**Amendment, 2026-12-05, Script tab.** The product owner found the tab's arena privacy switch read as the script's
+power switch. The Script tab therefore lists the arena's scripts, each with one On/Off switch meaning "this script
+runs in this arena"; the arena's public/private setting stays on Overview only. In a public arena the owner's On
+publishes the copy the arena has (the same compile check as Save) and runs it, so "only a published copy runs"
+still holds: switching on is one more way to publish. A co-mod can switch on only a copy that is already published.
+
 ## Consequences
 Publishing a script is the same act as publishing a map or settings, so there is one path to learn.
 A file changed outside the publish path stops running rather than running untested. Players get

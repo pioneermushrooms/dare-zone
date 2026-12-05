@@ -139,124 +139,130 @@ one-time link, valid 10 minutes). Your hub is <https://subspacefoundation.com/ar
 
 ## Scripts (testing)
 
-An arena can have a **script**: a small Lua file, `game.lua`, that reacts to what happens in the
-arena (kills, flag captures, a timer) and can show messages, banners and HUD lines, keep scores,
-and save numbers per pilot (credits, streaks). Scripts run in your **drafts** (`#name`) and in your
-**private arenas**, and in a **public arena only as a published copy** (see *Scripts in public arenas*
-below). Scripts are in testing: you write and run them on the
-**Script** tab of the Arena Editor (`/arena/me#script`).
+An arena can have **scripts**: small Lua files that react to what happens in the arena (kills, flag
+captures, a timer) and can show messages, banners and HUD lines, keep scores, and save numbers per pilot
+(credits, streaks). An arena runs **up to 8**, side by side: for example a streak bonus, a credits economy
+and a season ladder. Each one is a file in the arena's folder: `game.lua` is the script **game** (every
+arena's first script, as before), and any other is `scripts/<name>.lua` (a name is 1 to 24 lowercase
+letters, digits and `-`). You write and run them on the **Script** tab of the Arena Editor
+(`/arena/me#script`).
 
-**The Script tab.** It shows `game.lua` in a small editor (colours, line numbers; Tab indents,
-Ctrl/Cmd+S saves). Above it a status line says *Running*, *Off* (with the reason) or *No script*,
-with **Reload** and **Switch off / on**. **Save** checks the script first: a mistake shows its message
-and marks the line, and the script is not saved; a saved script loads at once. Under the editor is the
-**log** (the last 200 lines; it refreshes every 5 seconds while the tab is open): a line that says
-`game.lua line 12` is a link that jumps to that line. Changes you haven't saved stay in this browser, so closing the
-tab doesn't lose them, and leaving the tab asks first. At the side, **Examples** (Streak bonus, Credits
-and kill rewards, Weekly season ladder, Last team standing bonus, Capture bonus that grows): *Use this* puts one in the
-editor (it asks first if you have unsaved changes), and Save runs it. Each starts with comments saying
-what it does and which numbers to change. **Reference** lists every function and event, with a filter,
-and the limits. **Saved data** at the bottom wipes what the script has saved: in a private arena you
-type the arena's name to confirm (it is the only copy). Co-mods see the same tab read-only: they can
-read the script and the log and switch it on and off, but not save, use examples or wipe. **A public
-arena** (one with no draft) shows its `game.lua` read-only, *Running* only for a published copy that runs (otherwise *Not running*): the examples say *Read* and show
-an example in the editor (*Show game.lua again* puts the arena's own back), and the reference is there too. Its
-owner gets the **privacy switch** right in the tab (the same switch as Overview's *Privacy*): switch it to
-private and the editor opens for saving; switch it back to public when you're done. A co-mod is told to ask
-the owner. Zone arenas run by staff say scripts don't run there. A script that is
-switched on but whose arena is empty shows *On* and "Runs when someone is in the arena"; the switch then offers
-*Switch off*. If staff switched your script off, the
-switch is locked and shows who did it.
+**Each script is its own.** It has its own sandbox (one script can't read another's variables), its own
+**On/Off switch**, its own staff lock, log and **saved data**. An event reaches every running script, one
+after another, in the arena's order (the order they were added; `?script order` changes it), and each gets
+the same event: no script can change what the next one sees. A script that breaks a limit is switched off
+alone; the others keep running.
+
+**Owners' model** (2026-12-05): draft a script and work on it; when it's ready, switch it **On** in the
+arena; if it breaks, switch it **Off**, fix it and switch it on again. Players aren't told that a script runs.
+
+**The Script tab.** At the top is the list of the arena's scripts. Each row has the script's name (click it to
+open it in the editor), a line saying *Running* or plainly why not (switched off, changed since it was
+published, locked by staff, scripts in public arenas switched off zone-wide, a ranked arena, a mistake in the
+file), and **one On/Off switch**: it means "this script runs in this arena" and nothing else. The arena's
+public/private setting is not on this tab (it is *Privacy* on Overview). **New script** starts an empty one
+under a name; it exists once you save it. Under the list, the editor (colours, line numbers; Tab indents,
+Ctrl/Cmd+S saves) and **Save**, which checks the script first: a mistake shows its message and marks the
+line, and nothing is saved; a saved script loads at once. The **log** (last 200 lines, refreshed every 5
+seconds) links `game.lua line 12` (or `scripts/ladder.lua line 12`) to that line. Unsaved changes stay in this
+browser. At the side, **Examples** (*Use this* puts one in the editor) and **Reference** (every function and
+event, with a filter, and the limits). **Saved data** at the bottom shows what the script keeps, with
+**Download saved data** (one JSON file) and **Delete saved data**. Co-mods see the tab and can switch scripts
+on and off, but can't save, use examples, download or delete.
+
+**In a public arena** the scripts can't be edited (edit them in the draft and `?publish`, or make the arena
+private on Overview while you work), but each one's switch works: switching a script **On publishes the copy
+the arena has** (the same check as Save: it must compile) and runs it. A co-mod can switch on only a copy
+that is already published. Zone arenas run by staff say scripts don't run there.
 
 A script runs only while its arena is running, so enter the arena (or have a tester in it) to see it work.
 
-How to test one: make the arena private (the switch on the Script tab, or *Privacy* on the Overview page;
-both do the same) or work in its draft `#name`, save `game.lua` on the Script tab, enter the arena by its name and watch `?script`. A private arena is left off the
-site's lists but anyone who knows its name can still walk in, so tell your testers the name. When
-you are happy, type `?script publish` in the private arena, then make it public: the script keeps
-running. Without `?script publish` (or if you changed `game.lua` after it), making the arena public
-**stops it at once** (its HUD lines go and its saved data is kept); making it private again starts it
-if `game.lua` is there and the script is on.
-
 ### Scripts in public arenas
 
-A public arena runs its script only if that exact text was **published**:
+A public arena runs a script only if that exact text was **published**:
 
-- `?publish` (or *Publish* on the web) copies `game.lua` from the draft with the rest, after the same
-  check as *Save*: it must compile, and it must be switched on and not locked by staff in the draft (so
-  it has run there). A script that fails the check isn't published: the live arena keeps the copy it
-  had, and the publish tells you why. A draft without `game.lua` removes the live one (its saved data
-  is kept).
-- The zone records each published script's SHA-256, who published it and when. If the live
-  `game.lua` is changed any other way (by hand, or a staff rollback to an older copy) it stops at its
-  next load and `?script` says why; publish again to run it.
-- Going public for the first time is a publish too. A private arena with no draft publishes with
-  `?script publish`.
-- `?script` in the public arena shows who published it and when, and why it doesn't run if it doesn't.
-  `?script off` (owner or co-mod) stops it there at once; its saved data is kept, and `?script on`
-  runs the published copy again.
-- Staff can stop it: `?script off <arena>` locks the public arena's script off (`#<arena>` means its
-  draft) and only staff can lift it; `?publicscripts off` stops every public arena's script at once.
+- `?publish` (or *Publish* on the web) copies every script from the draft with the rest, each after the
+  same check as *Save*: it must compile, and it must be switched on and not locked by staff in the draft.
+  A script that fails isn't published (the live arena keeps the copy it had) and the publish says why;
+  the others publish. A script no longer in the draft is removed from the live arena (its saved data is
+  kept and shows in the list as removed until it is deleted). The live arena runs them in the draft's order.
+- Switching a script On on the Script tab, or `?script on <name>` in the arena, publishes the arena's copy
+  too (owner). `?script publish [name]` in a private arena does the same, so it keeps running when the
+  arena goes public.
+- The zone records each published script's SHA-256, who and when. If its file changes any other way (by
+  hand, or a staff rollback) it stops at its next load and its status says why; switch it on again (or
+  publish) to run that copy.
+- Staff can stop scripts: `?script off <arena> [script]` locks one script, or all of them, off (only staff
+  can lift it); `?publicscripts off` stops every public arena's scripts at once.
 - An arena in a ranked playlist runs no script, so ratings stay fair.
-- Public arenas get lower limits: **3 messages a second** and **`pay()` 25,000 points a minute** for
-  the whole arena (drafts and private arenas keep 10 and 100,000). Every other limit is the same.
-- The draft `#foo` and the live `foo` keep separate saved data: publishing copies the script, never
-  its data.
+- Public arenas get lower limits: **3 messages a second** and **`pay()` 25,000 points a minute** for the
+  whole arena (drafts and private arenas keep 10 and 100,000).
+- The draft `#foo` and the live `foo` keep separate saved data: publishing copies scripts, never data.
 
-**An arena built from a live draft** runs its draft's script: if the arena `foo` has a live draft `#foo`, the
-Script tab for `foo` says "This arena is built from its draft #foo" and edits, saves and wipes **#foo's** script and
-data (the server resolves the name that way); `?publish` puts the draft live. Wiping then needs no typed name, as for any draft.
+**An arena built from a live draft** shows its draft's scripts: if the arena `foo` has a live draft `#foo`,
+the Script tab for `foo` says "This arena is built from its draft #foo" and edits **#foo's** scripts and data;
+`?publish` puts them live.
 
-A private arena has **one copy** of saved data: what the script saves while you test is the real data
-(there is no separate draft copy). Deleting it (`POST /api/arena/script/wipe`) asks for the arena's
-name to be typed (`{"arena": "name", "confirm": "name"}`); a draft's data needs no confirmation.
-When a draft becomes a private arena (leftover drafts do, when the zone starts) its saved
-data, on/off state and any staff lock move with it.
+### Saved data
+
+Each script keeps its own data: the arena's (`arena.data`, at most 64 KB) and each pilot's (`pilot.data`, at
+most 4 KB). Together an arena's scripts keep at most **256 KB** of arena data and **16 KB per pilot**. One
+script can never read or overwrite another's data.
+
+- **Switching a script off never deletes its data**, whoever or whatever switches it off (you, a co-mod,
+  staff, the zone switch, an overrun, the arena going public, a publish removing it). Switched on again,
+  it picks up where it stopped.
+- **Deleting is its own action**: *Delete saved data* on the Script tab, or `?script wipe <script>` in game
+  (owner only). In a live or private arena (the only copy), or when the data is over 4 KB or more than 10
+  pilots, you type `<arena>/<script>` to confirm (for example `skyrace/ladder`); a small draft's data needs
+  one confirm (`?script wipe <script> yes`). Download it first if you may want it back.
+- **The safety net**: deleted data is kept 7 days, and once a day the zone keeps a copy of each script's data
+  for 7 days. Staff can put one back (`?scriptrestore`), for example after a season reset with a bug. A restore
+  that would go over the caps is refused with the sizes.
+- When a draft becomes a private arena (leftover drafts do, when the zone starts) every script's data, switch,
+  staff lock and order move with it.
 
 What a script can't do, in plain words:
 
-- It can only use the game functions listed at `GET /api/arena/script/reference`; no files, no
-  network, no zone settings or other arenas.
-- Each time it runs it gets a small time and memory budget; together a script may use 20 ms in any
-  second. Three overruns inside a minute switch the script **off** (you get a message in game and
-  the reason shows in `?script`).
-- At most 10 messages a second (200 characters each), banners and HUD lines of 48 characters, and
-  8 repeating timers (`every`, at least 1 second). At most 20 HUD updates a second (`text`, timer
-  start/stop/restart; a timer whose drawing was dropped still runs and still ends). `pay()`: at
-  most 10 calls a second and 100,000 points a minute per arena.
-- `?script on` and `?script reload` (and switching on from the web) work at most once every 2
-  seconds per arena. A reload doesn't reset the overrun count, and a `game.lua` whose top level runs
-  out of budget counts as an overrun too.
-- `game.lua` is at most 64 KB; the script keeps at most 16 MB; saved data is at most 64 KB per
-  arena and 4 KB per pilot (saved at most every 5 seconds).
-- Saving checks the script first and tells you the line of a mistake ("game.lua line 12: ...").
+- It can only use the game functions listed at `GET /api/arena/script/reference`; no files, no network, no
+  zone settings or other arenas, no other script's variables or data.
+- Each time it runs it gets a small time and memory budget. **The arena's scripts together** may use 20 ms in
+  any second; when a second goes over, the script that used most of it is charged an overrun. Three overruns
+  inside a minute switch **that** script off. A script keeps at most 16 MB, and an arena's scripts 32 MB together.
+- Limits shared by the whole arena (adding scripts never raises them): 10 messages a second (200 characters
+  each), banners and HUD lines of 48 characters, 20 HUD updates a second, `pay()` at most 10 calls a second
+  and 100,000 points a minute. Per script: 8 repeating timers (`every`, at least 1 second).
+- `?script on` and `?script reload` (and switching on from the web) work at most once every 2 seconds per
+  arena. A reload doesn't reset the overrun count.
+- Each script is at most 64 KB. Saving checks it first and tells you the line of a mistake.
 
 Things that may surprise you:
 
 - `message("a", "b")` sends only `"a"`: to send to one pilot or a team, pass the pilot or the team
   number first (`message(pilot, "hi")`, `message(2, "hi")`).
-- A handler stopped by its budget (too many steps or too much memory) keeps the changes it made
-  before it stopped (to saved data, scores, the HUD); nothing is rolled back.
-- Keep a pilot's `data` only while they are in the arena. If you hold `p.data` in a global after the
-  pilot leaves, later changes to it may not be saved: read `pilot.data` again when they come back.
-- `hud.json` has no supported `"script"` item: a script's HUD lines and timers can't be moved or
-  restyled there (an item named `"script"` would put all of them in the same place, on top of each other).
+- A handler stopped by its budget keeps the changes it made before it stopped; nothing is rolled back.
+- Keep a pilot's `data` only while they are in the arena: read `pilot.data` again when they come back.
+- `hud.json` has no supported `"script"` item: a script's HUD lines and timers can't be moved there.
 
 Commands, for owners and co-mods in the draft, the private arena or the public arena (each means the arena you stand in):
 
 | Command | What it does |
 | --- | --- |
-| `?script` | Is it on, its last error, time used in the last second, memory. |
-| `?script on` / `?script off` | Switch the script on or off (it stays that way across restarts). |
-| `?script reload` | Read `game.lua` again. |
-| `?script publish` | Owner, in a private arena: pin `game.lua` so it keeps running when the arena goes public. |
+| `?script` | Each script: on or off and why, published or not, last error, time and memory used. |
+| `?script on [script]` / `?script off [script]` | Switch one script (or all) on or off; off keeps its data. In a public arena, the owner's On publishes the copy. |
+| `?script reload [script]` | Read the script(s) again. |
+| `?script publish [script]` | Owner, in a private arena: pin the script(s) so they keep running when the arena goes public. |
+| `?script order <scripts...>` | The order events reach the scripts. |
+| `?script wipe <script> <confirm>` | Owner: delete one script's saved data (`<arena>/<script>`, or `yes` for a small draft). |
 
-Staff (super moderators and sysops): `?script off <arena>` switches any arena's script off, public
-ones too (`#<arena>` for its draft), `?scriptinfo [arena]` shows its numbers and the last 10 log lines,
-and `?publicscripts [on | off | config]` flips `[DareArenas] PublicScripts`, the zone-wide switch for
-scripts in public arenas (kept across restarts; `config` goes back to the zone config, default on). Only the owner can save a
-script or delete its saved data (`POST /api/arena/script/wipe`); co-mods can switch it on and off
-and read the log.
+Staff (super moderators and sysops): `?script off <arena> [script]` switches one script or all of an arena's
+off and locks them, public ones too (`#<arena>` for its draft); `?script on <arena> [script]` lifts it;
+`?scriptinfo [arena]` shows every script's numbers and last log lines; `?scriptrestore <arena> [script]`
+lists the kept copies of saved data and `?scriptrestore <number>` restores one; `?publicscripts [on | off |
+config]` flips `[DareArenas] PublicScripts`, the zone-wide switch for scripts in public arenas (kept across
+restarts; default on). The web API: `GET/POST /api/arena/script` take `"script"` (default `game`);
+`POST /api/arena/script/wipe` takes `{"arena", "script", "confirm"}`; `GET /api/arena/script/export?arena=&script=`
+downloads the data.
 
 ## Voice menu
 

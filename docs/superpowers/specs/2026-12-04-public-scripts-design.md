@@ -36,6 +36,8 @@ Everything below is **per script**: an arena has up to 8 (rule 6), and an arena 
    on it).
    - A script that is in the live arena but no longer in the draft is removed by the publish and
      stops; **its saved data is kept** (rule 7). A draft with no scripts publishes "no scripts".
+   - Switching a script On in a public arena (its owner, on the Script tab or `?script on`) publishes the copy
+     the arena has, after the same check, and runs it (2026-12-05: the Script tab's one switch per script).
    - An arena with no draft (made private and tested in place): its owner publishes from the Script
      tab while it is private ("Publish scripts for public play"), the same check and hash record per
      script; those scripts then keep running when the arena goes public. Without that, going public
