@@ -53,6 +53,14 @@ public static class ScriptRules
         return (true, null);
     }
 
+    /// <summary>
+    /// Whether switching on needs the compile check: only when the owner's On would pin a copy that isn't the published one. An
+    /// already-published copy (or a refusal) needs none, so the check (a sandbox and a big-stack parse) runs only for a real pin.
+    /// </summary>
+    public static bool PublicSwitchNeedsCheck(string? role, string? publishedHash, string? text) =>
+        text is not null && role == "owner"
+        && !(publishedHash is not null && string.Equals(publishedHash, ScriptHash.Of(text), StringComparison.OrdinalIgnoreCase));
+
     // ---- public scripts (ADR 6, P1) ----------------------------------------------------------------------------
 
     /// <summary>The script every arena has had so far: game.lua. More scripts per arena (scripts/&lt;name&gt;.lua) come with ADR 6's multi-script part.</summary>

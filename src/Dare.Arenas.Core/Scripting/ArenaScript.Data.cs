@@ -128,6 +128,7 @@ public sealed partial class ArenaScript
 
         var rows = new List<(SavedData? Live, long? Person, string? Name, string Json)>();
         var skipped = 0;
+        _othersKeep = null;
         _inForEach = true;
         try
         {
@@ -172,8 +173,12 @@ public sealed partial class ArenaScript
         if (_state != null) FlushState(_state);
     }
 
+    /// <summary>Whether the arena's other scripts keep any data (the per-arena caps), asked once per flush; null: not asked yet.</summary>
+    private bool? _othersKeep;
+
     private void FlushState(State st)
     {
+        _othersKeep = null;
         var rows = new List<(SavedData? Live, long? Person, string? Name, string Json)>();
         foreach (var s in st.People.Values.Prepend(st.ArenaData!))
             if (s != null && Prepare(s, out var json) && json != null) rows.Add((s, s.Person, s.Name, json));
@@ -231,8 +236,10 @@ public sealed partial class ArenaScript
                 return true;
             }
             // the arena's other scripts count too: 256 KB of arena data and 16 KB per pilot over all of them (ADR 6)
+            // Asked once per flush whether any other script keeps data here; with none (one script) the check is skipped.
             var total = s.Person == null ? ScriptValues.MaxArenaTotalBytes : ScriptValues.MaxPilotTotalBytes;
-            var others = _data.OtherScriptsBytes(_arena, s.Person);
+            _othersKeep ??= _data.HasOtherScripts(_arena);
+            var others = _othersKeep == true ? _data.OtherScriptsBytes(_arena, s.Person) : 0;
             if (others > 0 && others + System.Text.Encoding.UTF8.GetByteCount(j) > total)
             {
                 s.Clean = false;

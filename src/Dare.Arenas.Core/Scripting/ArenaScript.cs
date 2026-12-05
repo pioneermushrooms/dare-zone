@@ -590,8 +590,15 @@ public sealed partial class ArenaScript : IDisposable
         _memoryEstimate = ScriptMemory.Estimate(st.Script, roots, stopAfter: MaxKeptBytes);
         if (_memoryEstimate > MaxKeptBytes) SwitchOff("uses too much memory");
         else if (_shared.SetMemory(this, _memoryEstimate) > ArenaScriptBudget.MaxArenaMemory)
-            SwitchOff($"the arena's scripts together keep more than {ArenaScriptBudget.MaxArenaMemory >> 20} MB");
+        {
+            // the script that keeps the most goes off, not the one measured last (a small script must not pay for a big one)
+            var biggest = _shared.LargestMemory() ?? this;
+            biggest.OverArenaMemory($"the arena's scripts together keep more than {ArenaScriptBudget.MaxArenaMemory >> 20} MB (this script keeps the most)");
+        }
     }
+
+    /// <summary>The arena's scripts together keep too much, and this one keeps the most: it goes off (Unload drops its share).</summary>
+    internal void OverArenaMemory(string reason) => SwitchOff(reason);
 
     private void AddLog(string text)
     {

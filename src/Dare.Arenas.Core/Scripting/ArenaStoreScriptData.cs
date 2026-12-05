@@ -11,4 +11,5 @@ public sealed class ArenaStoreScriptData(ArenaStore store, string script = Scrip
     public IReadOnlyList<(long Person, string? Name)> People(string arena) => store.ScriptDataPeople(arena, script);
     public void SaveMany(string arena, IReadOnlyList<(long? Person, string? Name, string Json)> rows) => store.SaveScriptDataMany(arena, rows, script);
     public long OtherScriptsBytes(string arena, long? person) => store.OtherScriptsBytes(arena, script, person);
+    public bool HasOtherScripts(string arena) => store.HasOtherScriptsData(arena, script);
 }

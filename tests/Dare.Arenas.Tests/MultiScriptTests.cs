@@ -159,6 +159,24 @@ public sealed class MultiScriptTests : IDisposable
         Assert.Empty(S.ScriptsWithData("#race"));
     }
 
+    [Fact]
+    public void a_draft_row_the_arena_already_has_is_kept_as_a_copy_before_it_goes()
+    {
+        Assert.True(S.CreateDraft("dare", "race", _ => false, () => null).Ok);
+        S.SaveScriptData("race", 3, "Bo", "{\"live\":1}", "ladder"); // the arena already has Bo's ladder row
+        S.SaveScriptData("#race", 3, "Bo", "{\"draft\":1}", "ladder");
+        S.SaveScriptData("#race", 4, "Cy", "{\"draft\":2}", "ladder");
+        Assert.Equal(new[] { "race" }, S.PromoteDrafts(_ => null));
+        Assert.Equal("{\"live\":1}", S.ScriptData("race", 3, "ladder")); // the arena's row wins
+        Assert.Equal("{\"draft\":2}", S.ScriptData("race", 4, "ladder")); // the rest moved
+        var copy = Assert.Single(S.ScriptDataCopies("race", "ladder"));
+        Assert.Equal(ArenaStore.CopyMerged, copy.Kind);
+        Assert.Equal(1, copy.Pilots); // only the row that lost
+        Assert.True(S.RestoreScriptData(copy.Id, "Dare").Ok);
+        Assert.Equal("{\"draft\":1}", S.ScriptData("race", 3, "ladder"));
+        Assert.Empty(S.ScriptsWithData("#race"));
+    }
+
     // ---- delete, the safety net, export ----------------------------------------------------------------
 
     [Fact]
@@ -343,6 +361,24 @@ public sealed class MultiScriptTests : IDisposable
     }
 
     [Fact]
+    public void over_the_arenas_memory_the_script_keeping_the_most_goes_off_not_the_one_measured()
+    {
+        var host = new FakeScriptHost();
+        var budget = new ArenaScriptBudget();
+        var big = new ArenaScript("race", host, new ArenaStoreScriptData(S, "big"), Clock, () => 0, budget, "big");
+        var small = new ArenaScript("race", host, new ArenaStoreScriptData(S, "small"), Clock, () => 0, budget, "small");
+        Assert.Null(big.Load("x = 1"));
+        budget.SetMemory(big, 31L << 20); // stands in for a big script's last measurement
+        // one call keeps a 600,000-character string (over 1 MB allocated), so small is measured: the arena goes over 32 MB then
+        Assert.Null(small.Load("local t = {} on('a', function() t[#t + 1] = string.rep('x', 600000) end)"));
+        small.Raise(GameEvent.Of("a"));
+        Assert.True(budget.Memory < 31L << 20 && budget.Memory > 0, $"only small's share is left: {budget.Memory}");
+        Assert.False(big.On);
+        Assert.Contains("keep more than 32 MB", big.OffReason);
+        Assert.True(small.On);
+    }
+
+    [Fact]
     public void a_script_that_breaks_its_own_step_budget_goes_off_alone()
     {
         var host = new FakeScriptHost();
@@ -446,5 +482,47 @@ public sealed class MultiScriptTests : IDisposable
         Assert.False(ScriptRules.SwitchShowsOn(ArenaKind.Public, on, null, ScriptBlock.Changed));
         Assert.False(ScriptRules.SwitchShowsOn(ArenaKind.Draft, on, "Dare", ScriptBlock.None));
         Assert.False(ScriptRules.SwitchShowsOn(ArenaKind.Draft, new ScriptState(false, null, null), null, ScriptBlock.None));
+    }
+
+    private sealed class CountingData(ArenaStoreScriptData inner) : IScriptDataStore
+    {
+        public int OtherQueries, HasQueries;
+        public string? Load(string arena, long? person) => inner.Load(arena, person);
+        public void Save(string arena, long? person, string? name, string json) => inner.Save(arena, person, name, json);
+        public IReadOnlyList<(string Name, double Value)> Top(string arena, string key, int n) => inner.Top(arena, key, n);
+        public IReadOnlyList<long> Persons(string arena) => inner.Persons(arena);
+        public void SaveMany(string arena, IReadOnlyList<(long? Person, string? Name, string Json)> rows) => inner.SaveMany(arena, rows);
+        public long OtherScriptsBytes(string arena, long? person) { OtherQueries++; return inner.OtherScriptsBytes(arena, person); }
+        public bool HasOtherScripts(string arena) { HasQueries++; return inner.HasOtherScripts(arena); }
+    }
+
+    [Fact]
+    public void the_shared_cap_costs_one_lookup_per_flush_with_one_script_and_uses_an_index_with_more()
+    {
+        var host = new FakeScriptHost();
+        for (var i = 1; i <= 5; i++) host.Pilots.Add(P("p" + i, i, i));
+        var data = new CountingData(new ArenaStoreScriptData(S, "game"));
+        var s = new ArenaScript("race", host, data, Clock, () => 0, null, "game");
+        Assert.Null(s.Load("arena.data.n = 1; on('k', function() for _, p in ipairs(players()) do p.data.n = 1 end end)"));
+        s.Raise(GameEvent.Of("k"));
+        s.Unload();
+        Assert.Equal(1, data.HasQueries);  // one script: asked once for the whole flush (6 rows)
+        Assert.Equal(0, data.OtherQueries);
+        Assert.Equal("{\"n\":1}", S.ScriptData("race", 5, "game"));
+
+        S.SaveScriptData("race", null, null, "{}", "ladder"); // now another script keeps data: each row is checked
+        var s2 = new ArenaScript("race", host, data, Clock, () => 0, null, "game");
+        Assert.Null(s2.Load("arena.data.n = 2"));
+        s2.Unload();
+        Assert.Equal(1, data.OtherQueries);
+
+        using var c = new SqliteConnection($"Data Source={_db};Pooling=False");
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "EXPLAIN QUERY PLAN SELECT IFNULL(SUM(length(CAST(value AS BLOB))), 0) FROM arena_script_data WHERE arena = 'race' AND script <> 'game' AND IFNULL(person_id, 0) = 5";
+        using var r = cmd.ExecuteReader();
+        var plan = "";
+        while (r.Read()) plan += r.GetString(3) + "\n";
+        Assert.Contains("ix_arena_script_data_person", plan);
     }
 }

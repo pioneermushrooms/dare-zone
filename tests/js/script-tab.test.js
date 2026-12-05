@@ -71,6 +71,29 @@ test("scriptRows: one row per script, its switch is the server's switchOn, its s
   assert.match(T.rowStatus(rows[1]), /changed since it was published/);
   assert.deepEqual(T.scriptRows(null), []);
 });
+test("a co-mod's switch in a public arena is disabled, with why, when switching on would publish", () => {
+  const [pub, unpub, changed] = T.scriptRows({ scripts: [
+    { name: "game", file: "game.lua", on: true, switchOn: true, pin: null },
+    { name: "ladder", file: "scripts/ladder.lua", switchOn: false, pin: "unpublished" },
+    { name: "eco", file: "scripts/eco.lua", switchOn: false, pin: "changed" },
+  ] });
+  assert.equal(unpub.pin, "unpublished");
+  assert.equal(T.switchBlock(pub, "comod", true), null);              // published: a co-mod switches it
+  assert.match(T.switchBlock(unpub, "comod", true), /isn't published.*only the arena's owner/);
+  assert.match(T.switchBlock(changed, "comod", true), /changed since it was published.*only the arena's owner/);
+  assert.equal(T.switchBlock(unpub, "owner", true), null);            // the owner's On publishes
+  assert.equal(T.switchBlock(unpub, "comod", false), null);           // a draft or private arena: no publishing
+  assert.equal(T.switchBlock({ ...changed, on: true }, "comod", true), null); // switching off is never blocked
+  assert.equal(T.scriptRows({ scripts: [{ name: "x", pin: "bogus" }] })[0].pin, null);
+});
+test("the owner confirms before an On publishes a changed copy", () => {
+  const changed = { name: "eco", on: false, pin: "changed" };
+  assert.equal(T.publishConfirm(changed, "owner", true, true), "Publish the arena's current file?");
+  assert.equal(T.publishConfirm(changed, "owner", true, false), null);  // switching off
+  assert.equal(T.publishConfirm({ ...changed, pin: null }, "owner", true, true), null);
+  assert.equal(T.publishConfirm(changed, "owner", false, true), null);  // not a public arena
+  assert.equal(T.publishConfirm(changed, "comod", true, true), null);   // a co-mod's switch is disabled instead
+});
 test("newScriptProblem and fileOf", () => {
   assert.equal(T.newScriptProblem("ladder", ["game"], 8), null);
   assert.match(T.newScriptProblem("Ladder", [], 8), /lowercase/);

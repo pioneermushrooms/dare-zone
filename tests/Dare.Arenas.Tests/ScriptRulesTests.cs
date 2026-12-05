@@ -87,6 +87,12 @@ public sealed class ScriptRulesTests : IDisposable
         Assert.Contains("owner", ScriptRules.PublicSwitchOn("comod", null, text, null).Problem);
         Assert.Contains("doesn't compile", ScriptRules.PublicSwitchOn("owner", null, text, "game.lua line 1: x").Problem);
         Assert.NotNull(ScriptRules.PublicSwitchOn("owner", null, null, null).Problem);
+        // the compile check runs only for a real pin
+        Assert.False(ScriptRules.PublicSwitchNeedsCheck("owner", ScriptHash.Of(text), text)); // already published
+        Assert.False(ScriptRules.PublicSwitchNeedsCheck("comod", null, text));                // refused anyway
+        Assert.False(ScriptRules.PublicSwitchNeedsCheck("owner", null, null));                // unreadable
+        Assert.True(ScriptRules.PublicSwitchNeedsCheck("owner", null, text));
+        Assert.True(ScriptRules.PublicSwitchNeedsCheck("owner", ScriptHash.Of("old"), text));
     }
 
     [Fact]

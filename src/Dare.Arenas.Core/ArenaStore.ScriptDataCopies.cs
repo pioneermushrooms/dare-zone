@@ -17,7 +17,11 @@ public sealed record ScriptRestoreResult(bool Ok, string Message);
 // kept as a copy too, so a restore can be undone the same way.
 public sealed partial class ArenaStore
 {
-    public const string CopyDeleted = "deleted", CopyDaily = "daily", CopyReplaced = "replaced";
+    /// <summary>
+    /// Kinds of kept copy: a delete, the daily copy, the data a restore replaced, and a draft's rows that its arena already had
+    /// (when a draft becomes its arena, the arena's own row wins and the draft's is kept here, NR18).
+    /// </summary>
+    public const string CopyDeleted = "deleted", CopyDaily = "daily", CopyReplaced = "replaced", CopyMerged = "draft rows";
     public static readonly TimeSpan CopyKeep = TimeSpan.FromDays(7), DailyEvery = TimeSpan.FromDays(1);
 
     private void EnsureScriptCopyTables() => Exec("""
@@ -214,17 +218,21 @@ public sealed partial class ArenaStore
         return null;
     }
 
-    /// <summary>Copies the script's current rows into a new kept copy (inside the caller's transaction). Null when it has none.</summary>
-    private long? CopyRows(string arena, string script, string kind, string by)
+    /// <summary>
+    /// Copies the script's current rows into a new kept copy (inside the caller's transaction). Null when it has none.
+    /// <paramref name="from"/> reads another arena's rows (a draft's) into a copy listed under <paramref name="arena"/>.
+    /// </summary>
+    private long? CopyRows(string arena, string script, string kind, string by, string? from = null)
     {
-        var rows = DataRowsOf(arena, script);
+        from ??= arena;
+        var rows = DataRowsOf(from, script);
         if (rows.Count == 0) return null;
         Run("INSERT INTO arena_script_copies(arena, script, kind, by, at, bytes, pilots) VALUES($a, $s, $k, $b, $t, $n, $p)",
             ("$a", arena), ("$s", script), ("$k", kind), ("$b", by), ("$t", Now()),
             ("$n", rows.Sum(r => Bytes(r.Value))), ("$p", (long)rows.Count(r => r.Person is not null)));
         var id = Scalar("SELECT last_insert_rowid()");
         Run("INSERT INTO arena_script_copy_rows(copy_id, person_id, name, value) SELECT $i, person_id, name, value FROM arena_script_data WHERE arena = $a AND script = $s",
-            ("$i", id), ("$a", arena), ("$s", script));
+            ("$i", id), ("$a", from), ("$s", script));
         return id;
     }
 

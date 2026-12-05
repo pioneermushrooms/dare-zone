@@ -14,6 +14,8 @@ public interface IScriptDataStore
     /// 16 KB per pilot over all scripts). A store with one script per arena keeps nothing else: 0.
     /// </summary>
     long OtherScriptsBytes(string arena, long? person) => 0;
+    /// <summary>Whether any other script keeps data in the arena: when none does, the per-arena caps need no per-row query.</summary>
+    bool HasOtherScripts(string arena) => false;
     /// <summary>Several rows at once. A real store does it in one transaction; the default saves one by one.</summary>
     void SaveMany(string arena, IReadOnlyList<(long? Person, string? Name, string Json)> rows)
     {

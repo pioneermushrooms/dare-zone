@@ -59,13 +59,30 @@
   }
   /** Which note the tab shows: "public" (a live public arena: switch only, no editing) or "" (a draft or private arena: nothing to say). */
   const noteKind = (info, reply) => publicView(info, reply) ? "public" : "";
-  /** The script list's rows from a GET reply, in running order: {name, file, on: the switch, running, why, removed, locked}. */
+  /**
+   * The script list's rows from a GET reply, in running order: {name, file, on: the switch, running, why, removed, locked, pin}.
+   * pin (a public arena): "unpublished" or "changed" when switching on would publish the arena's copy, else null.
+   */
   function scriptRows(reply) {
     return ((reply && reply.scripts) || []).map(r => ({
       name: String(r.name), file: String(r.file || ""), on: !!r.switchOn, running: !!r.on, why: r.why ? String(r.why) : "",
       removed: r.hasFile === false, locked: !!r.staffLock,
+      pin: r.pin === "unpublished" || r.pin === "changed" ? r.pin : null,
     }));
   }
+  /**
+   * Why this role can't switch the row on, or null. In a public arena switching on publishes the arena's copy, which only its owner
+   * may do: a co-mod's switch on a copy that isn't published is disabled, with this as its reason. Switching off is never blocked here.
+   */
+  function switchBlock(row, role, publicArena) {
+    if (!publicArena || role === "owner" || !row || !row.pin || row.on) return null;
+    return row.pin === "changed"
+      ? "This copy changed since it was published: only the arena's owner can switch it on (that publishes it)."
+      : "This script isn't published: only the arena's owner can switch it on (that publishes it).";
+  }
+  /** The owner's confirm before an On that publishes a changed copy over the published one, or null: no confirm. */
+  const publishConfirm = (row, role, publicArena, on) =>
+    on && publicArena && role === "owner" && row && row.pin === "changed" ? "Publish the arena's current file?" : null;
   /** The line under a script's name: "Running", or why not. */
   const rowStatus = row => row.running ? "Running" : row.why || (row.on ? "On" : "Off");
   /** A new script's name: refused with why, or null. Names are 1-24 lowercase letters, digits and '-'; "game" is game.lua. */
@@ -358,6 +375,7 @@
   function renderList() {
     const u = st.ui, r = st.reply, rows = scriptRows(r);
     const canSwitch = !!r && (r.role === "owner" || r.role === "comod");
+    const publicArena = !!(r && r.publicArena);
     u.list.hidden = !rows.length;
     u.list.replaceChildren(...rows.map(row => {
       const li = h("li", row.name === st.script ? "on" : "");
@@ -370,12 +388,18 @@
       input.type = "checkbox";
       input.setAttribute("role", "switch");
       input.checked = row.on;
-      input.disabled = !canSwitch || row.removed || row.locked;
+      const blocked = canSwitch ? switchBlock(row, r.role, publicArena) : null;
+      input.disabled = !canSwitch || row.removed || row.locked || !!blocked;
       input.setAttribute("aria-label", `${row.name} runs in this arena`);
+      if (blocked) sw.title = blocked;
       const track = h("span", "track");
       track.setAttribute("aria-hidden", "true");
       sw.append(input, track, h("span", "", row.on ? "On" : "Off"));
-      input.addEventListener("change", () => setState(row.name, input.checked, false));
+      input.addEventListener("change", () => {
+        const ask = publishConfirm(row, r.role, publicArena, input.checked);
+        if (ask && !root.confirm(ask)) { input.checked = !input.checked; return; }
+        setState(row.name, input.checked, false);
+      });
       li.append(pick, h("span", "grow dim", rowStatus(row)), row.removed ? h("span", "dim", "") : sw);
       return li;
     }));
@@ -679,7 +703,7 @@
   const isShown = () => st.shown;
 
   return {
-    statusOf, errorLine, logLines, lineRef, sizeText, draftKey, deleteConfirmOf, isPublic, fresh, shouldPoll, startText, filterRef, statsText, logKey,
+    statusOf, switchBlock, publishConfirm, errorLine, logLines, lineRef, sizeText, draftKey, deleteConfirmOf, isPublic, fresh, shouldPoll, startText, filterRef, statsText, logKey,
     toggleView, resolvedName, draftNote, publicNote, canChangePrivacy, noteKind, exampleButton, publicView, normalizeSource,
     scriptRows, rowStatus, newScriptProblem, fileOf, EXAMPLES, EVENTS, LIMITS, ScriptTab: { show, hide, canLeave, isShown },
   };

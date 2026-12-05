@@ -55,6 +55,7 @@ public sealed partial class ArenaStore
         Exec("""
             DROP INDEX IF EXISTS ux_arena_script_data;
             CREATE UNIQUE INDEX IF NOT EXISTS ux_arena_script_rows ON arena_script_data(arena COLLATE NOCASE, script COLLATE NOCASE, IFNULL(person_id, 0));
+            CREATE INDEX IF NOT EXISTS ix_arena_script_data_person ON arena_script_data(arena COLLATE NOCASE, IFNULL(person_id, 0));
             """);
         EnsureScriptCopyTables();
     }
@@ -190,6 +191,13 @@ public sealed partial class ArenaStore
                 SELECT IFNULL(SUM(length(CAST(value AS BLOB))), 0) FROM arena_script_data
                 WHERE arena = $a AND script <> $s AND IFNULL(person_id, 0) = $p
                 """, ("$a", arena), ("$s", script), ("$p", person ?? 0L));
+    }
+
+    /// <summary>Whether a script other than <paramref name="script"/> keeps any data in the arena (one indexed lookup).</summary>
+    public bool HasOtherScriptsData(string arena, string script)
+    {
+        lock (_gate)
+            return Scalar("SELECT EXISTS(SELECT 1 FROM arena_script_data WHERE arena = $a AND script <> $s)", ("$a", arena), ("$s", script)) != 0;
     }
 
     /// <summary>The scripts of the arena that have saved data (a removed script's data stays until it is deleted).</summary>

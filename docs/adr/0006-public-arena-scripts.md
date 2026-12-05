@@ -39,7 +39,8 @@ still holds: switching on is one more way to publish. A co-mod can switch on onl
 
 ## Consequences
 Publishing a script is the same act as publishing a map or settings, so there is one path to learn.
-A file changed outside the publish path stops running rather than running untested. Players get
+A file changed outside the publish path stops until the owner switches it on again, which re-checks
+and re-pins it (that copy is then the published one). Players get
 no notice, so whether a script runs is the owner's and staff's business (2026-12-05). The zone-wide switch gives
 staff a single lever if a sandbox problem is ever found. Several scripts per arena means per-script
 data and state in the store (today they are per arena) and a Script tab that lists scripts; an

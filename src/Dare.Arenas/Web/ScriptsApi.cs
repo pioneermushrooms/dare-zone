@@ -114,7 +114,7 @@ internal sealed partial class WebServer
             scripts = list.Select(r => new
             {
                 name = r.Name, file = r.File, hasFile = r.HasFile, on = r.Running, enabled = r.Enabled, switchOn = r.SwitchOn, why = r.Why,
-                staffLock = r.StaffLock is null ? null : new { by = r.StaffLock }, published = r.Published,
+                staffLock = r.StaffLock is null ? null : new { by = r.StaffLock }, published = r.Published, pin = r.Pin,
                 data = new { bytes = r.DataBytes, pilots = r.DataPilots },
             }),
         });
@@ -195,7 +195,13 @@ internal sealed partial class WebServer
         if (turnOn && publicArena)
         {
             var role = Pick(_m.WebRolesFor(player), draft)?.Role;
-            var problem = await Task.Run(() => _m.PublicSwitchOn(draft, [script], role, player)).ConfigureAwait(false);
+            // a pin compiles the script: take one of the two checker slots, as Save does (none needed when the copy is published)
+            var check = _m.PublicSwitchNeedsCheck(draft, [script], role);
+            if (check && !await _scriptChecks.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false))
+                return JsonReply(429, new { ok = false, message = "The script checker is busy: try again in a moment." });
+            string? problem;
+            try { problem = await Task.Run(() => _m.PublicSwitchOn(draft, [script], role, player)).ConfigureAwait(false); }
+            finally { if (check) _scriptChecks.Release(); }
             if (problem is not null) return JsonReply(409, new { ok = false, message = problem });
         }
         _m.SetScriptOn(draft, turnOn, player, script);

@@ -171,6 +171,15 @@ public sealed partial class ArenaOwnership
     /// Switching scripts on in a public arena: a published copy just switches on; the owner's On publishes the copy the arena has
     /// (it must compile) so it runs. Null when every one may go on (and is pinned where needed), else why not (nothing changed).
     /// </summary>
+    /// <summary>Whether <see cref="PublicSwitchOn"/> would compile any of these scripts (the web takes its checker slot only then).</summary>
+    internal bool PublicSwitchNeedsCheck(string arena, IReadOnlyList<string> scripts, string? role) =>
+        scripts.Any(name =>
+        {
+            var file = ScriptRules.FileOf(name);
+            return ScriptRules.PublicSwitchNeedsCheck(role, Store.PublishedScript(arena, name)?.Sha256,
+                ReadScript(Path.Combine(ArenasDir, arena, file), file, out _));
+        });
+
     internal string? PublicSwitchOn(string arena, IReadOnlyList<string> scripts, string? role, string by)
     {
         var pins = new List<(string Name, string Hash)>();
@@ -178,8 +187,10 @@ public sealed partial class ArenaOwnership
         {
             var file = ScriptRules.FileOf(name);
             var text = ReadScript(Path.Combine(ArenasDir, arena, file), file, out _);
-            var compileError = text is null ? null : ScriptRequests.Check(text).Message;
-            var (pin, problem) = ScriptRules.PublicSwitchOn(role, Store.PublishedScript(arena, name)?.Sha256, text, compileError);
+            var published = Store.PublishedScript(arena, name)?.Sha256;
+            // compile only for a real pin: an already-published copy (or a co-mod's refused On) needs no sandbox
+            var compileError = ScriptRules.PublicSwitchNeedsCheck(role, published, text) ? ScriptRequests.Check(text!).Message : null;
+            var (pin, problem) = ScriptRules.PublicSwitchOn(role, published, text, compileError);
             if (problem is not null) return $"Script {name}: {problem}";
             if (pin) pins.Add((name, ScriptHash.Of(text!)));
         }

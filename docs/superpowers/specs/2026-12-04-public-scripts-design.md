@@ -31,7 +31,8 @@ Everything below is **per script**: an arena has up to 8 (rule 6), and an arena 
      any, stays as it was) and the owner is told which one and why; the others publish;
    - the zone records each published copy: arena, script name, SHA-256 of the text, who, when.
    The live arena runs a script only when its file's hash is the recorded one for that name. A file
-   changed any other way (by hand on the server, an old copy) doesn't run, and the owner is told why.
+   changed any other way (by hand on the server, an old copy) stops until the owner switches it on
+   again, which re-checks and re-pins it; the owner is told why it stopped.
    The web Script tab never saves a public arena's scripts (read-only there once #44 lands; P3 builds
    on it).
    - A script that is in the live arena but no longer in the draft is removed by the publish and
@@ -44,7 +45,7 @@ Everything below is **per script**: an arena has up to 8 (rule 6), and an arena 
      stops them, as now (their data is kept).
    - The hash is checked whenever a script loads (arena start, recycle, reload, switch on). A running
      script keeps the text it loaded: a file changed by hand is noticed at the next load and then
-     doesn't run. A re-publish recycles the live arena (as publishing does today), so the new copies
+     stops until the owner switches it on again (re-checked and re-pinned). A re-publish recycles the live arena (as publishing does today), so the new copies
      load with the new hashes; the old scripts stop first and their saved data is flushed and kept.
 2. **No player notice** (product owner, 2026-12-05). Players aren't told on entry that an arena runs a
    script, and no player-facing view is required for public scripts to run. The ideas first planned

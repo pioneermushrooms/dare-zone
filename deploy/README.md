@@ -45,6 +45,15 @@ What the scripts enforce:
   failure exits non-zero and prints how to roll back (the zone itself is checked and rolled back
   automatically by `remote-install.sh`).
 
+**Database migrations and rollback.** The zone deploy backs up the store before it changes anything:
+`remote-install.sh` writes a consistent copy (sqlite `.backup`) to
+`/root/backup-arena-ownership-<timestamp>/data/dare-arenas.db` (`B=$(cat /root/backup-arena-ownership-latest)`).
+Its automatic rollback puts back the previous plugin, config, Caddyfile and site, but **not** the
+database. Some releases change table shapes at start, for example the multi-script release (#47:
+`MigrateScriptRowsToGame` keys script data, state and locks by script). A rollback past such a release needs
+that backup too: stop subspace, `cp $B/data/dare-arenas.db /opt/subspace/zone/data/dare-arenas.db`, then
+start the previous build. Anything saved after the deploy is lost.
+
 Tests: `deploy/test-live-guard.sh`.
 
 The zone's bot program (`oss-bot`, used by arena bots and the tutorial) is updated only by a zone deploy

@@ -96,4 +96,8 @@ public sealed class ArenaScriptBudget
     }
 
     public long Memory => _memory.Values.Sum();
+
+    /// <summary>The script that keeps the most memory (the one switched off when the arena goes over its total), or null.</summary>
+    internal ArenaScript? LargestMemory() =>
+        _memory.Count == 0 ? null : _memory.MaxBy(kv => kv.Value).Key;
 }

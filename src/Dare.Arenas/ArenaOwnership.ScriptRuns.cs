@@ -428,9 +428,12 @@ public sealed partial class ArenaOwnership
         return names.Select(n => ScriptViewOf(arenaName, n)).ToList();
     }
 
-    /// <summary>One row of the Script tab's list: the script, whether it runs, its switch, why not, its lock, publish record and data.</summary>
+    /// <summary>
+    /// One row of the Script tab's list: the script, whether it runs, its switch, why not, its lock, publish record and data.
+    /// <paramref name="Pin"/> (a public arena only): "unpublished" or "changed" when switching on would publish the arena's copy, else null.
+    /// </summary>
     internal sealed record ScriptRow(string Name, string File, bool HasFile, bool Running, bool Enabled, bool SwitchOn, string? Why,
-        string? StaffLock, bool Published, long DataBytes, int DataPilots);
+        string? StaffLock, bool Published, long DataBytes, int DataPilots, string? Pin = null);
 
     /// <summary>The Script tab's list for the arena, in order, with removed scripts that still have data. Main loop only.</summary>
     internal List<ScriptRow> ScriptRows(string arenaName)
@@ -448,7 +451,8 @@ public sealed partial class ArenaOwnership
             var size = Store.ScriptDataSizeOf(key, v.Name);
             rows.Add(new(v.Name, v.File, v.HasFile, v.Running, v.State.On, ScriptRules.SwitchShowsOn(kind, v.State, staffLock, block),
                 ScriptRules.WhyNotRunning(kind, v.Name, v.HasFile, v.Running, v.State, staffLock, block, loadError),
-                staffLock, Store.PublishedScript(key, v.Name) is not null, size.Bytes, size.Pilots));
+                staffLock, Store.PublishedScript(key, v.Name) is not null, size.Bytes, size.Pilots,
+                block switch { ScriptBlock.NotPublished => "unpublished", ScriptBlock.Changed => "changed", _ => null }));
         }
         return rows;
     }
@@ -489,9 +493,11 @@ public sealed partial class ArenaOwnership
         return id;
     }
 
-    /// <summary>Staff restored a kept copy: the running script drops what it had loaded (without saving) and reads the restored data.</summary>
-    internal void ScriptDataRestored(string arenaName, string script) =>
-        _mainloop.QueueMainWorkItem(s => DiscardNow(s.arenaName, s.script), (arenaName, script));
+    /// <summary>
+    /// Staff restored a kept copy: the running script drops what it had loaded (without saving) and reads the restored data.
+    /// Main loop only (?scriptrestore runs there), in the same turn as the restore, so the script can't flush its old data over it.
+    /// </summary>
+    internal void ScriptDataRestored(string arenaName, string script) => DiscardNow(arenaName, script);
 
     /// <summary>The map's label names for labels(), read off the main loop.</summary>
     private void LoadScriptLabels(Arena arena, ScriptRun run)
