@@ -113,6 +113,46 @@ public class ScriptApiTests
     }
 
     [Fact]
+    public void Public_arenas_send_at_most_3_messages_a_second()
+    {
+        var s = Loaded("on('x', function() for i = 1, 15 do announce('n' .. i) end end)");
+        s.Limits = ScriptLimits.Public;
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(3, Count(_host.Calls, "Announce"));
+        Assert.Equal(1, Count(s.Log, "3 a second"));
+        _now = _now.AddSeconds(1);
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(6, Count(_host.Calls, "Announce"));
+    }
+
+    [Fact]
+    public void Public_arenas_pay_at_most_25000_points_a_minute()
+    {
+        var s = Loaded("on('x', function(e) pay(1, 10000) end)");
+        s.Limits = ScriptLimits.Public;
+        s.Raise(GameEvent.Of("x"));
+        s.Raise(GameEvent.Of("x"));
+        _now = _now.AddSeconds(1);
+        s.Raise(GameEvent.Of("x"));   // 30,000 in a minute: refused
+        Assert.Equal(2, Count(_host.Calls, "PayTeam"));
+        Assert.Contains(s.Log, l => l.Contains("25000 points a minute"));
+        _now = _now.AddSeconds(60);
+        s.Raise(GameEvent.Of("x"));
+        Assert.Equal(3, Count(_host.Calls, "PayTeam"));
+    }
+
+    [Fact]
+    public void Drafts_and_private_arenas_keep_the_old_limits()
+    {
+        Assert.Equal(ScriptLimits.Default, new ArenaScript("#t", _host, new NoData(), () => _now).Limits);
+        Assert.Equal((10, 100_000), (ScriptLimits.Default.MessagesPerSecond, ScriptLimits.Default.PayPerMinute));
+        Assert.Equal((3, 25_000), (ScriptLimits.Public.MessagesPerSecond, ScriptLimits.Public.PayPerMinute));
+        Assert.Equal(ScriptLimits.Public, ScriptLimits.For(ArenaKind.Public));
+        Assert.Equal(ScriptLimits.Default, ScriptLimits.For(ArenaKind.Private));
+        Assert.Equal(ScriptLimits.Default, ScriptLimits.For(ArenaKind.Draft));
+    }
+
+    [Fact]
     public void Rate_limit_counts_announce_message_and_banner_together()
     {
         _host.Pilots.Add(P("Ann"));

@@ -26,6 +26,15 @@ public class GroupDefTests
         Assert.Empty(missing);
     }
 
+    /// <summary>The zone-wide PublicScripts switch (?publicscripts) is staff's (smod and up), like ?scriptinfo (ADR 6).</summary>
+    [Fact]
+    public void staff_admins_get_the_public_scripts_switch()
+    {
+        Assert.Contains("cmd_publicscripts", Caps("arenaadmin"));
+        Assert.DoesNotContain("cmd_publicscripts", Caps("arenaowner"));
+        Assert.DoesNotContain("cmd_publicscripts", Caps("arenastaff"));
+    }
+
     /// <summary>
     /// The zone puts its bots in [arenabot] on arena entry; excludepopulation keeps them out of the
     /// zone's own player count (ping, zone list, directory), so nothing else has to subtract them.

@@ -54,9 +54,9 @@ public sealed partial class ArenaScript
         return false;
     }
 
-    /// <summary>At most 10 announces, messages and banners a second per arena; the rest are dropped with one log line a second.</summary>
-    private bool AllowMessage() => Allow(_messages, ScriptApi.MaxMessagesPerSecond,
-        $"too many messages: only {ScriptApi.MaxMessagesPerSecond} a second are sent, the rest are dropped");
+    /// <summary>At most 10 (3 in a public arena) announces, messages and banners a second per arena; the rest are dropped with one log line a second.</summary>
+    private bool AllowMessage() => Allow(_messages, Limits.MessagesPerSecond,
+        $"too many messages: only {Limits.MessagesPerSecond} a second are sent, the rest are dropped");
 
     /// <summary>
     /// At most 20 HUD updates (text lines, timer start/stop/restart) a second per arena: each one goes to every pilot. The rest are
@@ -65,19 +65,19 @@ public sealed partial class ArenaScript
     private bool AllowHud() => Allow(_hudUpdates, ScriptApi.MaxHudPerSecond,
         $"too many HUD updates: only {ScriptApi.MaxHudPerSecond} a second are drawn, the rest are dropped (timers still run)");
 
-    /// <summary>pay(): at most 10 calls a second and 100,000 points in any minute per arena; a payment over either is refused with a log line.</summary>
+    /// <summary>pay(): at most 10 calls a second and 100,000 (25,000 in a public arena) points in any minute per arena; a payment over either is refused with a log line.</summary>
     private bool AllowPay(int points)
     {
         if (!Allow(_pays, ScriptApi.MaxPayPerSecond, $"too many pay() calls: only {ScriptApi.MaxPayPerSecond} a second are paid, the rest are dropped"))
             return false;
         var now = _clock();
         while (_paid.Count > 0 && now - _paid.Peek().At >= TimeSpan.FromMinutes(1)) _paid.Dequeue();
-        if (_paid.Sum(p => p.Points) + points > ScriptApi.MaxPayPerMinute)
+        if (_paid.Sum(p => p.Points) + points > Limits.PayPerMinute)
         {
             if (_payRefusedLogged != Second(now))
             {
                 _payRefusedLogged = Second(now);
-                AddLog($"pay of {points} refused: at most {ScriptApi.MaxPayPerMinute} points a minute in this arena");
+                AddLog($"pay of {points} refused: at most {Limits.PayPerMinute} points a minute in this arena");
             }
             return false;
         }

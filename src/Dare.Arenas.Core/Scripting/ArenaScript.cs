@@ -109,6 +109,9 @@ public sealed partial class ArenaScript : IDisposable
     internal void SetNativeForTest(string name, Action callback) => _testNatives[name] = callback;
 
     public string Arena => _arena;
+
+    /// <summary>The message and pay() limits: <see cref="ScriptLimits.Public"/> in a public arena (the host sets it before loading).</summary>
+    public ScriptLimits Limits { get; set; } = ScriptLimits.Default;
     public bool On => _state != null;
     public string? OffReason => _offReason;
     public event Action<string>? SwitchedOff;

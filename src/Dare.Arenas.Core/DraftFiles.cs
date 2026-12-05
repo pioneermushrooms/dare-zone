@@ -61,10 +61,13 @@ public static class DraftFiles
     /// <summary>
     /// Makes <paramref name="live"/> hold exactly the draft's allow-listed files. The live files
     /// move to <c>_published/&lt;live&gt;/&lt;utc time&gt;/</c> (the newest 3 are kept). On any failure the
-    /// live folder is as it was.
+    /// live folder is as it was. <paramref name="keepLive"/>: files the live arena keeps as they are instead of taking the draft's
+    /// (a script that failed the publish check); one the live arena doesn't have stays absent.
     /// </summary>
-    public static string? Publish(string arenasRoot, string draft, string live, IReadOnlyList<string> files, DateTimeOffset now)
+    public static string? Publish(string arenasRoot, string draft, string live, IReadOnlyList<string> files, DateTimeOffset now,
+        IReadOnlyCollection<string>? keepLive = null)
     {
+        keepLive ??= [];
         var source = Folder(arenasRoot, draft);
         var target = Folder(arenasRoot, live);
         var pub = target is null ? null : PublishedFolder(arenasRoot, live);
@@ -82,8 +85,11 @@ public static class DraftFiles
             if (Directory.Exists(staging)) Directory.Delete(staging, true);
             Directory.CreateDirectory(staging);
             foreach (var name in files)
-                if (SourceFile(source, name) is { } file)
+            {
+                var kept = keepLive.Contains(name, StringComparer.OrdinalIgnoreCase);
+                if (SourceFile(kept ? target : source, name) is { } file)
                     File.Copy(file, Path.Combine(staging, name));
+            }
 
             Directory.CreateDirectory(backup);
             foreach (var file in RegularFiles(target))

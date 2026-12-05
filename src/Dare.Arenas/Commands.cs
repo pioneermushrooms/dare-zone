@@ -67,6 +67,7 @@ public sealed partial class ArenaOwnership
         // staff overrides (smod and up: cmd_arenaadmin)
         Add("arenaadmin", Command_arenaadmin);
         Add("scriptinfo", Command_scriptinfo);
+        Add("publicscripts", Command_publicscripts);
     }
 
     private void Add(string name, CommandDelegate handler)
