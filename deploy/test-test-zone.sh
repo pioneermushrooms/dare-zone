@@ -1,8 +1,9 @@
 #!/bin/bash
 # Test harness for deploy/deploy-test-zone.sh and deploy/remote-install-test-zone.sh. No server, no
 # network, no root: throwaway git repos stand in for oss-server (with a fake test-zone kit), oss-core
-# and oss-client (pack zips), temp dirs for the server, a fake ssh runs the server side locally, and
-# stubs stand in for systemctl, ss, caddy, getent, ip, useradd, curl and the build.
+# and oss-client (pack zips and a fake web/build.sh), temp dirs for the server, a fake ssh runs the
+# server side locally, and stubs stand in for systemctl, ss, caddy, getent, ip, useradd, curl,
+# wasm-bindgen, rustup and the server build.
 #   deploy/test-test-zone.sh        (exit 0 = all cases passed)
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -99,6 +100,9 @@ if command -v sha256sum >/dev/null; then ln -s "$(command -v sha256sum)" "$H/stu
 else printf '#!/bin/bash\nexec shasum -a 256 "$@"\n' > "$H/stubs/sha256sum"; fi
 # local side: `file` says the fake build is a Linux executable unless $FAKE/bad-build
 printf '#!/bin/bash\n[ -e "$FAKE/bad-build" ] && echo "Mach-O 64-bit executable arm64" || echo "ELF 64-bit LSB pie executable, x86-64, dynamically linked"\n' > "$H/lstubs/file"
+# the page's build tools: wasm-bindgen 0.2.130 (or $FAKE/bindgen-version) and the wasm32 target
+printf '#!/bin/bash\necho "wasm-bindgen $(cat "$FAKE/bindgen-version" 2>/dev/null || echo 0.2.130)"\n' > "$H/lstubs/wasm-bindgen"
+printf '#!/bin/bash\necho aarch64-apple-darwin; echo wasm32-unknown-unknown\n' > "$H/lstubs/rustup"
 chmod +x "$H/stubs/"* "$H/lstubs/"*
 
 cat > "$H/fakessh" <<EOF
@@ -120,7 +124,7 @@ echo wormhole.example.org > "$FAKE/host"
 
 # fake GitHub CI: every required check passed, unless $H/ci/<sha> says otherwise
 mkdir -p "$H/ci"
-printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny > "$H/ci/default"
+printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny wasm > "$H/ci/default"
 cat > "$H/fakegh" <<EOF
 #!/bin/bash
 p=\$2; sha=\${p#*/commits/}; sha=\${sha%%/*}
@@ -133,7 +137,7 @@ export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_LOCK_FILE=$SRV/lock/deploy.
   DEPLOY_LOCK_WAIT=5 DEPLOY_PUBLIC_CHECK=0 DEPLOY_GH=$H/fakegh TEST_ZONE_PLAY_DIR=$SRV/www/play \
   TEST_ZONE_PACKS="alpha big-ship" \
   TEST_ZONE_BUILD_CMD='printf "oss-server %s\n" "$(git -C "$1" rev-parse HEAD)" > "$3"; chmod +x "$3"' \
-  TEST_ZONE_FETCH_CMD='mkdir -p "$1" && echo page > "$1/index.html" && echo "{}" > "$1/config.json"' \
+  TEST_ZONE_WEB_TARGET=$H/webtarget \
   GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export PATH="$H/lstubs:$PATH"
 
@@ -178,10 +182,28 @@ zone=${*: -1}; [ -e "$zone/conf/global.conf" ] && { echo "already a zone" >&2; e
 mkdir -p "$zone/conf" "$zone/packs"; printf '[Listen]\nPort = 5400\n\n[Packs]\nDirectory = packs\nOptional = from-prepare\n' > "$zone/conf/global.conf"
 EOF
 printf '#!/bin/bash\nexit 1\n' > "$K/fetch-play.sh"
-echo '{"name": "x", "zone": "test.example.org:5400", "gateway": "", "certHash": "abc"}' > "$K/play/config.json"
+echo '{"name": "x", "blurb": "kit blurb", "zone": "test.example.org:5400", "gateway": "", "certHash": "abc", "security": "vie", "checksum": "auto"}' > "$K/play/config.json"
 SRV1=$(push oss-server s1)
 ln -s "$H/src/oss-core" "$H/src/oss-core-link" 2>/dev/null   # oss-core is already the sibling ../oss-core
-mkrepo oss-client; C=$H/src/oss-client; mkdir -p "$C/examples"
+mkrepo oss-client; C=$H/src/oss-client; mkdir -p "$C/examples" "$C/web"
+printf '%s\n' "$CORE1" > "$C/oss-core.rev"
+printf '[[package]]\nname = "wasm-bindgen"\nversion = "0.2.130"\n' > "$C/Cargo.lock"
+echo '{"name": "My zone", "blurb": "", "zone": "", "gateway": "", "certHash": "", "security": "", "arena": "", "links": {}}' > "$C/web/config.example.json"
+cat > "$C/web/build.sh" <<'EOF'
+#!/bin/bash
+# fake: the page's files and its build.json, as oss-client's web/build.sh writes them
+set -e
+repo=$(cd "$(dirname "$0")/.." && pwd); out=$1
+[ -e "$FAKE/page-dirties" ] && echo dirty >> "$repo/Cargo.lock"
+echo "$CARGO_TARGET_DIR" > "$FAKE/web-target"
+mkdir -p "$out/pkg"
+echo page > "$out/index.html"; for f in play.mjs transport.mjs pkg/oss_client.js; do echo js > "$out/$f"; done
+echo wasm > "$out/pkg/oss_client_bg.wasm"
+[ -f "$out/config.json" ] || cp "$repo/web/config.example.json" "$out/config.json"
+dirty=false; [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ] && dirty=true
+printf '{"client": "oss-client", "commit": "%s", "modified": %s}\n' "$(git -C "$repo" rev-parse HEAD)" "$dirty" > "$out/build.json"
+EOF
+chmod +x "$C/web/build.sh"
 mkzip() { python3 - "$C/examples/$1.zip" "$2" "$3" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:
@@ -227,6 +249,12 @@ check "dry run prints the Caddy block for the host" 'grep -q "^wormhole.example.
 check "dry run prints the gateway origin" 'grep -q "GATEWAY_ORIGIN=https://wormhole.example.org$" <<<"$LAST_OUT"'
 check "dry run prints config.json for the host" 'grep -q "\"zone\": \"wormhole.example.org:5400\"" <<<"$LAST_OUT" && grep -q "wormhole.example.org:4543/play/transport" <<<"$LAST_OUT"'
 check "dry run carries the ship visual" 'grep -q "Javelin 28 example.big-ship:1" <<<"$LAST_OUT"'
+check "dry run builds the page with oss-client's web/build.sh" 'grep -q "/oss-client/web/build.sh <stage>/play" <<<"$LAST_OUT" && grep -q "build.json names oss-client" <<<"$LAST_OUT"'
+check "dry run config.json is oss-client's, with the kit's security and blurb" 'grep -q "\"security\": \"vie\"" <<<"$LAST_OUT" && grep -q "\"blurb\": \"kit blurb\"" <<<"$LAST_OUT" && ! grep -q "\"checksum\"" <<<"$LAST_OUT"'
+check "dry run built nothing" '[ ! -e "$FAKE/web-target" ]'
+echo 0.2.99 > "$FAKE/bindgen-version"
+expect refused "WOULD REFUSE: the page needs wasm-bindgen-cli 0.2.130 (have 0.2.99)" "dry run: wrong wasm-bindgen" -- "${DT[@]}" --by t1 --dry-run
+rm "$FAKE/bindgen-version"
 check "dry run changed nothing on the server" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/calls" ]'
 printf '%s\tfailure\n' "test (ubuntu-latest)" > "$H/ci/$SRV1"
 expect refused "WOULD REFUSE: CI check 'test (ubuntu-latest)' did not pass" "dry run reports a red CI" -- "${DT[@]}" --by t1 --dry-run
@@ -237,6 +265,9 @@ check "and not also reported as passed" '! sed -n "/checks: oss-server/,/DRY RUN
 printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (windows-latest)" docs > "$H/ci/$SRV1"
 expect refused "WOULD REFUSE: CI check 'deny' has not run" "a missing required check still refuses" -- "${DT[@]}" --by t1 --dry-run
 rm "$H/ci/$SRV1"
+printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (windows-latest)" docs deny > "$H/ci/$P1"; printf 'wasm\tfailure\n' >> "$H/ci/$P1"
+expect refused "WOULD REFUSE: CI check 'wasm' did not pass" "a client whose browser build fails is refused" -- "${DT[@]}" --by t1 --dry-run
+rm "$H/ci/$P1"
 expect refused "no live record" "no record and no --first-deploy" -- "${DT[@]}" --by t1
 echo 10.9.9.9 > "$FAKE/dns"
 expect refused "not an address of this machine" "DNS elsewhere (or proxied)" -- "${DT[@]}" --by t1 --first-deploy
@@ -259,8 +290,10 @@ check "units installed with paths and certificate" 'grep -q "$SRV/opt/bin/oss-se
 check "gateway origin is the host" 'grep -qx "Environment=GATEWAY_ORIGIN=https://wormhole.example.org" "$SRV/units/oss-test-zone-gateway.service"'
 check "prepare-zone got the packs, name, port and ship visual" 'grep -q -- "--name Wormhole --port 5400 --ship-visual Javelin 28 example.big-ship:1" "$FAKE/prepare-args"'
 check "binary is the build of s1" 'grep -q "$SRV1" "$SRV/opt/bin/oss-server"'
-check "page has config.json for the host" '[ "$(field "$SRV/www/play/config.json" zone)" = wormhole.example.org:5400 ] && [ -z "$(field "$SRV/www/play/config.json" certHash)" ]'
-check "record names s1, the core pin and the packs" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV1" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" core_commit)" = "$CORE1" ] && [ "$(field "$SRV/www/play/deploy.json" packs_commit)" = "$P1" ]'
+check "page has config.json for the host" '[ "$(field "$SRV/www/play/config.json" zone)" = wormhole.example.org:5400 ] && [ -z "$(field "$SRV/www/play/config.json" certHash)" ] && [ "$(field "$SRV/www/play/config.json" gateway)" = https://wormhole.example.org:4543/play/transport ] && [ "$(field "$SRV/www/play/config.json" name)" = Wormhole ]'
+check "the page is oss-client's build of p1" '[ "$(field "$SRV/www/play/build.json" commit)" = "$P1" ] && [ -s "$SRV/www/play/pkg/oss_client_bg.wasm" ] && [ "$(cat "$FAKE/web-target")" = "$H/webtarget" ]'
+check "record names s1, the core pin and the client" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV1" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" core_commit)" = "$CORE1" ] && [ "$(field "$SRV/www/play/deploy.json" client_commit)" = "$P1" ] && [ "$(field "$SRV/www/play/deploy.json" packs_commit)" = "$P1" ] && grep -q "pkg/oss_client_bg.wasm" "$SRV/www/play/DEPLOYED.json"'
+check "the record lists the page's CI" 'grep -q "page and packs (oss-client $P1)" "$SRV/www/play/DEPLOYED.json"'
 check "the Dare unit was never restarted, stopped or changed" '! grep -Eq "systemctl (restart|start|stop|reload|enable|disable).* subspace( |$)" "$FAKE/calls" && grep -q "show -p MainPID --value subspace" "$FAKE/calls"'
 check "the user was created" 'grep -q "useradd --system" "$FAKE/calls"'
 expect refused "exists" "--first-deploy again"                    -- "${DT[@]}" --by t1 --first-deploy
@@ -290,7 +323,15 @@ expect refused "uncommitted" "dirty oss-server"                   -- "${DT[@]}" 
 git -C "$S" checkout -q -- crates/v
 echo 3 > "$H/src/oss-core/f"; git -C "$H/src/oss-core" commit -qam moved
 expect refused "but oss-server pins" "oss-core not at the pin"   -- "${DT[@]}" --by t3
+CORE2=$(git -C "$H/src/oss-core" rev-parse HEAD)
 git -C "$H/src/oss-core" switch -q --detach "$CORE1"
+printf '%s\n' "$CORE2" > "$C/oss-core.rev"; P4=$(push oss-client "pin another oss-core")
+expect refused "oss-client pins oss-core $CORE2, but oss-server pins $CORE1" "client and server pin different oss-cores" -- "${DT[@]}" --by t3
+printf '%s\n' "$CORE1" > "$C/oss-core.rev"; P5=$(push oss-client "pin back")
+touch "$FAKE/page-dirties"
+expect refused "changed during the build\|does not name oss-client" "a page build that changes the checkout" -- "${DT[@]}" --by t3
+rm "$FAKE/page-dirties"; git -C "$C" checkout -q -- Cargo.lock
+check "the refused builds changed nothing live" '[ "$(field "$SRV/www/play/build.json" commit)" = "$P1" ]'
 
 echo "## failed install rolls back"
 echo 4 > "$S/crates/v"; SRV4=$(push oss-server s4)
@@ -317,11 +358,16 @@ echo "## server side alone"
 expect refused "no deploy holds" "install without the deploy lock" -- \
   env DEPLOY_LOCK_CHECK=1 DEPLOY_LOCK_FILE="$SRV/lock/other.lock" PATH="$H/stubs:$PATH" bash "$REPO/deploy/remote-install-test-zone.sh" "$H" --host wormhole.example.org
 expect refused "not a plain host name" "host with a space"      -- bash "$REPO/deploy/remote-install-test-zone.sh" "$H" --host 'a b.org'
+P=$H/nowasm; mkdir -p "$P/bin" "$P/packs" "$P/play"; printf 'x\n' > "$P/bin/oss-server"; chmod +x "$P/bin/oss-server"
+echo page > "$P/play/index.html"; echo '{}' > "$P/play/config.json"; cp "$C/examples/alpha.zip" "$P/packs/"; cp -R "$K" "$P/kit"
+expect refused "is incomplete (no build.json)" "a page without the wasm build" -- \
+  env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" bash "$REPO/deploy/remote-install-test-zone.sh" "$P" --host wormhole.example.org
 # a first install that fails leaves no unit, no block, no page (the zone dir is kept)
 F=$H/first; mkdir -p "$F"/{opt,varlib,www,units,caddy,root,etc,stage/bin,stage/packs}
 cp "$H/Caddyfile.orig" "$F/etc/Caddyfile"; cp -R "$K" "$F/stage/kit"
 printf 'x\n' > "$F/stage/bin/oss-server"; chmod +x "$F/stage/bin/oss-server"; cp "$C/examples/alpha.zip" "$F/stage/packs/"
-mkdir -p "$F/stage/play"; echo page > "$F/stage/play/index.html"; echo '{}' > "$F/stage/play/config.json"
+mkdir -p "$F/stage/play/pkg"; echo page > "$F/stage/play/index.html"; echo '{}' > "$F/stage/play/config.json"
+echo '{}' > "$F/stage/play/build.json"; echo wasm > "$F/stage/play/pkg/oss_client_bg.wasm"
 touch "$FAKE/break-oss-test-zone-gateway"; rm -f "$FAKE/state-oss-test-zone" "$FAKE/state-oss-test-zone-gateway"
 expect refused "first install: stopped and removed both units" "failed first install" -- \
   env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$F/opt" VARLIB="$F/varlib" WWW="$F/www" UNIT_DIR="$F/units" \
