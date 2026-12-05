@@ -124,7 +124,7 @@ echo wormhole.example.org > "$FAKE/host"
 
 # fake GitHub CI: every required check passed, unless $H/ci/<sha> says otherwise
 mkdir -p "$H/ci"
-printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny > "$H/ci/default"
+printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (macos-latest)" "test (windows-latest)" docs deny wasm > "$H/ci/default"
 cat > "$H/fakegh" <<EOF
 #!/bin/bash
 p=\$2; sha=\${p#*/commits/}; sha=\${sha%%/*}
@@ -265,6 +265,9 @@ check "and not also reported as passed" '! sed -n "/checks: oss-server/,/DRY RUN
 printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (windows-latest)" docs > "$H/ci/$SRV1"
 expect refused "WOULD REFUSE: CI check 'deny' has not run" "a missing required check still refuses" -- "${DT[@]}" --by t1 --dry-run
 rm "$H/ci/$SRV1"
+printf '%s\tsuccess\n' "test (ubuntu-latest)" "test (windows-latest)" docs deny > "$H/ci/$P1"; printf 'wasm\tfailure\n' >> "$H/ci/$P1"
+expect refused "WOULD REFUSE: CI check 'wasm' did not pass" "a client whose browser build fails is refused" -- "${DT[@]}" --by t1 --dry-run
+rm "$H/ci/$P1"
 expect refused "no live record" "no record and no --first-deploy" -- "${DT[@]}" --by t1
 echo 10.9.9.9 > "$FAKE/dns"
 expect refused "not an address of this machine" "DNS elsewhere (or proxied)" -- "${DT[@]}" --by t1 --first-deploy

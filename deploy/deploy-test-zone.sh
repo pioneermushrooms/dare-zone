@@ -28,8 +28,8 @@
 #   DEPLOY_HOST      ssh target (default root@5.161.238.245)
 #
 # Refuses: a checkout that is not clean and the pushed tip of main; an oss-core that is not the pinned
-# commit, or oss-server and oss-client pinning different ones; a commit whose CI did not pass (oss-server and oss-client: test on Linux and Windows, docs,
-# deny; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
+# commit, or oss-server and oss-client pinning different ones; a commit whose CI did not pass
+# (oss-server and oss-client: test on Linux and Windows, docs, deny; oss-client also wasm; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
 # a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a deploy that drops
 # live commits (server or client) or overwrites files changed by hand; a page whose build.json does not
 # name the clean client commit; a deploy while another one runs (the same server lock as the Dare deploys).
@@ -60,6 +60,8 @@ CHECKS=("test (ubuntu-latest)" "test (windows-latest)" docs deny)
 # Reported, not required: GitHub's macOS runners keep cancelling jobs, so macOS CI is non-blocking for
 # now (product owner, 2026-12-03). The zone runs on Linux. Move it back into CHECKS once they are stable.
 ADVISORY=("test (macos-latest)")
+# oss-client also needs its browser build checked: the page is built from it
+CLIENT_CHECKS=("${CHECKS[@]}" wasm)
 BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
 WEB_TARGET=${TEST_ZONE_WEB_TARGET:-$HOME/.cache/oss-web/target}   # cargo target of the page's wasm build
 PAGE_FILES=(index.html play.mjs transport.mjs pkg/oss_client.js pkg/oss_client_bg.wasm build.json)
@@ -116,7 +118,7 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -
 
 echo "== checks: oss-client: the page and the packs ($CLIENT)"
 guard_check_tree "$CLIENT" origin examples web crates assets Cargo.toml Cargo.lock
-check_ci "${CHECKS[@]}"
+check_ci "${CLIENT_CHECKS[@]}"
 advisory_ci
 PACKS_COMMIT=$GUARD_COMMIT PACKS_URL=$GUARD_REPO_URL PACKS_CI=$GUARD_CI
 CLIENT_CORE=$(cd "$CLIENT/.." && pwd)/oss-core
