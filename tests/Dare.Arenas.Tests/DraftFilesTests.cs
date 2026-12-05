@@ -112,6 +112,35 @@ public sealed class DraftFilesTests : IDisposable
     }
 
     [Fact]
+    public void publish_carries_the_scripts_folder_keeps_a_refused_one_and_drops_one_no_longer_in_the_draft()
+    {
+        DraftAndLive();
+        Write(Path.Combine("#sky", "scripts"), "ladder.lua", "draft ladder");
+        Write(Path.Combine("#sky", "scripts"), "credits.lua", "draft credits (refused)");
+        Write(Path.Combine("sky", "scripts"), "credits.lua", "live credits v1");
+        Write(Path.Combine("sky", "scripts"), "old.lua", "live old");
+        var files = Files.Concat(["scripts/ladder.lua", "scripts/credits.lua", "scripts/../x.lua", "scripts/Bad.lua"]).ToArray();
+        Assert.Null(DraftFiles.Publish(_root, "#sky", "sky", files, _now, keepLive: ["scripts/credits.lua"]));
+        Assert.Equal("draft ladder", File.ReadAllText(P("sky", "scripts", "ladder.lua")));
+        Assert.Equal("live credits v1", File.ReadAllText(P("sky", "scripts", "credits.lua")));
+        Assert.False(File.Exists(P("sky", "scripts", "old.lua")));
+        Assert.Equal("live old", File.ReadAllText(P("_published", "sky", "20261124T120000Z", "scripts", "old.lua")));
+
+        Assert.Null(DraftFiles.Rollback(_root, "sky"));
+        Assert.Equal("live old", File.ReadAllText(P("sky", "scripts", "old.lua")));
+        Assert.False(File.Exists(P("sky", "scripts", "ladder.lua")));
+    }
+
+    [Fact]
+    public void copy_arena_copies_scripts_too()
+    {
+        Write("#sky", "arena.conf", "c");
+        Write(Path.Combine("#sky", "scripts"), "ladder.lua", "l");
+        Assert.Null(DraftFiles.CopyArena(_root, "#sky", "sky", ["arena.conf", "scripts/ladder.lua"]));
+        Assert.Equal("l", File.ReadAllText(P("sky", "scripts", "ladder.lua")));
+    }
+
+    [Fact]
     public void publish_keeps_three_backups()
     {
         DraftAndLive();
