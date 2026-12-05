@@ -77,13 +77,12 @@ public sealed partial class ArenaScript : IDisposable
     private readonly Queue<GameEvent> _queue = new();
     private bool _queueDropped, _busy, _yielded;
     private int _chain;
-    private readonly PerSecond _messages = new(), _hudUpdates = new(), _pays = new();
-    private readonly Queue<(DateTime At, int Points)> _paid = new();
-    private long _payRefusedLogged = long.MinValue;
+    /// <summary>The arena's shared limits (messages, HUD, pay(), script time, memory): one for all of an arena's scripts.</summary>
+    private readonly ArenaScriptBudget _shared;
+    private readonly string _script, _file;
 
     private long _windowSecond = long.MinValue;
     private double _windowMs;
-    private bool _windowCounted;
     private readonly List<DateTime> _overruns = [];
 
     private bool _memoryDirty;
@@ -94,8 +93,14 @@ public sealed partial class ArenaScript : IDisposable
 
     /// <param name="clock">Must return UTC: <c>now()</c> in Lua is its Unix time, and the switch-off windows are measured on it.</param>
     /// <param name="callMs">Test hook: if set, replaces the stopwatch reading of how long each Lua call took.</param>
-    public ArenaScript(string arena, IScriptHost host, IScriptDataStore data, Func<DateTime> clock, Func<double>? callMs = null)
+    /// <param name="shared">The arena's budget, shared by all its scripts (ADR 6); null: this script has one of its own.</param>
+    /// <param name="script">The script's name ("game" is game.lua, any other scripts/&lt;name&gt;.lua), for its messages.</param>
+    public ArenaScript(string arena, IScriptHost host, IScriptDataStore data, Func<DateTime> clock, Func<double>? callMs = null,
+        ArenaScriptBudget? shared = null, string script = ScriptRules.DefaultScript)
     {
+        _shared = shared ?? new ArenaScriptBudget();
+        _script = script;
+        _file = ScriptRules.FileOf(script);
         _arena = arena;
         _host = host;
         _data = data;
@@ -109,9 +114,13 @@ public sealed partial class ArenaScript : IDisposable
     internal void SetNativeForTest(string name, Action callback) => _testNatives[name] = callback;
 
     public string Arena => _arena;
+    public string Name => _script;
+    /// <summary>The script's file in the arena's folder: game.lua or scripts/&lt;name&gt;.lua.</summary>
+    public string File => _file;
+    public ArenaScriptBudget Shared => _shared;
 
-    /// <summary>The message and pay() limits: <see cref="ScriptLimits.Public"/> in a public arena (the host sets it before loading).</summary>
-    public ScriptLimits Limits { get; set; } = ScriptLimits.Default;
+    /// <summary>The message and pay() limits (the arena's, shared): <see cref="ScriptLimits.Public"/> in a public arena (the host sets it before loading).</summary>
+    public ScriptLimits Limits { get => _shared.Limits; set => _shared.Limits = value; }
     public bool On => _state != null;
     public string? OffReason => _offReason;
     public event Action<string>? SwitchedOff;
@@ -134,9 +143,9 @@ public sealed partial class ArenaScript : IDisposable
     /// </summary>
     public string? Load(string source)
     {
-        if (_busy) return "game.lua can't be loaded while the script is running";
-        if (Encoding.UTF8.GetByteCount(source) > MaxSourceBytes) return $"game.lua is over the {MaxSourceBytes / 1024} KB limit";
-        if (TooDeep(source) is var deepLine and > 0) return $"game.lua line {deepLine}: nested more than {MaxNesting} levels deep";
+        if (_busy) return $"{_file} can't be loaded while the script is running";
+        if (Encoding.UTF8.GetByteCount(source) > MaxSourceBytes) return $"{_file} is over the {MaxSourceBytes / 1024} KB limit";
+        if (TooDeep(source) is var deepLine and > 0) return $"{_file} line {deepLine}: nested more than {MaxNesting} levels deep";
 
         // The new script reads its saved data as it is built, so the running one's changes go to the store first.
         Flush();
@@ -147,11 +156,11 @@ public sealed partial class ArenaScript : IDisposable
             PendingHud = [],
         };
         InstallGlobals(st);
-        var (chunk, parseError) = Parse(st.Script, source);
+        var (chunk, parseError) = Parse(st.Script, source, _file);
         if (chunk == null) return parseError;
         _busy = true;
         string? error;
-        try { error = Invoke(st, "game.lua", chunk, [], loading: true); }
+        try { error = Invoke(st, _file, chunk, [], loading: true); }
         finally { _busy = false; }
         if (error != null)
         {
@@ -196,15 +205,15 @@ public sealed partial class ArenaScript : IDisposable
     /// and cannot be caught. The nesting scan (TooDeep) refuses the usual forms; the parse then runs on a thread with a
     /// large stack so that what the scan cannot see (long "not not not", "a^a^a" or "a..a..a" chains, at most 64 KB of them) fits too.
     /// </summary>
-    private static (DynValue? Chunk, string? Error) Parse(Script script, string source)
+    private static (DynValue? Chunk, string? Error) Parse(Script script, string source, string file)
     {
         DynValue? chunk = null;
         string? error = null;
         var thread = new Thread(() =>
         {
-            try { chunk = script.LoadString(source, null, "game.lua"); }
-            catch (InterpreterException e) { error = Friendly(e); }
-            catch (Exception e) { error = $"game.lua: could not be read ({e.GetType().Name})"; }
+            try { chunk = script.LoadString(source, null, file); }
+            catch (InterpreterException e) { error = Friendly(e, file); }
+            catch (Exception e) { error = $"{file}: could not be read ({e.GetType().Name})"; }
         }, (int)ParseStackBytes) { IsBackground = true };
         try
         {
@@ -213,9 +222,9 @@ public sealed partial class ArenaScript : IDisposable
         }
         catch (Exception e) when (e is OutOfMemoryException or ThreadStartException or ThreadStateException)
         {
-            return (null, $"game.lua: could not be read ({e.GetType().Name})");
+            return (null, $"{file}: could not be read ({e.GetType().Name})");
         }
-        return chunk != null ? (chunk, null) : (null, error ?? "game.lua: could not be read");
+        return chunk != null ? (chunk, null) : (null, error ?? $"{file}: could not be read");
     }
 
     /// <summary>The line where ( [ { and the block words function/do/if/repeat first nest deeper than MaxNesting, or 0. Skips strings and comments.</summary>
@@ -394,9 +403,19 @@ public sealed partial class ArenaScript : IDisposable
         ClearHud(_state, null);
         _state = null;
         _queue.Clear();
+        _shared.SetMemory(this, 0);
     }
 
     public void Dispose() => Unload();
+
+    /// <summary>Another script's call took the arena over its time this second, and this script used the most of it: an overrun here.</summary>
+    internal void ChargeOverrun(DateTime now)
+    {
+        if (_state == null) return;
+        AddLog("ran over the arena's script time this second (this script used the most of it)");
+        _overruns.Add(now);
+        if (RecentOverruns(now) >= OverrunsToSwitchOff) TooMuchTime();
+    }
 
     private int RecentOverruns(DateTime now)
     {
@@ -472,7 +491,7 @@ public sealed partial class ArenaScript : IDisposable
     /// <summary>True (and logged once per Raise/Tick) when this second's script time is already over the limit, so the rest of the work waits.</summary>
     private bool OutOfTime()
     {
-        if (_windowSecond != Second(_clock()) || _windowMs <= MsPerSecond) return false;
+        if (!_shared.OverThisSecond(Second(_clock()))) return false;
         if (!_yielded) AddLog("ran out of time this second: skipped the rest");
         _yielded = true;
         return true;
@@ -504,7 +523,7 @@ public sealed partial class ArenaScript : IDisposable
         }
         catch (InterpreterException e)
         {
-            error = Friendly(e);
+            error = Friendly(e, _file);
         }
         catch (Exception e)
         {
@@ -525,15 +544,13 @@ public sealed partial class ArenaScript : IDisposable
         {
             _windowSecond = sec;
             _windowMs = 0;
-            _windowCounted = false;
         }
         _windowMs += ms;
-        var overrun = stopped;
-        if (_windowMs > MsPerSecond && !_windowCounted)
-        {
-            _windowCounted = true;
-            overrun = true;
-        }
+        // The arena's 20 ms a second is shared: the first time a second goes over, the script that used the most of it is charged
+        // (never simply the one that ran last). A call stopped by its own per-call budget is charged to this script.
+        var charged = _shared.AddTime(this, ms, sec);
+        var overrun = stopped || charged == this;
+        if (charged != null && charged != this) charged.ChargeOverrun(now);
 
         if (loading)
         {
@@ -572,7 +589,16 @@ public sealed partial class ArenaScript : IDisposable
             .ToList();
         _memoryEstimate = ScriptMemory.Estimate(st.Script, roots, stopAfter: MaxKeptBytes);
         if (_memoryEstimate > MaxKeptBytes) SwitchOff("uses too much memory");
+        else if (_shared.SetMemory(this, _memoryEstimate) > ArenaScriptBudget.MaxArenaMemory)
+        {
+            // the script that keeps the most goes off, not the one measured last (a small script must not pay for a big one)
+            var biggest = _shared.LargestMemory() ?? this;
+            biggest.OverArenaMemory($"the arena's scripts together keep more than {ArenaScriptBudget.MaxArenaMemory >> 20} MB (this script keeps the most)");
+        }
     }
+
+    /// <summary>The arena's scripts together keep too much, and this one keeps the most: it goes off (Unload drops its share).</summary>
+    internal void OverArenaMemory(string reason) => SwitchOff(reason);
 
     private void AddLog(string text)
     {
@@ -591,12 +617,12 @@ public sealed partial class ArenaScript : IDisposable
     [GeneratedRegex(@"^[^:(]*:\((\d+),[^)]*\):\s*")]
     private static partial Regex Location();
 
-    /// <summary>MoonSharp's "game.lua:(5,10-14): text" becomes "game.lua line 5: text".</summary>
-    private static string Friendly(InterpreterException e)
+    /// <summary>MoonSharp's "game.lua:(5,10-14): text" becomes "game.lua line 5: text" (the script's own file name).</summary>
+    private static string Friendly(InterpreterException e, string file)
     {
         var msg = e.DecoratedMessage ?? e.Message;
         var m = Location().Match(msg);
-        return m.Success ? $"game.lua line {m.Groups[1].Value}: {msg[m.Length..]}" : $"game.lua: {msg}";
+        return m.Success ? $"{file} line {m.Groups[1].Value}: {msg[m.Length..]}" : $"{file}: {msg}";
     }
 
     // ---- Lua globals: on, every, after, log, now ----

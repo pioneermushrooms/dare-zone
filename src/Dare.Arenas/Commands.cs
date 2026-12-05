@@ -68,6 +68,7 @@ public sealed partial class ArenaOwnership
         Add("arenaadmin", Command_arenaadmin);
         Add("scriptinfo", Command_scriptinfo);
         Add("publicscripts", Command_publicscripts);
+        Add("scriptrestore", Command_scriptrestore);
     }
 
     private void Add(string name, CommandDelegate handler)

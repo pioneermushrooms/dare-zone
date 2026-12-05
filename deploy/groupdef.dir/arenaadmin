@@ -11,3 +11,4 @@ higher_than_arenaowner
 higher_than_arenamod
 cmd_scriptinfo
 cmd_publicscripts
+cmd_scriptrestore

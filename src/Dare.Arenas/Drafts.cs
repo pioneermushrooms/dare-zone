@@ -127,9 +127,11 @@ public sealed partial class ArenaOwnership
             return new Result(false, $"'{d.Name}' was published less than {(int)ArenaStore.PublishInterval.TotalMinutes} minutes ago; try again shortly.");
 
         var draft = DraftRules.DraftOf(d.Name);
-        var files = DraftRules.PublishFilesFromConf(ReadOwnConf(draft));
+        var draftScripts = ScriptsForPublish(draft);
+        var files = DraftRules.PublishFilesFromConf(ReadOwnConf(draft)).Concat(draftScripts.Select(i => i.File))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         // ADR 6: each script is checked like a save (on, not staff-locked, compiles); one that fails keeps the live copy
-        var scripts = ScriptRules.PlanPublish(ScriptsForPublish(draft), Store.PublishedScripts(d.Name).Select(r => r.Script).ToList());
+        var scripts = ScriptRules.PlanPublish(draftScripts, Store.PublishedScripts(d.Name).Select(r => r.Script).ToList());
         var error = DraftFiles.Publish(ArenasDir, draft, d.Name, files, DateTimeOffset.UtcNow, scripts.KeepLive);
         if (error is not null)
         {
@@ -137,6 +139,7 @@ public sealed partial class ArenaOwnership
             return new Result(false, "Publishing failed and the live arena is unchanged; staff can see the details in the log.");
         }
         ApplyScriptPublish(d.Name, scripts, owner);
+        Store.SetScriptOrder(d.Name, draftScripts.Select(i => i.Name).ToList()); // the live arena runs them in the draft's order
         var result = Store.Published(d.Name, owner);
         Log(LogLevel.Info, $"{owner} published {draft} to {d.Name} ({files.Count} files; scripts: "
             + $"{scripts.Record.Count} published, {scripts.Refused.Count} refused, {scripts.Remove.Count} removed).");
@@ -148,18 +151,19 @@ public sealed partial class ArenaOwnership
     }
 
     /// <summary>
-    /// The arena's scripts as a publish sees them: today its game.lua (the script "game"), with the Save compile check's result, its
-    /// switch and staff lock. The compile check runs the top level in a throwaway sandbox, as saving does.
+    /// The arena's scripts as a publish sees them (game.lua and every scripts/&lt;name&gt;.lua, at most 8, in its order), each with the
+    /// Save compile check's result, its switch and staff lock. The compile check runs the top level in a throwaway sandbox, as saving does.
     /// </summary>
     private List<ScriptPublishItem> ScriptsForPublish(string arena)
     {
         var list = new List<ScriptPublishItem>();
-        var file = ScriptRules.FileOf(ScriptRules.DefaultScript);
-        var path = Path.Combine(ArenasDir, arena, file);
-        if (!File.Exists(path)) return list;
-        var text = ReadScript(path, out _);
-        var compileError = text is null ? null : ScriptRequests.Check(text).Message;
-        list.Add(new ScriptPublishItem(ScriptRules.DefaultScript, file, text, compileError, Store.ScriptStateOf(arena).On, Store.ScriptStaffLock(arena)));
+        foreach (var name in ScriptNamesOf(arena).Take(ScriptNames.MaxScripts))
+        {
+            var file = ScriptRules.FileOf(name);
+            var text = ReadScript(Path.Combine(ArenasDir, arena, file), file, out _);
+            var compileError = text is null ? null : ScriptRequests.Check(text).Message;
+            list.Add(new ScriptPublishItem(name, file, text, compileError, Store.ScriptStateOf(arena, name).On, Store.ScriptStaffLock(arena, name)));
+        }
         return list;
     }
 
@@ -183,8 +187,10 @@ public sealed partial class ArenaOwnership
         if (Store.IsDraftRequest(name))
         {
             // going public is the first publish (ADR 6): a script that passes the check is pinned; one that doesn't isn't copied
-            var scripts = ScriptRules.PlanPublish(ScriptsForPublish(draft), []);
-            var files = DraftRules.PublishFilesFromConf(ReadOwnConf(draft))
+            var draftScripts = ScriptsForPublish(draft);
+            var scripts = ScriptRules.PlanPublish(draftScripts, []);
+            var files = DraftRules.PublishFilesFromConf(ReadOwnConf(draft)).Concat(draftScripts.Select(i => i.File))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(f => !scripts.KeepLive.Contains(f, StringComparer.OrdinalIgnoreCase)).ToList();
             var error = DraftFiles.CopyArena(ArenasDir, draft, name, files);
             if (error is null && ArenaConfigFile.OwnPath(ArenasDir, name) is null)
@@ -196,6 +202,7 @@ public sealed partial class ArenaOwnership
                 return error;
             }
             ApplyScriptPublish(name, scripts, Store.Draft(draft)?.Owner ?? "approval");
+            Store.SetScriptOrder(name, draftScripts.Select(i => i.Name).ToList());
             foreach (var refused in scripts.Refused) Log(LogLevel.Info, $"{{{name}}} {refused}");
             return null;
         }

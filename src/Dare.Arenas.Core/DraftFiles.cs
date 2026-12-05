@@ -48,7 +48,7 @@ public static class DraftFiles
             Directory.CreateDirectory(target);
             foreach (var name in files)
                 if (SourceFile(source, name) is { } file)
-                    File.Copy(file, Path.Combine(target, name), overwrite: false);
+                    CopyInto(file, target, name);
             return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -88,27 +88,25 @@ public static class DraftFiles
             {
                 var kept = keepLive.Contains(name, StringComparer.OrdinalIgnoreCase);
                 if (SourceFile(kept ? target : source, name) is { } file)
-                    File.Copy(file, Path.Combine(staging, name));
+                    CopyInto(file, staging, name);
             }
 
             Directory.CreateDirectory(backup);
-            foreach (var file in RegularFiles(target))
+            foreach (var name in Entries(target))
             {
-                var name = Path.GetFileName(file);
-                File.Move(file, Path.Combine(backup, name));
+                MoveEntry(target, backup, name);
                 movedOut.Add(name);
             }
-            foreach (var file in RegularFiles(staging))
+            foreach (var name in Entries(staging))
             {
-                var name = Path.GetFileName(file);
-                File.Move(file, Path.Combine(target, name));
+                MoveEntry(staging, target, name);
                 movedIn.Add(name);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            foreach (var name in movedIn) TryDo(() => File.Delete(Path.Combine(target, name)));
-            foreach (var name in movedOut) TryDo(() => File.Move(Path.Combine(backup, name), Path.Combine(target, name)));
+            foreach (var name in movedIn) TryDo(() => DeleteEntry(target, name));
+            foreach (var name in movedOut) TryDo(() => MoveEntry(backup, target, name));
             TryDo(() => { if (Directory.Exists(backup) && !Directory.EnumerateFileSystemEntries(backup).Any()) Directory.Delete(backup); });
             TryDo(() => { if (Directory.Exists(staging)) Directory.Delete(staging, true); });
             return ex.Message;
@@ -137,23 +135,21 @@ public static class DraftFiles
             if (Directory.Exists(trash)) Directory.Delete(trash, true);
             Directory.CreateDirectory(trash);
             Directory.CreateDirectory(target);
-            foreach (var file in RegularFiles(target))
+            foreach (var name in Entries(target))
             {
-                var name = Path.GetFileName(file);
-                File.Move(file, Path.Combine(trash, name));
+                MoveEntry(target, trash, name);
                 trashed.Add(name);
             }
-            foreach (var file in RegularFiles(backup))
+            foreach (var name in Entries(backup))
             {
-                var name = Path.GetFileName(file);
-                File.Move(file, Path.Combine(target, name));
+                MoveEntry(backup, target, name);
                 restored.Add(name);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            foreach (var name in restored) TryDo(() => File.Move(Path.Combine(target, name), Path.Combine(backup, name)));
-            foreach (var name in trashed) TryDo(() => File.Move(Path.Combine(trash, name), Path.Combine(target, name)));
+            foreach (var name in restored) TryDo(() => MoveEntry(target, backup, name));
+            foreach (var name in trashed) TryDo(() => MoveEntry(trash, target, name));
             TryDo(() => Directory.Delete(trash, true));
             return ex.Message;
         }
@@ -198,10 +194,57 @@ public static class DraftFiles
     /// <summary><paramref name="name"/> in <paramref name="folder"/> when it is a plain existing file (not a link), else null.</summary>
     private static string? SourceFile(string folder, string name)
     {
+        if (ScriptSubFile(name) is { } script)
+        {
+            var dir = new DirectoryInfo(Path.Combine(folder, Scripting.ScriptNames.Folder));
+            if (!dir.Exists || dir.LinkTarget is not null) return null;
+            var f = new FileInfo(Path.Combine(dir.FullName, script + ".lua"));
+            return f.Exists && f.LinkTarget is null ? f.FullName : null;
+        }
         if (!LevelFiles.IsSafeFileName(name) && name != "arena.conf") return null;
         var file = Path.Combine(folder, name);
         var info = new FileInfo(file);
         return info.Exists && info.LinkTarget is null ? file : null;
+    }
+
+    /// <summary>"scripts/&lt;name&gt;.lua" with a valid script name gives the name; anything else null.</summary>
+    private static string? ScriptSubFile(string name)
+    {
+        var prefix = Scripting.ScriptNames.Folder + "/";
+        if (!name.StartsWith(prefix, StringComparison.Ordinal) || !name.EndsWith(".lua", StringComparison.Ordinal)) return null;
+        var script = name[prefix.Length..^4];
+        return Scripting.ScriptNames.IsValid(script) && script != Scripting.ScriptRules.DefaultScript ? script : null;
+    }
+
+    /// <summary>Copies a source file to <paramref name="name"/> under <paramref name="folder"/> (making scripts/ for a script).</summary>
+    private static void CopyInto(string file, string folder, string name)
+    {
+        var to = Path.Combine(folder, name);
+        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+        File.Copy(file, to, overwrite: false);
+    }
+
+    /// <summary>What a folder swap moves: its regular files and its scripts/ folder (never a link).</summary>
+    private static List<string> Entries(string folder)
+    {
+        var names = RegularFiles(folder).Select(Path.GetFileName).OfType<string>().ToList();
+        var scripts = new DirectoryInfo(Path.Combine(folder, Scripting.ScriptNames.Folder));
+        if (scripts.Exists && scripts.LinkTarget is null) names.Add(Scripting.ScriptNames.Folder);
+        return names;
+    }
+
+    private static void MoveEntry(string from, string to, string name)
+    {
+        var src = Path.Combine(from, name);
+        if (Directory.Exists(src)) Directory.Move(src, Path.Combine(to, name));
+        else File.Move(src, Path.Combine(to, name));
+    }
+
+    private static void DeleteEntry(string folder, string name)
+    {
+        var p = Path.Combine(folder, name);
+        if (Directory.Exists(p)) Directory.Delete(p, true);
+        else File.Delete(p);
     }
 
     private static IEnumerable<string> RegularFiles(string folder) =>

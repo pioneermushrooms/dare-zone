@@ -28,6 +28,8 @@ Tests run in CI on every pull request and every push to `main`: `dotnet test Dar
 | NR15 | A script runs in a public arena only if its exact text was published (hash match). | `PublicScriptsTests` (run rule, publish plan, hash record), `DraftFilesTests` (a refused script keeps the live copy) |
 | NR16 | Turning off `PublicScripts` stops every public arena's script and none starts until it is on. | `PublicScriptsTests` (zone switch wins over every other fact; the staff flip overrides the config and is kept across restarts) |
 | NR17 | A staff lock can't be lifted by the owner, in public as elsewhere. | `ScriptRightsTests`, `PublicScriptsTests` (a staff lock stops a public script even with its switch on) |
+| NR18 | Switching a script off never deletes its saved data; only *Delete saved data* does, and it needs `<arena>/<script>` typed when the data is the only copy or large. | `MultiScriptTests` (off keeps data and on resumes; delete keeps a 7-day copy), `ScriptRulesTests` (typed confirmation) |
+| NR19 | One script can't read or overwrite another script's saved data, and adding scripts never raises an arena's message, HUD or `pay()` limits. | `MultiScriptTests` (two scripts' data, shared message and `pay()` budget, shared HUD ids, per-arena data caps) |
 
 ## Site and play flow
 
@@ -70,6 +72,7 @@ Tests run in CI on every pull request and every push to `main`: `dotnet test Dar
 
 - A game mode wizard offers a quick start with simple toggles, and sandboxed Lua for advanced owners. — `ArenaScriptTests` and the `Script*Tests` suite
 - Public arenas run a script only as a published, hash-pinned copy, with owner, staff and zone-wide off switches, no scripts in ranked arenas, and lower message and `pay()` limits (ADR 6). — `PublicScriptsTests`, `ScriptApiTests` (public limits)
+- An arena runs up to 8 scripts (`game.lua` and `scripts/<name>.lua`), each with its own sandbox, switch, staff lock and saved data, sharing the arena's limits; deleting saved data is its own action with a typed `<arena>/<script>`, export and a 7-day safety net staff can restore from (ADR 6). The Script tab lists them, each with one On/Off switch; the arena's privacy is not on it. — `MultiScriptTests`, `DraftFilesTests`, `script-tab.test.js`
 - Timers are programmable from game events (flag taken, all flags held, and so on), run end actions, and can be placed on the map or the player's screen through a screen designer. — `gamemode-timers.test.js`, `HudTimersTests`, `hud-layer.test.js`
 - Game modes can be published and kept like other shared items. — `GalleryGameModesTests`
 - Matchmaking with a visible queue, ratings, and a balancer that keeps teams as even as possible; a friends list. — `TeamBalancerTests`, `MatchRatingTests`, `FriendsTests`

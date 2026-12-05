@@ -62,19 +62,37 @@ public sealed class ScriptRulesTests : IDisposable
     }
 
     [Theory]
-    [InlineData(ScriptAction.Save)]
+    [InlineData(ScriptAction.Read)]
     [InlineData(ScriptAction.Switch)]
     [InlineData(ScriptAction.Wipe)]
-    public void only_a_read_sees_a_public_arena(ScriptAction action)
+    public void only_saving_is_refused_in_a_public_arena(ScriptAction action)
     {
-        var refused = ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => false);
+        var refused = ScriptRules.ResolveFor(ScriptAction.Save, "foo", d => false, a => true, a => false);
         Assert.Null(refused.Name);
         Assert.Equal(ScriptProblem.Public, refused.Problem);
-        var read = ScriptRules.ResolveFor(ScriptAction.Read, "foo", d => false, a => true, a => false);
-        Assert.Equal(("foo", true), (read.Name, read.ReadOnly));
+        var seen = ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => false);
+        Assert.Equal(("foo", true), (seen.Name, seen.ReadOnly));
         // a private arena is writable for every action, never read-only
         Assert.Equal(("foo", false), (ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => true).Name,
             ScriptRules.ResolveFor(action, "foo", d => false, a => true, a => true).ReadOnly));
+    }
+
+    [Fact]
+    public void switching_on_in_public_pins_the_owners_copy_and_a_published_one_just_runs()
+    {
+        var text = "on('x', function() end)";
+        Assert.Equal((false, (string?)null), ScriptRules.PublicSwitchOn("comod", ScriptHash.Of(text), text, null)); // published: just on
+        Assert.Equal((true, (string?)null), ScriptRules.PublicSwitchOn("owner", null, text, null));                 // the owner's On publishes
+        Assert.Equal((true, (string?)null), ScriptRules.PublicSwitchOn("owner", ScriptHash.Of("old"), text, null)); // changed: pinned again
+        Assert.Contains("owner", ScriptRules.PublicSwitchOn("comod", null, text, null).Problem);
+        Assert.Contains("doesn't compile", ScriptRules.PublicSwitchOn("owner", null, text, "game.lua line 1: x").Problem);
+        Assert.NotNull(ScriptRules.PublicSwitchOn("owner", null, null, null).Problem);
+        // the compile check runs only for a real pin
+        Assert.False(ScriptRules.PublicSwitchNeedsCheck("owner", ScriptHash.Of(text), text)); // already published
+        Assert.False(ScriptRules.PublicSwitchNeedsCheck("comod", null, text));                // refused anyway
+        Assert.False(ScriptRules.PublicSwitchNeedsCheck("owner", null, null));                // unreadable
+        Assert.True(ScriptRules.PublicSwitchNeedsCheck("owner", null, text));
+        Assert.True(ScriptRules.PublicSwitchNeedsCheck("owner", ScriptHash.Of("old"), text));
     }
 
     [Fact]
@@ -107,20 +125,21 @@ public sealed class ScriptRulesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("#foo", null, null)]       // a draft: no confirmation
-    [InlineData("#foo", "", null)]
-    [InlineData("foo", "foo", null)]
-    [InlineData("foo", " FOO ", null)]
-    public void wipe_confirmation_ok(string target, string? confirm, string? problem) =>
-        Assert.Equal(problem, ScriptRules.WipeConfirmProblem(target, confirm));
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("bar")]
-    [InlineData("#foo")]
-    public void a_private_arena_wipe_needs_its_name_typed(string? confirm) =>
-        Assert.Contains("foo", ScriptRules.WipeConfirmProblem("foo", confirm));
+    [InlineData("#foo", 100, 2, null, true)]          // a small draft: no typing
+    [InlineData("#foo", 5000, 2, null, false)]        // large
+    [InlineData("#foo", 100, 11, null, false)]        // many pilots
+    [InlineData("#foo", 5000, 2, "foo/game", true)]
+    [InlineData("foo", 10, 0, null, false)]           // the only copy
+    [InlineData("foo", 10, 0, "foo", false)]          // the arena name alone isn't enough
+    [InlineData("foo", 10, 0, "bar/game", false)]
+    [InlineData("foo", 10, 0, " FOO/GAME ", true)]
+    [InlineData("foo", 10, 0, "#foo/game", true)]
+    public void deleting_saved_data_needs_arena_slash_script_typed_unless_a_small_draft(string arena, long bytes, int pilots, string? confirm, bool ok)
+    {
+        var problem = ScriptRules.DeleteConfirmProblem(arena, "game", bytes, pilots, confirm);
+        Assert.Equal(ok, problem is null);
+        if (!ok) Assert.Contains("foo/game", problem);
+    }
 
     // ---- promotion: a draft's script rows follow it to the arena it becomes ----
 

@@ -1363,6 +1363,19 @@ canvas.akfront { justify-self:center; width:min(360px, 100%); image-rendering:pi
 .scripttab-note > p { margin:0; }
 .scripttab-note .msg:empty { display:none; }
 #ownerbox .ownerbox-title { margin:0; font-size:1rem; }
+/* A script's On/Off switch: On is the bright side (the arena privacy switch elsewhere keeps its own look). */
+label.switch.onoff .track { background:#2a2f3f; border-color:#6b7d90; }
+label.switch.onoff .track::after { left:3px; background:#aebcd0; }
+label.switch.onoff input:checked + .track { background:#1d4a5a; border-color:var(--accent); }
+label.switch.onoff input:checked + .track::after { left:23px; background:var(--accent); }
+label.switch.onoff input:disabled + .track { opacity:.5; }
+.scripttab-list { list-style:none; margin:12px 0 0; padding:0; border:1px solid var(--line); border-radius:3px; }
+.scripttab-list li { display:flex; align-items:center; gap:12px; padding:8px 12px; border-top:1px solid var(--line); }
+.scripttab-list li:first-child { border-top:0; }
+.scripttab-list li.on { background:var(--panel2); }
+.scripttab-list .grow { flex:1; }
+.scripttab-name { background:none; border:0; color:inherit; font:inherit; font-weight:bold; cursor:pointer; padding:0; min-width:8em; text-align:left; }
+.scripttab-add { display:flex; gap:8px; margin:8px 0; }
 .scripttab-status { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:12px 0; padding:10px 12px; background:var(--panel2); border:1px solid var(--line); border-radius:3px; }
 .scripttab-status .grow, .scripttab-bar .grow { flex:1 1 12em; min-width:0; }
 .scripttab-pill { padding:2px 10px; border-radius:99px; font-weight:700; font-size:.85rem; }

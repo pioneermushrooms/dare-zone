@@ -34,19 +34,15 @@ test("resolved name: an arena built from its draft is shown and wiped as the dra
   assert.match(T.draftNote("foo", { arena: "#foo" }), /built from its draft #foo.*this is #foo's script.*\?publish/);
   assert.equal(T.draftNote("foo", { arena: "foo" }), "");
   assert.equal(T.draftNote("#foo", { arena: "#foo" }), "");
-  assert.equal(T.wipeNeedsConfirm(T.resolvedName("foo", { arena: "#foo" })), false);
-  assert.equal(T.wipeNeedsConfirm(T.resolvedName("foo", { arena: "foo" })), true);
 });
-test("publicNote: the owner is pointed at the switch, a co-mod at the owner, a zone arena is only readable", () => {
+test("publicNote: the switch runs a script in public, editing is elsewhere, never 'only drafts or private arenas'", () => {
   const own = T.publicNote("foo", { canPrivacy: true });
-  assert.match(own, /public: it runs only a published copy of its script, and it's read-only here/);
-  assert.match(own, /make the arena private with the switch below, then type \?script publish there/);
-  assert.match(own, /back to public when you're done; an unpublished script stops then/);
-  assert.doesNotMatch(own, /\?draft/); // an existing arena can't get a draft: never suggest one
-  assert.match(T.publicNote("foo", { canPrivacy: false, owner: "Ann" }), /ask the owner \(Ann\) to make it private/);
-  assert.match(T.publicNote("foo", {}), /ask the owner to make it private/);
-  assert.match(T.publicNote("turf", { zoneArena: true }), /Scripts don't run in zone arenas\. You can read turf's game\.lua, the examples and the reference/);
-  assert.doesNotMatch(T.publicNote("turf", { zoneArena: true, canPrivacy: false }), /private/);
+  assert.match(own, /Each script runs here while its switch is On\. Switching one On publishes the copy shown/);
+  assert.match(own, /make the arena private on Overview/);
+  assert.doesNotMatch(own, /switch below/);
+  assert.doesNotMatch(own, /only (in )?drafts/i);
+  assert.match(T.publicNote("foo", { canPrivacy: false, owner: "Ann" }), /ask the owner \(Ann\)/);
+  assert.match(T.publicNote("turf", { zoneArena: true }), /Scripts don't run in zone arenas\. You can read turf's scripts/);
 });
 test("the zone's answer decides the public view; before it, a public arena without a draft is public", () => {
   const info = { arena: "race", private: false };
@@ -56,18 +52,55 @@ test("the zone's answer decides the public view; before it, a public arena witho
   assert.equal(T.publicView(info, { arena: "#race", publicArena: false }), false);
   assert.equal(T.publicView({ arena: "race", private: true }, { arena: "race" }), false);
 });
-test("noteKind: public view, the owner's private arena (with the switch), nothing for drafts and co-mods", () => {
+test("noteKind: only a live public arena gets a note; the tab has no privacy switch", () => {
   assert.equal(T.noteKind({ arena: "race", private: false, canPrivacy: true }, { arena: "race", publicArena: true }), "public");
-  assert.equal(T.noteKind({ arena: "race", private: true, canPrivacy: true }, { arena: "race" }), "private");
-  assert.equal(T.noteKind({ arena: "race", private: true, canPrivacy: false }, { arena: "race" }), "");
-  assert.equal(T.noteKind({ arena: "#race", private: false, canPrivacy: false }, { arena: "#race" }), "");
-  assert.equal(T.noteKind({ arena: "race", private: false, hasDraft: true, canPrivacy: true }, { arena: "#race" }), "");
-  assert.match(T.privateNote, /private, so its script runs.*public when you're done testing; the script stops then/);
+  assert.equal(T.noteKind({ arena: "race", private: true, canPrivacy: true }, { arena: "race" }), "");
+  assert.equal(T.noteKind({ arena: "#race", private: false }, { arena: "#race" }), "");
+  assert.equal(T.privacyText, undefined);
+  assert.equal(T.privateNote, undefined);
 });
-test("privacyText says what the arena is now and what the switch does", () => {
-  assert.deepEqual(T.privacyText(false), { label: "Public", note: "Runs only a published script. Switch on to make it private and test a script." });
-  assert.equal(T.privacyText(true).label, "Private");
-  assert.match(T.privacyText(true).note, /its script runs\. Switch off to make it public/);
+test("scriptRows: one row per script, its switch is the server's switchOn, its status says why it isn't running", () => {
+  const rows = T.scriptRows({ scripts: [
+    { name: "game", file: "game.lua", on: true, enabled: true, switchOn: true, why: null },
+    { name: "ladder", file: "scripts/ladder.lua", on: false, enabled: true, switchOn: false, why: "Script ladder changed since it was published" },
+    { name: "old", file: "scripts/old.lua", hasFile: false, why: "Removed: its saved data is kept until it is deleted." },
+    { name: "eco", file: "scripts/eco.lua", switchOn: false, staffLock: { by: "Dare" }, why: "Switched off by staff (Dare)" },
+  ] });
+  assert.deepEqual(rows.map(r => [r.name, r.on, r.removed, r.locked]), [["game", true, false, false], ["ladder", false, false, false], ["old", false, true, false], ["eco", false, false, true]]);
+  assert.equal(T.rowStatus(rows[0]), "Running");
+  assert.match(T.rowStatus(rows[1]), /changed since it was published/);
+  assert.deepEqual(T.scriptRows(null), []);
+});
+test("a co-mod's switch in a public arena is disabled, with why, when switching on would publish", () => {
+  const [pub, unpub, changed] = T.scriptRows({ scripts: [
+    { name: "game", file: "game.lua", on: true, switchOn: true, pin: null },
+    { name: "ladder", file: "scripts/ladder.lua", switchOn: false, pin: "unpublished" },
+    { name: "eco", file: "scripts/eco.lua", switchOn: false, pin: "changed" },
+  ] });
+  assert.equal(unpub.pin, "unpublished");
+  assert.equal(T.switchBlock(pub, "comod", true), null);              // published: a co-mod switches it
+  assert.match(T.switchBlock(unpub, "comod", true), /isn't published.*only the arena's owner/);
+  assert.match(T.switchBlock(changed, "comod", true), /changed since it was published.*only the arena's owner/);
+  assert.equal(T.switchBlock(unpub, "owner", true), null);            // the owner's On publishes
+  assert.equal(T.switchBlock(unpub, "comod", false), null);           // a draft or private arena: no publishing
+  assert.equal(T.switchBlock({ ...changed, on: true }, "comod", true), null); // switching off is never blocked
+  assert.equal(T.scriptRows({ scripts: [{ name: "x", pin: "bogus" }] })[0].pin, null);
+});
+test("the owner confirms before an On publishes a changed copy", () => {
+  const changed = { name: "eco", on: false, pin: "changed" };
+  assert.equal(T.publishConfirm(changed, "owner", true, true), "Publish the arena's current file?");
+  assert.equal(T.publishConfirm(changed, "owner", true, false), null);  // switching off
+  assert.equal(T.publishConfirm({ ...changed, pin: null }, "owner", true, true), null);
+  assert.equal(T.publishConfirm(changed, "owner", false, true), null);  // not a public arena
+  assert.equal(T.publishConfirm(changed, "comod", true, true), null);   // a co-mod's switch is disabled instead
+});
+test("newScriptProblem and fileOf", () => {
+  assert.equal(T.newScriptProblem("ladder", ["game"], 8), null);
+  assert.match(T.newScriptProblem("Ladder", [], 8), /lowercase/);
+  assert.match(T.newScriptProblem("game", ["game"], 8), /already/);
+  assert.match(T.newScriptProblem("x", ["a", "b"], 2), /at most 2/);
+  assert.equal(T.fileOf("game"), "game.lua");
+  assert.equal(T.fileOf("ladder"), "scripts/ladder.lua");
 });
 test("examples: 'Use this' where you can save, 'Read' where you can't", () => {
   assert.equal(T.exampleButton(false), "Use this");
@@ -97,6 +130,7 @@ test("errorLine reads 'game.lua line N' only", () => {
   assert.equal(T.errorLine("Not saved: game.lua line 3: unexpected symbol"), 3);
   assert.equal(T.errorLine("busy"), null);
   assert.equal(T.errorLine("line 4"), null);
+  assert.equal(T.errorLine("scripts/ladder.lua line 7: oops"), 7);
   assert.equal(T.errorLine(null), null);
 });
 test("logLines marks errors and keeps text exactly (never parsed as HTML)", () => {
@@ -112,12 +146,15 @@ test("lineRef finds just the 'game.lua line N' part", () => {
   assert.equal(t.slice(a, b), "game.lua line 12");
   assert.equal(T.lineRef("nothing"), null);
 });
-test("sizeText, draftKey, wipeNeedsConfirm", () => {
+test("sizeText, draftKey, deleteConfirmOf", () => {
   assert.equal(T.sizeText(3174), "3.1 KB of 64 KB");
   assert.equal(T.sizeText(0), "0.0 KB of 64 KB");
   assert.equal(T.draftKey("race"), "script-draft:race");
-  assert.equal(T.wipeNeedsConfirm("#race"), false);
-  assert.equal(T.wipeNeedsConfirm("race"), true);
+  assert.equal(T.draftKey("race", "game"), "script-draft:race");
+  assert.equal(T.draftKey("race", "ladder"), "script-draft:race/ladder");
+  assert.equal(T.deleteConfirmOf({ deleteConfirm: "race/ladder" }), "race/ladder");
+  assert.equal(T.deleteConfirmOf({ deleteConfirm: null }), null);
+  assert.equal(T.deleteConfirmOf(null), null);
 });
 test("isPublic: a public arena with no draft; drafts, private arenas and arenas with a draft are not", () => {
   assert.equal(T.isPublic({ arena: "race", private: false }), true);

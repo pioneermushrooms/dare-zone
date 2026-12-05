@@ -55,31 +55,36 @@ public sealed partial class ArenaOwnership
 
     [CommandHelp(
         Targets = CommandTarget.None,
-        Args = "[on | off | reload | publish] | on|off <arena>",
+        Args = "[on|off [script] | reload [script] | publish [script] | order <scripts> | wipe <script> <confirm>] | on|off <arena> [script]",
         Description = """
-            Your arena's script (game.lua). It runs in drafts and private arenas, and in a public arena only as the copy ?publish published.
-            ?script shows whether it runs (and why not), its last error and what it used; on / off switch it (off keeps its saved data);
-            reload reads game.lua again; publish (owner, in a private arena) pins the script so it keeps running when the arena goes public.
-            Owners and co-mods only, in the arena or its draft.
-            Smod and up: ?script off <arena> switches any arena's script off for good, public arenas too (the owner can't undo it);
-            ?script on <arena> lifts that. "<arena>" is the live arena; "#<arena>" its draft.
+            Your arena's scripts: game.lua (the script "game") and scripts/<name>.lua, up to 8, each with its own switch and saved data.
+            They run in drafts and private arenas, and in a public arena as the copy that was published. ?script shows each one;
+            on / off switch one (or all; off keeps its saved data); reload reads it again; publish (owner, in a private arena) pins
+            the scripts so they keep running when the arena goes public; order sets the order events reach them; wipe deletes one
+            script's saved data (owner; type <arena>/<script> to confirm; staff can restore it for 7 days).
+            Smod and up: ?script off <arena> [script] switches scripts off for good, public arenas too (the owner can't undo it);
+            ?script on <arena> [script] lifts that. "<arena>" is the live arena; "#<arena>" its draft.
             """)]
     private void Command_script(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
     {
         if (player.Name is null) return;
-        var (verb, rest) = SplitFirst(parameters);
-        verb = verb.ToLowerInvariant();
+        var words = parameters.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        var verb = words.Count > 0 ? words[0].ToLowerInvariant() : "";
+        var args = words.Skip(1).ToList();
 
-        // ?script off|on <arena>: staff; naming your own draft is just the plain command
-        if (verb is "off" or "on" && rest.Length > 0 && !IsOwnScriptArena(player, rest.Trim()))
+        if (verb is "off" or "on" && args.Count > 0)
         {
-            ScriptStaffSwitch(player, verb == "on", rest.Trim());
-            return;
+            var hereName = ScriptTargetHere(player.Arena).Name;
+            var mine = hereName is not null && player.Flags.Authenticated && Store.RoleIn(hereName, player.Name) is not null;
+            var (staff, arenaWord, scriptWord) = ScriptCommands.OnOffTarget(args, mine ? ScriptNamesOf(hereName!) : null,
+                raw => IsOwnScriptArena(player, raw));
+            if (staff) { ScriptStaffSwitch(player, verb == "on", arenaWord!, scriptWord); return; }
+            args = scriptWord is null ? [] : [scriptWord];
         }
-        if (verb is "off" or "on" && rest.Length > 0) rest = "";
-        if (verb is not ("" or "on" or "off" or "reload" or "publish") || rest.Length > 0)
+        if (verb is not ("" or "on" or "off" or "reload" or "publish" or "order" or "wipe")
+            || verb is "" && args.Count > 0 || verb is "on" or "off" or "reload" or "publish" && args.Count > 1)
         {
-            Reply(player, "Usage: ?script   or   ?script on | off | reload | publish");
+            Reply(player, ScriptCommands.ScriptUsage);
             return;
         }
         if (!player.Flags.Authenticated)
@@ -88,68 +93,146 @@ public sealed partial class ArenaOwnership
             return;
         }
         var here = ScriptTargetHere(player.Arena);
-        if (here.Name is not { } draft)
+        if (here.Name is not { } arena)
         {
-            Reply(player, here.Problem == ScriptProblem.Public
-                ? ScriptRules.PublicRefusal
-                : "Use this in your draft or your private arena.");
+            Reply(player, here.Problem == ScriptProblem.Public ? ScriptRules.PublicRefusal : "Use this in your draft or your arena.");
             return;
         }
-        // publishing pins what runs in public: the owner's, like saving
-        var action = verb == "" ? ScriptAction.Read : verb == "publish" ? ScriptAction.Save : ScriptAction.Switch;
-        if (ScriptRights.Refusal(Store.RoleIn(draft, player.Name), action, turningOn: verb == "on", Store.ScriptStaffLock(draft)) is { } refused)
+        var names = ScriptNamesOf(arena);
+        string? script = verb is "on" or "off" or "reload" or "publish" or "wipe" && args.Count > 0 ? args[0].ToLowerInvariant() : null;
+        if (script is not null && verb != "wipe" && !names.Contains(script))
+        {
+            Reply(player, $"{arena} has no script {script}" + (names.Count > 0 ? $" (it has {string.Join(", ", names)})." : "."));
+            return;
+        }
+        // publishing and wiping are the owner's, like saving
+        var action = verb == "" ? ScriptAction.Read : verb == "publish" ? ScriptAction.Save : verb == "wipe" ? ScriptAction.Wipe : ScriptAction.Switch;
+        var lockOf = script is null ? names.Select(n => Store.ScriptStaffLock(arena, n)).FirstOrDefault(l => l is not null) : Store.ScriptStaffLock(arena, script);
+        if (ScriptRights.Refusal(Store.RoleIn(arena, player.Name), action, turningOn: verb == "on", lockOf) is { } refused)
         {
             Reply(player, refused);
             return;
         }
-        var hasFile = File.Exists(Path.Combine(ArenasDir, draft, ScriptFile));
 
         switch (verb)
         {
             case "":
-                foreach (var line in ScriptStatusLines(draft, hasFile)) Reply(player, Latin1(line));
+                foreach (var line in ScriptStatusLines(arena)) Reply(player, Latin1(line));
                 break;
-            case "on" or "reload" when !hasFile:
-                Reply(player, $"{draft} has no game.lua yet: save one from the arena's script page.");
+            case "on" or "reload" when names.Count == 0:
+                Reply(player, $"{arena} has no script yet: save one from the arena's Script tab.");
                 break;
-            case "on" or "reload" when (verb == "on" || Store.ScriptStateOf(draft).On) && ScriptReloads.TryTake(draft) is { } tooFast:
+            case "on" or "reload" when (verb == "on" || names.Any(n => Store.ScriptStateOf(arena, n).On)) && ScriptReloads.TryTake(arena) is { } tooFast:
                 Reply(player, tooFast);
                 break;
+            case "on" when ScriptKindOf(arena) == ArenaKind.Public
+                           && PublicSwitchOn(arena, script is null ? names : [script], Store.RoleIn(arena, player.Name), player.Name) is { } notOn:
+                Reply(player, Latin1(notOn));
+                break;
             case "on":
-                SetScriptOn(draft, true, player.Name);
-                Reply(player, "Script switched on.");
+                SetScriptOn(arena, true, player.Name, script);
+                Reply(player, script is null ? "Scripts switched on." : $"Script {script} switched on.");
                 break;
             case "off":
-                SetScriptOn(draft, false, player.Name);
-                Reply(player, "Script switched off.");
+                SetScriptOn(arena, false, player.Name, script);
+                Reply(player, (script is null ? "Scripts switched off." : $"Script {script} switched off.") + " Their saved data is kept.");
                 break;
             case "reload":
-                if (!Store.ScriptStateOf(draft).On) { Reply(player, "The script is off: ?script on to run it."); break; }
-                ReloadScript(draft);
-                Reply(player, "Reloading game.lua.");
+                if (script is not null && !Store.ScriptStateOf(arena, script).On) { Reply(player, $"Script {script} is off: ?script on {script} to run it."); break; }
+                ReloadScript(arena, script);
+                Reply(player, script is null ? "Reloading the scripts." : $"Reloading {ScriptRules.FileOf(script)}.");
                 break;
             case "publish":
-                Reply(player, Latin1(PublishPrivateScript(draft, hasFile, player.Name)));
+                foreach (var line in PublishPrivateScripts(arena, script is null ? names : [script], player.Name)) Reply(player, Latin1(line));
+                break;
+            case "order":
+                var (order, problem) = ScriptNames.Reorder(names, args.Select(x => x.ToLowerInvariant()).ToList());
+                if (order is null) { Reply(player, problem!); break; }
+                Store.SetScriptOrder(arena, order);
+                ReloadScriptOrder(arena);
+                Reply(player, $"Events now reach the scripts in this order: {string.Join(", ", order)}.");
+                break;
+            case "wipe":
+                if (script is null) { Reply(player, "Usage: ?script wipe <script> <confirm>"); break; }
+                var size = Store.ScriptDataSizeOf(arena, script);
+                if (size.Bytes == 0) { Reply(player, $"Script {script} has no saved data in {arena}."); break; }
+                if (ScriptCommands.WipeInGameProblem(arena, script, size.Bytes, size.Pilots, args.Count > 1 ? args[1] : null) is { } ask)
+                {
+                    Reply(player, Latin1(ask));
+                    break;
+                }
+                DeleteScriptData(arena, script, player.Name);
+                Reply(player, $"Saved data of script {script} deleted. Staff can restore it within 7 days if that was a mistake.");
                 break;
         }
     }
 
     /// <summary>
-    /// ?script publish in a private arena (one with no draft, tested in place): the same check as ?publish (on, not staff-locked, it
-    /// compiles), then the zone records its hash, so the script keeps running when the arena is made public.
+    /// Switching scripts on in a public arena: a published copy just switches on; the owner's On publishes the copy the arena has
+    /// (it must compile) so it runs. Null when every one may go on (and is pinned where needed), else why not (nothing changed).
     /// </summary>
-    private string PublishPrivateScript(string arena, bool hasFile, string by)
+    /// <summary>Whether <see cref="PublicSwitchOn"/> would compile any of these scripts (the web takes its checker slot only then).</summary>
+    internal bool PublicSwitchNeedsCheck(string arena, IReadOnlyList<string> scripts, string? role) =>
+        scripts.Any(name =>
+        {
+            var file = ScriptRules.FileOf(name);
+            return ScriptRules.PublicSwitchNeedsCheck(role, Store.PublishedScript(arena, name)?.Sha256,
+                ReadScript(Path.Combine(ArenasDir, arena, file), file, out _));
+        });
+
+    internal string? PublicSwitchOn(string arena, IReadOnlyList<string> scripts, string? role, string by)
     {
-        var isPrivate = !DraftRules.IsDraft(arena) && Store.IsPrivate(arena);
-        var item = isPrivate && hasFile ? ScriptsForPublish(arena).FirstOrDefault() : null;
-        var (plan, message) = ScriptCommands.PrivatePublish(arena, isPrivate, item);
-        if (plan is null) return message;
-        ApplyScriptPublish(arena, plan, by);
-        Log(LogLevel.Info, $"{by} published the script of private arena {arena}.");
-        return message;
+        var pins = new List<(string Name, string Hash)>();
+        foreach (var name in scripts)
+        {
+            var file = ScriptRules.FileOf(name);
+            var text = ReadScript(Path.Combine(ArenasDir, arena, file), file, out _);
+            var published = Store.PublishedScript(arena, name)?.Sha256;
+            // compile only for a real pin: an already-published copy (or a co-mod's refused On) needs no sandbox
+            var compileError = ScriptRules.PublicSwitchNeedsCheck(role, published, text) ? ScriptRequests.Check(text!).Message : null;
+            var (pin, problem) = ScriptRules.PublicSwitchOn(role, published, text, compileError);
+            if (problem is not null) return $"Script {name}: {problem}";
+            if (pin) pins.Add((name, ScriptHash.Of(text!)));
+        }
+        foreach (var (name, hash) in pins)
+        {
+            Store.SetPublishedScript(arena, name, hash, by);
+            Log(LogLevel.Info, $"{by} published script {name} of public arena {arena} by switching it on.");
+        }
+        return null;
     }
 
-    /// <summary>True when <paramref name="rawArena"/> names the draft or private arena the pilot is in and has a role in.</summary>
+    /// <summary>The order changed: the running scripts take it at once (no reload). Queued onto the main loop.</summary>
+    private void ReloadScriptOrder(string arenaName) =>
+        _mainloop.QueueMainWorkItem(n =>
+        {
+            if (_arenaManager.FindArena(n) is { } a && _scripts.TryGetValue(a, out var run)) run.Set.SetOrder(ScriptNamesOf(a.BaseName));
+        }, arenaName);
+
+    /// <summary>
+    /// ?script publish in a private arena (one with no draft, tested in place): the same check as ?publish per script (on, not
+    /// staff-locked, it compiles), then the zone records its hash, so the script keeps running when the arena is made public.
+    /// </summary>
+    private List<string> PublishPrivateScripts(string arena, IReadOnlyList<string> scripts, string by)
+    {
+        var isPrivate = !DraftRules.IsDraft(arena) && Store.IsPrivate(arena);
+        var items = isPrivate ? ScriptsForPublish(arena) : [];
+        var lines = new List<string>();
+        if (scripts.Count == 0) scripts = [ScriptRules.DefaultScript]; // "has no game.lua to publish"
+        foreach (var name in scripts)
+        {
+            var (plan, message) = ScriptCommands.PrivatePublish(arena, isPrivate, items.FirstOrDefault(i => i.Name == name), name);
+            if (plan is not null)
+            {
+                ApplyScriptPublish(arena, plan, by);
+                Log(LogLevel.Info, $"{by} published script {name} of private arena {arena}.");
+            }
+            lines.Add(message);
+        }
+        return lines;
+    }
+
+    /// <summary>True when <paramref name="rawArena"/> names the draft or arena the pilot is in and has a role in.</summary>
     private bool IsOwnScriptArena(Player player, string rawArena)
     {
         var mine = ScriptTargetHere(player.Arena).Name;
@@ -161,8 +244,11 @@ public sealed partial class ArenaOwnership
         return string.Equals(ScriptTargetNamed(rawArena).Name, mine, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Staff (cmd_arenaadmin): ?script off <arena> switches any script off and locks it so its owner can't undo it; ?script on <arena> lifts the lock.</summary>
-    private void ScriptStaffSwitch(Player player, bool on, string rawArena)
+    /// <summary>
+    /// Staff (cmd_arenaadmin): ?script off &lt;arena&gt; [script] switches one script, or all of them, off and locks it so its owner can't
+    /// undo it; ?script on &lt;arena&gt; [script] lifts the lock (all locks of the arena without a script).
+    /// </summary>
+    private void ScriptStaffSwitch(Player player, bool on, string rawArena, string? script)
     {
         if (!_capabilityManager.HasCapability(player, AdminCapability))
         {
@@ -175,46 +261,94 @@ public sealed partial class ArenaOwnership
             Reply(player, ScriptProblemText(target.Problem, rawArena));
             return;
         }
-        Store.SetScriptStaffLock(name, on ? null : player.Name!);
-        SetScriptOn(name, on, player.Name!);
-        Reply(player, on ? $"Script of {name} switched on (staff lock lifted)." : $"Script of {name} switched off; its owner can't switch it on until staff do.");
+        if (script is not null && !ScriptNames.IsValid(script)) { Reply(player, $"'{script}' isn't a script name: {ScriptNames.NameRuleText}."); return; }
+        Store.SetScriptStaffLock(name, on ? null : player.Name!, script ?? ArenaStore.AllScripts);
+        SetScriptOn(name, on, player.Name!, script);
+        var what = script is null ? $"Scripts of {name}" : $"Script {script} of {name}";
+        Reply(player, on ? $"{what} switched on (staff lock lifted)." : $"{what} switched off; its owner can't switch it on until staff do. Saved data is kept.");
     }
 
     private static string ScriptProblemText(ScriptProblem problem, string raw) => problem == ScriptProblem.Public
         ? ScriptRules.PublicRefusal
         : $"There is no draft, private or player-owned public arena '{raw}'.";
 
-    /// <summary>The ?script lines: state, last error, time used, handlers and kept memory.</summary>
-    private List<string> ScriptStatusLines(string draft, bool hasFile)
+    /// <summary>The ?script lines: each script's state, last error, time used, handlers and kept memory; removed scripts' saved data.</summary>
+    private List<string> ScriptStatusLines(string arena)
     {
-        var info = ScriptInfo(draft);
         var lines = new List<string>();
-        if (!hasFile) { lines.Add($"{draft}: no game.lua."); return lines; }
-        var state = info.Running ? "ON (running)" : info.State.On ? "on, not running" : "OFF" + (info.State.OffReason is { } why ? $" ({why})" : "");
-        lines.Add($"Script of {draft}: {state}.");
-        if (!DraftRules.IsDraft(draft)) lines.AddRange(PublishedLines(draft, info.Running));
-        if (info.Stats is { } s)
-            lines.Add(string.Create(CultureInfo.InvariantCulture, $"  {s.MsLastSecond:0.0} ms in the last second (limit {Dare.Arenas.Core.Scripting.ArenaScript.MsPerSecond:0}), {s.Handlers} handlers, about {s.MemoryEstimate / 1024.0 / 1024.0:0.0} MB kept, {s.Overruns} overruns in the last minute."));
-        var last = info.Log.LastOrDefault(l => l.StartsWith("load failed:", StringComparison.Ordinal) || l.Contains("error", StringComparison.OrdinalIgnoreCase));
-        lines.Add(last is null ? "  No error." : "  Last error: " + last);
+        var views = ScriptViews(arena);
+        if (views.Count == 0) { lines.Add($"{arena}: no scripts."); return lines; }
+        var isPublic = ScriptKindOf(arena) == ArenaKind.Public;
+        foreach (var v in views)
+        {
+            if (!v.HasFile)
+            {
+                var size = Store.ScriptDataSizeOf(arena, v.Name);
+                lines.Add($"Script {v.Name}: removed; its saved data is kept ({ArenaStore.Kb(size.Bytes)}, {size.Pilots} pilots) until it is wiped.");
+                continue;
+            }
+            var state = v.Running ? "ON (running)" : v.State.On ? "on, not running" : "OFF" + (v.State.OffReason is { } why ? $" ({why})" : "");
+            lines.Add($"Script {v.Name} ({v.File}): {state}.");
+            if (!DraftRules.IsDraft(arena)) lines.AddRange(PublishedLines(arena, v.Name, v.Running, isPublic));
+            if (v.Stats is { } s)
+                lines.Add(string.Create(CultureInfo.InvariantCulture, $"  {s.MsLastSecond:0.0} ms in the last second (the arena's limit {Dare.Arenas.Core.Scripting.ArenaScript.MsPerSecond:0}), {s.Handlers} handlers, about {s.MemoryEstimate / 1024.0 / 1024.0:0.0} MB kept, {s.Overruns} overruns in the last minute."));
+            var last = v.Log.LastOrDefault(l => l.StartsWith("load failed:", StringComparison.Ordinal) || l.Contains("error", StringComparison.OrdinalIgnoreCase));
+            lines.Add(last is null ? "  No error." : "  Last error: " + last);
+        }
         return lines;
     }
 
-    /// <summary>For a private or public arena: who published its script and when (or that it isn't published), and in a public arena why it doesn't run.</summary>
-    private List<string> PublishedLines(string arena, bool running)
+    /// <summary>For a private or public arena: who published the script and when (or that it isn't published), and in a public arena why it doesn't run.</summary>
+    private List<string> PublishedLines(string arena, string script, bool running, bool isPublic)
     {
         var lines = new List<string>();
-        var rec = Store.PublishedScript(arena, ScriptRules.DefaultScript);
-        var isPublic = ScriptKindOf(arena) == ArenaKind.Public;
+        var rec = Store.PublishedScript(arena, script);
         lines.Add(rec is null
             ? isPublic ? "  Not published: it doesn't run in public." : "  Not published (?script publish keeps it running if the arena goes public)."
             : $"  Published by {rec.By}, {When(rec.At)}.");
         if (!isPublic || running) return lines;
-        var source = ReadScript(Path.Combine(ArenasDir, arena, ScriptFile), out _);
+        var file = ScriptRules.FileOf(script);
+        var source = ReadScript(Path.Combine(ArenasDir, arena, file), file, out _);
         if (source is null) return lines;
-        var decision = ScriptRules.Decide(ArenaKind.Public, PublicRunFactsOf(arena, source));
-        if (!decision.Runs) lines.Add("  " + ScriptRules.BlockText(decision.Block, ScriptRules.DefaultScript));
+        var decision = ScriptRules.Decide(ArenaKind.Public, PublicRunFactsOf(arena, script, source));
+        if (!decision.Runs) lines.Add("  " + ScriptRules.BlockText(decision.Block, script));
         return lines;
+    }
+
+    [CommandHelp(
+        Targets = CommandTarget.None,
+        Args = "<arena> [script] | <copy number>",
+        Description = """
+            Staff: the kept copies of a script's saved data (deleted data is kept 7 days, and each script's data is copied once a day
+            and kept 7 days). ?scriptrestore <arena> [script] lists them; ?scriptrestore <copy number> puts that copy back (the data it
+            replaces is kept as a copy too). A restore over the script's or the arena's caps is refused with the sizes.
+            """)]
+    private void Command_scriptrestore(ReadOnlySpan<char> commandName, ReadOnlySpan<char> parameters, Player player, ITarget target)
+    {
+        if (player.Name is null) return;
+        if (!_capabilityManager.HasCapability(player, AdminCapability))
+        {
+            Reply(player, "Only zone staff (smod and up) can use ?scriptrestore.");
+            return;
+        }
+        var words = parameters.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 1 && long.TryParse(words[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        {
+            var copy = Store.ScriptDataCopyById(id);
+            var result = Store.RestoreScriptData(id, player.Name);
+            if (result.Ok && copy is not null) ScriptDataRestored(copy.Arena, copy.Script);
+            Log(LogLevel.Info, $"{player.Name} ?scriptrestore {id}: {result.Message}");
+            Reply(player, Latin1(result.Message));
+            return;
+        }
+        if (words.Length is < 1 or > 2) { Reply(player, "Usage: ?scriptrestore <arena> [script]   or   ?scriptrestore <copy number>"); return; }
+        var resolved = ScriptTargetForStaff(words[0]);
+        var arena = resolved.Name ?? words[0];
+        var copies = Store.ScriptDataCopies(arena, words.Length > 1 ? words[1].ToLowerInvariant() : null);
+        if (copies.Count == 0) { Reply(player, $"No kept copies for {arena}."); return; }
+        foreach (var c in copies.Take(15))
+            Reply(player, Latin1($"  #{c.Id} {c.Script}: {c.Kind} by {c.By}, {When(c.At)}, {ArenaStore.Kb(c.Bytes)}, {c.Pilots} pilots"));
+        Reply(player, "?scriptrestore <number> puts one back.");
     }
 
     [CommandHelp(
@@ -265,11 +399,12 @@ public sealed partial class ArenaOwnership
             Reply(player, raw.Length > 0 ? ScriptProblemText(resolved.Problem, raw) : "Usage: ?scriptinfo <arena>  (or use it inside a draft or a private arena)");
             return;
         }
-        var hasFile = File.Exists(Path.Combine(ArenasDir, draft, ScriptFile));
         // Log lines and load errors carry script text: Latin1 also turns any control character into '?'.
-        foreach (var line in ScriptStatusLines(draft, hasFile)) Reply(player, Latin1(line));
-        var log = ScriptInfo(draft).Log;
-        if (log.Count == 0) { Reply(player, "  (log is empty)"); return; }
-        foreach (var l in log.TakeLast(ScriptInfoLogLines)) Reply(player, Latin1("  " + (l.Length > 180 ? l[..180] : l)));
+        foreach (var line in ScriptStatusLines(draft)) Reply(player, Latin1(line));
+        foreach (var v in ScriptViews(draft).Where(v => v.Log.Count > 0))
+        {
+            Reply(player, $"  {v.Name} log:");
+            foreach (var l in v.Log.TakeLast(ScriptInfoLogLines)) Reply(player, Latin1("  " + (l.Length > 180 ? l[..180] : l)));
+        }
     }
 }

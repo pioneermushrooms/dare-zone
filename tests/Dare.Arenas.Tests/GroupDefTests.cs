@@ -33,6 +33,9 @@ public class GroupDefTests
         Assert.Contains("cmd_publicscripts", Caps("arenaadmin"));
         Assert.DoesNotContain("cmd_publicscripts", Caps("arenaowner"));
         Assert.DoesNotContain("cmd_publicscripts", Caps("arenastaff"));
+        Assert.Contains("cmd_scriptrestore", Caps("arenaadmin")); // restoring a kept copy of saved data is staff's
+        Assert.DoesNotContain("cmd_scriptrestore", Caps("arenaowner"));
+        Assert.DoesNotContain("cmd_scriptrestore", Caps("arenastaff"));
     }
 
     /// <summary>

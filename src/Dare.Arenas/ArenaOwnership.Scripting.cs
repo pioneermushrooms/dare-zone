@@ -73,11 +73,11 @@ public sealed partial class ArenaOwnership
 
     private void DeliverScriptEvent(Arena arena, GameEvent ev)
     {
-        if (!HasScript(arena) || !_scripts.TryGetValue(arena, out var run) || !run.Script.On) return; // stopped meanwhile
+        if (!HasScript(arena) || !_scripts.TryGetValue(arena, out var run) || !run.Set.AnyOn) return; // stopped meanwhile
         var here = PlayersIn(arena, ships: false);
         // Authenticated was captured with the event, so a pilot who has left since (pilot.left) is still judged as they were.
         var resolved = ev.MapPilots(p => p with { PersonId = p.Authenticated ? PersonOf(here.FirstOrDefault(x => x.Id == p.Id && x.Name == p.Name), p.Name) : null });
-        try { run.Script.Raise(resolved); }
+        try { run.Set.Raise(resolved); } // every running script, in the arena's order
         catch (Exception ex) { Log(LogLevel.Error, $"{{{arena.Name}}} Script: {ev.Name} failed ({ex.GetType().Name}): {ex.Message}"); }
     }
 
