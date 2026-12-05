@@ -107,20 +107,21 @@ public sealed class ScriptRulesTests : IDisposable
     }
 
     [Theory]
-    [InlineData("#foo", null, null)]       // a draft: no confirmation
-    [InlineData("#foo", "", null)]
-    [InlineData("foo", "foo", null)]
-    [InlineData("foo", " FOO ", null)]
-    public void wipe_confirmation_ok(string target, string? confirm, string? problem) =>
-        Assert.Equal(problem, ScriptRules.WipeConfirmProblem(target, confirm));
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("bar")]
-    [InlineData("#foo")]
-    public void a_private_arena_wipe_needs_its_name_typed(string? confirm) =>
-        Assert.Contains("foo", ScriptRules.WipeConfirmProblem("foo", confirm));
+    [InlineData("#foo", 100, 2, null, true)]          // a small draft: no typing
+    [InlineData("#foo", 5000, 2, null, false)]        // large
+    [InlineData("#foo", 100, 11, null, false)]        // many pilots
+    [InlineData("#foo", 5000, 2, "foo/game", true)]
+    [InlineData("foo", 10, 0, null, false)]           // the only copy
+    [InlineData("foo", 10, 0, "foo", false)]          // the arena name alone isn't enough
+    [InlineData("foo", 10, 0, "bar/game", false)]
+    [InlineData("foo", 10, 0, " FOO/GAME ", true)]
+    [InlineData("foo", 10, 0, "#foo/game", true)]
+    public void deleting_saved_data_needs_arena_slash_script_typed_unless_a_small_draft(string arena, long bytes, int pilots, string? confirm, bool ok)
+    {
+        var problem = ScriptRules.DeleteConfirmProblem(arena, "game", bytes, pilots, confirm);
+        Assert.Equal(ok, problem is null);
+        if (!ok) Assert.Contains("foo/game", problem);
+    }
 
     // ---- promotion: a draft's script rows follow it to the arena it becomes ----
 

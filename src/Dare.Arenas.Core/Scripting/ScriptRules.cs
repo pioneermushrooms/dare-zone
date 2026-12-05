@@ -132,15 +132,26 @@ public static class ScriptRules
         return new(record, keep, remove, refused);
     }
 
+    /// <summary>Deleting more than this, or data of more pilots than <see cref="DeleteTypePilots"/>, needs the name typed even in a draft.</summary>
+    public const int DeleteTypeBytes = 4 * 1024, DeleteTypePilots = 10;
+
+    /// <summary>What the owner types to delete a script's data: "&lt;arena&gt;/&lt;script&gt;" (the arena's public name, so it is always part of it).</summary>
+    public static string DeleteConfirmText(string arena, string script) => $"{DraftRules.PublicOf(arena)}/{script}";
+
     /// <summary>
-    /// Wiping a draft's saved data needs nothing more; wiping a private arena's (its real data: there is no other copy) needs the
-    /// arena's name typed. Null when it may go ahead.
+    /// Deleting a script's saved data needs "&lt;arena&gt;/&lt;script&gt;" typed when the data is the only copy (a live or private arena)
+    /// or large (over 4 KB or more than 10 pilots). A small draft's data needs only a confirm.
     /// </summary>
-    public static string? WipeConfirmProblem(string target, string? confirm)
+    public static bool DeleteNeedsTyping(string arena, long bytes, int pilots) =>
+        !DraftRules.IsDraft(arena) || bytes > DeleteTypeBytes || pilots > DeleteTypePilots;
+
+    /// <summary>Null when the delete may go ahead, else what to type (and what goes).</summary>
+    public static string? DeleteConfirmProblem(string arena, string script, long bytes, int pilots, string? confirm)
     {
-        if (DraftRules.IsDraft(target)) return null;
-        return string.Equals((confirm ?? "").Trim(), target, StringComparison.OrdinalIgnoreCase)
-            ? null
-            : $"This deletes the real saved data of {target}. Type {target} to confirm (send {{\"arena\", \"confirm\": \"{target}\"}}).";
+        if (!DeleteNeedsTyping(arena, bytes, pilots)) return null;
+        var want = DeleteConfirmText(arena, script);
+        var typed = (confirm ?? "").Trim();
+        if (string.Equals(typed, want, StringComparison.OrdinalIgnoreCase) || string.Equals(typed, "#" + want, StringComparison.OrdinalIgnoreCase)) return null;
+        return $"This deletes the saved data of script {script} in {arena} ({ArenaStore.Kb(bytes)}, {pilots} pilot{(pilots == 1 ? "" : "s")}). Type {want} to confirm.";
     }
 }
