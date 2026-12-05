@@ -251,11 +251,11 @@ test("Fly in Foundation goes to the busiest open arena, or the arena list when n
     { value: "#training2", name: "#training2", players: 40, mine: false },
     { value: "#mine", name: "#mine", players: null, mine: true },
   ];
-  assert.equal(Tutorial.flyUrl(rows), "/?arena=duel&enter=1");
-  assert.equal(Tutorial.flyUrl([{ value: "", name: "public", players: 2, mine: false }]), "/?arena=&enter=1");
-  assert.equal(Tutorial.flyUrl([{ value: "#lounge", name: "#lounge", players: 1, mine: false }]), "/?arena=%23lounge&enter=1");
-  assert.equal(Tutorial.flyUrl([{ value: "", name: "public", players: 0, mine: false }]), "/");
-  assert.equal(Tutorial.flyUrl(undefined), "/");
+  assert.equal(Tutorial.flyUrl(rows), "/fly.html?arena=duel&enter=1");
+  assert.equal(Tutorial.flyUrl([{ value: "", name: "public", players: 2, mine: false }]), "/fly.html?arena=&enter=1");
+  assert.equal(Tutorial.flyUrl([{ value: "#lounge", name: "#lounge", players: 1, mine: false }]), "/fly.html?arena=%23lounge&enter=1");
+  assert.equal(Tutorial.flyUrl([{ value: "", name: "public", players: 0, mine: false }]), "/fly.html");
+  assert.equal(Tutorial.flyUrl(undefined), "/fly.html");
 });
 
 test("the training's hint lines read the same as the game sends them", () => {
@@ -424,7 +424,7 @@ test("finished shows the end card; Train again restarts, Fly in Foundation marks
   await tick(); await tick();
   assert.ok(page.fetched.some((f) => f.url === "/arena/api/tutorial/done" && f.init.method === "POST"));
   assert.equal(win.localStorage.getItem(Tutorial.DONE_KEY), "1");
-  assert.deepEqual(page.assigned, ["/?arena=duel&enter=1"]);
+  assert.deepEqual(page.assigned, ["/fly.html?arena=duel&enter=1"]);
 });
 
 test("Skip tutorial marks a guest done in this browser and goes to Play", async () => {
@@ -474,7 +474,7 @@ test("the training's overlays keep clear of the HUD and line up with Vex's box",
 });
 
 test("the home page's enter=1 presses Enter only once tutorial.js can answer whether to train", () => {
-  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../site/index.html"), "utf8");
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../site/fly.html"), "utf8");
   const from = html.indexOf("(function () {\n  var q = new URLSearchParams(location.search);");
   const code = html.slice(from, html.indexOf("})();", from) + 5);
   assert.ok(from > 0 && code.includes('q.get("enter")'));
@@ -482,7 +482,7 @@ test("the home page's enter=1 presses Enter only once tutorial.js can answer whe
   let clicks = 0;
   const button = { disabled: false, click: () => { clicks++; } };
   const ctx = {
-    URLSearchParams, location: { search: "?enter=1", pathname: "/", hash: "" },
+    URLSearchParams, location: { search: "?enter=1", pathname: "/fly.html", hash: "" },
     history: { replaceState() {} },
     document: { getElementById: (id) => (id === "start" ? button : null) },
     setInterval: (fn) => { tick = fn; return 1; }, clearInterval: () => { tick = null; },

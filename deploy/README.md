@@ -142,10 +142,10 @@ Tests: `deploy/test-test-zone.sh`.
 ## Shipping the in-game tutorial
 
 The tutorial spans the zone (plugin and `arenas/#training`), the static site (`tutorial.js`,
-`tutorial.css`, `tutorial-vex.svg`, `index.html`) and the browser client (its `?tutorialclient`
+`tutorial.css`, `tutorial-vex.svg`, `fly.html`) and the browser client (its `?tutorialclient`
 hints). Ship **the zone first, or together with the client and site**: a client or page that
 arrives before the zone sends `?tutorialclient` to a zone that doesn't know it, and the page's
-mentor box waits for hints that never come. `site/index.html` bumps the `start.mjs?v=` cache
+mentor box waits for hints that never come. `site/fly.html` bumps the `start.mjs?v=` cache
 buster with each client change, so browsers fetch the new client once it is deployed.
 
 The browser's offline training also needs the site's `/tutorial/script.json`, `training.lvl` and

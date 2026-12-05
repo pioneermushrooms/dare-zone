@@ -27,6 +27,8 @@
 # - adds the Dare.Arenas.TeamBalance line right after SS.Matchmaking.Modules.TeamVersusStats (once): fairer teams
 # - comments out the core SS.Core.Modules.Quickfix line in conf/Modules.config: Dare.Arenas
 #   answers ?quickfix / ?getsettings and the settings editor's changes itself
+# - comments out the SS.Core.Modules.DirectoryPublisher line in conf/Modules.config: the Foundation zone is hidden,
+#   so it is not announced to the directory servers (zone lists); it still answers on its address
 # - if pluginDir is given (e.g. out/modules/Dare.Arenas), replaces <zone>/bin/modules/Dare.Arenas with it
 set -euo pipefail
 
@@ -247,6 +249,19 @@ if grep -Eq "$QF_RE" "$CONF/Modules.config"; then
   echo "Modules.config: core Quickfix commented out (Dare.Arenas answers ?quickfix)"
 else
   echo "Modules.config: core Quickfix already off"
+fi
+
+# the Foundation zone is hidden (Chris's test zone since 2026-12-05; Wormhole is the public zone): it is not
+# announced to the directory servers, so it drops off every zone list. It keeps running and answers on its address.
+DP_RE='^[[:space:]]*<module[[:space:]]+type="SS\.Core\.Modules\.DirectoryPublisher,[[:space:]]*SS\.Core"[[:space:]]*/>[[:space:]]*$'
+DP_OFF='	<!--<module type="SS.Core.Modules.DirectoryPublisher, SS.Core" />--><!-- Dare: the Foundation zone is hidden, not on the zone lists -->'
+if grep -Eq "$DP_RE" "$CONF/Modules.config"; then
+  tmp=$(mktemp)
+  RE="$DP_RE" awk -v off="$DP_OFF" 'BEGIN { re = ENVIRON["RE"] } $0 ~ re { print off; next } { print }' "$CONF/Modules.config" > "$tmp"
+  cat "$tmp" > "$CONF/Modules.config"; rm -f "$tmp"
+  echo "Modules.config: DirectoryPublisher commented out (the zone is not listed on the directory servers)"
+else
+  echo "Modules.config: DirectoryPublisher already off (the zone is not listed)"
 fi
 
 if grep -qxF 'cmd_passwd' "$CONF/groupdef.dir/default"; then

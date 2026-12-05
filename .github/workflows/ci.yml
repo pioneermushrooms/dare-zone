@@ -41,6 +41,8 @@ jobs:
         run: node --test tests/js/*.test.js
       - name: Deploy guard tests
         run: bash deploy/test-live-guard.sh
+      - name: Zone config tests (apply-local)
+        run: bash deploy/test-apply-local.sh
       - name: Test zone deploy tests
         run: bash deploy/test-test-zone.sh
       - name: Site checks

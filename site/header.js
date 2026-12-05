@@ -12,7 +12,7 @@
   const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
   const KEY = "foundation.header"; // { name, staff, seen } from last time
   const path = location.pathname;
-  const home = path === "/" || path === "/index.html";
+  const home = path === "/fly.html"; // the Foundation zone's play page keeps its own bar and pilot menu
   const bar = document.querySelector("header.bar");
   if (!bar) return;
 
