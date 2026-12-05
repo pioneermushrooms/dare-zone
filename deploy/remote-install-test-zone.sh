@@ -230,7 +230,7 @@ on_err() {
 # ---- 0. preflight -------------------------------------------------------------------------
 step "preflight"
 [ -x "$STAGE/bin/oss-server" ] || die "$STAGE/bin/oss-server is missing or not executable"
-[ -f "$STAGE/play/index.html" ] && [ -f "$STAGE/play/config.json" ] || die "$STAGE/play is incomplete"
+for f in index.html config.json build.json pkg/oss_client_bg.wasm; do [ -s "$STAGE/play/$f" ] || die "$STAGE/play is incomplete (no $f)"; done
 compgen -G "$STAGE/packs/*.zip" >/dev/null || die "$STAGE/packs has no pack zips"
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || die "the gateway needs python3 3.10 or newer"
 command -v caddy >/dev/null || die "no caddy"
@@ -392,7 +392,7 @@ for ((i = 0; i < HEALTH_TRIES; i++)); do
 done
 [ "$healthy" = 1 ] || rollback "$UNIT $(systemctl is-active "$UNIT" || true), $GW_UNIT $(systemctl is-active "$GW_UNIT" || true), pings $(zone_ping), UDP $GATEWAY_PORT $([ -n "$(port_holders udp "$GATEWAY_PORT")" ] && echo listening || echo closed)"
 echo "zone: active, answers pings ($(zone_ping) players); gateway: active, UDP $GATEWAY_PORT listening"
-for path in /play/ /play/config.json; do
+for path in /play/ /play/config.json /play/build.json /play/pkg/oss_client_bg.wasm; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --resolve "$HOST:443:127.0.0.1" "https://$HOST$path" || true)
   echo "https://$HOST$path (from here): $code"
   [ "$code" = 200 ] || rollback "https://$HOST$path answered '$code', not 200"
