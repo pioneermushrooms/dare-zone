@@ -18,8 +18,9 @@
 #                     install only); --no-ship-visual for none
 #   --server DIR      oss-server checkout at the pushed tip of origin/main, with its oss-core beside
 #                     it at oss-core.rev (default $OSS_SERVER_DIR or ~/open-subspace/deploy/oss-server)
-#   --client DIR      oss-client checkout at the pushed tip of origin/main: the example packs
-#                     (default $OSS_CLIENT_DIR or ~/open-subspace/deploy/oss-client)
+#   --client DIR      oss-client checkout at the pushed tip of origin/main: the browser page (built
+#                     with its web/build.sh) and the example packs, with an oss-core beside it at the
+#                     same pin as oss-server's (default $OSS_CLIENT_DIR or ~/open-subspace/deploy/oss-client)
 #   --force-rollback  deploy even if the live test zone has commits this one lacks (lists them first)
 #
 #   TEST_ZONE_PACKS  the example packs offered (folders of oss-client examples/; default
@@ -27,14 +28,14 @@
 #   DEPLOY_HOST      ssh target (default root@5.161.238.245)
 #
 # Refuses: a checkout that is not clean and the pushed tip of main; an oss-core that is not the pinned
-# commit; a commit whose CI did not pass (oss-server and oss-client: test on Linux and Windows, docs,
-# deny; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
+# commit, or oss-server and oss-client pinning different ones; a commit whose CI did not pass
+# (oss-server and oss-client: test on Linux and Windows, docs, deny; oss-client also wasm; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
 # a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a deploy that drops
-# live commits (server or packs) or overwrites files changed by hand; a deploy while another one runs
-# (the same server lock as the Dare deploys).
-# Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm), takes the kit (oss-server
-# deploy/test-zone) and the browser page it pins (fetch-play.sh: subspace-browser-client's release,
-# checked against its SHA-256), copies all of it to /root/test-zone-deploy-<utc ts>/ and runs
+# live commits (server or client) or overwrites files changed by hand; a page whose build.json does not
+# name the clean client commit; a deploy while another one runs (the same server lock as the Dare deploys).
+# Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm) and the browser page with oss-client's
+# web/build.sh (wasm; needs Rust's wasm32-unknown-unknown target and the wasm-bindgen-cli version in
+# oss-client's Cargo.lock), takes the kit (oss-server deploy/test-zone), copies all of it to /root/test-zone-deploy-<utc ts>/ and runs
 # deploy/remote-install-test-zone.sh there, which installs it beside the Dare zone without touching it,
 # health-checks it and rolls back by itself on failure (see that script). Then writes the live record.
 # Rollback by hand: the newest /root/backup-test-zone-* on the server holds what the install replaced
@@ -59,8 +60,11 @@ CHECKS=("test (ubuntu-latest)" "test (windows-latest)" docs deny)
 # Reported, not required: GitHub's macOS runners keep cancelling jobs, so macOS CI is non-blocking for
 # now (product owner, 2026-12-03). The zone runs on Linux. Move it back into CHECKS once they are stable.
 ADVISORY=("test (macos-latest)")
+# oss-client also needs its browser build checked: the page is built from it
+CLIENT_CHECKS=("${CHECKS[@]}" wasm)
 BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
-FETCH_CMD=${TEST_ZONE_FETCH_CMD:-}   # test seam: replaces "bash kit/fetch-play.sh <dir>"
+WEB_TARGET=${TEST_ZONE_WEB_TARGET:-$HOME/.cache/oss-web/target}   # cargo target of the page's wasm build
+PAGE_FILES=(index.html play.mjs transport.mjs pkg/oss_client.js pkg/oss_client_bg.wasm build.json)
 GUARD_BRANCHES=main
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -106,17 +110,25 @@ guard_need_by
 [[ $TZ_HOST =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || guard_die "--host '$TZ_HOST' is not a plain host name"
 case $TZ_NAME in *[\;\[\]\\]* | '') guard_die "--name: not empty, and no ; [ ] or \\" ;; esac
 [ -f "$SERVER/deploy/test-zone/prepare-zone.sh" ] || { echo "DEPLOY REFUSED: $SERVER is not an oss-server checkout with deploy/test-zone" >&2; exit 1; }
-[ -d "$CLIENT/examples" ] || { echo "DEPLOY REFUSED: $CLIENT is not an oss-client checkout (no examples/)" >&2; exit 1; }
+[ -d "$CLIENT/examples" ] && [ -f "$CLIENT/web/build.sh" ] || { echo "DEPLOY REFUSED: $CLIENT is not an oss-client checkout with examples/ and web/build.sh" >&2; exit 1; }
 SERVER=$(cd "$SERVER" && pwd); CLIENT=$(cd "$CLIENT" && pwd)
 CORE=$(cd "$SERVER/.." && pwd)/oss-core
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 
-echo "== checks: packs ($CLIENT)"
-guard_check_tree "$CLIENT" origin examples
-check_ci "${CHECKS[@]}"
+echo "== checks: oss-client: the page and the packs ($CLIENT)"
+guard_check_tree "$CLIENT" origin examples web crates assets Cargo.toml Cargo.lock
+check_ci "${CLIENT_CHECKS[@]}"
 advisory_ci
 PACKS_COMMIT=$GUARD_COMMIT PACKS_URL=$GUARD_REPO_URL PACKS_CI=$GUARD_CI
+CLIENT_CORE=$(cd "$CLIENT/.." && pwd)/oss-core
+# the page's build tools: the wasm target and the wasm-bindgen-cli version oss-client's Cargo.lock names
+want_bindgen=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' "$CLIENT/Cargo.lock")
+have_bindgen=$(wasm-bindgen --version 2>/dev/null | awk '{ print $2 }' || true)
+[ -n "$want_bindgen" ] && [ "$have_bindgen" = "$want_bindgen" ] ||
+  guard_die "the page needs wasm-bindgen-cli ${want_bindgen:-?} (have ${have_bindgen:-none}): cargo install wasm-bindgen-cli --version ${want_bindgen:-?}"
+rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown ||
+  guard_die "the page needs Rust's wasm32-unknown-unknown target: rustup target add wasm32-unknown-unknown"
 offered=()
 for p in $PACKS; do
   zip=$CLIENT/examples/$p.zip
@@ -143,19 +155,34 @@ fi
 GUARD_CORE=$want_core
 check_ci "${CHECKS[@]}"
 advisory_ci
-GUARD_CI="oss-server $GUARD_CI; packs (oss-client $PACKS_COMMIT) $PACKS_CI"
+GUARD_CI="oss-server $GUARD_CI; page and packs (oss-client $PACKS_COMMIT) $PACKS_CI"
+# the page builds against the oss-core beside oss-client: the same pin, clean
+client_pin=$(head -1 "$CLIENT/oss-core.rev" 2>/dev/null | tr -d '[:space:]')
+[ "$client_pin" = "$want_core" ] ||
+  guard_die "oss-client pins oss-core ${client_pin:-(no oss-core.rev)}, but oss-server pins $want_core: deploy them once they agree"
+if [ "$CLIENT_CORE" != "$CORE" ]; then
+  { [ "$(git -C "$CLIENT_CORE" rev-parse HEAD 2>/dev/null || echo none)" = "$want_core" ] &&
+    [ -z "$(git -C "$CLIENT_CORE" status --porcelain --untracked-files=no 2>/dev/null)" ]; } ||
+    guard_die "$CLIENT_CORE (beside oss-client) is not a clean checkout of the pinned $want_core"
+fi
 
 # the kit at exactly this commit, and the remote installer
 mkdir -p "$STAGE/kit"
 git -C "$SERVER" archive "$SERVER_COMMIT" deploy/test-zone | tar -x -C "$STAGE/kit" --strip-components 2
 cp "$HERE/remote-install-test-zone.sh" "$STAGE/deploy/"
 
-# config.json for the page (from the kit's template) and deploy.json (what this deploy is made of)
+# config.json for the page (oss-client's web/config.example.json, with what the kit's template says
+# about the zone) and deploy.json (what this deploy is made of)
 mkdir -p "$STAGE/play-config"
-python3 - "$STAGE/kit/play/config.json" "$TZ_HOST" "$TZ_NAME" > "$STAGE/play-config/config.json" <<'PY'
+git -C "$CLIENT" show "$PACKS_COMMIT:web/config.example.json" > "$STAGE/config.example.json"
+python3 - "$STAGE/config.example.json" "$STAGE/kit/play/config.json" "$TZ_HOST" "$TZ_NAME" > "$STAGE/play-config/config.json" <<'PY'
 import json, sys
 c = json.load(open(sys.argv[1]))
-host, name = sys.argv[2], sys.argv[3]
+kit = json.load(open(sys.argv[2]))
+host, name = sys.argv[3], sys.argv[4]
+for k in ("blurb", "security", "arena", "links"):
+    if k in c and k in kit:
+        c[k] = kit[k]
 c["name"] = name
 c["zone"] = f"{host}:5400"
 c["gateway"] = f"https://{host}:4543/play/transport"
@@ -164,9 +191,10 @@ print(json.dumps(c, indent=2))
 PY
 python3 - "$SERVER_COMMIT" "$GUARD_CORE" "$PACKS_COMMIT" "$PACKS_URL" "$TZ_HOST" "${offered[*]:-}" ${VISUALS[@]+"${VISUALS[@]}"} > "$STAGE/play-config/deploy.json" <<'PY'
 import json, sys
-server, core, packs, packs_url, host, offered = sys.argv[1:7]
-print(json.dumps({"oss_server_commit": server, "oss_core_commit": core, "packs_repo": packs_url,
-                  "packs_commit": packs, "packs": offered.split(), "host": host,
+server, core, client, client_url, host, offered = sys.argv[1:7]
+print(json.dumps({"oss_server_commit": server, "oss_core_commit": core,
+                  "client_repo": client_url, "client_commit": client, "page": "oss-client web/build.sh",
+                  "packs_repo": client_url, "packs_commit": client, "packs": offered.split(), "host": host,
                   "ship_visual": sys.argv[7:]}, indent=2))
 PY
 
@@ -180,24 +208,26 @@ if [ "$DRY" = 1 ]; then
 == DRY RUN: nothing was built, downloaded, copied or installed; the server was not contacted.
 oss-server  $SERVER_COMMIT  ($SERVER)
 oss-core    $GUARD_CORE  (pinned; $CORE)
-packs       oss-client $PACKS_COMMIT: ${offered[*]:-none}
+oss-client  $PACKS_COMMIT  ($CLIENT): the page, and the packs ${offered[*]:-none}
 host        https://$TZ_HOST/play/   zone $TZ_HOST:5400 (UDP 5400/5401)   gateway UDP 4543
 by          $GUARD_BY
 
 It would:
  1. build: $build_desc
     and refuse a binary that is not Linux x86-64
- 2. fetch the page: kit/fetch-play.sh (subspace-browser-client release pinned in oss-server
-    $SERVER_COMMIT, checked against its SHA-256), then write config.json and deploy.json (below) into it
+ 2. build the page: CARGO_TARGET_DIR=$WEB_TARGET $CLIENT/web/build.sh <stage>/play
+    (wasm-bindgen ${have_bindgen:-none}), and refuse it unless its build.json names oss-client
+    $PACKS_COMMIT, unmodified; then write config.json and deploy.json (below) into it
  3. read the live record $GUARD_HOST:$RECORD and refuse unless this deploy keeps what is live
-    ($([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if a record exists" || echo "server commit and packs commit")); refuse files changed by hand
+    ($([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if a record exists" || echo "server commit and client commit")); refuse files changed by hand
  4. take the deploy lock $GUARD_HOST:$GUARD_LOCK_FILE (shared with the Dare deploys), check again
  5. copy bin/ kit/ packs/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
     (preflight: DNS, ports, Caddyfile, Dare zone noted; backup to /root/backup-test-zone-<ts>; zone,
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
  7. write the live record $GUARD_HOST:$RECORD (commit $SERVER_COMMIT, by '$GUARD_BY'), release the lock
- 8. public check: https://$TZ_HOST/play/ and /play/DEPLOYED.json name $SERVER_COMMIT
+ 8. public check: https://$TZ_HOST/play/ answers, /play/DEPLOYED.json names $SERVER_COMMIT,
+    /play/build.json names $PACKS_COMMIT, and the wasm is served as application/wasm
 
 ---- play/config.json
 $(cat "$STAGE/play-config/config.json")
@@ -211,7 +241,7 @@ EOF
   exit 0
 fi
 
-# the live record: the deploy must keep what is live (server commit and packs commit)
+# the live record: the deploy must keep what is live (server commit and client commit)
 check_live() {
   if [ "$FIRST" = 1 ]; then
     guard_read_record "$RECORD"
@@ -224,15 +254,15 @@ $GUARD_LIVE_JSON"
   local live_packs
   # shellcheck disable=SC2016  # runs on the server
   live_packs=$(guard_remote bash -c 'cat "$1" 2>/dev/null || true' _ "$PLAY_DIR/deploy.json" |
-    python3 -c 'import json,sys; print(json.load(sys.stdin).get("packs_commit",""))' 2>/dev/null || true)
-  [ -n "$live_packs" ] || { echo "packs: no live packs commit recorded"; return 0; }
+    python3 -c 'import json,sys; d = json.load(sys.stdin); print(d.get("client_commit") or d.get("packs_commit", ""))' 2>/dev/null || true)
+  [ -n "$live_packs" ] || { echo "client: no live client commit recorded"; return 0; }
   git -C "$CLIENT" cat-file -e "$live_packs^{commit}" 2>/dev/null || git -C "$CLIENT" fetch -q origin "$live_packs" 2>/dev/null || true
   if git -C "$CLIENT" merge-base --is-ancestor "$live_packs" "$PACKS_COMMIT" 2>/dev/null; then
-    echo "packs: keep the live oss-client $live_packs"
+    echo "client: keep the live oss-client $live_packs"
   elif [ "$GUARD_FORCE_ROLLBACK" = 1 ]; then
-    echo "WARNING: --force-rollback given; the packs go back from oss-client $live_packs to $PACKS_COMMIT" >&2
+    echo "WARNING: --force-rollback given; the page and packs go back from oss-client $live_packs to $PACKS_COMMIT" >&2
   else
-    guard_die "the live packs come from oss-client $live_packs, which $PACKS_COMMIT does not contain.
+    guard_die "the live page and packs come from oss-client $live_packs, which $PACKS_COMMIT does not contain.
   Deploy from an oss-client main that has it, or pass --force-rollback if going back is intended."
   fi
 }
@@ -253,9 +283,15 @@ file -b "$STAGE/bin/oss-server" | grep -Eq '^ELF 64-bit.*x86-64' || guard_die "t
   guard_die "$SERVER changed during the build"
 [ "$(git -C "$CORE" rev-parse HEAD)" = "$GUARD_CORE" ] || guard_die "$CORE moved during the build"
 
-echo "== page"
-if [ -n "$FETCH_CMD" ]; then bash -c "$FETCH_CMD" _ "$STAGE/play"; else bash "$STAGE/kit/fetch-play.sh" "$STAGE/play"; fi
-[ -s "$STAGE/play/index.html" ] || guard_die "the page has no index.html"
+echo "== page: oss-client $PACKS_COMMIT web/build.sh"
+mkdir -p "$STAGE/play"
+CARGO_TARGET_DIR=$WEB_TARGET bash "$CLIENT/web/build.sh" "$STAGE/play"
+for f in "${PAGE_FILES[@]}"; do [ -s "$STAGE/play/$f" ] || guard_die "the page has no $f"; done
+python3 -c 'import json,sys; b = json.load(open(sys.argv[1])); sys.exit(0 if b.get("commit") == sys.argv[2] and b.get("modified") is False else 1)' \
+  "$STAGE/play/build.json" "$PACKS_COMMIT" ||
+  guard_die "the page's build.json does not name oss-client $PACKS_COMMIT, unmodified: $(cat "$STAGE/play/build.json")"
+{ [ "$(git -C "$CLIENT" rev-parse HEAD)" = "$PACKS_COMMIT" ] && [ -z "$(git -C "$CLIENT" status --porcelain --untracked-files=no)" ]; } ||
+  guard_die "$CLIENT changed during the build"
 cp "$STAGE/play-config/config.json" "$STAGE/play-config/deploy.json" "$STAGE/play/"
 rm -rf "$STAGE/play-config"
 
@@ -287,14 +323,19 @@ if [ "${DEPLOY_PUBLIC_CHECK:-1}" = 1 ]; then
   done
   live=$(curl -s "$base/DEPLOYED.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)
   [ "$live" = "$SERVER_COMMIT" ] || unhealthy="$unhealthy DEPLOYED.json=${live:-unreadable}"
+  page=$(curl -s "$base/build.json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)
+  [ "$page" = "$PACKS_COMMIT" ] || unhealthy="$unhealthy build.json=${page:-unreadable}"
+  wasm=$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$base/pkg/oss_client_bg.wasm")
+  printf '%-60s %s\n' "$base/pkg/oss_client_bg.wasm" "$wasm"
+  [ "$wasm" = "200 application/wasm" ] || unhealthy="$unhealthy oss_client_bg.wasm=$wasm"
   if [ -n "$unhealthy" ]; then
     echo "UNHEALTHY after deploy:$unhealthy" >&2
     echo "Tell the product owner now. What the install replaced is in the newest /root/backup-test-zone-*" >&2
     echo "on the server (remote-install-test-zone.sh printed the restore commands)." >&2
     exit 1
   fi
-  echo "healthy: https://$TZ_HOST/play/ serves oss-server $SERVER_COMMIT"
+  echo "healthy: https://$TZ_HOST/play/ serves oss-server $SERVER_COMMIT and the page of oss-client $PACKS_COMMIT"
 fi
 echo
-echo "Players: browser https://$TZ_HOST/play/ (desktop Chrome or Edge); desktop clients $TZ_HOST:5400."
+echo "Players: browser https://$TZ_HOST/play/ (desktop Chrome, Edge or Firefox); desktop clients $TZ_HOST:5400."
 echo "The zone password (first install): ssh $GUARD_HOST journalctl -u oss-test-zone | grep password="

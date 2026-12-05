@@ -56,8 +56,8 @@ old bot running, so a client change that touches `oss-bot` ships in two steps: c
 `deploy/deploy-test-zone.sh` runs the Open SubSpace template zone ("Wormhole") beside the Dare zone
 on the same server, so the template can be played through the browser. It is built from the
 organisation's repositories, not from this one: oss-server (the zone and its kit,
-`deploy/test-zone/`, runbook `docs/test-zone.md`), its pinned oss-core, and oss-client's example
-packs. This repository only holds the guarded deploy.
+`deploy/test-zone/`, runbook `docs/test-zone.md`), its pinned oss-core, and oss-client (its browser
+build, `web/build.sh`, and its example packs). This repository only holds the guarded deploy.
 
 | | Dare zone | Test zone |
 |---|---|---|
@@ -67,7 +67,7 @@ packs. This repository only holds the guarded deploy.
 | page | `https://subspacefoundation.com/play/` | `https://<host>/play/` (default host `wormhole.subspacefoundation.com`) |
 | files | `/opt/subspace`, `/var/www/foundation` | `/opt/oss-test-zone`, `/var/lib/oss-test-zone`, `/var/www/oss-test-zone` |
 | Caddy | the `subspacefoundation.com` block | its own block between `# BEGIN oss-test-zone` and `# END oss-test-zone` |
-| live record | `/DEPLOYED.json`, `/play/DEPLOYED.json` | `https://<host>/play/DEPLOYED.json` (+ `deploy.json`: core, packs) |
+| live record | `/DEPLOYED.json`, `/play/DEPLOYED.json` | `https://<host>/play/DEPLOYED.json` (+ `deploy.json`: core, client, packs; `build.json`: the page's commit) |
 
 The install never touches the Dare zone: it refuses a port another service holds, changes no line of
 the Caddyfile outside its own block (checked before installing), and at the end requires the Dare
@@ -82,7 +82,8 @@ deploy share the one deploy lock.
   for Caddy. Leave TCP 5400 closed.
 
 **Checkouts.** Like the client's, the deploy builds from checkouts at the pushed tip of `main`, kept
-apart from anyone's working tree (oss-core beside oss-server, at the commit in `oss-core.rev`):
+apart from anyone's working tree (oss-core beside oss-server and oss-client, at the commit in
+`oss-core.rev`; both must pin the same one):
 ```bash
 git -C ~/open-subspace/oss-server worktree add --detach ~/open-subspace/deploy/oss-server origin/main
 git -C ~/open-subspace/oss-core worktree add --detach ~/open-subspace/deploy/oss-core "$(head -1 ~/open-subspace/deploy/oss-server/oss-core.rev)"
@@ -95,23 +96,26 @@ Later: `git fetch origin && git switch --detach origin/main` in each (oss-core: 
 deploy/deploy-test-zone.sh --by '<label>' --dry-run
 deploy/deploy-test-zone.sh --by '<label>' --first-deploy     # the first time only; afterwards without it
 ```
-`--dry-run` runs every local check (checkouts, pin, CI, pack hashes) and prints what it would build,
+`--dry-run` runs every local check (checkouts, pins, CI, pack hashes, the page's build tools) and prints what it would build,
 the `config.json`, the Caddy block and both units; it builds and downloads nothing and does not
 contact the server. The deploy refuses the same things as the others (not the pushed tip of main,
-CI not green on that exact commit for oss-server and for oss-client (macOS is reported but not
+CI not green on that exact commit for oss-server and for oss-client (oss-client also its `wasm` job; macOS is reported but not
 required for now: GitHub's macOS runners keep cancelling jobs), a pack zip whose SHA-256 is not
 the one in oss-client's `examples/README.md`, dropping live commits or files changed by hand). It
 builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
-`~/.cache/oss-linux/`), takes the page that oss-server's kit pins (`fetch-play.sh`:
-subspace-browser-client's release, checked against its SHA-256; oss-client has no browser build
-yet), and offers Arena Clock, Chimes, Voice Menu, Big Ship, Kill Streak and Lighting. The first
+`~/.cache/oss-linux/`), builds the browser page with oss-client's `web/build.sh` (wasm; needs
+`rustup target add wasm32-unknown-unknown` and the `wasm-bindgen-cli` version in oss-client's
+`Cargo.lock`; target kept in `~/.cache/oss-web/`) and refuses it unless its `build.json` names that
+clean oss-client commit, and offers Arena Clock, Chimes, Voice Menu, Big Ship, Kill Streak and
+Lighting. The first
 install also sets `--ship-visual "Javelin 28 example.big-ship:1"` and `--name Wormhole`; later
 deploys keep the zone's settings, passwords and data and only update the binary, page, gateway and
 offered packs.
 
-**Players:** browser `https://<host>/play/` (desktop Chrome or Edge); desktop clients `<host>:5400`.
-Everyone logs in with the zone password: `journalctl -u oss-test-zone | grep password=` on the
-server. The browser page is the classic-protocol client, so browser players fly without packs.
+**Players:** browser `https://<host>/play/` (desktop Chrome, Edge or Firefox); desktop clients
+`<host>:5400`. Everyone logs in with the zone password: `journalctl -u oss-test-zone | grep password=`
+on the server. The browser page is oss-client's own build: it loads the packs but not their scripts
+and has no sound yet, so in the browser only packs without a script (Big Ship, Lighting) show.
 
 **Rollback:** a failed install rolls itself back (previous binary, page, gateway, units, Caddyfile;
 on a first install it removes both units and the block and keeps only `/var/lib/oss-test-zone`). By
