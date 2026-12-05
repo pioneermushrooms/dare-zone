@@ -159,7 +159,7 @@ what it does and which numbers to change. **Reference** lists every function and
 and the limits. **Saved data** at the bottom wipes what the script has saved: in a private arena you
 type the arena's name to confirm (it is the only copy). Co-mods see the same tab read-only: they can
 read the script and the log and switch it on and off, but not save, use examples or wipe. **A public
-arena** (one with no draft) shows its `game.lua` read-only with *Not running*: the examples say *Read* and show
+arena** (one with no draft) shows its `game.lua` read-only, *Running* only for a published copy that runs (otherwise *Not running*): the examples say *Read* and show
 an example in the editor (*Show game.lua again* puts the arena's own back), and the reference is there too. Its
 owner gets the **privacy switch** right in the tab (the same switch as Overview's *Privacy*): switch it to
 private and the editor opens for saving; switch it back to public when you're done. A co-mod is told to ask

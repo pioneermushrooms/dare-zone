@@ -67,6 +67,12 @@ public sealed partial class ArenaStore
         lock (_gate) Run("DELETE FROM arena_script_published WHERE arena = $a AND script = $s", ("$a", arena), ("$s", script));
     }
 
+    /// <summary>
+    /// Inside the caller's transaction: the name's publish records go when its arena is archived (discard, staff, idle; the folder
+    /// moves away) or a new arena takes the name, so a reused name never inherits another arena's pins. Saved data is untouched.
+    /// </summary>
+    private void ForgetPublishedScripts(string arena) => Run("DELETE FROM arena_script_published WHERE arena = $a", ("$a", arena));
+
     /// <summary>The staff flip of PublicScripts made while the zone ran (kept across restarts), or null when staff haven't flipped it (the config decides).</summary>
     public bool? PublicScriptsSwitch()
     {

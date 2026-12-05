@@ -139,7 +139,23 @@ public sealed partial class ArenaOwnership
         Store.ScriptStateOf(baseName).On,
         Store.ScriptStaffLock(baseName),
         PublicScriptsOn,
-        _accounts?.RankedPlaylist(baseName) is not null);
+        RankedArenas.IsRanked(baseName, _accounts is { } accounts ? accounts.RankedPlaylist : null, QueueArenas));
+
+    private Dictionary<string, string>? _queueArenas;
+
+    /// <summary>The matchmaking queues' arenas (ArenaBaseName → playlist), read once from TeamVersusMatch.conf: ranked like ranked_arenas.</summary>
+    private Dictionary<string, string> QueueArenas
+    {
+        get
+        {
+            if (_queueArenas is null)
+            {
+                try { _queueArenas = MatchmakingStats.ReadArenaPlaylists(_configManager); }
+                catch (Exception ex) { Log(LogLevel.Warn, $"Scripts: can't read the matchmaking queues ({ex.Message}); trying again next time."); return []; }
+            }
+            return _queueArenas;
+        }
+    }
 
     /// <summary>The public run rule stopped the script: log it and tell the owner and co-mods in the arena why, once per reason and file.</summary>
     private void ScriptBlocked(Arena arena, ScriptRun run, ScriptBlock block, string source)

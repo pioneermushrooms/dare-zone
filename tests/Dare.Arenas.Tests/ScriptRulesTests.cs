@@ -3,7 +3,7 @@ using Dare.Arenas.Core.Scripting;
 
 namespace Dare.Arenas.Tests;
 
-// Where a script runs (drafts and private arenas, never public ones), which arena a script request means, and the wipe confirmation.
+// Where a script runs (drafts and private arenas; public ones only as published: PublicScriptsTests), which arena a script request means, and the wipe confirmation.
 public sealed class ScriptRulesTests : IDisposable
 {
     private readonly string _db = Path.Combine(Path.GetTempPath(), $"dare-scriptrules-{Guid.NewGuid():N}.db");
@@ -18,15 +18,6 @@ public sealed class ScriptRulesTests : IDisposable
         foreach (var f in new[] { _db, _db + "-wal", _db + "-shm" })
             try { File.Delete(f); } catch { }
     }
-
-    [Theory]
-    [InlineData(true, true, false, true)]    // a known draft
-    [InlineData(true, false, false, false)]  // "#anything" nobody owns
-    [InlineData(true, false, true, false)]
-    [InlineData(false, false, true, true)]   // a private arena
-    [InlineData(false, false, false, false)] // a public arena
-    public void may_run(bool isDraft, bool draftKnown, bool isPrivate, bool expected) =>
-        Assert.Equal(expected, ScriptRules.MayRun(isDraft, draftKnown, isPrivate));
 
     private static ScriptTarget Resolve(string? raw, bool draft, bool arena, bool priv) =>
         ScriptRules.Resolve(raw, d => draft, a => arena, a => priv);
@@ -52,7 +43,7 @@ public sealed class ScriptRulesTests : IDisposable
         var t = Resolve("foo", draft: false, arena: true, priv: false);
         Assert.Null(t.Name);
         Assert.Equal(ScriptProblem.Public, t.Problem);
-        Assert.Equal("Scripts run in drafts and private arenas only (make the arena private to test a script).", ScriptRules.PublicRefusal);
+        Assert.Equal("A public arena's script can't be changed here: it runs only as published. Change it in the arena's draft and ?publish, or make the arena private to edit it.", ScriptRules.PublicRefusal);
     }
 
     [Fact]
@@ -163,8 +154,9 @@ public sealed class ScriptRulesTests : IDisposable
 
         // a promoted draft is a plain private arena, and a private arena runs its script
         Assert.True(_s.IsPrivate("race"));
-        Assert.True(ScriptRules.MayRun(isDraft: false, draftKnown: false, isPrivate: _s.IsPrivate("race")));
-        Assert.False(ScriptRules.MayRun(isDraft: true, draftKnown: _s.Draft("#race") is { Status: not DraftStatus.Archived }, isPrivate: false));
+        Assert.Equal(ArenaKind.Private, ScriptRules.KindOf(isDraft: false, draftKnown: false, isPrivate: _s.IsPrivate("race")));
+        Assert.Equal(ArenaKind.None, ScriptRules.KindOf(isDraft: true, draftKnown: _s.Draft("#race") is { Status: not DraftStatus.Archived }, isPrivate: false));
+        Assert.True(ScriptRules.Decide(ArenaKind.Private, new PublicRunFacts(null, "h", true, null, true, false)).Runs);
     }
 
     [Fact]

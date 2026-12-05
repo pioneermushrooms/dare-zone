@@ -9,7 +9,8 @@ namespace Dare.Arenas;
 // ---------------------------------------------------------------------------------------------
 // An arena's script (/api/arena/script...): game.lua in a draft or a private arena. The arena is "#foo" (the draft), or "foo":
 // the draft "#foo" if the player has one, else the private arena "foo". A public arena's script can be read (GET, with
-// "publicArena": true) but not saved, switched or wiped there: scripts don't run in public arenas.
+// "publicArena": true) but not saved, switched or wiped there: a public arena runs only its published copy (ADR 6; ?publish
+// from the draft, ?script off in game).
 //  - Reads and the on/off switch: the owner or a co-mod. Saving and wiping the saved data: the owner only. Wiping a private
 //    arena's data (the only copy) needs {"confirm": the arena's name}.
 //  - The script engine's log isn't thread safe, so GET goes through the main loop (OnMain) to read it.
@@ -43,7 +44,7 @@ internal sealed partial class WebServer
     private Reply? ScriptRole(string player, string? arena, ScriptAction action, bool turningOn, out string draft) =>
         ScriptRole(player, arena, action, turningOn, out draft, out _);
 
-    /// <param name="publicArena">True when a read resolved to a public arena (read-only: its script doesn't run there).</param>
+    /// <param name="publicArena">True when a read resolved to a public arena (read-only here: it runs only its published copy).</param>
     private Reply? ScriptRole(string player, string? arena, ScriptAction action, bool turningOn, out string draft, out bool publicArena)
     {
         draft = "";
@@ -69,7 +70,7 @@ internal sealed partial class WebServer
     }
 
     /// <summary>GET ?arena=: {ok, arena, source, on, enabled, offReason, log, role, publicArena, staffLock: {by}|null, stats: {msLastSecond, memory}|null}.
-    /// The log is the script's last 200 lines (and why a load failed). publicArena: read-only, the script doesn't run there.</summary>
+    /// The log is the script's last 200 lines (and why a load failed). publicArena: read-only here (it runs only its published copy).</summary>
     private async Task<Reply> ScriptGetAsync(HttpListenerRequest req)
     {
         if (Gate(req, write: false, out var player) is { } denied) return denied;

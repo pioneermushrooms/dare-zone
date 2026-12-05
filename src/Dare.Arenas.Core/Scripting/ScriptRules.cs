@@ -8,16 +8,11 @@ public enum ScriptProblem { None, Invalid, Unknown, Public }
 /// </summary>
 public readonly record struct ScriptTarget(string? Name, ScriptProblem Problem, bool ReadOnly = false);
 
-/// <summary>Where scripts run, which arena a request means, and when a wipe needs a typed confirmation. Pure.</summary>
+/// <summary>Where scripts run (drafts, private arenas, and public arenas only as a published copy), which arena a request means, and when a wipe needs a typed confirmation. Pure.</summary>
 public static class ScriptRules
 {
-    public const string PublicRefusal = "Scripts run in drafts and private arenas only (make the arena private to test a script).";
-
-    /// <summary>
-    /// A script runs in a draft the store knows and in a private arena, never in a public one. (A "#name" arena nobody owns is not a
-    /// draft; a private arena has one copy of saved data, with no draft/live split.)
-    /// </summary>
-    public static bool MayRun(bool isDraft, bool draftKnown, bool isPrivate) => isDraft ? draftKnown : isPrivate;
+    /// <summary>Saving, switching or wiping a public arena's script from the web, or a command that can't act on one: it runs only as published (ADR 6).</summary>
+    public const string PublicRefusal = "A public arena's script can't be changed here: it runs only as published. Change it in the arena's draft and ?publish, or make the arena private to edit it.";
 
     /// <summary>
     /// Resolves the arena a request names ("foo" or "#foo"). The predicates say what the caller can see (for the web: what the

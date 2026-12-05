@@ -44,10 +44,13 @@ public sealed partial class ArenaOwnership
     /// </summary>
     private ScriptTarget ScriptTargetForStaff(string raw)
     {
-        if (!DraftRules.IsDraft(raw.Trim()) && ScriptRequests.PublicName(raw) is { } pub
-            && Store.Get(pub) is { Status: ArenaStatus.Active } live && !Store.IsPrivate(live.Name))
-            return new(live.Name, ScriptProblem.None);
-        return ScriptTargetNamed(raw);
+        var t = ScriptCommands.ResolveForStaff(raw,
+            Store.IsLiveDraft,
+            a => Store.Get(a) is { Status: ArenaStatus.Active },
+            a => Store.IsPrivate(a));
+        if (t.Name is null) return t;
+        // the store's spelling, never the typed one
+        return t with { Name = DraftRules.IsDraft(t.Name) ? DraftRules.DraftOf(Store.Draft(t.Name)!.Name) : Store.Get(t.Name)!.Name };
     }
 
     [CommandHelp(
@@ -137,14 +140,13 @@ public sealed partial class ArenaOwnership
     /// </summary>
     private string PublishPrivateScript(string arena, bool hasFile, string by)
     {
-        if (DraftRules.IsDraft(arena)) return "A draft's script is published with ?publish, with the rest of the draft.";
-        if (!Store.IsPrivate(arena)) return "This arena is public: change the script in its draft, then ?publish.";
-        if (!hasFile) return $"{arena} has no game.lua to publish.";
-        var plan = ScriptRules.PlanPublish(ScriptsForPublish(arena), []);
-        if (plan.Refused.Count > 0) return plan.Refused[0].Replace(" The live arena keeps the copy it had.", "", StringComparison.Ordinal);
+        var isPrivate = !DraftRules.IsDraft(arena) && Store.IsPrivate(arena);
+        var item = isPrivate && hasFile ? ScriptsForPublish(arena).FirstOrDefault() : null;
+        var (plan, message) = ScriptCommands.PrivatePublish(arena, isPrivate, item);
+        if (plan is null) return message;
         ApplyScriptPublish(arena, plan, by);
         Log(LogLevel.Info, $"{by} published the script of private arena {arena}.");
-        return $"Script {ScriptRules.DefaultScript} published: it keeps running when {arena} is made public. Change it later and it stops in public until you publish again.";
+        return message;
     }
 
     /// <summary>True when <paramref name="rawArena"/> names the draft or private arena the pilot is in and has a role in.</summary>
@@ -231,18 +233,14 @@ public sealed partial class ArenaOwnership
             Reply(player, "Only zone staff (smod and up) can use ?publicscripts.");
             return;
         }
-        var verb = parameters.Trim().ToString().ToLowerInvariant();
-        switch (verb)
-        {
-            case "on": SetPublicScripts(true, player.Name); break;
-            case "off": SetPublicScripts(false, player.Name); break;
-            case "config": SetPublicScripts(null, player.Name); break;
-            case "": break;
-            default: Reply(player, "Usage: ?publicscripts [on | off | config]"); return;
-        }
-        var flip = _publicScriptsFlipLoaded ? _publicScriptsFlip : Store.PublicScriptsSwitch();
-        Reply(player, $"Scripts in public arenas: {(PublicScriptsOn ? "ON" : "OFF")} (config PublicScripts = {(PublicScriptsConfig ? 1 : 0)}; "
-            + (flip is null ? "no staff switch)." : $"staff switched it {(flip.Value ? "on" : "off")})."));
+        var verb = ScriptCommands.ParsePublicScripts(parameters.ToString());
+        if (verb == PublicScriptsVerb.Usage) { Reply(player, ScriptCommands.PublicScriptsUsage); return; }
+        var (changes, to) = ScriptCommands.PublicScriptsChange(verb);
+        if (changes) SetPublicScripts(to, player.Name);
+        _ = PublicScriptsOn; // loads the staff switch if this is its first use
+        Reply(player, _publicScriptsFlipLoaded
+            ? ScriptCommands.PublicScriptsStatus(PublicScriptsConfig, _publicScriptsFlip)
+            : "Scripts in public arenas: OFF (the staff switch can't be read; see the log).");
     }
 
     [CommandHelp(

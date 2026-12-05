@@ -226,4 +226,192 @@ public sealed class PublicScriptsTests : IDisposable
     [InlineData(false, false, false, ArenaKind.Public)]
     public void Kind_of_arena(bool isDraft, bool draftKnown, bool isPrivate, ArenaKind expected) =>
         Assert.Equal(expected, ScriptRules.KindOf(isDraft, draftKnown, isPrivate));
+
+    // ---- the ranked rule (one helper with match ratings) ------------------------------------------------------------
+
+    private static readonly Dictionary<string, string> Queues = new(StringComparer.OrdinalIgnoreCase) { ["2v2pub"] = "2v2" };
+    private static string? NotRanked(string _) => null;
+
+    [Fact]
+    public void An_arena_staff_ranked_is_ranked() =>
+        Assert.True(RankedArenas.IsRanked("sky", a => a == "sky" ? "4v4" : null, Queues));
+
+    [Fact]
+    public void An_arena_nobody_ranked_is_not() =>
+        Assert.False(RankedArenas.IsRanked("sky", NotRanked, Queues));
+
+    [Fact]
+    public void A_queue_arena_is_ranked_by_its_queue_like_match_ratings()
+    {
+        Assert.True(RankedArenas.IsRanked("2v2pub3", NotRanked, Queues));
+        Assert.Equal("2v2", RankedArenas.Playlist("2v2pub3", NotRanked, typePlaylist: null, Queues));
+    }
+
+    [Fact]
+    public void Ranked_looks_up_the_base_name_like_match_ratings()
+    {
+        string? Stored(string a) => a == "sky" ? "4v4" : null;
+        Assert.True(RankedArenas.IsRanked("sky2", Stored, null));
+        Assert.Equal("4v4", RankedArenas.Playlist("sky2", Stored, typePlaylist: "1v1", null)); // staff's row wins over the game type
+        Assert.Equal("1v1", RankedArenas.Playlist("duel", NotRanked, typePlaylist: "1v1", null));     // then the match's game type
+        Assert.Equal("123", RankedArenas.BaseName("123"));
+        Assert.Equal("2v2pub", RankedArenas.BaseName("2v2pub10"));
+    }
+
+    [Fact]
+    public void With_no_store_to_ask_an_arena_counts_as_ranked() =>
+        Assert.True(RankedArenas.IsRanked("sky", stored: null, Queues));
+
+    [Fact]
+    public void A_store_that_fails_counts_as_ranked() =>
+        Assert.True(RankedArenas.IsRanked("sky", _ => throw new InvalidOperationException("db locked"), Queues));
+
+    [Fact]
+    public void The_ranked_store_rows_are_read_by_base_name()
+    {
+        var accountsDb = Path.Combine(Path.GetTempPath(), $"dare-publicscripts-acc-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var accounts = new AccountStore(accountsDb, () => _now);
+            Assert.True(accounts.SetRankedArena("sky", "4v4", "Mod").Ok);
+            Assert.True(RankedArenas.IsRanked("sky1", accounts.RankedPlaylist, null));
+            Assert.False(RankedArenas.IsRanked("other", accounts.RankedPlaylist, null));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var f in new[] { accountsDb, accountsDb + "-wal", accountsDb + "-shm" })
+                try { File.Delete(f); } catch { }
+        }
+    }
+
+    // ---- a reused name never inherits publish records ----------------------------------------------------------------
+
+    private void Owned(string name = "sky") => Assert.True(_s.Create(name, "staff", "Ann", _ => false, () => null).Ok);
+
+    [Fact]
+    public void Discarding_an_arena_clears_its_publish_records_but_keeps_saved_data()
+    {
+        Owned();
+        _s.SetPublishedScript("sky", "game", Hash, "Ann");
+        _s.SaveScriptData("sky", null, null, "{\"season\":3}");
+        Assert.True(_s.Discard("sky", "Ann").Ok);
+        Assert.Null(_s.PublishedScript("sky", "game"));
+        Assert.Empty(_s.PublishedScripts("sky"));
+        Assert.Equal("{\"season\":3}", _s.ScriptData("sky", null));
+    }
+
+    [Fact]
+    public void Staff_archiving_clears_the_publish_records()
+    {
+        Owned();
+        _s.SetPublishedScript("sky", "game", Hash, "Ann");
+        Assert.True(_s.Archive("sky", "Mod").Ok);
+        Assert.Null(_s.PublishedScript("sky", "game"));
+    }
+
+    [Fact]
+    public void Idle_archiving_clears_the_publish_records()
+    {
+        Owned();
+        _s.SetPublishedScript("sky", "game", Hash, "Ann");
+        _now = _now.AddDays(400);
+        Assert.Contains("sky", _s.ArchiveIdle(TimeSpan.FromDays(30)));
+        Assert.Null(_s.PublishedScript("sky", "game"));
+    }
+
+    [Fact]
+    public void A_new_arena_with_a_used_name_starts_without_records_but_keeps_what_its_creation_pinned()
+    {
+        _s.SetPublishedScript("sky", "game", Hash, "Old");   // a stale row left for the name
+        Assert.True(_s.Create("sky", "staff", "Ann", _ => false, () =>
+        {
+            _s.SetPublishedScript("sky", "game", "abc", "Ann");   // what CreateApprovalFolders pins while copying
+            return null;
+        }).Ok);
+        Assert.Equal(("abc", "Ann"), (_s.PublishedScript("sky", "game")!.Sha256, _s.PublishedScript("sky", "game")!.By));
+
+        _s.SetPublishedScript("air", "game", Hash, "Old");
+        Assert.True(_s.Create("air", "staff", "Ann", _ => false, () => null).Ok);
+        Assert.Null(_s.PublishedScript("air", "game"));
+    }
+
+    // ---- command decisions ---------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("", PublicScriptsVerb.Show)]
+    [InlineData(" ON ", PublicScriptsVerb.On)]
+    [InlineData("off", PublicScriptsVerb.Off)]
+    [InlineData("config", PublicScriptsVerb.Config)]
+    [InlineData("maybe", PublicScriptsVerb.Usage)]
+    [InlineData("off now", PublicScriptsVerb.Usage)]
+    public void Publicscripts_parses_its_verb(string args, PublicScriptsVerb expected) =>
+        Assert.Equal(expected, ScriptCommands.ParsePublicScripts(args));
+
+    [Fact]
+    public void Publicscripts_sets_the_staff_switch()
+    {
+        Assert.Equal((true, (bool?)true), ScriptCommands.PublicScriptsChange(PublicScriptsVerb.On));
+        Assert.Equal((true, (bool?)false), ScriptCommands.PublicScriptsChange(PublicScriptsVerb.Off));
+        Assert.Equal((true, (bool?)null), ScriptCommands.PublicScriptsChange(PublicScriptsVerb.Config));
+        Assert.False(ScriptCommands.PublicScriptsChange(PublicScriptsVerb.Show).Changes);
+        Assert.False(ScriptCommands.PublicScriptsChange(PublicScriptsVerb.Usage).Changes);
+    }
+
+    [Fact]
+    public void Publicscripts_says_what_is_in_force()
+    {
+        Assert.Equal("Scripts in public arenas: ON (config PublicScripts = 1; no staff switch).", ScriptCommands.PublicScriptsStatus(true, null));
+        Assert.Equal("Scripts in public arenas: OFF (config PublicScripts = 1; staff switched it off).", ScriptCommands.PublicScriptsStatus(true, false));
+        Assert.Equal("Scripts in public arenas: ON (config PublicScripts = 0; staff switched it on).", ScriptCommands.PublicScriptsStatus(false, true));
+    }
+
+    [Fact]
+    public void Script_publish_pins_a_private_arenas_script()
+    {
+        var (plan, message) = ScriptCommands.PrivatePublish("sky", isPrivate: true, Item());
+        Assert.NotNull(plan);
+        Assert.Equal([("game", Hash)], plan!.Record);
+        Assert.Contains("keeps running when sky is made public", message);
+    }
+
+    [Fact]
+    public void Script_publish_refuses_drafts_public_arenas_no_file_and_a_failing_check()
+    {
+        Assert.Contains("?publish", ScriptCommands.PrivatePublish("#sky", isPrivate: false, Item()).Message);
+        Assert.Null(ScriptCommands.PrivatePublish("#sky", isPrivate: false, Item()).Plan);
+        Assert.Contains("This arena is public", ScriptCommands.PrivatePublish("sky", isPrivate: false, Item()).Message);
+        Assert.Contains("no game.lua", ScriptCommands.PrivatePublish("sky", isPrivate: true, null).Message);
+        var bad = ScriptCommands.PrivatePublish("sky", isPrivate: true, Item(compileError: "game.lua line 2: oops"));
+        Assert.Null(bad.Plan);
+        Assert.Equal("Script game was not published: it doesn't compile: game.lua line 2: oops.", bad.Message);
+        Assert.Contains("switched off", ScriptCommands.PrivatePublish("sky", isPrivate: true, Item(on: false)).Message);
+        Assert.Contains("staff", ScriptCommands.PrivatePublish("sky", isPrivate: true, Item(staffLock: "Mod")).Message);
+    }
+
+    private static ScriptTarget Staff(string raw, bool draft, bool arena, bool priv) =>
+        ScriptCommands.ResolveForStaff(raw, _ => draft, _ => arena, _ => priv);
+
+    [Fact]
+    public void Staff_naming_a_public_arena_mean_the_live_arena_even_with_a_draft() =>
+        Assert.Equal(new ScriptTarget("sky", ScriptProblem.None), Staff("sky", draft: true, arena: true, priv: false));
+
+    [Fact]
+    public void Staff_naming_the_draft_mean_the_draft() =>
+        Assert.Equal("#sky", Staff("#sky", draft: true, arena: true, priv: false).Name);
+
+    [Fact]
+    public void Staff_naming_a_private_arena_resolve_as_owners_do()
+    {
+        Assert.Equal("#sky", Staff("sky", draft: true, arena: true, priv: true).Name);   // its draft first, as before
+        Assert.Equal("sky", Staff("sky", draft: false, arena: true, priv: true).Name);
+    }
+
+    [Fact]
+    public void Staff_naming_nothing_get_the_problem()
+    {
+        Assert.Equal(ScriptProblem.Unknown, Staff("nosuch", draft: false, arena: false, priv: false).Problem);
+        Assert.Equal(ScriptProblem.Invalid, Staff("../x", draft: false, arena: false, priv: false).Problem);
+        Assert.Equal(ScriptProblem.Invalid, ScriptCommands.ResolveForStaff(null, _ => true, _ => true, _ => false).Problem);
+    }
 }

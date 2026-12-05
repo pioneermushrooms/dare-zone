@@ -95,8 +95,26 @@ public sealed class MatchmakingStats : IModule
     internal static Dictionary<long, string> ReadPlaylists(IConfigManager configManager)
     {
         var map = new Dictionary<long, string> { [DuelGameType] = "1v1" };
+        foreach (var (type, queue, _) in ReadQueues(configManager))
+            if (type > 0) map[type] = queue;
+        return map;
+    }
+
+    /// <summary>A queue's arena base name (ArenaBaseName) → its playlist, from conf/TeamVersusMatch.conf: the arenas queued matches are rated in.</summary>
+    internal static Dictionary<string, string> ReadArenaPlaylists(IConfigManager configManager)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (_, queue, arenaBase) in ReadQueues(configManager))
+            if (arenaBase is { Length: > 0 }) map[RankedArenas.BaseName(arenaBase)] = queue;
+        return map;
+    }
+
+    /// <summary>[Matchmaking] MatchN = section: each section's GameTypeId, Queue (its playlist) and ArenaBaseName.</summary>
+    private static List<(long Type, string Queue, string? ArenaBase)> ReadQueues(IConfigManager configManager)
+    {
+        var list = new List<(long, string, string?)>();
         var ch = Task.Run(() => configManager.OpenConfigFileAsync(null, TeamVersusConf)).GetAwaiter().GetResult();
-        if (ch is null) return map;
+        if (ch is null) return list;
         try
         {
             for (var i = 1; i <= 64; i++)
@@ -104,18 +122,16 @@ public sealed class MatchmakingStats : IModule
                 if (configManager.GetStr(ch, "Matchmaking", $"Match{i}") is not { Length: > 0 } section) break;
                 var type = configManager.GetInt(ch, section, "GameTypeId", 0);
                 var queue = AccountStore.CleanPlaylist(configManager.GetStr(ch, section, "Queue") ?? section);
-                if (type > 0 && queue is not null) map[type] = queue;
+                if (queue is not null) list.Add((type, queue, configManager.GetStr(ch, section, "ArenaBaseName")));
             }
         }
         finally { configManager.CloseConfigFile(ch); }
-        return map;
+        return list;
     }
 
-    internal string? PlaylistOf(long gameType, string arena)
-    {
-        var baseName = arena.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
-        return _store?.RankedPlaylist(baseName.Length > 0 ? baseName : arena) ?? _playlists.GetValueOrDefault(gameType);
-    }
+    /// <summary>The playlist a match in <paramref name="arena"/> is rated in: shared with the scripts' ranked rule (RankedArenas).</summary>
+    internal string? PlaylistOf(long gameType, string arena) =>
+        RankedArenas.Playlist(arena, _store is { } store ? store.RankedPlaylist : _ => null, _playlists.GetValueOrDefault(gameType), arenaQueues: null);
 
     // ---- IGameStatsRepository --------------------------------------------------------------------------
 
