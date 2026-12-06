@@ -44,5 +44,14 @@ check "an unlisted zone stays unlisted" '[ "$(live_lines)" = 0 ]'
 check "and says it is already off" 'grep -q "DirectoryPublisher already off" <<<"$out"'
 check "its sample DirectoryPublisher comment is untouched" 'grep -qF "<!--<module type=\"SS.Core.Modules.DirectoryPublisher, SS.Core\" />-->" "$M"'
 
+# a form the script doesn't recognise (an open/close tag pair): it fails loudly, never "already off"
+zone
+sed -i.bak -E 's#<!--<module type="SS\.Core\.Modules\.DirectoryPublisher, SS\.Core" />-->#<module type="SS.Core.Modules.DirectoryPublisher, SS.Core"></module>#' "$M"; rm -f "$M.bak"
+check "the fake zone loads DirectoryPublisher as a tag pair" 'grep -qF "<module type=\"SS.Core.Modules.DirectoryPublisher, SS.Core\"></module>" "$M"'
+out=$(bash "$REPO/deploy/apply-local.sh" "$H/zone" 2>&1); code=$?
+check "an unrecognised DirectoryPublisher line fails the run" '[ $code != 0 ]'
+check "and says to fix it by hand" 'grep -q "still loads DirectoryPublisher in a form this script does not recognise" <<<"$out"'
+check "and never claims it is off" '! grep -q "DirectoryPublisher already off" <<<"$out"'
+
 [ "$fail" = 0 ] && echo "all $n apply-local checks passed"
 exit "$fail"

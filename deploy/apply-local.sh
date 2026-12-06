@@ -260,9 +260,15 @@ if grep -Eq "$DP_RE" "$CONF/Modules.config"; then
   RE="$DP_RE" awk -v off="$DP_OFF" 'BEGIN { re = ENVIRON["RE"] } $0 ~ re { print off; next } { print }' "$CONF/Modules.config" > "$tmp"
   cat "$tmp" > "$CONF/Modules.config"; rm -f "$tmp"
   echo "Modules.config: DirectoryPublisher commented out (the zone is not listed on the directory servers)"
-else
-  echo "Modules.config: DirectoryPublisher already off (the zone is not listed)"
+  DP_CHANGED=1
 fi
+# anything else that still loads it (another spelling, an open/close tag pair): outside XML comments, the name
+# must not appear at all; never report "off" for a zone that is still listed
+if perl -0777 -ne 's/<!--.*?-->//gs; exit(/DirectoryPublisher/ ? 0 : 1)' "$CONF/Modules.config"; then
+  echo "Modules.config still loads DirectoryPublisher in a form this script does not recognise; comment it out by hand (the zone must not be listed)" >&2
+  exit 1
+fi
+[ "${DP_CHANGED:-0}" = 1 ] || echo "Modules.config: DirectoryPublisher already off (the zone is not listed)"
 
 if grep -qxF 'cmd_passwd' "$CONF/groupdef.dir/default"; then
   tmp=$(mktemp)

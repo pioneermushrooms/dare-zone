@@ -61,7 +61,7 @@
     const nav = el("nav", { class: "toplinks", "aria-label": "Site" });
     admin = link("admin", "/arena/staff", "Admin", "Zone staff: arenas, server commands, how-tos");
     nav.append(
-      link("home", "/", "Home", "The home page: pick an arena, chat, and fly"),
+      link("home", "/", "Home", "The home page: play SubSpace in Wormhole"),
       link("foundry", "/foundry.html", "Foundry", "The Foundry: ships and graphics pilots designed, for everyone"),
       link("features", "/features.html", "Features", "Features: the roadmap, and suggestions you can vote on"),
       link("rankings", "/account/leaderboard", "Rankings", "Rankings: the top pilots in each ranked playlist"),
