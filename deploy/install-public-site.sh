@@ -9,6 +9,9 @@ if [ "${DEPLOY_LOCK_CHECK:-1}" = 1 ] && flock -n "$DEPLOY_LOCK_FILE" true; then
   exit 1
 fi
 host=subspacefoundation.com
+# index.html is the fallback front page: once deploy/deploy-hub.sh has run, Caddy serves /, /index.html
+# (and /packs/, /create/, /docs/, /static/, /404.html) from /var/www/hub instead, so the route check's
+# / is the Hub's then; without the Hub's routes it is this one.
 files=(
   style.css home.css play.css header.css chat.css chat.js arena-list.js header.js graphics.js graphics-other.js graphics-armory.js graphics-sets.js busy.js loading.js jump.webp sector.png
   arena-owner-reference.html arena-owners.html pilot.html

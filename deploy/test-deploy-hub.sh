@@ -1,0 +1,243 @@
+#!/bin/bash
+# Test harness for deploy/deploy-hub.sh and deploy/install-hub.sh. No server, no network, no root:
+# throwaway git repos stand in for subspace-foundation/website (a fake dist/ instead of build.py) and
+# dare-zone's origin, temp dirs for the server, a fake ssh runs the server side locally, a fake gh
+# answers the CI gate, and a REAL Caddy on loopback plays the server's Caddy (its site block is
+# `http://subspacefoundation.com:<port>`), so the routes and headers are checked for real.
+#   deploy/test-deploy-hub.sh        (exit 0 = all cases passed; needs caddy on PATH)
+set -uo pipefail
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+command -v caddy >/dev/null || { echo "test-deploy-hub.sh needs caddy on PATH (brew install caddy / apt-get install caddy)" >&2; exit 1; }
+H=$(mktemp -d "${TMPDIR:-/tmp}/hub-test.XXXXXX")
+SRV=$H/server
+export FAKE=$H/fake
+mkdir -p "$SRV"/{www/foundation,etc,root,lock} "$FAKE" "$H/stubs" "$H/ci"
+fail=0 n=0
+port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+PORT=$(port) APORT=$(port)
+HOSTLINE="http://subspacefoundation.com:$PORT"
+cleanup() { caddy stop --address "127.0.0.1:$APORT" >/dev/null 2>&1; rm -rf "$H"; }
+trap cleanup EXIT
+
+# ---- the server: the Foundation site and its Caddyfile (a site-wide CSP of its own) ----------
+echo '<h1>the old front page</h1>' > "$SRV/www/foundation/index.html"
+echo '<h1>fly in Wormhole</h1>' > "$SRV/www/foundation/fly.html"
+echo 'body{}' > "$SRV/www/foundation/style.css"
+cat > "$SRV/etc/Caddyfile" <<EOF
+{
+	admin 127.0.0.1:$APORT
+	auto_https off
+}
+
+$HOSTLINE {
+	root * $SRV/www/foundation
+	header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'"
+	handle /arena/* {
+		respond "arena pages" 200
+	}
+	handle /account/* {
+		respond "account pages" 200
+	}
+	file_server
+}
+EOF
+cp "$SRV/etc/Caddyfile" "$H/Caddyfile.orig"
+caddy start --config "$SRV/etc/Caddyfile" --adapter caddyfile >/dev/null 2>&1 || { echo "could not start caddy" >&2; exit 1; }
+
+# ---- stubs (server side): systemctl drives the real Caddy
+cat > "$H/stubs/systemctl" <<S
+#!/bin/bash
+echo "systemctl \$*" >> "\$FAKE/calls"
+case "\$1" in
+  is-active) echo active ;;
+  reload) [ ! -e "\$FAKE/reload-fails" ] || exit 1
+    caddy reload --config "$SRV/etc/Caddyfile" --adapter caddyfile --address 127.0.0.1:$APORT >/dev/null 2>&1 ;;
+esac
+S
+cat > "$H/stubs/flock" <<'EOF'
+#!/bin/bash
+[ "$1" = -n ] && shift
+if [[ "$1" =~ ^[0-9]+$ ]]; then
+  exec python3 -c 'import fcntl,sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX|fcntl.LOCK_NB)' "$1" 2>/dev/null
+fi
+f=$1; shift
+exec python3 -c '
+import fcntl,os,subprocess,sys
+fd=os.open(sys.argv[1], os.O_WRONLY|os.O_CREAT|os.O_APPEND, 0o644)
+try: fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)
+except OSError: sys.exit(1)
+sys.exit(subprocess.call(sys.argv[2:]))' "$f" "$@"
+EOF
+if command -v sha256sum >/dev/null; then ln -s "$(command -v sha256sum)" "$H/stubs/sha256sum"
+else printf '#!/bin/bash\nexec shasum -a 256 "$@"\n' > "$H/stubs/sha256sum"; fi
+chmod +x "$H/stubs/"*
+SRVENV="PATH=$H/stubs:\$PATH TMPDIR=$H/srvtmp DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock HUB=$SRV/www/hub SITE=$SRV/www/foundation \
+CADDYFILE=$SRV/etc/Caddyfile BACKUP_ROOT=$SRV/root SITE_HOST=$HOSTLINE HUB_URL=$HOSTLINE HUB_RESOLVE=subspacefoundation.com:$PORT:127.0.0.1"
+cat > "$H/fakessh" <<EOF
+#!/bin/bash
+shift   # host
+export $SRVENV
+mkdir -p "\$TMPDIR"
+exec bash -c "\$1"
+EOF
+chmod +x "$H/fakessh"
+
+# fake GitHub: ci passed, unless $H/ci/<sha> says otherwise
+printf 'ci\tsuccess\n' > "$H/ci/default"
+cat > "$H/fakegh" <<EOF
+#!/bin/bash
+p=\$2; sha=\${p#*/commits/}; sha=\${sha%%/*}
+case \$p in */status) exit 0 ;; esac
+f="$H/ci/\$sha"; [ -f "\$f" ] || f="$H/ci/default"; cat "\$f"
+EOF
+chmod +x "$H/fakegh"
+
+# ---- repos: dare-zone's origin (the routes) and the website (a fake dist/) --------------------
+mkrepo() { git init -q --bare "$H/origin/$1.git" && git clone -q "$H/origin/$1.git" "$H/src/$1" 2>/dev/null &&
+  git -C "$H/src/$1" config user.email t@example.invalid && git -C "$H/src/$1" config user.name t &&
+  git -C "$H/src/$1" checkout -q -b main; }
+push() { git -C "$H/src/$1" add -A && git -C "$H/src/$1" commit -qm "$2" && git -C "$H/src/$1" push -q origin "${3:-main}"; git -C "$H/src/$1" rev-parse HEAD; }
+mkdir -p "$H/origin" "$H/src"
+mkrepo dare-zone; D=$H/src/dare-zone; mkdir -p "$D/deploy"
+cp "$REPO/deploy/hub.caddy" "$REPO/deploy/install-hub.sh" "$D/deploy/"; DZ1=$(push dare-zone routes)
+mkrepo website; W=$H/src/website; X=$W/dist-src
+mkdir -p "$X/packs/example.alpha" "$X/packs/files" "$X/create" "$X/docs" "$X/static" "$W/deploy"
+CSP=$(sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' "$REPO/deploy/hub.caddy" | head -n 1)
+printf 'hub.example.org {\n\theader {\n\t\tContent-Security-Policy "%s"\n\t}\n}\n' "$CSP" > "$W/deploy/Caddyfile.snippet"
+echo '<h1>Hub v1</h1><a href="https://subspacefoundation.com/fly.html">Play</a>' > "$X/index.html"
+echo '<h1>Not here</h1>' > "$X/404.html"
+echo '<h1>Packs</h1>' > "$X/packs/index.html"
+echo '<h1>Alpha</h1>' > "$X/packs/example.alpha/index.html"
+printf 'PK\003\004fake zip' > "$X/packs/files/example.alpha-1.0.0.zip"
+echo '<h1>Create</h1>' > "$X/create/index.html"
+echo '<h1>Docs</h1>' > "$X/docs/index.html"
+echo 'body{color:#eee}' > "$X/static/site.css"
+WEB1=$(push website "hub v1")
+
+export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock DEPLOY_BACKUP_ROOT=$SRV/root \
+  DEPLOY_LOCK_WAIT=5 DEPLOY_GH=$H/fakegh HUB_SOURCE_URL=$H/origin/website.git HUB_DARE_DIR=$D HUB_DIR=$SRV/www/hub \
+  HUB_BUILD_CMD='cp -R "$1/dist-src" "$2"'
+
+expect() {
+  local want=$1 pat=$2 name=$3; shift 4
+  n=$((n + 1))
+  local out rc
+  out=$("$@" 2>&1); rc=$?
+  local got=ok; [ $rc -eq 0 ] || got=refused
+  if [ "$got" = "$want" ] && { [ -z "$pat" ] || grep -q -- "$pat" <<<"$out"; }; then
+    echo "ok   $n $name"
+  else
+    echo "FAIL $n $name (wanted $want${pat:+ + /$pat/}, got $got rc=$rc)"; sed 's/^/     | /' <<<"$out"; fail=1
+  fi
+  LAST_OUT=$out
+}
+check() { n=$((n + 1)); if eval "$2"; then echo "ok   $n $1"; else echo "FAIL $n $1 ($2)"; fail=1; fi; }
+field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
+get() { curl -s --max-time 5 --resolve "subspacefoundation.com:$PORT:127.0.0.1" "$HOSTLINE$1"; }
+code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "subspacefoundation.com:$PORT:127.0.0.1" "$HOSTLINE$1"; }
+csp() { curl -s -D - -o /dev/null --max-time 5 --resolve "subspacefoundation.com:$PORT:127.0.0.1" "$HOSTLINE$1" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p'; }
+# the Caddyfile without the Hub's block equals the original
+outside_same() { diff <(awk '/^\t# BEGIN foundation-hub/ { s = 1; next } s && /^\t# END foundation-hub$/ { s = 0; next } !s' "$SRV/etc/Caddyfile") "$H/Caddyfile.orig" >/dev/null; }
+nblocks() { grep -c '^	# BEGIN foundation-hub' "$SRV/etc/Caddyfile"; }
+srv_snapshot() { (cd "$SRV" && find . -type f -not -path './lock/*' | sort | xargs cat | shasum -a 256); }
+DH=("$REPO/deploy/deploy-hub.sh")
+
+echo "## refusals before anything changes"
+before=$(srv_snapshot)
+expect refused "say who deploys" "no --by"                                    -- "${DH[@]}" "$WEB1"
+expect refused "usage:" "a short sha"                                         -- "${DH[@]}" --by t1 "${WEB1:0:7}"
+expect ok "DRY RUN: the checks pass" "dry run passes"                         -- "${DH[@]}" --by t1 --dry-run "$WEB1"
+check "dry run names the website and dare-zone commits" 'grep -q "$WEB1" <<<"$LAST_OUT" && grep -q "$DZ1" <<<"$LAST_OUT"'
+git -C "$W" switch -q -c side; echo side > "$W/side"; SIDE=$(push website side side); git -C "$W" switch -q main
+expect refused "is not on origin's integration branch" "a commit not on website main" -- "${DH[@]}" --by t1 --dry-run "$SIDE"
+printf 'ci\tfailure\n' > "$H/ci/$WEB1"
+expect refused "CI check 'ci' did not pass" "a commit whose CI failed"         -- "${DH[@]}" --by t1 --dry-run "$WEB1"
+printf 'ci\tpending\n' > "$H/ci/$WEB1"
+expect refused "still running" "a commit whose CI is still running"           -- "${DH[@]}" --by t1 --dry-run "$WEB1"
+rm "$H/ci/$WEB1"
+sed -i.bak "s/form-action 'self'/form-action *;/" "$W/deploy/Caddyfile.snippet"; rm -f "$W/deploy/Caddyfile.snippet.bak"
+WEBCSP=$(push website "another CSP")
+expect refused "bring them together through reviewed PRs" "a website whose CSP differs from hub.caddy" -- "${DH[@]}" --by t1 --dry-run "$WEBCSP"
+git -C "$W" checkout -q HEAD~1 -- deploy/Caddyfile.snippet; WEB2=$(push website "the Hub's CSP again")
+expect refused "no live record" "no record and no --first-deploy"             -- "${DH[@]}" --by t1 "$WEB2"
+check "nothing changed on the server" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$SRV/www/hub" ] && [ "$(get /)" = "<h1>the old front page</h1>" ]'
+
+echo "## installer refusals"
+mkdir -p "$H/st/hub" "$H/st/deploy"; cp -R "$X/." "$H/st/hub/"; cp "$REPO/deploy/hub.caddy" "$H/st/deploy/"
+expect refused "no deploy holds" "install-hub.sh without the deploy lock"     -- env "PATH=$H/stubs:$PATH" DEPLOY_LOCK_FILE="$SRV/lock/deploy.lock" bash "$REPO/deploy/install-hub.sh" "$H/st"
+rm "$H/st/hub/docs/index.html"
+expect refused "the staged Hub has no docs/index.html" "a Hub without its docs page" -- env DEPLOY_LOCK_CHECK=0 bash "$REPO/deploy/install-hub.sh" "$H/st"
+check "and nothing changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$SRV/www/hub" ]'
+
+echo "## first deploy"
+expect ok "The Hub is the front page" "--first-deploy installs the Hub"       -- "${DH[@]}" --by t2 --first-deploy "$WEB2"
+check "/ is the Hub, with the Hub's CSP"                  '[ "$(get /)" = "$(cat "$X/index.html")" ] && [ "$(csp /)" = "$CSP" ]'
+check "/packs/, a pack page, its zip, /create/, /docs/, /static/ are the Hub's" '[ "$(get /packs/)" = "<h1>Packs</h1>" ] && [ "$(get /packs/example.alpha/)" = "<h1>Alpha</h1>" ] && [ "$(code /packs/files/example.alpha-1.0.0.zip)" = 200 ] && [ "$(get /create/)" = "<h1>Create</h1>" ] && [ "$(get /docs/)" = "<h1>Docs</h1>" ] && [ "$(get /static/site.css)" = "body{color:#eee}" ]'
+check "/fly.html and /style.css stay the Foundation site's, with its own CSP" '[ "$(get /fly.html)" = "<h1>fly in Wormhole</h1>" ] && [ "$(get /style.css)" = "body{}" ] && [ "$(csp /fly.html)" != "$CSP" ]'
+check "/arena/ and /account/ still answer"                '[ "$(get /arena/x)" = "arena pages" ] && [ "$(get /account/signup)" = "account pages" ]'
+check "a missing page gets the Hub's 404 page, as a 404" '[ "$(code /nope.html)" = 404 ] && [ "$(get /nope.html)" = "<h1>Not here</h1>" ]'
+check "one marked block, nothing else in the Caddyfile changed" '[ "$(nblocks)" = 1 ] && outside_same'
+check "the record: website commit, by, hub part, file hashes" '[ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB2" ] && [ "$(field "$SRV/www/hub/DEPLOYED.json" by)" = t2 ] && grep -q "\"hub\"" "$SRV/www/hub/DEPLOYED.json" && grep -q "index.html" "$SRV/www/hub/DEPLOYED.json"'
+check "deploy.json names the dare-zone commit of the routes" 'grep -q "$DZ1" "$SRV/www/hub/deploy.json"'
+check "the backup holds the Caddyfile as it was" 'cmp -s "$(cat "$SRV/root/backup-hub-latest")/Caddyfile" "$H/Caddyfile.orig"'
+expect refused "--first-deploy, but" "--first-deploy again"                    -- "${DH[@]}" --by t2 --first-deploy "$WEB2"
+
+echo "## redeploy"
+echo '<h1>Hub v3</h1>' > "$X/index.html"; WEB3=$(push website "hub v3")
+expect ok "keeps everything live" "a newer website commit deploys"           -- "${DH[@]}" --by t3 "$WEB3"
+check "/ is the new Hub; still one marked block; outside unchanged" '[ "$(get /)" = "<h1>Hub v3</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
+check "the backup holds the Hub it replaced" '[ "$(cat "$(cat "$SRV/root/backup-hub-latest")/hub/index.html")" = "$(git -C "$W" show "$WEB2:dist-src/index.html")" ]'
+expect refused "DROP these live commits" "an older website commit"            -- "${DH[@]}" --by t3 "$WEB2"
+echo hand > "$SRV/www/hub/index.html"
+expect refused "changed since the last recorded deploy" "a Hub file changed by hand" -- "${DH[@]}" --by t3 "$WEB3"
+git -C "$W" show "$WEB3:dist-src/index.html" > "$SRV/www/hub/index.html"
+
+echo "## failures roll back"
+cp "$SRV/etc/Caddyfile" "$H/Caddyfile.v3"; cp -R "$SRV/www/hub" "$H/hub.v3"
+echo '<h1>Hub v4</h1>' > "$X/index.html"; WEB4=$(push website "hub v4")
+# a Caddyfile without the Hub's routes (so the failed deploy really changes it), then Caddy won't reload
+cp "$H/Caddyfile.orig" "$SRV/etc/Caddyfile"; PATH=$H/stubs:$PATH systemctl reload caddy
+touch "$FAKE/reload-fails"
+expect refused "rolling back" "Caddy does not reload"                         -- "${DH[@]}" --by t4 "$WEB4"
+rm "$FAKE/reload-fails"
+check "the Caddyfile and the Hub are as before, the record too" 'cmp -s "$SRV/etc/Caddyfile" "$H/Caddyfile.orig" && diff -r "$SRV/www/hub" "$H/hub.v3" >/dev/null && [ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB3" ] && [ "$(get /)" = "<h1>the old front page</h1>" ]'
+cp "$H/Caddyfile.v3" "$SRV/etc/Caddyfile"; PATH=$H/stubs:$PATH systemctl reload caddy
+rm "$SRV/www/foundation/fly.html"
+expect refused "fly.html is missing" "the Foundation site has no fly.html"     -- "${DH[@]}" --by t4 "$WEB4"
+echo '<h1>fly in Wormhole</h1>' > "$SRV/www/foundation/fly.html"
+# a Hub build whose 404 page is missing is refused by the build check before the server is contacted
+rm "$X/404.html"; WEB5=$(push website "no 404 page")
+expect refused "the build has no 404.html" "a build without 404.html"          -- "${DH[@]}" --by t4 "$WEB5"
+echo '<h1>Not here</h1>' > "$X/404.html"; WEB6=$(push website "404 back")
+# the site block gains a handle_errors of its own: refused before anything changes
+python3 - "$SRV/etc/Caddyfile" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("\tfile_server\n}", "\tfile_server\n\thandle_errors {\n\t\trespond \"err\" 500\n\t}\n}", 1)
+open(p, "w").write(s)
+PY
+cp "$SRV/etc/Caddyfile" "$H/Caddyfile.errs"
+expect refused "already has a handle_errors" "a site block with its own handle_errors" -- "${DH[@]}" --by t4 "$WEB6"
+check "nothing changed" 'cmp -s "$SRV/etc/Caddyfile" "$H/Caddyfile.errs" && [ "$(get /)" = "<h1>Hub v3</h1>" ]'
+cp "$H/Caddyfile.v3" "$SRV/etc/Caddyfile"
+expect ok "keeps everything live" "and the deploy goes through once it is gone" -- "${DH[@]}" --by t5 "$WEB6"
+check "/ is v4's Hub" '[ "$(get /)" = "<h1>Hub v4</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
+
+echo "## a site-wide CSP that is deferred beats the Hub's: the route check sees it and rolls back"
+python3 - "$SRV/etc/Caddyfile" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = "\theader Content-Security-Policy \"default-src 'self'; style-src 'self' 'unsafe-inline'\"\n"
+assert s.count(old) == 1
+s = s.replace(old, "\theader {\n\t\tdefer\n\t\tContent-Security-Policy \"default-src 'self'\"\n\t}\n")
+open(p, "w").write(s)
+PY
+PATH=$H/stubs:$PATH systemctl reload caddy
+cp "$SRV/etc/Caddyfile" "$H/Caddyfile.deferred"; cp -R "$SRV/www/hub" "$H/hub.v4"
+echo '<h1>Hub v7</h1>' > "$X/index.html"; WEB7=$(push website "hub v7")
+expect refused "route check failed: /:CSP=" "the Hub's pages would go out without the Hub's CSP" -- "${DH[@]}" --by t6 "$WEB7"
+check "the Caddyfile and the Hub are as before" 'cmp -s "$SRV/etc/Caddyfile" "$H/Caddyfile.deferred" && diff -r "$SRV/www/hub" "$H/hub.v4" >/dev/null && [ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB6" ]'
+
+echo
+if [ "$fail" = 0 ]; then echo "all $n cases passed"; else echo "FAILED"; fi
+exit "$fail"

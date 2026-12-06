@@ -20,6 +20,8 @@ Many sessions work at once; whoever deploys last must never roll back anyone els
    - `deploy/deploy-client.sh --by <label>`: the browser game at `/play/` (builds `~/oss-src/deploy`).
    - `deploy/deploy-test-zone.sh --by <label>`: the Open SubSpace test zone and its browser page on
      its own subdomain (see "The Open SubSpace test zone" below).
+   - `deploy/deploy-hub.sh --by <label> <full website sha>`: the SubSpace Foundation Hub
+     (subspace-foundation/website) as the front page (see "The Hub" below).
    - `deploy/live-record.sh`: shows what is live and who holds the deploy lock.
 4. **Never copy files to the server by hand**, and deploy only when the product owner asks for it.
 
@@ -55,6 +57,36 @@ that backup too: stop subspace, `cp $B/data/dare-arenas.db /opt/subspace/zone/da
 start the previous build. Anything saved after the deploy is lost.
 
 Tests: `deploy/test-live-guard.sh`.
+
+### The Hub: subspacefoundation.com's front page
+
+The Hub (repo subspace-foundation/website, `python3 build.py` → `dist/`) is the front page. Caddy serves
+`/`, `/index.html`, `/404.html`, `/packs/*`, `/create/*`, `/docs/*` and `/static/*` from `/var/www/hub`
+with the Hub's own headers (`deploy/hub.caddy`, between `# BEGIN foundation-hub` / `# END foundation-hub`
+markers at the top of the `subspacefoundation.com` block), and a missing static page gets the Hub's 404
+page. Everything else stays on `/var/www/foundation` as before: `/fly.html`, `/play/`, `/arena/*`,
+`/account/*`, `/pilot/*`, the editor and Foundry pages, `style.css`. The Foundation site's `index.html`
+is still published and is the front page again if the Hub's routes are taken out.
+
+```bash
+deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback] <full website sha>
+```
+
+- The commit must be on the website's `main` with its `ci` check passed, and its
+  `deploy/Caddyfile.snippet` must set the same Content-Security-Policy as `deploy/hub.caddy` here
+  (change both through reviewed PRs).
+- It builds `dist/` from that exact commit, takes `hub.caddy` and `install-hub.sh` from dare-zone's
+  `origin/main`, and under the deploy lock checks the Hub's record (`/var/www/hub/DEPLOYED.json`:
+  ancestry, files changed by hand; `--first-deploy` the first time).
+- `install-hub.sh`, on the server, backs up the Caddyfile and the live Hub to `/root/backup-hub-<ts>/`,
+  installs, reloads Caddy and checks the routes: the Hub's pages (a pack page and its zip too) are the
+  installed files with the Hub's CSP, a missing page gets the Hub's 404, `/fly.html` is still the
+  Foundation site's, and `/arena/` and `/account/signup` answer. Any failure puts both back.
+- It refuses a site block that has its own `handle_errors` (it would clash with the Hub's 404 page).
+  If the site block sets a Content-Security-Policy with `defer`, that one wins over the Hub's, so the
+  route check fails and the deploy rolls back: exclude the Hub's paths from it first, in a reviewed change.
+
+Tests: `deploy/test-deploy-hub.sh` (a real Caddy on loopback; needs `caddy` on PATH).
 
 The zone's bot program (`oss-bot`, used by arena bots and the tutorial) is updated only by a zone deploy
 that bundles a Linux build: `OSS_BOT_LINUX=<path> deploy/deploy.sh ...`. A client deploy alone leaves the
