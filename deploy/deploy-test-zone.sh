@@ -19,7 +19,7 @@
 #   --server DIR      oss-server checkout at the pushed tip of origin/main, with its oss-core beside
 #                     it at oss-core.rev (default $OSS_SERVER_DIR or ~/open-subspace/deploy/oss-server)
 #   --client DIR      oss-client checkout at the pushed tip of origin/main: the browser page (built
-#                     with its web/build.sh) and the example packs, with an oss-core beside it at the
+#                     with its web/build.sh), the example packs and the shipped packs (packs/), with an oss-core beside it at the
 #                     same pin as oss-server's (default $OSS_CLIENT_DIR or ~/open-subspace/deploy/oss-client)
 #   --open            open the zone: no zone password; any new name logs in and keeps the password it
 #                     first uses; listed names (staff) keep theirs; no data is lost (oss-server's
@@ -32,14 +32,19 @@
 #                    it must be clean and the pushed tip of main, like oss-server and oss-client
 #
 #   TEST_ZONE_PACKS  the example packs offered (folders of oss-client examples/; default
-#                    "arena-clock chimes voice-menu big-ship kill-streak lighting")
+#                    "arena-clock chimes big-ship kill-streak lighting")
+#   TEST_ZONE_CLIENT_PACKS  the packs oss-client ships, offered too (zips in oss-client packs/; default
+#                    "voice-menu", the real Voice Menu pack foundation.voice-menu; the example voice-menu
+#                    is not offered beside it, so players don't get two voice menus)
 #   DEPLOY_HOST      ssh target (default root@5.161.238.245)
 #
 # Refuses: a checkout that is not clean and the pushed tip of main (oss-server, oss-client, and the dare-zone
 # the look comes from); an oss-core that is not the pinned
 # commit, or oss-server and oss-client pinning different ones; a commit whose CI did not pass
 # (oss-server and oss-client: test on Linux and Windows, docs, deny; oss-client also wasm; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
-# a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a deploy that drops
+# a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a shipped pack (packs/<p>.zip)
+# that is not its source packs/<p>/ (manifest.toml the same, every file the hash its [files] lists, nothing else);
+# the example voice-menu and the shipped one offered together; a deploy that drops
 # live commits (server, client or look) or overwrites files changed by hand; a page whose build.json does not
 # name the clean client commit; a deploy while another one runs (the same server lock as the Dare deploys).
 # Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm) and the browser page with oss-client's
@@ -66,7 +71,8 @@ TZ_NAME=Wormhole
 TZ_BLURB="Wormhole runs SubSpace Foundation Server."
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
 DRY=0 FIRST=0 OPEN=0
-PACKS=${TEST_ZONE_PACKS:-arena-clock chimes voice-menu big-ship kill-streak lighting}
+PACKS=${TEST_ZONE_PACKS:-arena-clock chimes big-ship kill-streak lighting}
+CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu}
 PLAY_DIR=${TEST_ZONE_PLAY_DIR:-/var/www/oss-test-zone/play}
 RECORD=$PLAY_DIR/DEPLOYED.json
 CHECKS=("test (ubuntu-latest)" "test (windows-latest)" docs deny)
@@ -150,7 +156,7 @@ guard_check_tree "$LOOK" origin "${SHELL_FILES[@]%%:*}"
 SHELL_COMMIT=$GUARD_COMMIT
 
 echo "== checks: oss-client: the page and the packs ($CLIENT)"
-guard_check_tree "$CLIENT" origin examples web crates assets Cargo.toml Cargo.lock
+guard_check_tree "$CLIENT" origin examples packs web crates assets Cargo.toml Cargo.lock
 check_ci "${CLIENT_CHECKS[@]}"
 advisory_ci
 PACKS_COMMIT=$GUARD_COMMIT PACKS_URL=$GUARD_REPO_URL PACKS_CI=$GUARD_CI
@@ -196,6 +202,65 @@ for p in $PACKS; do
   cp "$zip" "$STAGE/packs/"
   offered+=("$p")
   echo "pack $p: $have"
+done
+# shipped packs: oss-client packs/<p>.zip must be its source packs/<p>/ (oss-client's CI checks the same by
+# repacking); here: the zip's manifest.toml is packs/<p>/manifest.toml, and every other file in the zip is one
+# its [files] lists, with that SHA-256, as is the same file in packs/<p>/
+for p in $CLIENT_PACKS; do
+  case " $PACKS " in *" $p "*) guard_die "$p is offered both as an example (TEST_ZONE_PACKS) and as a shipped pack (TEST_ZONE_CLIENT_PACKS): offer one"; continue ;; esac
+  zip=$CLIENT/packs/$p.zip
+  [ -f "$zip" ] && [ -f "$CLIENT/packs/$p/manifest.toml" ] || { guard_die "no packs/$p.zip and packs/$p/manifest.toml in $CLIENT"; continue; }
+  said=$(python3 - "$zip" "$CLIENT/packs/$p" <<'PY'
+import hashlib, os, re, sys, zipfile
+zpath, src = sys.argv[1], sys.argv[2]
+def sha(b): return hashlib.sha256(b).hexdigest()
+def fail(msg):
+    print(msg); sys.exit(1)
+with zipfile.ZipFile(zpath) as z:
+    names = [n for n in z.namelist() if not n.endswith("/")]
+    if "manifest.toml" not in names:
+        fail("the zip has no manifest.toml")
+    man = z.read("manifest.toml")
+    with open(os.path.join(src, "manifest.toml"), "rb") as f:
+        if f.read() != man:
+            fail("the zip's manifest.toml is not the source's packs/<p>/manifest.toml")
+    text = man.decode("utf-8")
+    pid = re.search(r'^pack_id = "([a-z0-9.-]+)"$', text, re.M)
+    ver = re.search(r'^version = "([0-9]+\.[0-9]+\.[0-9]+)"$', text, re.M)
+    if not pid or not ver:
+        fail("the manifest has no pack_id or version")
+    files = {}
+    sec = None
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("["):
+            sec = t
+            continue
+        m = re.match(r'^"([^"]+)" = "([0-9a-f]{64})"$', t)
+        if sec == "[files]" and m:
+            files[m.group(1)] = m.group(2)
+    if not files:
+        fail("the manifest's [files] is empty")
+    extra = sorted(set(names) - set(files) - {"manifest.toml"})
+    if extra:
+        fail("the zip holds files its manifest does not list: " + ", ".join(extra[:5]))
+    for name, want in files.items():
+        if name not in names:
+            fail(f"the manifest lists {name}, which the zip lacks")
+        if sha(z.read(name)) != want:
+            fail(f"{name} in the zip is not the SHA-256 its manifest lists")
+        try:
+            with open(os.path.join(src, name), "rb") as f:
+                if sha(f.read()) != want:
+                    fail(f"packs/<p>/{name} is not the SHA-256 the manifest lists")
+        except FileNotFoundError:
+            fail(f"packs/<p>/{name} is missing")
+print(f"{pid.group(1)} {ver.group(1)}, {len(files)} files")
+PY
+  ) || { guard_die "packs/$p.zip in $CLIENT is not its source packs/$p/: $said"; continue; }
+  cp "$zip" "$STAGE/packs/$p.zip"
+  offered+=("$p")
+  echo "pack $p (oss-client packs/): $(sha256 "$zip"), $said"
 done
 
 echo "== checks: oss-server ($SERVER)"
@@ -312,8 +377,9 @@ It would:
  4. take the deploy lock $GUARD_HOST:$GUARD_LOCK_FILE (shared with the Dare deploys), check again
  5. copy bin/ kit/ packs/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
-    (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus settings checked on a copy;
-     backup to /root/backup-test-zone-<ts>; zone (webstatus switched on when the kit serves /play/api/),
+    (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus and voice settings checked on a copy;
+     backup to /root/backup-test-zone-<ts>; zone ([Packs] Optional = the packs above; webstatus switched on when the kit serves /play/api/;
+     the voice module on for foundation.voice-menu),
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
 ${open_note}    (the page's config.json blurb becomes how to log in if the zone is open, by --open or before)
  7. write the live record $GUARD_HOST:$RECORD (commit $SERVER_COMMIT, by '$GUARD_BY'), release the lock

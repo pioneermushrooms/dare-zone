@@ -202,6 +202,57 @@ done = [f"[WebStatus] {a}" for a in add] + (["webstatus in modules.conf"] if mod
 print("webstatus: " + ("added " + ", ".join(done) if done else "already on (nothing changed)"))
 PY
 }
+# The Voice Menu (oss-server's `voice` module, voice-menu 0.2): on when the staged packs hold foundation.voice-menu.
+# The module reads each player's phrase table (assets/voice/phrases.txt) from the pack zip they hold, so nothing
+# else is placed; [VoiceMenu] Packs left unset serves foundation.voice-menu (the module's default).
+VOICE_PACK=foundation.voice-menu
+VOICE=0
+for zip in "$STAGE/packs/"*.zip; do
+  [ -f "$zip" ] || continue
+  if unzip -p "$zip" manifest.toml 2>/dev/null | grep -qx "pack_id = \"$VOICE_PACK\""; then VOICE=1; fi
+done
+# voice_conf <zone conf dir> <out dir>: writes global.conf and modules.conf with the voice module on for
+# $VOICE_PACK into <out dir> (each line kept as it was; only what is missing is added: `voice` in modules.conf,
+# and $VOICE_PACK in a [VoiceMenu] Packs the zone set without it) and says what it added. Exit 3: refused (no
+# modules.conf or global.conf); the reason is on stderr.
+voice_conf() {
+  python3 - "$1" "$2" "$VOICE_PACK" <<'PY'
+import os, re, sys
+src, out, pack = sys.argv[1], sys.argv[2], sys.argv[3]
+def refuse(msg):
+    print(msg, file=sys.stderr); sys.exit(3)
+def read(name):
+    path = os.path.join(src, name)
+    if not os.path.isfile(path):
+        refuse(f"the zone has no conf/{name}")
+    with open(path, encoding="latin-1", newline="") as f:
+        return f.read()
+g = read("global.conf").split("\n")
+sec = None
+done = []
+for i, line in enumerate(g):
+    t = line.strip()
+    m = re.match(r"^\[\s*([^\]]*?)\s*\]", t)
+    if m:
+        sec = m.group(1).strip().lower()
+        continue
+    if sec == "voicemenu" and t and t[0] not in ";#":
+        k, _, v = t.partition("=")
+        if k.strip().lower() == "packs" and pack not in v.split():
+            g[i] = f"Packs = {(v.strip() + ' ' + pack).strip()}"
+            done.append(f"{pack} in [VoiceMenu] Packs")
+m = read("modules.conf")
+if not any(l.strip() == "voice" for l in m.split("\n")):
+    m = m.rstrip("\n") + "\n\n;; remote-install-test-zone.sh: the Voice Menu pack's server side ([VoiceMenu] in global.conf)\nvoice\n"
+    done.append("voice in modules.conf")
+os.makedirs(out, exist_ok=True)
+with open(os.path.join(out, "global.conf"), "w", encoding="latin-1", newline="") as f:
+    f.write("\n".join(g))
+with open(os.path.join(out, "modules.conf"), "w", encoding="latin-1", newline="") as f:
+    f.write(m)
+print("voice: " + ("added " + ", ".join(done) if done else "already on (nothing changed)"))
+PY
+}
 CERT_GLOB="$CADDY_DATA/.local/share/caddy/certificates/*/$HOST/$HOST.crt"
 
 for f in Caddyfile oss-test-zone.service gateway/oss-test-zone-gateway.service gateway/gateway.py gateway/requirements.txt prepare-zone.sh; do
@@ -222,6 +273,12 @@ if [ "$PRINT" = 1 ]; then
   echo "---- $UNIT_DIR/$UNIT.service"; zone_unit
   echo "---- $UNIT_DIR/$GW_UNIT.service (the certificate is the one Caddy gets for $HOST)"
   gateway_unit "$CERT_GLOB"
+  if [ "$VOICE" = 1 ]; then
+    echo "---- zone conf: the voice module serves $VOICE_PACK (voice-menu 0.2); \`voice\` in modules.conf and $VOICE_PACK in"
+    echo "     a [VoiceMenu] Packs the zone set without it are added if missing; the phrase table comes from the pack"
+  else
+    echo "---- zone conf: no $VOICE_PACK staged; the voice settings are left alone"
+  fi
   exit 0
 fi
 
@@ -393,6 +450,15 @@ elif [ "$FIRST" = 0 ]; then
   echo "$(cat "$WEB_TRY/said") (checked on a copy; applied in step 2)"
   rm -rf "$WEB_TRY"
 fi
+if [ "$VOICE" = 1 ] && [ "$FIRST" = 0 ]; then
+  VOICE_TRY=$(mktemp -d)
+  mkdir -p "$VOICE_TRY/conf"
+  for f in global.conf modules.conf; do if [ -f "$VARLIB/zone/conf/$f" ]; then cp -a "$VARLIB/zone/conf/$f" "$VOICE_TRY/conf/"; fi; done
+  rc=0; voice_conf "$VOICE_TRY/conf" "$VOICE_TRY/out" > "$VOICE_TRY/said" || rc=$?
+  [ "$rc" = 0 ] || { rm -rf "$VOICE_TRY"; die "voice: refused (see above); nothing was changed"; }
+  echo "$(cat "$VOICE_TRY/said") (checked on a copy; applied in step 2)"
+  rm -rf "$VOICE_TRY"
+fi
 
 # ---- 1. backup ----------------------------------------------------------------------------
 step "backup to $BACKUP"
@@ -462,6 +528,15 @@ if [ "$WEBSTATUS" = 1 ]; then
     cmp -s "$web_out/$f" "$VARLIB/zone/conf/$f" || cat "$web_out/$f" > "$VARLIB/zone/conf/$f"
   done
   rm -rf "$web_out"
+fi
+if [ "$VOICE" = 1 ]; then
+  # the same edit the preflight checked on a copy (a first install's zone has it from the kit already)
+  voice_out=$(mktemp -d)
+  voice_conf "$VARLIB/zone/conf" "$voice_out"
+  for f in global.conf modules.conf; do
+    cmp -s "$voice_out/$f" "$VARLIB/zone/conf/$f" || cat "$voice_out/$f" > "$VARLIB/zone/conf/$f"
+  done
+  rm -rf "$voice_out"
 fi
 chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"
 LOGINS="zone password"
