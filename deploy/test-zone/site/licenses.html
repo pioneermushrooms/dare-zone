@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wormhole: source and licences</title>
+<!-- The GPL source offer for the browser client this page serves (the exact commit, from build.json, which
+     oss-client's web/build.sh writes) and the notice for the original game's graphics. Linked from the play page's
+     footer ("Source · Licenses"). -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="header.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="wormhole.css">
+<link rel="stylesheet" href="art/wormhole.css">
+<script type="module" src="licenses.mjs"></script>
+</head>
+<body>
+<div id="entry" class="notice-page">
+  <header class="bar">
+    <a class="brand" href="./"><span class="wormhole-mark" aria-hidden="true"></span>
+      <span class="word"><em>Wormhole</em></span></a>
+    <div class="topright">
+      <nav class="toplinks" aria-label="Site">
+        <a href="https://subspacefoundation.com/">Foundation</a>
+      </nav>
+    </div>
+  </header>
+  <main class="notice">
+    <h1>Source and licences</h1>
+    <h2>The game client</h2>
+    <p>This page runs SubSpace Foundation Client, built from
+      <a href="https://github.com/subspace-foundation/oss-client">oss-client</a>. It is free software under the
+      <a href="LICENSE.txt">GNU General Public License, version 2 or later</a>.</p>
+    <p>The complete source code of exactly this build:
+      <a id="source" href="https://github.com/subspace-foundation/oss-client">oss-client</a><span id="commit"></span>.</p>
+    <h2>The zone</h2>
+    <p>Wormhole runs SubSpace Foundation Server, built from
+      <a href="https://github.com/subspace-foundation/oss-server">oss-server</a>.</p>
+    <h2>Graphics and sounds</h2>
+    <p>SubSpace and Continuum graphics and sounds belong to their authors, not to this project:
+      <a href="ASSETS.md">about them</a>.</p>
+    <p><a href="./">Back to Wormhole</a> · <a href="https://subspacefoundation.com/">SubSpace Foundation</a></p>
+  </main>
+</div>
+</body>
+</html>

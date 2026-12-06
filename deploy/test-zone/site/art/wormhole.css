@@ -1,0 +1,26 @@
+/* The Wormhole mark: the in-game wormhole, turning, as oss-client draws it (over5, 24 frames of
+   80 px, one loop every 2.5 s). Self-contained: needs only wormhole.png beside this file (and
+   wormhole-still.png for an <img> fallback); no other stylesheet or script.
+
+     <link rel="stylesheet" href="wormhole.css">
+     <span class="wormhole-mark" aria-hidden="true"></span>
+
+   Size with --wormhole-size (a whole multiple of 80px keeps the pixels square: 40px, 80px, 160px,
+   240px). Reduced motion holds the first frame. SubSpace and Continuum graphics belong to their
+   authors. */
+.wormhole-mark {
+  --wormhole-size: 80px;
+  display: inline-block;
+  flex: none;
+  width: var(--wormhole-size);
+  height: var(--wormhole-size);
+  background: url("wormhole.png") 0 0 / calc(var(--wormhole-size) * 24) var(--wormhole-size) no-repeat;
+  image-rendering: pixelated;
+  animation: wormhole-turn 2.5s steps(24) infinite;
+}
+/* 24 frames: the strip moves 24/23 of its overflow, so each step lands on the next frame. */
+@keyframes wormhole-turn { to { background-position: 104.3478% 0; } }
+.wormhole-mark.is-paused { animation-play-state: paused; }  /* optional: a page may set it off-screen */
+@media (prefers-reduced-motion: reduce) {
+  .wormhole-mark { animation: none; }
+}

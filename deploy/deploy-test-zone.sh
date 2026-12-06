@@ -87,8 +87,10 @@ PAGE_FILES=(index.html play.mjs transport.mjs pkg/oss_client.js pkg/oss_client_b
 LOOK=$(cd "${TEST_ZONE_LOOK_DIR:-$HERE/..}" && pwd)
 SHELL_DIR=$LOOK/deploy/test-zone/site
 SHELL_FILES=(deploy/test-zone/site/index.html:index.html deploy/test-zone/site/wormhole.css:wormhole.css
-  deploy/test-zone/site/wormhole.mjs:wormhole.mjs site/play.css:play.css site/header.css:header.css
-  site/chat.css:chat.css site/jump.webp:jump.webp)
+  deploy/test-zone/site/wormhole.mjs:wormhole.mjs deploy/test-zone/site/licenses.html:licenses.html
+  deploy/test-zone/site/licenses.mjs:licenses.mjs deploy/test-zone/site/art/wormhole.css:art/wormhole.css
+  deploy/test-zone/site/art/wormhole.png:art/wormhole.png deploy/test-zone/site/art/wormhole-still.png:art/wormhole-still.png
+  site/play.css:play.css site/header.css:header.css site/chat.css:chat.css site/jump.webp:jump.webp)
 GUARD_BRANCHES=main
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -401,7 +403,7 @@ python3 -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("sc
   guard_die "$CLIENT changed during the build"
 { [ "$(git -C "$LOOK" rev-parse HEAD)" = "$SHELL_COMMIT" ] && [ -z "$(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}")" ]; } ||
   guard_die "$LOOK changed during the build"
-for f in "${SHELL_FILES[@]}"; do cp "$LOOK/${f%%:*}" "$STAGE/play/${f##*:}"; done
+for f in "${SHELL_FILES[@]}"; do mkdir -p "$(dirname "$STAGE/play/${f##*:}")"; cp "$LOOK/${f%%:*}" "$STAGE/play/${f##*:}"; done
 echo "the page's look: ${SHELL_FILES[*]##*:} from dare-zone $SHELL_COMMIT"
 cp "$STAGE/play-config/config.json" "$STAGE/play-config/deploy.json" "$STAGE/play/"
 rm -rf "$STAGE/play-config"

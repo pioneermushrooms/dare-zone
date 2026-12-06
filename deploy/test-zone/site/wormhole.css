@@ -6,7 +6,11 @@
 .brand .word { font: 700 clamp(1.6rem, 2.4vw, 2rem)/1 var(--label); letter-spacing: .04em; text-transform: uppercase; }
 .brand .word em { font-style: normal; color: var(--cyan); }
 .newhere code { color: var(--cyan); font-size: .92em; overflow-wrap: anywhere; }
-/* the GPL notice for oss-client, under Next stop */
+/* the animated Wormhole mark (art/wormhole.css, shared with the Hub) in place of the Foundation's diamond */
+.bar .brand .wormhole-mark { --wormhole-size: 40px; }
+/* the zone's name stays at the top on a phone too (the Foundation header hides its word there) */
+@media (max-width: 760px) { header.bar .brand .word { display: inline-flex; } }
+/* the footer: SubSpace Foundation · Source · Licenses (the GPL source offer and the graphics notice are on licenses.html) */
 .foot { align-self: end; max-width: min(440px, 100%); color: var(--muted); font-size: .75rem; line-height: 1.5; }
 .foot a { color: var(--muted); }
 .foot a:hover { color: var(--cyan); }
@@ -19,3 +23,10 @@ dialog .small a { color: var(--cyan); }
   .chat { order: 3; }
   .foot { order: 4; }
 }
+/* licenses.html: one quiet column of text */
+#entry.notice-page { display: block; min-height: 100vh; background: var(--bg); }
+.notice { max-width: 640px; margin: 0 auto; padding: 24px 20px 48px; line-height: 1.6; }
+.notice h1 { font: 700 1.6rem/1.2 var(--label); text-transform: uppercase; letter-spacing: .04em; margin: 8px 0 16px; }
+.notice h2 { font: 600 1.05rem/1.3 var(--label); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 24px 0 6px; }
+.notice a { color: var(--cyan); }
+.notice code { color: var(--cyan); }

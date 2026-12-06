@@ -6,7 +6,9 @@
 <meta name="description" content="Play SubSpace in the Wormhole zone, in your browser. No download, no install.">
 <title>Play Wormhole</title>
 <!-- Wormhole's browser page: the Foundation zone's front page (dare-zone site/index.html) for the
-     Wormhole zone, around oss-client's own page script. deploy/deploy-test-zone.sh puts this file, wormhole.css, wormhole.mjs
+     Wormhole zone, around oss-client's own page script. deploy/deploy-test-zone.sh puts this file, wormhole.css, wormhole.mjs,
+     licenses.html, licenses.mjs, art/ (the animated Wormhole mark, copied from subspace-foundation/website static/art/ at
+     b6e5ddb, shared with the Hub)
      and the Foundation site's play.css, header.css, chat.css and jump.webp over oss-client's index.html and play.css;
      play.mjs, setup.mjs, transport.mjs, pkg/ and build.json stay oss-client's, untouched. play.mjs needs every id it
      looks up (deploy-test-zone.sh checks): entry login zone-name zone-blurb name password arena start start-label
@@ -18,18 +20,18 @@
 <link rel="stylesheet" href="chat.css">
 <link rel="stylesheet" href="play.css">
 <link rel="stylesheet" href="wormhole.css">
+<link rel="stylesheet" href="art/wormhole.css">
 <script type="module" src="play.mjs"></script>
 <script type="module" src="wormhole.mjs"></script>
 </head>
 <body>
 <div id="entry">
   <header class="bar">
-    <a class="brand" href="./" aria-label="Wormhole: play"><span class="logo" aria-hidden="true">◈</span>
-      <span class="word"><span>SubSpace</span> <em id="zone-name">Wormhole</em></span></a>
+    <a class="brand" href="./"><span class="wormhole-mark" aria-hidden="true"></span>
+      <span class="word"><em id="zone-name">Wormhole</em></span></a>
     <div class="topright">
       <nav class="toplinks" aria-label="Site">
-        <a href="./" aria-current="page" title="Pick an arena, read the chat, and fly">Play</a>
-        <a href="https://subspacefoundation.com/" title="SubSpace Foundation: packs, docs and the code this zone runs on">Foundation</a>
+        <a href="https://subspacefoundation.com/">Foundation</a>
       </nav>
     </div>
   </header>
@@ -37,7 +39,6 @@
   <main class="launch">
     <!-- the arena you'll enter: picked in the arena list beside the chat -->
     <section class="dest" aria-labelledby="destname">
-      <p class="kicker">Next stop</p>
       <h2 class="destname" id="destname">public</h2>
       <p class="destmeta" id="destmeta">&nbsp;</p>
       <div class="controls">
@@ -45,7 +46,7 @@
       </div>
     </section>
     <p role="status" id="status"></p>
-    <p class="newhere" id="zone-blurb">Play in your browser. No download, no install.</p>
+    <p id="zone-blurb" hidden></p><!-- play.mjs fills it from config.json; not shown -->
     <p class="newhere desk">Desktop client? Add the zone <code id="zone-address">…</code></p>
   </main>
 
@@ -80,10 +81,9 @@
   </aside>
 
   <footer class="foot">
-    This is <a href="https://github.com/subspace-foundation/oss-client">Open SubSpace</a>'s game client,
-    free software under the <a href="LICENSE.txt">GNU GPL v2 or later</a>
-    (<a id="source" href="https://github.com/subspace-foundation/oss-client">source code</a>).
-    SubSpace and Continuum graphics belong to their authors (<a href="ASSETS.md">about them</a>).
+    <a href="https://subspacefoundation.com/">SubSpace Foundation</a> ·
+    <a id="source" href="https://github.com/subspace-foundation/oss-client">Source</a> ·
+    <a href="licenses.html">Licenses</a>
   </footer>
 </div>
 

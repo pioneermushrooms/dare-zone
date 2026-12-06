@@ -177,9 +177,11 @@ prints which). The browser page is oss-client's own build: it loads the packs bu
 and has no sound yet, so in the browser only packs without a script (Big Ship, Lighting) show.
 
 **The page's look:** the game, its page script and its build are oss-client's (`web/build.sh`), but the
-page is the Foundation front page for Wormhole: the jump art, Next stop with Enter, the arena list with
-pilot counts, the pilots and the arena's public chat. The deploy puts `deploy/test-zone/site/` (`index.html`,
-`wormhole.css`, `wormhole.mjs`) and the Foundation site's own `site/play.css`, `header.css`, `chat.css` and
+page is Wormhole's own: the animated Wormhole mark and name, a Foundation link home, the jump art, Enter,
+the arena list with pilot counts, the pilots and the arena's public chat, and a quiet "SubSpace Foundation ·
+Source · Licenses" footer. The deploy puts `deploy/test-zone/site/` (`index.html`, `wormhole.css`, `wormhole.mjs`,
+`licenses.html` and `licenses.mjs`: the GPL source offer for the exact client commit from `build.json`, and the
+graphics notice; `art/`: the mark, a copy of website `static/art/`, shared with the Hub) and the Foundation site's own `site/play.css`, `header.css`, `chat.css` and
 `jump.webp` (so the two pages look the same) over oss-client's `index.html` and `play.css`; `play.mjs`,
 `setup.mjs`, `transport.mjs`, `pkg/`, `build.json`, `LICENSE.txt` and `ASSETS.md` stay as built, so the GPL
 source link and the build checks hold. The look stays in dare-zone: oss-client's `web/` stays neutral. The

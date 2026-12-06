@@ -58,14 +58,41 @@ test("times read as hh:mm, nothing for a bad one", async () => {
   assert.equal(clock("x"), "");
 });
 
-test("the page has every element oss-client's play.mjs looks up, and the GPL notice", () => {
+test("the page has every element oss-client's play.mjs looks up, and links its source and licences", () => {
   const html = fs.readFileSync(path.join(SITE, "index.html"), "utf8");
   for (const id of ["entry", "login", "zone-name", "zone-blurb", "name", "password", "arena", "start", "start-label", "status", "links", "source"]) {
     assert.match(html, new RegExp(`id="${id}"`), id);
   }
   assert.match(html, /<script type="module" src="play\.mjs"><\/script>/);
-  assert.match(html, /href="LICENSE\.txt"/);
+  assert.match(html, /<a id="source" href="https:\/\/github\.com\/subspace-foundation\/oss-client">Source<\/a>/);
+  assert.match(html, /<a href="licenses\.html">Licenses<\/a>/);
   assert.match(html, /<link rel="stylesheet" href="play\.css">/); // the Foundation site's, copied in by the deploy
+});
+
+test("licenses.html makes the GPL source offer for the exact build and names the graphics' owners", () => {
+  const html = fs.readFileSync(path.join(SITE, "licenses.html"), "utf8");
+  assert.match(html, /href="LICENSE\.txt"/);
+  assert.match(html, /href="ASSETS\.md"/);
+  assert.match(html, /id="source"/);
+  assert.match(html, /<script type="module" src="licenses\.mjs"><\/script>/);
+  assert.match(html, /SubSpace Foundation Client/);
+  assert.match(html, /SubSpace Foundation Server/);
+  const js = fs.readFileSync(path.join(SITE, "licenses.mjs"), "utf8");
+  assert.match(js, /build\.json/);
+  assert.match(js, /build\.source/);
+});
+
+test("the header is Wormhole with its mark and a Foundation link; the old descriptors are gone", () => {
+  const html = fs.readFileSync(path.join(SITE, "index.html"), "utf8");
+  const body = html.slice(html.indexOf("<body>")).replace(/<!--[\s\S]*?-->/g, "");
+  assert.match(body, /<span class="wormhole-mark" aria-hidden="true"><\/span>/);
+  assert.match(html, /<link rel="stylesheet" href="art\/wormhole\.css">/);
+  assert.match(body, /<a href="https:\/\/subspacefoundation\.com\/">Foundation<\/a>/);
+  assert.match(body, /<a href="https:\/\/subspacefoundation\.com\/">SubSpace Foundation<\/a>/);
+  for (const gone of ["Next stop", "Pick an arena, read the chat", "Open SubSpace", "template zone", "◈", "<span>SubSpace</span>", "free software under"]) {
+    assert.ok(!body.includes(gone), gone);
+  }
+  for (const f of ["wormhole.css", "wormhole.png", "wormhole-still.png"]) assert.ok(fs.existsSync(path.join(SITE, "art", f)), f);
 });
 
 test("the chat protocol's lines read as the page uses them; colons stay in the text", async () => {
