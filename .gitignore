@@ -22,3 +22,6 @@ voice/takes
 .claude/worktrees/
 .claude/settings.local.json
 .claude/launch.json
+
+# Playwright MCP screenshots, snapshots and console logs
+.playwright-mcp/
