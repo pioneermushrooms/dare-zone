@@ -99,7 +99,8 @@ old bot running, so a client change that touches `oss-bot` ships in two steps: c
 on the same server, so the template can be played through the browser. It is built from the
 organisation's repositories, not from this one: oss-server (the zone and its kit,
 `deploy/test-zone/`, runbook `docs/test-zone.md`), its pinned oss-core, and oss-client (its browser
-build, `web/build.sh`, and its example packs). This repository only holds the guarded deploy.
+build, `web/build.sh`, its example packs and the packs it ships in `packs/`). This repository only
+holds the guarded deploy.
 
 | | Dare zone | Test zone |
 |---|---|---|
@@ -143,7 +144,8 @@ the `config.json`, the Caddy block and both units; it builds and downloads nothi
 contact the server. The deploy refuses the same things as the others (not the pushed tip of main,
 CI not green on that exact commit for oss-server and for oss-client (oss-client also its `wasm` job; macOS is reported but not
 required for now: GitHub's macOS runners keep cancelling jobs), a pack zip whose SHA-256 is not
-the one in oss-client's `examples/README.md`, dropping live commits or files changed by hand). It
+the one in oss-client's `examples/README.md`, a shipped pack zip that is not its `packs/<name>/`
+source, dropping live commits or files changed by hand). It
 builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
 `~/.cache/oss-linux/`), builds the browser page with oss-client's `web/build.sh` (wasm; needs
 `rustup target add wasm32-unknown-unknown` and the `wasm-bindgen-cli` version in oss-client's
@@ -151,11 +153,14 @@ builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
 clean oss-client commit. When that `web/build.sh` builds Lua (it mentions `WASI_SDK_PATH`), the page
 needs the WASI SDK 34: set `WASI_SDK_PATH`, or unpack it at `~/.local/wasi-sdk-34.0-arm64-macos`. The
 deploy, dry run included, refuses a missing SDK or another version rather than build without Lua, and
-`deploy.json` records `page_lua`. It offers Arena Clock, Chimes, Voice Menu, Big Ship, Kill Streak and
-Lighting. The first
+`deploy.json` records `page_lua`. It offers the examples Arena Clock, Chimes, Big Ship, Kill Streak
+and Lighting, and the real Voice Menu pack (`foundation.voice-menu`, oss-client
+`packs/voice-menu.zip`; the example voice menu is not offered beside it). The first
 install also sets `--ship-visual "Javelin 28 example.big-ship:1"` and `--name Wormhole`; later
 deploys keep the zone's settings, passwords and data and only update the binary, page, gateway and
-offered packs.
+offered packs (`[Packs] Optional`). When the Voice Menu pack is offered, the zone's `voice` module is
+switched on if missing (`voice` in `modules.conf`, and `foundation.voice-menu` added to a
+`[VoiceMenu] Packs` the zone set without it); the module reads the phrase table from the pack.
 
 **Open the zone (`--open`):** `deploy/deploy-test-zone.sh --by '<label>' --open` (dry run first)
 makes it a zone anyone can join: no zone password; any new name logs in, and the password it first

@@ -135,7 +135,7 @@ chmod +x "$H/fakegh"
 
 export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock DEPLOY_BACKUP_ROOT=$SRV/root \
   DEPLOY_LOCK_WAIT=5 DEPLOY_PUBLIC_CHECK=0 DEPLOY_GH=$H/fakegh TEST_ZONE_PLAY_DIR=$SRV/www/play \
-  TEST_ZONE_PACKS="alpha big-ship" \
+  TEST_ZONE_PACKS="alpha big-ship" TEST_ZONE_CLIENT_PACKS="" \
   TEST_ZONE_BUILD_CMD='printf "oss-server %s\n" "$(git -C "$1" rev-parse HEAD)" > "$3"; chmod +x "$3"' \
   TEST_ZONE_WEB_TARGET=$H/webtarget \
   GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -493,6 +493,56 @@ mv "$K/open-zone.sh" "$H/open-zone.sh.kept"; SRV7=$(push oss-server "kit without
 expect refused "WOULD REFUSE: --open needs oss-server's deploy/test-zone/open-zone.sh, which $SRV7 does not have" "--open with a kit too old for it" -- "${DT[@]}" --by t9 --open --dry-run
 mv "$H/open-zone.sh.kept" "$K/open-zone.sh"; SRV8=$(push oss-server "open-zone.sh back")
 
+echo "## the shipped Voice Menu pack (oss-client packs/voice-menu.zip) and the voice module"
+# mkpack: oss-client's packs/voice-menu/ source and the zip oss-pack makes of it (manifest [files] = SHA-256s)
+mkpack() { python3 - "$C/packs" <<'PY'
+import hashlib, os, sys, zipfile
+root = sys.argv[1]; src = os.path.join(root, "voice-menu")
+files = {"assets/voice/phrases.txt": None, "sounds/voice1/gh.wav": None}
+for f in files:
+    with open(os.path.join(src, f), "rb") as fh:
+        files[f] = hashlib.sha256(fh.read()).hexdigest()
+man = 'pack_id = "foundation.voice-menu"\nversion = "1.0.0"\n\n[files]\n' + "".join(f'"{k}" = "{v}"\n' for k, v in sorted(files.items()))
+with open(os.path.join(src, "manifest.toml"), "w") as fh:
+    fh.write(man)
+with zipfile.ZipFile(os.path.join(root, "voice-menu.zip"), "w") as z:
+    z.writestr("manifest.toml", man)
+    for f in sorted(files):
+        z.write(os.path.join(src, f), f)
+PY
+}
+mkdir -p "$C/packs/voice-menu/assets/voice" "$C/packs/voice-menu/sounds/voice1"
+printf 'voice\t1\tVet Pilot\nmenu\tg\tGlobal\nsay\tgh\tglobal\tHi\tHi!\n' > "$C/packs/voice-menu/assets/voice/phrases.txt"
+printf 'RIFF' > "$C/packs/voice-menu/sounds/voice1/gh.wav"
+mkpack; push oss-client "the shipped voice-menu pack" >/dev/null
+DTV=(env TEST_ZONE_CLIENT_PACKS=voice-menu "${DT[@]}")
+expect ok "pack voice-menu (oss-client packs/): .*foundation.voice-menu 1.0.0, 2 files" "by default the dry run offers the shipped voice-menu" -- env -u TEST_ZONE_CLIENT_PACKS "${DT[@]}" --by t9 --dry-run
+check "and the dry run says the voice module serves it" 'grep -q "zone conf: the voice module serves foundation.voice-menu" <<<"$LAST_OUT" && grep -q "the packs alpha big-ship voice-menu" <<<"$LAST_OUT"'
+expect refused "offered both as an example" "the example voice-menu and the shipped one together" -- env TEST_ZONE_PACKS="alpha big-ship voice-menu" "${DTV[@]}" --by t9 --dry-run
+printf 'voice\t1\tVet Pilot\nmenu\tg\tGlobal\nsay\tgh\tglobal\tHi\tHello!\n' > "$C/packs/voice-menu/assets/voice/phrases.txt"
+push oss-client "phrases changed, pack not rebuilt" >/dev/null
+expect refused "packs/voice-menu.zip in .* is not its source packs/voice-menu/: packs/<p>/assets/voice/phrases.txt is not the SHA-256" "a shipped zip that is not its source" -- "${DTV[@]}" --by t9 --dry-run
+mkpack; python3 - "$C/packs/voice-menu.zip" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "a") as z:
+    z.writestr("scripts/extra.lua", "print(1)")
+PY
+push oss-client "a file the manifest does not list" >/dev/null
+expect refused "holds files its manifest does not list: scripts/extra.lua" "a shipped zip with an unlisted file" -- "${DTV[@]}" --by t9 --dry-run
+mkpack; push oss-client "pack rebuilt" >/dev/null
+printf 'chatnet\nchat\nwebstatus\n' > "$ZC/modules.conf"
+printf '\n[VoiceMenu]\n; Packs = foundation.voice-menu example.voice-menu\nPacks = example.voice-menu\nBurst = 3\n' >> "$ZC/global.conf"
+cp "$ZC/global.conf" "$H/g.voice-before"; cp "$ZC/modules.conf" "$H/m.voice-before"
+expect ok "voice: added foundation.voice-menu in \[VoiceMenu\] Packs, voice in modules.conf" "the deploy offers the shipped pack and turns the voice module on" -- "${DTV[@]}" --by t9
+check "[Packs] Optional offers foundation.voice-menu, its zip is in the zone" 'grep -qx "Optional = example.alpha 1.0.1, example.big-ship 1.0.0, foundation.voice-menu 1.0.0" "$ZC/global.conf" && cmp -s "$SRV/varlib/zone/packs/foundation.voice-menu-1.0.0.zip" "$C/packs/voice-menu.zip"'
+check "voice in modules.conf, the zone's own Packs line extended, every other line kept" 'grep -qx voice "$ZC/modules.conf" && grep -qx "Packs = example.voice-menu foundation.voice-menu" "$ZC/global.conf" && grep -qx "; Packs = foundation.voice-menu example.voice-menu" "$ZC/global.conf" && [ -z "$(diff "$H/m.voice-before" "$ZC/modules.conf" | grep "^<")" ] && [ -z "$(diff "$H/g.voice-before" "$ZC/global.conf" | grep "^<" | grep -v "^< \(Optional\|Packs\) = ")" ]'
+check "the record lists the shipped pack" 'python3 -c "import json,sys; sys.exit(0 if \"voice-menu\" in json.load(open(sys.argv[1]))[\"packs\"] else 1)" "$SRV/www/play/deploy.json"'
+cp "$ZC/global.conf" "$H/g.voice-on"; cp "$ZC/modules.conf" "$H/m.voice-on"
+expect ok "voice: already on (nothing changed)" "deploying it again" -- "${DTV[@]}" --by t9
+check "changes nothing" 'cmp -s "$ZC/global.conf" "$H/g.voice-on" && cmp -s "$ZC/modules.conf" "$H/m.voice-on"'
+expect ok "" "a deploy without the shipped pack" -- "${DT[@]}" --by t9
+check "leaves the voice settings alone and offers only the examples" 'grep -qx voice "$ZC/modules.conf" && grep -qx "Optional = example.alpha 1.0.1, example.big-ship 1.0.0" "$ZC/global.conf" && ! grep -q "voice: " <<<"$LAST_OUT"'
+
 echo "## the page with Lua (a web/build.sh that needs the WASI SDK)"
 cat > "$C/web/build.sh" <<'EOF'
 #!/bin/bash
@@ -527,7 +577,7 @@ expect refused "WOULD REFUSE: the page builds Lua with the WASI SDK 34, but $HP/
 touch "$FAKE/lua-lies"
 expect refused "built with Lua, but its build.json says otherwise" "a page whose build.json says no Lua is refused" -- "${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t10
 rm "$FAKE/lua-lies"
-check "and nothing was deployed" '[ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t7 ]'
+check "and nothing was deployed (the record is still the last deploy, t9)" '[ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t9 ]'
 expect ok "live record: .*(main, by t10)" "deploy the page with Lua" -- "${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t10
 check "the build got the WASI SDK; build.json and deploy.json say Lua" '[ "$(cat "$FAKE/wasi-path")" = "$HP/wasi34" ] && [ "$(field "$SRV/www/play/build.json" scripts)" = True ] && [ "$(field "$SRV/www/play/deploy.json" page_lua)" = True ] && [ "$(field "$SRV/www/play/deploy.json" client_commit)" = "$P_LUA" ]'
 
