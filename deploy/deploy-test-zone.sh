@@ -5,7 +5,7 @@
 #
 #   deploy/deploy-test-zone.sh --by '<session or branch label>' [--dry-run] [--first-deploy]
 #       [--host <name>] [--name <zone name>] [--ship-visual "<spec>"]... [--no-ship-visual]
-#       [--server <oss-server checkout>] [--client <oss-client checkout>] [--force-rollback]
+#       [--server <oss-server checkout>] [--client <oss-client checkout>] [--open] [--force-rollback]
 #
 #   --by              who deploys; published in /play/DEPLOYED.json on --host (required)
 #   --dry-run         runs the local checks and prints exactly what the deploy would build, ship and
@@ -21,6 +21,11 @@
 #   --client DIR      oss-client checkout at the pushed tip of origin/main: the browser page (built
 #                     with its web/build.sh) and the example packs, with an oss-core beside it at the
 #                     same pin as oss-server's (default $OSS_CLIENT_DIR or ~/open-subspace/deploy/oss-client)
+#   --open            open the zone: no zone password; any new name logs in and keeps the password it
+#                     first uses; listed names (staff) keep theirs; no data is lost (oss-server's
+#                     deploy/test-zone/open-zone.sh, run by the installer). It stays open on later
+#                     deploys, and the page then says how to log in. Refused while staff.conf names
+#                     someone with no password in passwd.conf.
 #   --force-rollback  deploy even if the live test zone has commits this one lacks (lists them first)
 #
 #   TEST_ZONE_PACKS  the example packs offered (folders of oss-client examples/; default
@@ -52,7 +57,7 @@ CLIENT=${OSS_CLIENT_DIR:-$HOME/open-subspace/deploy/oss-client}
 TZ_HOST=wormhole.subspacefoundation.com
 TZ_NAME=Wormhole
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
-DRY=0 FIRST=0
+DRY=0 FIRST=0 OPEN=0
 PACKS=${TEST_ZONE_PACKS:-arena-clock chimes voice-menu big-ship kill-streak lighting}
 PLAY_DIR=${TEST_ZONE_PLAY_DIR:-/var/www/oss-test-zone/play}
 RECORD=$PLAY_DIR/DEPLOYED.json
@@ -72,6 +77,7 @@ while [ $# -gt 0 ]; do
     --by) [ $# -ge 2 ] || usage; GUARD_BY=$2; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --first-deploy) FIRST=1; shift ;;
+    --open) OPEN=1; shift ;;
     --host) [ $# -ge 2 ] || usage; TZ_HOST=$2; shift 2 ;;
     --name) [ $# -ge 2 ] || usage; TZ_NAME=$2; shift 2 ;;
     --ship-visual) [ $# -ge 2 ] || usage; [ "$visuals_given" = 1 ] || VISUALS=(); visuals_given=1; VISUALS+=("$2"); shift 2 ;;
@@ -170,6 +176,8 @@ fi
 mkdir -p "$STAGE/kit"
 git -C "$SERVER" archive "$SERVER_COMMIT" deploy/test-zone | tar -x -C "$STAGE/kit" --strip-components 2
 cp "$HERE/remote-install-test-zone.sh" "$STAGE/deploy/"
+[ "$OPEN" = 0 ] || [ -f "$STAGE/kit/open-zone.sh" ] ||
+  guard_die "--open needs oss-server's deploy/test-zone/open-zone.sh, which $SERVER_COMMIT does not have"
 
 # config.json for the page (oss-client's web/config.example.json, with what the kit's template says
 # about the zone) and deploy.json (what this deploy is made of)
@@ -200,6 +208,10 @@ PY
 
 remote_args=(--host "$TZ_HOST" --name "$TZ_NAME")
 for v in ${VISUALS[@]+"${VISUALS[@]}"}; do remote_args+=(--ship-visual "$v"); done
+if [ "$OPEN" = 1 ]; then remote_args+=(--open); fi
+open_note=""
+[ "$OPEN" = 0 ] || open_note="    (--open: tries the kit's open-zone.sh on a copy of the zone's logins, then opens the zone)
+"
 build_desc="docker run --rm --platform linux/amd64 rust:1-bookworm cargo build --release --locked -p oss-server  (oss-server and oss-core mounted read-only; target ${TEST_ZONE_LINUX_TARGET:-$HOME/.cache/oss-linux/target})"
 
 if [ "$DRY" = 1 ]; then
@@ -225,6 +237,7 @@ It would:
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
     (preflight: DNS, ports, Caddyfile, Dare zone noted; backup to /root/backup-test-zone-<ts>; zone,
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
+${open_note}    (the page's config.json blurb becomes how to log in if the zone is open, by --open or before)
  7. write the live record $GUARD_HOST:$RECORD (commit $SERVER_COMMIT, by '$GUARD_BY'), release the lock
  8. public check: https://$TZ_HOST/play/ answers, /play/DEPLOYED.json names $SERVER_COMMIT,
     /play/build.json names $PACKS_COMMIT, and the wasm is served as application/wasm
@@ -338,4 +351,4 @@ if [ "${DEPLOY_PUBLIC_CHECK:-1}" = 1 ]; then
 fi
 echo
 echo "Players: browser https://$TZ_HOST/play/ (desktop Chrome, Edge or Firefox); desktop clients $TZ_HOST:5400."
-echo "The zone password (first install): ssh $GUARD_HOST journalctl -u oss-test-zone | grep password="
+echo "Logins: the install printed them above (open, or the zone password: ssh $GUARD_HOST journalctl -u oss-test-zone | grep password=)."

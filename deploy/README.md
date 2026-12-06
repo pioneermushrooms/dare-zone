@@ -121,9 +121,19 @@ install also sets `--ship-visual "Javelin 28 example.big-ship:1"` and `--name Wo
 deploys keep the zone's settings, passwords and data and only update the binary, page, gateway and
 offered packs.
 
+**Open the zone (`--open`):** `deploy/deploy-test-zone.sh --by '<label>' --open` (dry run first)
+makes it a zone anyone can join: no zone password; any new name logs in, and the password it first
+uses becomes that name's password; names already in `passwd.conf` (staff) keep theirs; nothing
+else in the zone changes. The installer runs oss-server's `deploy/test-zone/open-zone.sh` (the
+server's `RegisterUnknown` setting), tries it on a copy first, and refuses while `staff.conf` names
+someone with no password yet (log in as them and type `?passwd` first, or anyone could claim the
+name). The rollback puts the old logins back. Once open, the zone stays open on later deploys, and
+the page's text says how to log in. Needs an oss-server with `open-zone.sh`.
+
 **Players:** browser `https://<host>/play/` (desktop Chrome, Edge or Firefox); desktop clients
-`<host>:5400`. Everyone logs in with the zone password: `journalctl -u oss-test-zone | grep password=`
-on the server. The browser page is oss-client's own build: it loads the packs but not their scripts
+`<host>:5400`. On an open zone, players pick a name and a password and play. Otherwise everyone logs in
+with the zone password: `journalctl -u oss-test-zone | grep password=` on the server (the install
+prints which). The browser page is oss-client's own build: it loads the packs but not their scripts
 and has no sound yet, so in the browser only packs without a script (Big Ship, Lighting) show.
 
 **Rollback:** a failed install rolls itself back (previous binary, page, gateway, units, Caddyfile;
