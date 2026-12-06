@@ -1,0 +1,107 @@
+// Wormhole's browser page (deploy/test-zone/site): wormhole.mjs's DOM-free helpers, and the ids play.mjs needs.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const fs = require("node:fs");
+const { pathToFileURL } = require("node:url");
+
+const SITE = path.join(__dirname, "../../deploy/test-zone/site");
+const load = () => import(pathToFileURL(path.join(SITE, "wormhole.mjs")).href);
+
+test("public arenas read as players know them; Enter sends \"\" for the main one", async () => {
+  const { arenaLabel, arenaValue } = await load();
+  assert.equal(arenaLabel("0"), "public");
+  assert.equal(arenaLabel(""), "public");
+  assert.equal(arenaLabel("1"), "public 1");
+  assert.equal(arenaLabel("duel"), "duel");
+  assert.equal(arenaValue("0"), "");
+  assert.equal(arenaValue("1"), "1");
+  assert.equal(arenaValue("duel"), "duel");
+});
+
+test("arenas sort busiest first (ties A–Z), or by name; junk is dropped", async () => {
+  const { sortArenas } = await load();
+  const list = [{ name: "turf", players: 0 }, { name: "0", players: 3 }, { name: "duel", players: 3 }, { name: "2", players: "x" }, null, { players: 4 }];
+  assert.deepEqual(sortArenas(list).map((a) => a.label), ["duel", "public", "public 2", "turf"]);
+  assert.deepEqual(sortArenas(list, "name").map((a) => a.label), ["duel", "public", "public 2", "turf"]);
+  assert.equal(sortArenas(list).find((a) => a.name === "2").players, 0);
+  assert.deepEqual(sortArenas(undefined), []);
+});
+
+test("the line under Next stop counts pilots", async () => {
+  const { metaLine } = await load();
+  assert.equal(metaLine(0), "Nobody flying yet");
+  assert.equal(metaLine(1), "1 pilot flying");
+  assert.equal(metaLine(5), "5 pilots flying");
+});
+
+test("pilots group by team, spectators last, with their ship", async () => {
+  const { groupPlayers } = await load();
+  const g = groupPlayers([{ name: "b", ship: 1, freq: 1 }, { name: "z", ship: 8, freq: 8025 }, { name: "a", ship: 0, freq: 1 }, { name: "c", ship: 7, freq: 0 }, { ship: 2 }]);
+  assert.deepEqual(g.map((x) => x.title), ["Team 0", "Team 1", "Spectating"]);
+  assert.deepEqual(g[1].players, [{ name: "a", ship: "Warbird" }, { name: "b", ship: "Javelin" }]);
+  assert.deepEqual(g[0].players, [{ name: "c", ship: "Shark" }]);
+  assert.deepEqual(g[2].players, [{ name: "z", ship: "" }]);
+});
+
+test("chat lines merge by id, in order, keeping the newest", async () => {
+  const { mergeLines } = await load();
+  const shown = [{ id: 1, text: "a" }, { id: 2, text: "b" }];
+  const merged = mergeLines(shown, [{ id: 3, text: "c" }, { id: 2, text: "b" }, { text: "no id" }]);
+  assert.deepEqual(merged.map((l) => l.id), [1, 2, 3]);
+  assert.deepEqual(mergeLines(merged, [{ id: 4 }], 2).map((l) => l.id), [3, 4]);
+});
+
+test("times read as hh:mm, nothing for a bad one", async () => {
+  const { clock } = await load();
+  assert.match(clock(Date.UTC(2026, 11, 5, 9, 3)), /^\d\d:\d\d$/);
+  assert.equal(clock("x"), "");
+});
+
+test("the page has every element oss-client's play.mjs looks up, and the GPL notice", () => {
+  const html = fs.readFileSync(path.join(SITE, "index.html"), "utf8");
+  for (const id of ["entry", "login", "zone-name", "zone-blurb", "name", "password", "arena", "start", "start-label", "status", "links", "source"]) {
+    assert.match(html, new RegExp(`id="${id}"`), id);
+  }
+  assert.match(html, /<script type="module" src="play\.mjs"><\/script>/);
+  assert.match(html, /href="LICENSE\.txt"/);
+  assert.match(html, /<link rel="stylesheet" href="play\.css">/); // the Foundation site's, copied in by the deploy
+});
+
+test("the chat protocol's lines read as the page uses them; colons stay in the text", async () => {
+  const { parseChat } = await load();
+  assert.deepEqual(parseChat("LOGINOK:carol"), { type: "loginok", name: "carol" });
+  assert.deepEqual(parseChat("LOGINBAD:Wrong password"), { type: "loginbad", reason: "Wrong password" });
+  assert.equal(parseChat("LOGINBAD:").reason, "The zone refused the login.");
+  assert.deepEqual(parseChat("INARENA:0:8025"), { type: "inarena", arena: "0" });
+  assert.deepEqual(parseChat("MSG:PUB:bob:hi: there"), { type: "line", kind: "pub", name: "bob", text: "hi: there" });
+  assert.deepEqual(parseChat("MSG:PUBM:bob:macro"), { type: "line", kind: "pub", name: "bob", text: "macro" });
+  assert.deepEqual(parseChat("MSG:PRIV:bob:psst"), { type: "line", kind: "priv", name: "bob", text: "psst" });
+  assert.deepEqual(parseChat("MSG:FREQ:bob:team"), { type: "line", kind: "team", name: "bob", text: "team" });
+  assert.deepEqual(parseChat("MSG:ARENA:Zone: restart at 5"), { type: "line", kind: "arena", name: "", text: "Zone: restart at 5" });
+  assert.deepEqual(parseChat("ENTERING:bob:8:8025"), { type: "players" });
+  for (const junk of ["", "NOOP", "MSG:PUB:noname", "MSG:CHAT:1:x", "KILL:a:b:1:0", undefined]) assert.equal(parseChat(junk), null, String(junk));
+});
+
+test("the login line keeps the name and password on one line, with no colon in the name", async () => {
+  const { loginLine } = await load();
+  assert.equal(loginLine("carol", "pw"), "LOGIN:1;Wormhole web:carol:pw");
+  assert.equal(loginLine("ca:rol", "p:w"), "LOGIN:1;Wormhole web:carol:p:w");
+  assert.equal(loginLine("carol\nSEND:PUB:x", "pw\r\n"), "LOGIN:1;Wormhole web:carolSENDPUBx:pw");
+});
+
+test("the GO line keeps the arena on one line, as one field", async () => {
+  const { goLine } = await load();
+  assert.equal(goLine(""), "GO:");
+  assert.equal(goLine("duel"), "GO:duel");
+  assert.equal(goLine("du:el\r\nSEND:PUB:x"), "GO:duelSENDPUBx");
+});
+
+test("the chat socket is wss on https, and plain ws only on localhost", async () => {
+  const { chatSocketUrl } = await load();
+  assert.equal(String(chatSocketUrl("https://zone.example.org/play/api/chat/ws")), "wss://zone.example.org/play/api/chat/ws");
+  for (const local of ["http://localhost:8080/api/chat/ws", "http://127.0.0.1/api/chat/ws", "http://[::1]:8080/api/chat/ws", "http://zone.localhost/api/chat/ws"])
+    assert.equal(chatSocketUrl(local)?.protocol, "ws:", local);
+  for (const open of ["http://zone.example.org/play/api/chat/ws", "http://192.0.2.7/api/chat/ws", "http://localhost.example.org/x", "ftp://localhost/x"])
+    assert.equal(chatSocketUrl(open), null, open);
+});

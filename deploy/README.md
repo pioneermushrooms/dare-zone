@@ -141,6 +141,35 @@ with the zone password: `journalctl -u oss-test-zone | grep password=` on the se
 prints which). The browser page is oss-client's own build: it loads the packs but not their scripts
 and has no sound yet, so in the browser only packs without a script (Big Ship, Lighting) show.
 
+**The page's look:** the game, its page script and its build are oss-client's (`web/build.sh`), but the
+page is the Foundation front page for Wormhole: the jump art, Next stop with Enter, the arena list with
+pilot counts, the pilots and the arena's public chat. The deploy puts `deploy/test-zone/site/` (`index.html`,
+`wormhole.css`, `wormhole.mjs`) and the Foundation site's own `site/play.css`, `header.css`, `chat.css` and
+`jump.webp` (so the two pages look the same) over oss-client's `index.html` and `play.css`; `play.mjs`,
+`setup.mjs`, `transport.mjs`, `pkg/`, `build.json`, `LICENSE.txt` and `ASSETS.md` stay as built, so the GPL
+source link and the build checks hold. The look stays in dare-zone: oss-client's `web/` stays neutral. The
+look ships from the dare-zone checkout the script runs from (`TEST_ZONE_LOOK_DIR` overrides it), under the
+same rule as oss-server and oss-client: clean, and the pushed tip of `main`. No local edit, feature branch or
+old checkout reaches the public page, and a deploy whose dare-zone lacks the live look's commit is refused
+(`--force-rollback` overrides). The deploy also refuses an oss-client whose `play.mjs` looks up an element
+(`$("id")`) the look's `index.html` lacks, and `deploy.json` records `page_look` (the dare-zone commit). Enter opens a sign-in window (play.mjs's
+form): the pilot name and password, into the arena picked in the list. The live panels read the zone's
+`webstatus` module (oss-server) at `/play/api/`: `arenas` (`[{name, players}]`), `players?arena=`
+(`[{name, ship, freq}]`) and `chat?arena=&after=` (`{lines: [{id, kind, name, text, at}], next}`; `id` a
+number, `kind` optional; the main public arena is `arena=0`), every 5 seconds, one round at a time. Without
+it they say "Not available", nothing else is shown (no made-up numbers), and the page asks again only once
+a minute. With no `?arena=` in the URL the page starts at `config.json`'s `arena`, as `play.mjs` does. The deploy switches
+webstatus on in the kept zone (once; `remote-install-test-zone.sh` adds `webstatus` to `conf/modules.conf` and
+`[WebStatus] Listen = 127.0.0.1:5480`, `ChatBridge = 1` to `conf/global.conf` where missing, checked first on a
+copy, backed up and restored on rollback) when the oss-server kit's Caddyfile serves `/play/api/`; a zone
+whose `[WebStatus] Listen` is anything else (above all not loopback) is refused. **Chat** joins the
+picked arena's chat from the page through webstatus's `api/chat/ws` (the zone's own chat protocol: the same
+name and password as in the game, checked by the zone; the zone needs `[WebStatus] ChatBridge = 1`). While
+joined the chat comes live from it; on leaving the page reads `api/chat` again. Without the bridge, Chat
+says "Talking from the page isn't available here."
+`https://<host>/` redirects to `/play/` (the Caddy block). `node --test tests/js/wormhole-page.test.js`
+covers the panels' helpers and the ids.
+
 **Rollback:** a failed install rolls itself back (previous binary, page, gateway, units, Caddyfile;
 on a first install it removes both units and the block and keeps only `/var/lib/oss-test-zone`). By
 hand: the newest `/root/backup-test-zone-*` holds what an install replaced, and the install prints

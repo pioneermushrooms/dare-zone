@@ -28,15 +28,19 @@
 #                     someone with no password in passwd.conf.
 #   --force-rollback  deploy even if the live test zone has commits this one lacks (lists them first)
 #
+#   TEST_ZONE_LOOK_DIR  the dare-zone checkout the page's look comes from (default: the one this script is in);
+#                    it must be clean and the pushed tip of main, like oss-server and oss-client
+#
 #   TEST_ZONE_PACKS  the example packs offered (folders of oss-client examples/; default
 #                    "arena-clock chimes voice-menu big-ship kill-streak lighting")
 #   DEPLOY_HOST      ssh target (default root@5.161.238.245)
 #
-# Refuses: a checkout that is not clean and the pushed tip of main; an oss-core that is not the pinned
+# Refuses: a checkout that is not clean and the pushed tip of main (oss-server, oss-client, and the dare-zone
+# the look comes from); an oss-core that is not the pinned
 # commit, or oss-server and oss-client pinning different ones; a commit whose CI did not pass
 # (oss-server and oss-client: test on Linux and Windows, docs, deny; oss-client also wasm; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
 # a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a deploy that drops
-# live commits (server or client) or overwrites files changed by hand; a page whose build.json does not
+# live commits (server, client or look) or overwrites files changed by hand; a page whose build.json does not
 # name the clean client commit; a deploy while another one runs (the same server lock as the Dare deploys).
 # Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm) and the browser page with oss-client's
 # web/build.sh (wasm; needs Rust's wasm32-unknown-unknown target and the wasm-bindgen-cli version in
@@ -70,6 +74,15 @@ CLIENT_CHECKS=("${CHECKS[@]}" wasm)
 BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
 WEB_TARGET=${TEST_ZONE_WEB_TARGET:-$HOME/.cache/oss-web/target}   # cargo target of the page's wasm build
 PAGE_FILES=(index.html play.mjs transport.mjs pkg/oss_client.js pkg/oss_client_bg.wasm build.json)
+# Wormhole's look: the Foundation front page for Wormhole, over oss-client's page. <source in dare-zone>:<name in the
+# page>. The page's own files (deploy/test-zone/site) and the Foundation site's stylesheets and art (site/, so the two
+# pages look the same) replace oss-client's index.html and play.css and add the rest; play.mjs, setup.mjs,
+# transport.mjs, pkg/, build.json, LICENSE.txt and ASSETS.md stay oss-client's.
+LOOK=$(cd "${TEST_ZONE_LOOK_DIR:-$HERE/..}" && pwd)
+SHELL_DIR=$LOOK/deploy/test-zone/site
+SHELL_FILES=(deploy/test-zone/site/index.html:index.html deploy/test-zone/site/wormhole.css:wormhole.css
+  deploy/test-zone/site/wormhole.mjs:wormhole.mjs site/play.css:play.css site/header.css:header.css
+  site/chat.css:chat.css site/jump.webp:jump.webp)
 GUARD_BRANCHES=main
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -122,6 +135,12 @@ CORE=$(cd "$SERVER/.." && pwd)/oss-core
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 
+# the page's look ships from dare-zone: the same rule as oss-server and oss-client (clean, the pushed tip of main), so
+# no local edit, feature branch or old checkout reaches the public page
+echo "== checks: dare-zone: the page's look ($LOOK)"
+guard_check_tree "$LOOK" origin "${SHELL_FILES[@]%%:*}"
+SHELL_COMMIT=$GUARD_COMMIT
+
 echo "== checks: oss-client: the page and the packs ($CLIENT)"
 guard_check_tree "$CLIENT" origin examples web crates assets Cargo.toml Cargo.lock
 check_ci "${CLIENT_CHECKS[@]}"
@@ -172,6 +191,26 @@ if [ "$CLIENT_CORE" != "$CORE" ]; then
     guard_die "$CLIENT_CORE (beside oss-client) is not a clean checkout of the pinned $want_core"
 fi
 
+# the page's look: every element play.mjs looks up ($("id")) must be in the shell's index.html, or the game
+# would not start from it; checked against oss-client's play.mjs at this commit, before anything is built
+echo "== checks: the page's look ($SHELL_DIR and the site's stylesheets, over oss-client's index.html and play.css)"
+for f in "${SHELL_FILES[@]}"; do [ -s "$LOOK/${f%%:*}" ] || guard_die "the page's look has no ${f%%:*}"; done
+if play_mjs=$(git -C "$CLIENT" show "$PACKS_COMMIT:web/play.mjs" 2>/dev/null); then
+  ids=$(grep -oE '\$\("[A-Za-z0-9_-]+"\)' <<<"$play_mjs" | sed -E 's/^\$\("(.*)"\)$/\1/' | sort -u)
+  missing=()
+  for id in $ids; do grep -q "id=\"$id\"" "$SHELL_DIR/index.html" 2>/dev/null || missing+=("$id"); done
+  if [ ${#missing[@]} -gt 0 ]; then
+    guard_die "oss-client's play.mjs ($PACKS_COMMIT) looks up ${missing[*]}, which $SHELL_DIR/index.html lacks: add them there"
+  else
+    echo "the look has every element play.mjs uses: $(tr '\n' ' ' <<<"$ids")"
+  fi
+else
+  guard_die "oss-client $PACKS_COMMIT has no web/play.mjs"
+fi
+SHELL_MODIFIED=false
+[ -z "$(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}" 2>/dev/null)" ] || SHELL_MODIFIED=true
+[ "$SHELL_MODIFIED" = false ] || guard_die "the page's look has local changes in $LOOK: $(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}" | tr '\n' ' ')"
+
 # the kit at exactly this commit, and the remote installer
 mkdir -p "$STAGE/kit"
 git -C "$SERVER" archive "$SERVER_COMMIT" deploy/test-zone | tar -x -C "$STAGE/kit" --strip-components 2
@@ -197,13 +236,14 @@ c["gateway"] = f"https://{host}:4543/play/transport"
 c["certHash"] = ""
 print(json.dumps(c, indent=2))
 PY
-python3 - "$SERVER_COMMIT" "$GUARD_CORE" "$PACKS_COMMIT" "$PACKS_URL" "$TZ_HOST" "${offered[*]:-}" ${VISUALS[@]+"${VISUALS[@]}"} > "$STAGE/play-config/deploy.json" <<'PY'
+python3 - "$SERVER_COMMIT" "$GUARD_CORE" "$PACKS_COMMIT" "$PACKS_URL" "$TZ_HOST" "${offered[*]:-}" "$SHELL_COMMIT" "$SHELL_MODIFIED" ${VISUALS[@]+"${VISUALS[@]}"} > "$STAGE/play-config/deploy.json" <<'PY'
 import json, sys
-server, core, client, client_url, host, offered = sys.argv[1:7]
+server, core, client, client_url, host, offered, shell, shell_modified = sys.argv[1:9]
 print(json.dumps({"oss_server_commit": server, "oss_core_commit": core,
                   "client_repo": client_url, "client_commit": client, "page": "oss-client web/build.sh",
+                  "page_look": {"from": "dare-zone deploy/test-zone/site and site/ (stylesheets, art)", "commit": shell, "modified": shell_modified == "true"},
                   "packs_repo": client_url, "packs_commit": client, "packs": offered.split(), "host": host,
-                  "ship_visual": sys.argv[7:]}, indent=2))
+                  "ship_visual": sys.argv[9:]}, indent=2))
 PY
 
 remote_args=(--host "$TZ_HOST" --name "$TZ_NAME")
@@ -229,13 +269,16 @@ It would:
     and refuse a binary that is not Linux x86-64
  2. build the page: CARGO_TARGET_DIR=$WEB_TARGET $CLIENT/web/build.sh <stage>/play
     (wasm-bindgen ${have_bindgen:-none}), and refuse it unless its build.json names oss-client
-    $PACKS_COMMIT, unmodified; then write config.json and deploy.json (below) into it
+    $PACKS_COMMIT, unmodified; then put Wormhole's look over it (${SHELL_FILES[*]##*:}, from dare-zone;
+    oss-client's play.mjs, transport.mjs, pkg/ and build.json stay as built) and write config.json and
+    deploy.json (below) into it
  3. read the live record $GUARD_HOST:$RECORD and refuse unless this deploy keeps what is live
     ($([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if a record exists" || echo "server commit and client commit")); refuse files changed by hand
  4. take the deploy lock $GUARD_HOST:$GUARD_LOCK_FILE (shared with the Dare deploys), check again
  5. copy bin/ kit/ packs/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
-    (preflight: DNS, ports, Caddyfile, Dare zone noted; backup to /root/backup-test-zone-<ts>; zone,
+    (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus settings checked on a copy;
+     backup to /root/backup-test-zone-<ts>; zone (webstatus switched on when the kit serves /play/api/),
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
 ${open_note}    (the page's config.json blurb becomes how to log in if the zone is open, by --open or before)
  7. write the live record $GUARD_HOST:$RECORD (commit $SERVER_COMMIT, by '$GUARD_BY'), release the lock
@@ -264,10 +307,25 @@ $GUARD_LIVE_JSON"
     return 0
   fi
   guard_check_ancestry "$RECORD"
-  local live_packs
+  local live_packs live_json live_look
   # shellcheck disable=SC2016  # runs on the server
-  live_packs=$(guard_remote bash -c 'cat "$1" 2>/dev/null || true' _ "$PLAY_DIR/deploy.json" |
-    python3 -c 'import json,sys; d = json.load(sys.stdin); print(d.get("client_commit") or d.get("packs_commit", ""))' 2>/dev/null || true)
+  live_json=$(guard_remote bash -c 'cat "$1" 2>/dev/null || true' _ "$PLAY_DIR/deploy.json")
+  live_packs=$(python3 -c 'import json,sys; d = json.load(sys.stdin); print(d.get("client_commit") or d.get("packs_commit", ""))' <<<"$live_json" 2>/dev/null || true)
+  live_look=$(python3 -c 'import json,sys; print((json.load(sys.stdin).get("page_look") or {}).get("commit", ""))' <<<"$live_json" 2>/dev/null || true)
+  # the look (dare-zone): the deploy must contain the live look's commit, as for the server and the client
+  if [[ ! $live_look =~ ^[0-9a-f]{40}$ ]]; then
+    echo "look: no live dare-zone commit recorded"
+  else
+    git -C "$LOOK" cat-file -e "$live_look^{commit}" 2>/dev/null || git -C "$LOOK" fetch -q origin "$live_look" 2>/dev/null || true
+    if git -C "$LOOK" merge-base --is-ancestor "$live_look" "$SHELL_COMMIT" 2>/dev/null; then
+      echo "look: keep the live dare-zone $live_look"
+    elif [ "$GUARD_FORCE_ROLLBACK" = 1 ]; then
+      echo "WARNING: --force-rollback given; the page's look goes back from dare-zone $live_look to $SHELL_COMMIT" >&2
+    else
+      guard_die "the live page's look comes from dare-zone $live_look, which $SHELL_COMMIT does not contain.
+  Deploy from a dare-zone main that has it, or pass --force-rollback if going back is intended."
+    fi
+  fi
   [ -n "$live_packs" ] || { echo "client: no live client commit recorded"; return 0; }
   git -C "$CLIENT" cat-file -e "$live_packs^{commit}" 2>/dev/null || git -C "$CLIENT" fetch -q origin "$live_packs" 2>/dev/null || true
   if git -C "$CLIENT" merge-base --is-ancestor "$live_packs" "$PACKS_COMMIT" 2>/dev/null; then
@@ -305,6 +363,10 @@ python3 -c 'import json,sys; b = json.load(open(sys.argv[1])); sys.exit(0 if b.g
   guard_die "the page's build.json does not name oss-client $PACKS_COMMIT, unmodified: $(cat "$STAGE/play/build.json")"
 { [ "$(git -C "$CLIENT" rev-parse HEAD)" = "$PACKS_COMMIT" ] && [ -z "$(git -C "$CLIENT" status --porcelain --untracked-files=no)" ]; } ||
   guard_die "$CLIENT changed during the build"
+{ [ "$(git -C "$LOOK" rev-parse HEAD)" = "$SHELL_COMMIT" ] && [ -z "$(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}")" ]; } ||
+  guard_die "$LOOK changed during the build"
+for f in "${SHELL_FILES[@]}"; do cp "$LOOK/${f%%:*}" "$STAGE/play/${f##*:}"; done
+echo "the page's look: ${SHELL_FILES[*]##*:} from dare-zone $SHELL_COMMIT"
 cp "$STAGE/play-config/config.json" "$STAGE/play-config/deploy.json" "$STAGE/play/"
 rm -rf "$STAGE/play-config"
 

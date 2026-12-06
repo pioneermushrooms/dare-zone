@@ -34,6 +34,11 @@
 #     Without --open the zone's logins stay as they are: an open zone stays open. passwd.conf is backed
 #     up (and put back by a rollback) only when this run opens the zone, so a failed deploy never takes
 #     back the names players registered.
+#     When the kit serves webstatus (its Caddyfile routes /play/api/), webstatus is switched on in the
+#     zone: `webstatus` in conf/modules.conf, [WebStatus] Listen = 127.0.0.1:5480 and ChatBridge = 1 in
+#     conf/global.conf, each only if missing (an existing ChatBridge is kept). Checked on a copy of those
+#     two files in the preflight: a [WebStatus] Listen other than 127.0.0.1:5480 (above all a
+#     non-loopback one) is refused.
 #  3. the page (on an open zone its config.json blurb says how to log in), the gateway files (a new
 #     venv only when requirements.txt changed)
 #  4. Caddy: the marked block for --host (from the kit's Caddyfile) added or replaced; nothing else in
@@ -118,6 +123,85 @@ gateway_unit() {
     { gsub(/\/opt\/oss-test-zone/, opt); print }' "$KIT/gateway/oss-test-zone-gateway.service"
 }
 zone_unit() { sed -e "s#/opt/oss-test-zone#$OPT#g" -e "s#/var/lib/oss-test-zone#$VARLIB#g" "$KIT/oss-test-zone.service"; }
+# The zone's webstatus (oss-server; arenas, players and chat for the page): on when the kit's Caddyfile serves
+# /play/api/ (an older oss-server has no such module, and loading an unknown one would be wrong), at the
+# address that route proxies to.
+WEB_LISTEN=127.0.0.1:5480
+WEBSTATUS=0; grep -q 'handle_path /play/api/\*' "$KIT/Caddyfile" && WEBSTATUS=1
+# webstatus_conf <zone conf dir> <out dir>: writes global.conf and modules.conf with webstatus on into <out dir>
+# (each line kept as it was; only what is missing is added) and says what it added. Exit 3: refused (a Listen that
+# is not $WEB_LISTEN, or no modules.conf); the reason is on stderr.
+webstatus_conf() {
+  python3 - "$1" "$2" "$WEB_LISTEN" <<'PY'
+import ipaddress, os, re, sys
+src, out, want = sys.argv[1], sys.argv[2], sys.argv[3]
+def refuse(msg):
+    print(msg, file=sys.stderr); sys.exit(3)
+def read(name):
+    path = os.path.join(src, name)
+    if not os.path.isfile(path):
+        refuse(f"the zone has no conf/{name}")
+    with open(path, encoding="latin-1", newline="") as f:
+        return f.read()
+g = read("global.conf").split("\n")
+start = end = None
+sec = None
+found = {}
+for i, line in enumerate(g):
+    t = line.strip()
+    m = re.match(r"^\[\s*([^\]]*?)\s*\]", t)
+    if m:
+        if sec == "webstatus" and end is None:
+            end = i
+        sec = m.group(1).strip().lower()
+        if sec == "webstatus" and start is None:
+            start = i
+        continue
+    if sec == "webstatus" and start is not None and end is None and t and t[0] not in ";#":
+        k, _, v = t.partition("=")
+        found.setdefault(k.strip().lower(), v.strip())
+if start is not None and end is None:
+    end = len(g)
+listen = found.get("listen")
+if listen is not None:
+    host = listen.rsplit(":", 1)[0].strip("[]")
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        refuse(f"the zone's [WebStatus] Listen is {listen}, not a loopback address: webstatus must only listen on loopback (Caddy serves it). Fix conf/global.conf by hand first")
+    if listen != want:
+        refuse(f"the zone's [WebStatus] Listen is {listen}, but the kit's Caddy route goes to {want}. Set it to {want} by hand first")
+add = []
+if listen is None:
+    add.append(f"Listen = {want}")
+if "chatbridge" not in found:
+    add.append("ChatBridge = 1")
+if add:
+    if start is None:
+        while g and g[-1] == "":
+            g.pop()
+        g += ["", "[ WebStatus ]", ";; remote-install-test-zone.sh: the page's arenas, players and chat (/play/api/)"] + add + [""]
+    else:
+        at = end
+        while at > start + 1 and g[at - 1].strip() == "":
+            at -= 1
+        g[at:at] = add
+m = read("modules.conf")
+lines = m.split("\n")
+mod_added = not any(l.strip() == "webstatus" for l in lines)
+if mod_added:
+    m = m.rstrip("\n") + "\n\n;; remote-install-test-zone.sh: the page's arenas, players and chat (/play/api/)\nwebstatus\n"
+os.makedirs(out, exist_ok=True)
+with open(os.path.join(out, "global.conf"), "w", encoding="latin-1", newline="") as f:
+    f.write("\n".join(g))
+with open(os.path.join(out, "modules.conf"), "w", encoding="latin-1", newline="") as f:
+    f.write(m)
+done = [f"[WebStatus] {a}" for a in add] + (["webstatus in modules.conf"] if mod_added else [])
+print("webstatus: " + ("added " + ", ".join(done) if done else "already on (nothing changed)"))
+PY
+}
 CERT_GLOB="$CADDY_DATA/.local/share/caddy/certificates/*/$HOST/$HOST.crt"
 
 for f in Caddyfile oss-test-zone.service gateway/oss-test-zone-gateway.service gateway/gateway.py gateway/requirements.txt prepare-zone.sh; do
@@ -196,6 +280,7 @@ restore_commands() {
     [ -d $BACKUP/units ] && cp -a $BACKUP/units/. $UNIT_DIR/
     [ -f $BACKUP/global.conf ] && cat $BACKUP/global.conf > $VARLIB/zone/conf/global.conf
     [ -f $BACKUP/passwd.conf ] && cat $BACKUP/passwd.conf > $VARLIB/zone/conf/passwd.conf
+    [ -f $BACKUP/modules.conf ] && cat $BACKUP/modules.conf > $VARLIB/zone/conf/modules.conf
   This install does not touch the Dare zone; check it anyway: systemctl status $DARE_UNIT
 EOF
 }
@@ -216,11 +301,12 @@ rollback() {
   rm -rf "$OPT/gateway"; if [ "$HAD_GATEWAY" = 1 ]; then cp -a "$BACKUP/gateway" "$OPT/gateway"; fi
   if [ -f "$BACKUP/global.conf" ]; then cat "$BACKUP/global.conf" > "$VARLIB/zone/conf/global.conf"; fi
   if [ -f "$BACKUP/passwd.conf" ]; then cat "$BACKUP/passwd.conf" > "$VARLIB/zone/conf/passwd.conf"; fi
+  if [ -f "$BACKUP/modules.conf" ]; then cat "$BACKUP/modules.conf" > "$VARLIB/zone/conf/modules.conf"; fi
   if [ "$HAD_UNITS" = 1 ]; then
     cp -a "$BACKUP/units/." "$UNIT_DIR/"
     systemctl daemon-reload
     systemctl restart "$UNIT" "$GW_UNIT" || true
-    echo "restored the previous binary, page, gateway, units and pack settings; restarted both units" >&2
+    echo "restored the previous binary, page, gateway, units, pack and webstatus settings; restarted both units" >&2
     echo "  $UNIT: $(systemctl is-active "$UNIT" || true), $GW_UNIT: $(systemctl is-active "$GW_UNIT" || true), pings: $(zone_ping)" >&2
   else
     systemctl disable --now "$GW_UNIT" "$UNIT" >/dev/null 2>&1 || true
@@ -294,6 +380,19 @@ if [ "$OPEN" = 1 ] && [ "$FIRST" = 0 ] && ! bash "$KIT/open-zone.sh" --check "$V
 elif [ "$OPEN" = 1 ] && [ "$FIRST" = 0 ]; then
   echo "--open: the zone is already open; its logins are left as they are"
 fi
+if [ "$WEBSTATUS" = 0 ]; then
+  echo "webstatus: this oss-server's kit does not serve /play/api/; the zone's settings for it are left alone"
+elif [ "$FIRST" = 0 ]; then
+  # on a copy: a zone this step would refuse is refused before anything changes
+  WEB_TRY=$(mktemp -d)
+  mkdir -p "$WEB_TRY/conf"
+  # only the two files the step edits (the zone's logins stay out of temp)
+  for f in global.conf modules.conf; do if [ -f "$VARLIB/zone/conf/$f" ]; then cp -a "$VARLIB/zone/conf/$f" "$WEB_TRY/conf/"; fi; done
+  rc=0; webstatus_conf "$WEB_TRY/conf" "$WEB_TRY/out" > "$WEB_TRY/said" || rc=$?
+  [ "$rc" = 0 ] || { rm -rf "$WEB_TRY"; die "webstatus: refused (see above); nothing was changed"; }
+  echo "$(cat "$WEB_TRY/said") (checked on a copy; applied in step 2)"
+  rm -rf "$WEB_TRY"
+fi
 
 # ---- 1. backup ----------------------------------------------------------------------------
 step "backup to $BACKUP"
@@ -306,7 +405,10 @@ if [ "$HAD_UNITS" = 1 ]; then
   mkdir -p "$BACKUP/units"
   for u in "$UNIT" "$GW_UNIT"; do if [ -f "$UNIT_DIR/$u.service" ]; then cp -a "$UNIT_DIR/$u.service" "$BACKUP/units/"; fi; done
 fi
-if [ "$FIRST" = 0 ]; then cp -a "$VARLIB/zone/conf/global.conf" "$BACKUP/global.conf"; fi
+if [ "$FIRST" = 0 ]; then
+  cp -a "$VARLIB/zone/conf/global.conf" "$BACKUP/global.conf"
+  if [ -f "$VARLIB/zone/conf/modules.conf" ]; then cp -a "$VARLIB/zone/conf/modules.conf" "$BACKUP/modules.conf"; fi
+fi
 if [ "$OPENING" = 1 ]; then cp -a "$VARLIB/zone/conf/passwd.conf" "$BACKUP/passwd.conf"; fi
 echo "$BACKUP" > "$BACKUP_ROOT/backup-test-zone-latest"
 ls "$BACKUP" | sed 's/^/  /'
@@ -351,6 +453,15 @@ else
   echo "zone kept; [Packs] Optional = $offered"
   [ ${#VISUALS[@]} -eq 0 ] || echo "note: --ship-visual applies on first install only; the zone's arena.conf is kept"
   if [ "$OPENING" = 1 ]; then bash "$KIT/open-zone.sh" "$VARLIB/zone"; fi
+fi
+if [ "$WEBSTATUS" = 1 ]; then
+  # the same edit the preflight checked on a copy, now on the zone (a first install's prepare-zone.sh already did it)
+  web_out=$(mktemp -d)
+  webstatus_conf "$VARLIB/zone/conf" "$web_out"
+  for f in global.conf modules.conf; do
+    cmp -s "$web_out/$f" "$VARLIB/zone/conf/$f" || cat "$web_out/$f" > "$VARLIB/zone/conf/$f"
+  done
+  rm -rf "$web_out"
 fi
 chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"
 LOGINS="zone password"
