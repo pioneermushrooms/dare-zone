@@ -85,7 +85,7 @@ test("licenses.html makes the GPL source offer for the exact build and names the
 test("the header is Wormhole with its mark and a Foundation link; the old descriptors are gone", () => {
   const html = fs.readFileSync(path.join(SITE, "index.html"), "utf8");
   const body = html.slice(html.indexOf("<body>")).replace(/<!--[\s\S]*?-->/g, "");
-  assert.match(body, /<span class="wormhole-mark" aria-hidden="true"><\/span>/);
+  assert.match(body, /<span class="wormhole-logo"><span class="wormhole-mark" aria-hidden="true"><\/span><span\s+class="wormhole-word" id="zone-name">Wormhole<\/span><\/span>/);
   assert.match(html, /<link rel="stylesheet" href="art\/wormhole\.css">/);
   assert.match(body, /<a href="https:\/\/subspacefoundation\.com\/">Foundation<\/a>/);
   assert.match(body, /<a href="https:\/\/subspacefoundation\.com\/">SubSpace Foundation<\/a>/);

@@ -6,10 +6,11 @@
 .brand .word { font: 700 clamp(1.6rem, 2.4vw, 2rem)/1 var(--label); letter-spacing: .04em; text-transform: uppercase; }
 .brand .word em { font-style: normal; color: var(--cyan); }
 .newhere code { color: var(--cyan); font-size: .92em; overflow-wrap: anywhere; }
-/* the animated Wormhole mark (art/wormhole.css, shared with the Hub) in place of the Foundation's diamond */
-.bar .brand .wormhole-mark { --wormhole-size: 40px; }
-/* the zone's name stays at the top on a phone too (the Foundation header hides its word there) */
-@media (max-width: 760px) { header.bar .brand .word { display: inline-flex; } }
+/* the Wormhole logo (art/wormhole.css, the Hub's own: the turning wormhole over WORMHOLE) in place of the
+   Foundation's diamond and word */
+.bar .brand .wormhole-logo { --wormhole-size: 80px; }
+/* the logo is taller than the Foundation's word: keep Foundation at the top, above the chat panel (fixed at 88px) */
+#entry > .bar { align-items: flex-start; }
 /* the footer: SubSpace Foundation · Source · Licenses (the GPL source offer and the graphics notice are on licenses.html) */
 .foot { align-self: end; max-width: min(440px, 100%); color: var(--muted); font-size: .75rem; line-height: 1.5; }
 .foot a { color: var(--muted); }

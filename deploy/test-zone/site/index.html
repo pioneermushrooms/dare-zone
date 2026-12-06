@@ -8,14 +8,14 @@
 <!-- Wormhole's browser page: the Foundation zone's front page (dare-zone site/index.html) for the
      Wormhole zone, around oss-client's own page script. deploy/deploy-test-zone.sh puts this file, wormhole.css, wormhole.mjs,
      licenses.html, licenses.mjs, art/ (the animated Wormhole mark, copied from subspace-foundation/website static/art/ at
-     b6e5ddb, shared with the Hub)
+     ffb5520, the logo shared with the Hub)
      and the Foundation site's play.css, header.css, chat.css and jump.webp over oss-client's index.html and play.css;
      play.mjs, setup.mjs, transport.mjs, pkg/ and build.json stay oss-client's, untouched. play.mjs needs every id it
      looks up (deploy-test-zone.sh checks): entry login zone-name zone-blurb name password arena start start-label
      status links source. The live panels read the zone's webstatus module at api/ (arenas, players, public chat);
      Chat talks through its api/chat/ws. -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="header.css">
 <link rel="stylesheet" href="chat.css">
 <link rel="stylesheet" href="play.css">
@@ -27,8 +27,8 @@
 <body>
 <div id="entry">
   <header class="bar">
-    <a class="brand" href="./"><span class="wormhole-mark" aria-hidden="true"></span>
-      <span class="word"><em id="zone-name">Wormhole</em></span></a>
+    <a class="brand" href="./"><span class="wormhole-logo"><span class="wormhole-mark" aria-hidden="true"></span><span
+      class="wormhole-word" id="zone-name">Wormhole</span></span></a>
     <div class="topright">
       <nav class="toplinks" aria-label="Site">
         <a href="https://subspacefoundation.com/">Foundation</a>
