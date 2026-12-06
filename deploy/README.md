@@ -115,7 +115,10 @@ builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
 `~/.cache/oss-linux/`), builds the browser page with oss-client's `web/build.sh` (wasm; needs
 `rustup target add wasm32-unknown-unknown` and the `wasm-bindgen-cli` version in oss-client's
 `Cargo.lock`; target kept in `~/.cache/oss-web/`) and refuses it unless its `build.json` names that
-clean oss-client commit, and offers Arena Clock, Chimes, Voice Menu, Big Ship, Kill Streak and
+clean oss-client commit. When that `web/build.sh` builds Lua (it mentions `WASI_SDK_PATH`), the page
+needs the WASI SDK 34: set `WASI_SDK_PATH`, or unpack it at `~/.local/wasi-sdk-34.0-arm64-macos`. The
+deploy, dry run included, refuses a missing SDK or another version rather than build without Lua, and
+`deploy.json` records `page_lua`. It offers Arena Clock, Chimes, Voice Menu, Big Ship, Kill Streak and
 Lighting. The first
 install also sets `--ship-visual "Javelin 28 example.big-ship:1"` and `--name Wormhole`; later
 deploys keep the zone's settings, passwords and data and only update the binary, page, gateway and
