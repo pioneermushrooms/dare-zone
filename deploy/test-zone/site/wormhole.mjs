@@ -1,11 +1,14 @@
 // Wormhole's page around oss-client's play.mjs: the Foundation front page's panels for the Wormhole zone.
-// - config.json (the file play.mjs reads): the zone's address for desktop clients.
+// - config.json (the file play.mjs reads): the zone's address for desktop clients, and its arena: the one picked when
+//   the URL names none (as play.mjs does).
 // - api/ (the zone's webstatus module, behind the web server): the arenas with their pilot counts, the pilots in the
-//   picked arena and its public chat, polled. Without it the panels say so; nothing is made up.
+//   picked arena and its public chat, polled every 5 s, one round at a time. Without it the panels say so, nothing is
+//   made up, and it is asked again only once a minute.
 // - Enter opens the sign-in window; its form is play.mjs's #login, so submitting it starts the game in the picked arena.
 // The DOM-free helpers are exported for tests (tests/js/wormhole-page.test.js).
 
 const POLL_MS = 5000;
+const OFF_MS = 60000;      // between tries while api/ does not answer
 const SORT_KEY = "wormhole.arenasort";
 
 /** The name players see: ASSS-style public arenas are numbers ("0" is "public", "1" is "public 1"). */
@@ -73,14 +76,21 @@ function page() {
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
   let arenas = [];          // last api/arenas, sorted
-  let picked = new URLSearchParams(location.search).get("arena") ?? ""; // the arena's api name ("" = the main public one)
+  const fromUrl = new URLSearchParams(location.search).get("arena");
+  let picked = arenaValue(fromUrl ?? ""); // the arena Enter goes to, as play.mjs takes it ("" = the main public one)
+  let chosen = fromUrl != null;           // the URL or the reader picked it; config.json's arena does not override that
   let sort = (() => { try { return localStorage.getItem(SORT_KEY) || "players"; } catch { return "players"; } })();
   let lines = [];
   let after = 0;
-  let live = true;          // false once api/ answers 404: the zone has no webstatus
+  let live = true;          // false while api/arenas does not answer (no webstatus): polled only every OFF_MS then
+  let busy = null;          // the round of requests in flight; a slow api/ never gets a second one beside it
+  let again = false;        // an arena was picked during a round: refresh its panels when the round ends
 
   // config.json: the address for desktop clients
-  getJson("config.json").then((c) => { $("zone-address").textContent = c?.zone ? String(c.zone) : "not set"; }).catch(() => {});
+  getJson("config.json").then((c) => {
+    $("zone-address").textContent = c?.zone ? String(c.zone) : "not set";
+    if (!chosen && c?.arena != null && String(c.arena) !== "") { picked = arenaValue(c.arena); renderArenas(); showDest(); refreshArena(); }
+  }).catch(() => {});
 
   // ---- Next stop, and Enter --------------------------------------------------------------------------------
   const current = () => arenas.find((a) => arenaValue(a.name) === picked) ?? { name: picked || "0", label: arenaLabel(picked), players: 0 };
@@ -111,7 +121,7 @@ function page() {
   // ---- the arena list ------------------------------------------------------------------------------------
   const list = $("arenalist");
   function pick(value) {
-    picked = value;
+    picked = value; chosen = true;
     try { history.replaceState(null, "", value ? `?arena=${encodeURIComponent(value)}` : location.pathname); } catch {}
     lines = []; after = 0; $("chatlines").replaceChildren();
     renderArenas(); showDest(); refreshArena();
@@ -177,7 +187,12 @@ function page() {
     if (!lines.length) ol.append(el("li", "line k-arena", live ? "Nothing said here yet." : "Chat isn't available for this zone yet."));
     if (atBottom) ol.scrollTop = ol.scrollHeight;
   }
-  async function refreshArena() {
+  function refreshArena() {
+    if (busy) { again = true; return busy; }
+    busy = arenaRound().finally(() => { busy = null; if (again) { again = false; refreshArena(); } });
+    return busy;
+  }
+  async function arenaRound() {
     if (!live) { lines = []; renderPlayers([]); renderLines(); return; }
     const arena = current().name;
     const q = `arena=${encodeURIComponent(arena)}`;
@@ -193,15 +208,19 @@ function page() {
     }
     renderLines();
   }
-  async function refresh() {
-    try {
-      arenas = sortArenas(await getJson("api/arenas"), sort);
-      live = true;
-    } catch {
-      live = false; arenas = [];
-    }
-    renderArenas(); showDest();
-    await refreshArena();
+  function refresh() {
+    if (busy) return busy;
+    busy = (async () => {
+      try {
+        arenas = sortArenas(await getJson("api/arenas"), sort);
+        live = true;
+      } catch {
+        live = false; arenas = [];
+      }
+      renderArenas(); showDest();
+      await arenaRound();
+    })().finally(() => { busy = null; if (again) { again = false; refreshArena(); } });
+    return busy;
   }
 
   $("chatfold").addEventListener("click", () => {
@@ -210,8 +229,11 @@ function page() {
     $("chatfold").setAttribute("aria-expanded", String(!folded));
   });
 
-  refresh();
-  setInterval(() => { if (!document.hidden && !document.body.classList.contains("playing")) refresh(); }, POLL_MS);
+  // the next round starts only after this one ends: every POLL_MS, or every OFF_MS while api/ does not answer
+  (async function poll() {
+    if (!document.hidden && !document.body.classList.contains("playing")) await refresh();
+    setTimeout(poll, live ? POLL_MS : OFF_MS);
+  })();
 }
 
 if (typeof document !== "undefined") page();
