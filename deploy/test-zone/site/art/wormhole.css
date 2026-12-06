@@ -1,0 +1,51 @@
+/* The Wormhole logo: the in-game wormhole, turning, as oss-client draws it (over5, 24 frames of
+   80 px, one loop every 2.5 s), over the word WORMHOLE. Self-contained: needs only wormhole.png
+   beside this file (and wormhole-still.png for an <img> fallback); no other stylesheet or script.
+
+     <link rel="stylesheet" href="wormhole.css">
+
+     Logo (the lockup):
+     <span class="wormhole-logo">
+       <span class="wormhole-mark" aria-hidden="true"></span>
+       <span class="wormhole-word">Wormhole</span>
+     </span>
+
+     Mark alone (an icon, e.g. in place of a header's diamond):
+     <span class="wormhole-mark" aria-hidden="true"></span>
+
+   Size with --wormhole-size on either element (a whole multiple of 80px keeps the pixels square:
+   40px, 80px, 160px, 240px); the word scales with it. Add .is-row to the logo to put the word beside
+   the mark. Optional: --wormhole-font, --wormhole-ink. Reduced motion holds the first frame.
+   SubSpace and Continuum graphics belong to their authors. */
+.wormhole-mark {
+  display: inline-block;
+  flex: none;
+  width: var(--wormhole-size, 80px);
+  height: var(--wormhole-size, 80px);
+  background: url("wormhole.png") 0 0 / calc(var(--wormhole-size, 80px) * 24) var(--wormhole-size, 80px) no-repeat;
+  image-rendering: pixelated;
+  animation: wormhole-turn 2.5s steps(24) infinite;
+}
+/* 24 frames: the strip moves 24/23 of its overflow, so each step lands on the next frame. */
+@keyframes wormhole-turn { to { background-position: 104.3478% 0; } }
+.wormhole-mark.is-paused { animation-play-state: paused; }  /* optional: a page may set it off-screen */
+
+.wormhole-logo {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--wormhole-size, 80px) * .05);
+  margin: 0;
+}
+.wormhole-logo.is-row { flex-direction: row; gap: calc(var(--wormhole-size, 80px) * .12); }
+.wormhole-word {
+  font: 800 calc(var(--wormhole-size, 80px) * .19)/1 var(--wormhole-font, "Archivo", "Inter Tight", system-ui, sans-serif);
+  letter-spacing: .02em;
+  margin-right: -.02em;
+  text-transform: uppercase;
+  color: var(--wormhole-ink, #EEF1F6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wormhole-mark { animation: none; }
+}

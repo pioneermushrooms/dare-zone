@@ -275,9 +275,9 @@ check "dry run prints the gateway origin" 'grep -q "GATEWAY_ORIGIN=https://wormh
 check "dry run prints config.json for the host" 'grep -q "\"zone\": \"wormhole.example.org:5400\"" <<<"$LAST_OUT" && grep -q "wormhole.example.org:4543/play/transport" <<<"$LAST_OUT"'
 check "dry run carries the ship visual" 'grep -q "Javelin 28 example.big-ship:1" <<<"$LAST_OUT"'
 check "dry run builds the page with oss-client's web/build.sh" 'grep -q "/oss-client/web/build.sh <stage>/play" <<<"$LAST_OUT" && grep -q "build.json names oss-client" <<<"$LAST_OUT"'
-check "dry run config.json is oss-client's, with the kit's security and blurb" 'grep -q "\"security\": \"vie\"" <<<"$LAST_OUT" && grep -q "\"blurb\": \"kit blurb\"" <<<"$LAST_OUT" && ! grep -q "\"checksum\"" <<<"$LAST_OUT"'
+check "dry run config.json is oss-client's, with the kit's security and Wormhole's blurb" 'grep -q "\"security\": \"vie\"" <<<"$LAST_OUT" && grep -q "\"blurb\": \"Wormhole runs SubSpace Foundation Server.\"" <<<"$LAST_OUT" && ! grep -q "\"checksum\"" <<<"$LAST_OUT"'
 check "dry run checks the look against play.mjs" 'grep -q "the look has every element play.mjs uses: entry start zone-name" <<<"$LAST_OUT"'
-check "dry run says the look goes over oss-client's page" 'grep -q "put Wormhole.s look over it" <<<"$LAST_OUT" && grep -q "index.html wormhole.css wormhole.mjs play.css header.css chat.css jump.webp, from dare-zone" <<<"$LAST_OUT"'
+check "dry run says the look goes over oss-client's page" 'grep -q "put Wormhole.s look over it" <<<"$LAST_OUT" && grep -q "index.html wormhole.css wormhole.mjs licenses.html licenses.mjs art/wormhole.css art/wormhole.png art/wormhole-still.png play.css header.css chat.css jump.webp, from dare-zone" <<<"$LAST_OUT"'
 check "dry run deploy.json names where the look comes from" 'grep -q "\"from\": \"dare-zone deploy/test-zone/site and site/" <<<"$LAST_OUT"'
 check "dry run checks the look's dare-zone checkout" 'grep -q "checks: dare-zone: the page.s look (.*src/dare-zone)" <<<"$LAST_OUT"'
 check "dry run built nothing" '[ ! -e "$FAKE/web-target" ]'
@@ -322,7 +322,7 @@ check "binary is the build of s1" 'grep -q "$SRV1" "$SRV/opt/bin/oss-server"'
 check "page has config.json for the host" '[ "$(field "$SRV/www/play/config.json" zone)" = wormhole.example.org:5400 ] && [ -z "$(field "$SRV/www/play/config.json" certHash)" ] && [ "$(field "$SRV/www/play/config.json" gateway)" = https://wormhole.example.org:4543/play/transport ] && [ "$(field "$SRV/www/play/config.json" name)" = Wormhole ]'
 check "the page is oss-client's build of p1" '[ "$(field "$SRV/www/play/build.json" commit)" = "$P1" ] && [ -s "$SRV/www/play/pkg/oss_client_bg.wasm" ] && [ "$(cat "$FAKE/web-target")" = "$H/webtarget" ]'
 LOOK=$L/deploy/test-zone/site
-check "the page wears the Wormhole look: its own page, script and styles" 'cmp -s "$SRV/www/play/index.html" "$LOOK/index.html" && cmp -s "$SRV/www/play/wormhole.css" "$LOOK/wormhole.css" && cmp -s "$SRV/www/play/wormhole.mjs" "$LOOK/wormhole.mjs"'
+check "the page wears the Wormhole look: its own page, script and styles" 'cmp -s "$SRV/www/play/index.html" "$LOOK/index.html" && cmp -s "$SRV/www/play/wormhole.css" "$LOOK/wormhole.css" && cmp -s "$SRV/www/play/wormhole.mjs" "$LOOK/wormhole.mjs" && cmp -s "$SRV/www/play/licenses.html" "$LOOK/licenses.html" && cmp -s "$SRV/www/play/art/wormhole.png" "$LOOK/art/wormhole.png"'
 check "and the Foundation site's stylesheets and art, replacing oss-client's play.css" '( for f in play.css header.css chat.css jump.webp; do cmp -s "$SRV/www/play/$f" "$L/site/$f" || exit 1; done )'
 check "oss-client's game files are as built" '[ "$(cat "$SRV/www/play/play.mjs")" = js ] && [ "$(cat "$SRV/www/play/transport.mjs")" = js ] && [ "$(cat "$SRV/www/play/pkg/oss_client.js")" = js ] && [ "$(cat "$SRV/www/play/pkg/oss_client_bg.wasm")" = wasm ]'
 check "deploy.json names the look's source" 'python3 -c "import json,sys; d = json.load(open(sys.argv[1]))[\"page_look\"]; sys.exit(0 if d[\"from\"].startswith(\"dare-zone deploy/test-zone/site\") and d[\"commit\"] == sys.argv[2] and d[\"modified\"] is False else 1)" "$SRV/www/play/deploy.json" "$L1"'
@@ -463,7 +463,7 @@ expect ok "DRY RUN: the checks pass" "and passes once it fits" -- "${DT[@]}" --b
 echo "## open the zone"
 ZP=$SRV/varlib/zone/conf/passwd.conf
 printf '; zone password: any name may log in with this\nGeneral:ZonePassword = generated\n' >> "$ZP"
-check "before --open: the zone has its zone password and the page the kit's blurb" 'grep -q ZonePassword "$ZP" && [ "$(field "$SRV/www/play/config.json" blurb)" = "kit blurb" ]'
+check "before --open: the zone has its zone password and the page Wormhole's blurb" 'grep -q ZonePassword "$ZP" && [ "$(field "$SRV/www/play/config.json" blurb)" = "Wormhole runs SubSpace Foundation Server." ]'
 expect ok "(--open: tries the kit's open-zone.sh" "dry run --open says what it would do" -- "${DT[@]}" --by t6 --open --dry-run
 check "dry run --open passes --open to the installer and opens nothing" 'grep -q "remote-install-test-zone.sh <that folder> .*--open" <<<"$LAST_OUT" && grep -q ZonePassword "$ZP" && [ ! -e "$FAKE/open-calls" ]'
 cp "$ZP" "$H/passwd-before"; live_bin=$(shasum -a 256 < "$SRV/opt/bin/oss-server"); live_by=$(field "$SRV/www/play/DEPLOYED.json" by)
@@ -477,7 +477,7 @@ check "the page tells players how to log in" '[ "$(field "$SRV/www/play/config.j
 check "the backup holds the logins as they were" 'cmp -s "$(cat "$SRV/root/backup-test-zone-latest")/passwd.conf" "$H/passwd-before"'
 check "the record is t6, and nothing was flagged as changed by hand" '[ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t6 ]'
 expect ok "logins: open" "a later deploy without --open keeps the zone open" -- "${DT[@]}" --by t7
-check "and the page still says how to log in, the zone opened only once" '[ "$(field "$SRV/www/play/config.json" blurb)" != "kit blurb" ] && grep -qx "RegisterUnknown = yes" "$ZP" && [ "$(grep -cx "$SRV/varlib/zone" "$FAKE/open-calls")" = 1 ]'
+check "and the page still says how to log in, the zone opened only once" '[ "$(field "$SRV/www/play/config.json" blurb)" = "Pick any name and a password, and play. The first time you use a name, that password becomes its own." ] && grep -qx "RegisterUnknown = yes" "$ZP" && [ "$(grep -cx "$SRV/varlib/zone" "$FAKE/open-calls")" = 1 ]'
 touch "$FAKE/break-oss-test-zone"; cp "$ZP" "$H/passwd-open"
 printf 'users:Registered Meanwhile = 0123\n' >> "$ZP"; cp "$ZP" "$H/passwd-registered"
 expect refused "rolling back" "a failed deploy of an open zone" -- "${DT[@]}" --by t8

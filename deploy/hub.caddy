@@ -1,0 +1,48 @@
+# The SubSpace Foundation Hub (subspace-foundation/website, built into dist/) as subspacefoundation.com's
+# front page. deploy/install-hub.sh puts this between its markers right after the
+# `subspacefoundation.com {` line, with @HUB_ROOT@ filled in (/var/www/hub). Nothing else in the
+# site block changes: /fly.html, /play/, /arena/*, /account/*, the editor and Foundry pages and the
+# rest stay on /var/www/foundation.
+#
+# The Hub's own headers, from website deploy/Caddyfile.snippet (deploy-hub.sh refuses a website
+# commit whose snippet has a different Content-Security-Policy). Its pages load nothing from other
+# origins; the home page's search is a GET form to /packs/; the creator offers a blob: download.
+@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/*
+handle @hub {
+	root * @HUB_ROOT@
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	}
+	# a version's zip never changes; a day, in case one is pulled
+	@packzips path /packs/files/*
+	header @packzips {
+		Cache-Control "public, max-age=86400"
+		Content-Type application/zip
+	}
+	# stylesheet and scripts keep their names across releases: revalidate (304 by ETag)
+	@hubstatic path /static/*
+	header @hubstatic Cache-Control "no-cache"
+	file_server
+}
+# A path no handler serves (a static file missing from /var/www/foundation or the Hub) gets the
+# Hub's 404 page, with the Hub's headers. Proxied pages (/arena/*, /account/*, /pilot/*) keep their own answers.
+handle_errors {
+	@hub404 expression {err.status_code} == 404
+	handle @hub404 {
+		root * @HUB_ROOT@
+		rewrite * /404.html
+		header {
+			X-Content-Type-Options nosniff
+			Referrer-Policy strict-origin-when-cross-origin
+			X-Frame-Options DENY
+			Permissions-Policy "camera=(), microphone=(), geolocation=()"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		}
+		file_server
+	}
+}

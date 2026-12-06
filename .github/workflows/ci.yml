@@ -45,6 +45,12 @@ jobs:
         run: bash deploy/test-apply-local.sh
       - name: Test zone deploy tests
         run: bash deploy/test-test-zone.sh
+      - name: Hub deploy tests (Ubuntu's Caddy, the version the server runs)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q caddy
+          sudo systemctl stop caddy || true
+          caddy version
+          bash deploy/test-deploy-hub.sh
       - name: Site checks
         run: bash tools/check-site.sh
       - name: Tutorial vector sync guard

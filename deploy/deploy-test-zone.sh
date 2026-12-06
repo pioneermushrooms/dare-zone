@@ -62,6 +62,8 @@ SERVER=${OSS_SERVER_DIR:-$HOME/open-subspace/deploy/oss-server}
 CLIENT=${OSS_CLIENT_DIR:-$HOME/open-subspace/deploy/oss-client}
 TZ_HOST=wormhole.subspacefoundation.com
 TZ_NAME=Wormhole
+# the page's line about the zone (the kit's config.json has the template's; an open zone says how to log in instead)
+TZ_BLURB="Wormhole runs SubSpace Foundation Server."
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
 DRY=0 FIRST=0 OPEN=0
 PACKS=${TEST_ZONE_PACKS:-arena-clock chimes voice-menu big-ship kill-streak lighting}
@@ -85,8 +87,10 @@ PAGE_FILES=(index.html play.mjs transport.mjs pkg/oss_client.js pkg/oss_client_b
 LOOK=$(cd "${TEST_ZONE_LOOK_DIR:-$HERE/..}" && pwd)
 SHELL_DIR=$LOOK/deploy/test-zone/site
 SHELL_FILES=(deploy/test-zone/site/index.html:index.html deploy/test-zone/site/wormhole.css:wormhole.css
-  deploy/test-zone/site/wormhole.mjs:wormhole.mjs site/play.css:play.css site/header.css:header.css
-  site/chat.css:chat.css site/jump.webp:jump.webp)
+  deploy/test-zone/site/wormhole.mjs:wormhole.mjs deploy/test-zone/site/licenses.html:licenses.html
+  deploy/test-zone/site/licenses.mjs:licenses.mjs deploy/test-zone/site/art/wormhole.css:art/wormhole.css
+  deploy/test-zone/site/art/wormhole.png:art/wormhole.png deploy/test-zone/site/art/wormhole-still.png:art/wormhole-still.png
+  site/play.css:play.css site/header.css:header.css site/chat.css:chat.css site/jump.webp:jump.webp)
 GUARD_BRANCHES=main
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -250,15 +254,16 @@ cp "$HERE/remote-install-test-zone.sh" "$STAGE/deploy/"
 # about the zone) and deploy.json (what this deploy is made of)
 mkdir -p "$STAGE/play-config"
 git -C "$CLIENT" show "$PACKS_COMMIT:web/config.example.json" > "$STAGE/config.example.json"
-python3 - "$STAGE/config.example.json" "$STAGE/kit/play/config.json" "$TZ_HOST" "$TZ_NAME" > "$STAGE/play-config/config.json" <<'PY'
+python3 - "$STAGE/config.example.json" "$STAGE/kit/play/config.json" "$TZ_HOST" "$TZ_NAME" "$TZ_BLURB" > "$STAGE/play-config/config.json" <<'PY'
 import json, sys
 c = json.load(open(sys.argv[1]))
 kit = json.load(open(sys.argv[2]))
-host, name = sys.argv[3], sys.argv[4]
-for k in ("blurb", "security", "arena", "links"):
+host, name, blurb = sys.argv[3], sys.argv[4], sys.argv[5]
+for k in ("security", "arena", "links"):
     if k in c and k in kit:
         c[k] = kit[k]
 c["name"] = name
+c["blurb"] = blurb
 c["zone"] = f"{host}:5400"
 c["gateway"] = f"https://{host}:4543/play/transport"
 c["certHash"] = ""
@@ -398,7 +403,7 @@ python3 -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("sc
   guard_die "$CLIENT changed during the build"
 { [ "$(git -C "$LOOK" rev-parse HEAD)" = "$SHELL_COMMIT" ] && [ -z "$(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}")" ]; } ||
   guard_die "$LOOK changed during the build"
-for f in "${SHELL_FILES[@]}"; do cp "$LOOK/${f%%:*}" "$STAGE/play/${f##*:}"; done
+for f in "${SHELL_FILES[@]}"; do mkdir -p "$(dirname "$STAGE/play/${f##*:}")"; cp "$LOOK/${f%%:*}" "$STAGE/play/${f##*:}"; done
 echo "the page's look: ${SHELL_FILES[*]##*:} from dare-zone $SHELL_COMMIT"
 cp "$STAGE/play-config/config.json" "$STAGE/play-config/deploy.json" "$STAGE/play/"
 rm -rf "$STAGE/play-config"
