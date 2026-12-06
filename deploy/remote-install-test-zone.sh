@@ -31,7 +31,9 @@
 #     --open: the kit's open-zone.sh opens the zone (no zone password; a new name keeps the password it
 #     first uses; listed names keep theirs; nothing else in the zone changes). It is tried on a copy of
 #     conf/ during preflight first, so a zone it refuses (staff names nobody registered) is never touched.
-#     Without --open the zone's logins stay as they are: an open zone stays open.
+#     Without --open the zone's logins stay as they are: an open zone stays open. passwd.conf is backed
+#     up (and put back by a rollback) only when this run opens the zone, so a failed deploy never takes
+#     back the names players registered.
 #  3. the page (on an open zone its config.json blurb says how to log in), the gateway files (a new
 #     venv only when requirements.txt changed)
 #  4. Caddy: the marked block for --host (from the kit's Caddyfile) added or replaced; nothing else in
@@ -279,7 +281,9 @@ DARE_PID=$(main_pid "$DARE_UNIT")
 DARE_PING=$(dare_ping)
 echo "Dare zone: $DARE_UNIT pid ${DARE_PID:-0}, pings: $DARE_PING (checked again at the end)"
 echo "first install: $([ "$FIRST" = 1 ] && echo yes || echo "no (the zone in $VARLIB/zone is kept)")"
-if [ "$OPEN" = 1 ] && [ "$FIRST" = 0 ]; then
+OPENING=0   # this run turns an existing zone open (and so backs up, and may restore, its passwd.conf)
+if [ "$OPEN" = 1 ] && [ "$FIRST" = 0 ] && ! bash "$KIT/open-zone.sh" --check "$VARLIB/zone" >/dev/null 2>&1; then
+  OPENING=1
   # --open, tried first on a copy of the zone's logins: a refusal changes nothing
   trial=$(mktemp -d)
   mkdir -p "$trial/conf"
@@ -287,6 +291,8 @@ if [ "$OPEN" = 1 ] && [ "$FIRST" = 0 ]; then
   if ! out=$(bash "$KIT/open-zone.sh" "$trial" 2>&1); then rm -rf "$trial"; die "--open: $out"; fi
   rm -rf "$trial"
   echo "--open: the zone can be opened (tried on a copy of its logins)"
+elif [ "$OPEN" = 1 ] && [ "$FIRST" = 0 ]; then
+  echo "--open: the zone is already open; its logins are left as they are"
 fi
 
 # ---- 1. backup ----------------------------------------------------------------------------
@@ -301,7 +307,7 @@ if [ "$HAD_UNITS" = 1 ]; then
   for u in "$UNIT" "$GW_UNIT"; do if [ -f "$UNIT_DIR/$u.service" ]; then cp -a "$UNIT_DIR/$u.service" "$BACKUP/units/"; fi; done
 fi
 if [ "$FIRST" = 0 ]; then cp -a "$VARLIB/zone/conf/global.conf" "$BACKUP/global.conf"; fi
-if [ "$FIRST" = 0 ] && [ -f "$VARLIB/zone/conf/passwd.conf" ]; then cp -a "$VARLIB/zone/conf/passwd.conf" "$BACKUP/passwd.conf"; fi
+if [ "$OPENING" = 1 ]; then cp -a "$VARLIB/zone/conf/passwd.conf" "$BACKUP/passwd.conf"; fi
 echo "$BACKUP" > "$BACKUP_ROOT/backup-test-zone-latest"
 ls "$BACKUP" | sed 's/^/  /'
 
@@ -344,7 +350,7 @@ else
   cat "$conf.new" > "$conf"; rm -f "$conf.new"
   echo "zone kept; [Packs] Optional = $offered"
   [ ${#VISUALS[@]} -eq 0 ] || echo "note: --ship-visual applies on first install only; the zone's arena.conf is kept"
-  if [ "$OPEN" = 1 ]; then bash "$KIT/open-zone.sh" "$VARLIB/zone"; fi
+  if [ "$OPENING" = 1 ]; then bash "$KIT/open-zone.sh" "$VARLIB/zone"; fi
 fi
 chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"
 LOGINS="zone password"

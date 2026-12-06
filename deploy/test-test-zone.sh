@@ -387,10 +387,15 @@ check "the record is t6, and nothing was flagged as changed by hand" '[ "$(field
 expect ok "logins: open" "a later deploy without --open keeps the zone open" -- "${DT[@]}" --by t7
 check "and the page still says how to log in, the zone opened only once" '[ "$(field "$SRV/www/play/config.json" blurb)" != "kit blurb" ] && grep -qx "RegisterUnknown = yes" "$ZP" && [ "$(grep -cx "$SRV/varlib/zone" "$FAKE/open-calls")" = 1 ]'
 touch "$FAKE/break-oss-test-zone"; cp "$ZP" "$H/passwd-open"
-printf 'General:RegisterUnknown = no\n' >> "$ZP"; cp "$ZP" "$H/passwd-closed"
-expect refused "rolling back" "--open on a zone that then fails to come up" -- "${DT[@]}" --by t8 --open
+printf 'users:Registered Meanwhile = 0123\n' >> "$ZP"; cp "$ZP" "$H/passwd-registered"
+expect refused "rolling back" "a failed deploy of an open zone" -- "${DT[@]}" --by t8
+check "it keeps the names players registered (passwd.conf neither backed up nor restored)" 'cmp -s "$ZP" "$H/passwd-registered" && [ ! -e "$(cat "$SRV/root/backup-test-zone-latest")/passwd.conf" ]'
+expect refused "rolling back" "a failed --open deploy of a zone already open" -- "${DT[@]}" --by t8 --open
+check "it says the zone is already open and leaves the logins alone" 'grep -q "already open" <<<"$LAST_OUT" && cmp -s "$ZP" "$H/passwd-registered" && [ ! -e "$(cat "$SRV/root/backup-test-zone-latest")/passwd.conf" ]'
+cp "$H/passwd-before" "$ZP"
+expect refused "rolling back" "--open on a closed zone that then fails to come up" -- "${DT[@]}" --by t8 --open
 rm "$FAKE/break-oss-test-zone"
-check "the rollback puts the logins back as they were" 'cmp -s "$ZP" "$H/passwd-closed"'
+check "the rollback puts the closed zone's logins back" 'cmp -s "$ZP" "$H/passwd-before"'
 cp "$H/passwd-open" "$ZP"
 mv "$K/open-zone.sh" "$H/open-zone.sh.kept"; SRV5=$(push oss-server "kit without open-zone.sh")
 expect refused "WOULD REFUSE: --open needs oss-server's deploy/test-zone/open-zone.sh, which $SRV5 does not have" "--open with a kit too old for it" -- "${DT[@]}" --by t9 --open --dry-run

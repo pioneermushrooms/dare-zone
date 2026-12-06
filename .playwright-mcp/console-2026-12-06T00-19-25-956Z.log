@@ -1,0 +1,25 @@
+[    3215ms] [WARNING] oss_client::cli: no settings folder found; using defaults @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3215ms] [INFO] oss_client::app: assets:  @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3215ms] [INFO] oss_client::app: Mechanisms supported: None, Subspace, OpenSecurity @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3215ms] [INFO] oss_client::app: Automatic order: OpenSecurity, then Subspace @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3215ms] [WARNING] oss_client::game::remember: couldn't ask for a password store: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3218ms] [INFO] oss_client::gfx: GPU: AdapterInfo { name: "", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: "", driver: "", driver_info: "", backend: BrowserWebGpu, subgroup_min_size: 32, subgroup_max_size: 32, transient_saves_memory: None, limit_bucket: None } @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3219ms] [INFO] oss_client::gfx: window inner size 0x0 physical, scale factor 2 @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3219ms] [INFO] oss_client::gfx: surface format Bgra8Unorm, present mode Fifo of [Fifo], frame latency 1 @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3261ms] [INFO] oss_client::game::online: connected to 127.0.0.1:5410 with vie @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3295ms] [INFO] oss_client::game::online: logged in to 127.0.0.1:5410 @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3303ms] [INFO] oss_session: extensions on: protocol 1, 7 pack(s) @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3311ms] [WARNING] oss_client::game::online: couldn't cache the zone news: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3322ms] [WARNING] oss_session: could not cache pack example.arena-clock: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3329ms] [WARNING] oss_session: could not cache pack example.big-ship: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3336ms] [WARNING] oss_session: could not cache pack example.chimes: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3354ms] [WARNING] oss_session: could not cache pack example.kill-streak: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3361ms] [WARNING] oss_session: could not cache pack example.lighting: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3369ms] [WARNING] oss_session: could not cache pack example.voice-menu: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3378ms] [WARNING] oss_session: could not cache pack example.zone-commands: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3387ms] [WARNING] oss_client::game::online: couldn't cache map smallmap.lvl: operation not supported on this platform @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3387ms] [WARNING] oss_client::audio: no audio output device; sound disabled @ http://localhost:8010/play/pkg/oss_client.js:2482
+[    3403ms] [INFO] oss_client::game::sandbox: zone extensions: protocol 1, 7 pack(s) listed @ http://localhost:8010/play/pkg/oss_client.js:992
+[    3417ms] [INFO] oss_client::game::sandbox: pack example.lighting lights this zone @ http://localhost:8010/play/pkg/oss_client.js:992
+[   56912ms] [INFO] oss_session: security challenge 1ebc45f3: answered as subspace (settings, map and executable checksums) @ http://localhost:8010/play/pkg/oss_client.js:992
+[  116911ms] [INFO] oss_session: security challenge 7a6217ae: answered as subspace (settings, map and executable checksums) @ http://localhost:8010/play/pkg/oss_client.js:992

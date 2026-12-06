@@ -126,8 +126,12 @@ makes it a zone anyone can join: no zone password; any new name logs in, and the
 uses becomes that name's password; names already in `passwd.conf` (staff) keep theirs; nothing
 else in the zone changes. The installer runs oss-server's `deploy/test-zone/open-zone.sh` (the
 server's `RegisterUnknown` setting), tries it on a copy first, and refuses while `staff.conf` names
-someone with no password yet (log in as them and type `?passwd` first, or anyone could claim the
-name). The rollback puts the old logins back. Once open, the zone stays open on later deploys, and
+someone with no password in `passwd.conf`: an open zone never registers a staff name, so they could
+not log in. Give them one first: oss-server's `deploy/test-zone/passwd-hash.sh <name>` prints the
+`passwd.conf` line, or an authenticated sysop runs `?set_local_password` on them while they are
+logged in (`?passwd` itself needs an authenticated player); or take the name out of `staff.conf`.
+The zone also refuses empty passwords and names ending in a space. If the deploy that opens the
+zone fails, the rollback puts the old logins back; other deploys never touch `passwd.conf`. Once open, the zone stays open on later deploys, and
 the page's text says how to log in. Needs an oss-server with `open-zone.sh`.
 
 **Players:** browser `https://<host>/play/` (desktop Chrome, Edge or Firefox); desktop clients

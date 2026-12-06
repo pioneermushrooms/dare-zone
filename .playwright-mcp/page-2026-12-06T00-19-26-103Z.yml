@@ -1,0 +1,31 @@
+- main [ref=e2]:
+  - generic [ref=e3]:
+    - heading "Open SubSpace test zone (local)" [level=1] [ref=e4]
+    - paragraph [ref=e5]: The test zone kit, on this machine.
+    - generic [ref=e6]:
+      - text: Name
+      - textbox "Name" [ref=e7]
+    - generic [ref=e8]:
+      - text: Password
+      - textbox "Password" [ref=e9]
+    - generic [ref=e10]:
+      - text: Arena
+      - textbox "Arena" [ref=e11]:
+        - /placeholder: public
+    - button "Enter" [disabled] [ref=e12]
+    - status [ref=e13]
+    - paragraph
+  - generic [ref=e14]:
+    - text: This is
+    - link "Open SubSpace" [ref=e15] [cursor=pointer]:
+      - /url: https://github.com/subspace-foundation/oss-client
+    - text: "'s game client, free software under the"
+    - link "GNU GPL v2 or later" [ref=e16] [cursor=pointer]:
+      - /url: LICENSE.txt
+    - text: (
+    - link "source code" [ref=e17] [cursor=pointer]:
+      - /url: https://github.com/subspace-foundation/oss-client/tree/959e59358ce2dc920e11b53167fc712a091adb93
+    - text: ). SubSpace and Continuum graphics belong to their authors (
+    - link "about them" [ref=e18] [cursor=pointer]:
+      - /url: ASSETS.md
+    - text: ).
