@@ -142,17 +142,20 @@ prints which). The browser page is oss-client's own build: it loads the packs bu
 and has no sound yet, so in the browser only packs without a script (Big Ship, Lighting) show.
 
 **The page's look:** the game, its page script and its build are oss-client's (`web/build.sh`), but the
-page wears the Foundation site's look, branded Wormhole: `deploy/test-zone/site/` (`index.html`,
-`play.css`, `wormhole.mjs`, `jump.webp`) replaces oss-client's `index.html` and `play.css` in the built
-page; `play.mjs`, `setup.mjs`, `transport.mjs`, `pkg/`, `build.json`, `LICENSE.txt` and `ASSETS.md` stay
-as built, so the GPL source link and the build checks hold. The look stays in dare-zone: oss-client's
-`web/` stays neutral. The deploy refuses an oss-client whose `play.mjs` looks up an element
-(`$("id")`) the look's `index.html` lacks, and `deploy.json` records `page_look` (the dare-zone commit).
-The zone panel shows only what the page can read: the zone's address from `config.json`, the oss-server
-commit and the packs offered from `deploy.json`. No player counts or chat: oss-server has no web API for
-them. `https://<host>/` redirects to `/play/` (the Caddy block). To change the look, edit those files and
-check the page in a browser (`node --test tests/js/wormhole-page.test.js` covers the panel's helpers and
-the ids); it goes live with the next `deploy-test-zone.sh`.
+page is the Foundation front page for Wormhole: the jump art, Next stop with Enter, the arena list with
+pilot counts, the pilots and the arena's public chat. The deploy puts `deploy/test-zone/site/` (`index.html`,
+`wormhole.css`, `wormhole.mjs`) and the Foundation site's own `site/play.css`, `header.css`, `chat.css` and
+`jump.webp` (so the two pages look the same) over oss-client's `index.html` and `play.css`; `play.mjs`,
+`setup.mjs`, `transport.mjs`, `pkg/`, `build.json`, `LICENSE.txt` and `ASSETS.md` stay as built, so the GPL
+source link and the build checks hold. The look stays in dare-zone: oss-client's `web/` stays neutral. The
+deploy refuses an oss-client whose `play.mjs` looks up an element (`$("id")`) the look's `index.html` lacks,
+and `deploy.json` records `page_look` (the dare-zone commit). Enter opens a sign-in window (play.mjs's
+form): the pilot name and password, into the arena picked in the list. The live panels read the zone's
+`webstatus` module (oss-server) at `/play/api/`: `arenas` (`[{name, players}]`), `players?arena=`
+(`[{name, ship, freq}]`) and `chat?arena=&after=` (`{lines: [{id, kind, name, text, at}], next}`), every
+5 seconds. Without it they say "Not available" and nothing else is shown; there are no made-up numbers.
+`https://<host>/` redirects to `/play/` (the Caddy block). `node --test tests/js/wormhole-page.test.js`
+covers the panels' helpers and the ids.
 
 **Rollback:** a failed install rolls itself back (previous binary, page, gateway, units, Caddyfile;
 on a first install it removes both units and the block and keeps only `/var/lib/oss-test-zone`). By

@@ -1,0 +1,21 @@
+/* Wormhole's page on top of the Foundation site's own play.css, header.css and chat.css (copied in by
+   deploy-test-zone.sh, so the two pages look the same): only what differs here. */
+/* the jump art is beside the page here, not at the site root */
+#entry { background: linear-gradient(90deg, #0a0f17fa 0%, #0a0f17e0 42%, #0a0f1780 80%), linear-gradient(0deg, #0a0f17 0%, transparent 40%),
+    url(jump.webp) 62% 45% / cover no-repeat, var(--bg); }
+.brand .word { font: 700 clamp(1.6rem, 2.4vw, 2rem)/1 var(--label); letter-spacing: .04em; text-transform: uppercase; }
+.brand .word em { font-style: normal; color: var(--cyan); }
+.newhere code { color: var(--cyan); font-size: .92em; overflow-wrap: anywhere; }
+/* the GPL notice for oss-client, under Next stop */
+.foot { align-self: end; max-width: min(440px, 100%); color: var(--muted); font-size: .75rem; line-height: 1.5; }
+.foot a { color: var(--muted); }
+.foot a:hover { color: var(--cyan); }
+dialog .small:empty { display: none; }
+dialog .small a { color: var(--cyan); }
+/* nothing in the list: a quiet line, not an arena */
+.arenalist li.group { cursor: default; }
+@media (max-width: 860px) {
+  #entry { grid-template-rows: auto auto auto auto; }
+  .chat { order: 3; }
+  .foot { order: 4; }
+}
