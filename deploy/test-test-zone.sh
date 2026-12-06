@@ -413,7 +413,10 @@ check "every line that was there is kept" '[ -z "$(diff "$H/g.before" "$ZC/globa
 check "the backup holds both settings files as they were" 'b=$(cat "$SRV/root/backup-test-zone-latest"); cmp -s "$b/global.conf" "$H/g.before" && cmp -s "$b/modules.conf" "$H/m.before"'
 check "and the zone was restarted with them" '[ "$(grep -c "systemctl restart oss-test-zone" "$FAKE/calls")" -ge 1 ] && [ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV5" ]'
 cp "$ZC/global.conf" "$H/g.on"; cp "$ZC/modules.conf" "$H/m.on"
-expect ok "webstatus: already on (nothing changed)" "deploying again" -- "${DT[@]}" --by t7
+# the preflight's copy holds only global.conf and modules.conf: an unreadable passwd.conf (as the test's user) is never read
+chmod 000 "$ZC/passwd.conf"
+expect ok "webstatus: already on (nothing changed)" "deploying again (the preflight copies only the two settings files)" -- "${DT[@]}" --by t7
+chmod 644 "$ZC/passwd.conf"
 check "changes nothing" 'cmp -s "$ZC/global.conf" "$H/g.on" && cmp -s "$ZC/modules.conf" "$H/m.on"'
 printf 'chatnet\nchat\n' > "$ZC/modules.conf"; sed -i.bak "/^\[ WebStatus \]/,\$d" "$ZC/global.conf"; rm -f "$ZC/global.conf.bak"
 printf '\n[ WebStatus ]\nChatBridge = 0\n' >> "$ZC/global.conf"; cp "$ZC/global.conf" "$H/g.off"; cp "$ZC/modules.conf" "$H/m.off"
@@ -484,9 +487,9 @@ expect refused "rolling back" "--open on a closed zone that then fails to come u
 rm "$FAKE/break-oss-test-zone"
 check "the rollback puts the closed zone's logins back" 'cmp -s "$ZP" "$H/passwd-before"'
 cp "$H/passwd-open" "$ZP"
-mv "$K/open-zone.sh" "$H/open-zone.sh.kept"; SRV5=$(push oss-server "kit without open-zone.sh")
-expect refused "WOULD REFUSE: --open needs oss-server's deploy/test-zone/open-zone.sh, which $SRV5 does not have" "--open with a kit too old for it" -- "${DT[@]}" --by t9 --open --dry-run
-mv "$H/open-zone.sh.kept" "$K/open-zone.sh"; SRV6=$(push oss-server "open-zone.sh back")
+mv "$K/open-zone.sh" "$H/open-zone.sh.kept"; SRV7=$(push oss-server "kit without open-zone.sh")
+expect refused "WOULD REFUSE: --open needs oss-server's deploy/test-zone/open-zone.sh, which $SRV7 does not have" "--open with a kit too old for it" -- "${DT[@]}" --by t9 --open --dry-run
+mv "$H/open-zone.sh.kept" "$K/open-zone.sh"; SRV8=$(push oss-server "open-zone.sh back")
 
 echo "## server side alone"
 expect refused "no deploy holds" "install without the deploy lock" -- \
