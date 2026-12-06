@@ -70,6 +70,10 @@ CLIENT_CHECKS=("${CHECKS[@]}" wasm)
 BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
 WEB_TARGET=${TEST_ZONE_WEB_TARGET:-$HOME/.cache/oss-web/target}   # cargo target of the page's wasm build
 PAGE_FILES=(index.html play.mjs transport.mjs pkg/oss_client.js pkg/oss_client_bg.wasm build.json)
+# Wormhole's look (the Foundation site's) over oss-client's page: these replace its index.html and play.css and
+# add two files; play.mjs, setup.mjs, transport.mjs, pkg/, build.json, LICENSE.txt and ASSETS.md stay oss-client's
+SHELL_DIR=$HERE/test-zone/site
+SHELL_FILES=(index.html play.css wormhole.mjs jump.webp)
 GUARD_BRANCHES=main
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -172,6 +176,26 @@ if [ "$CLIENT_CORE" != "$CORE" ]; then
     guard_die "$CLIENT_CORE (beside oss-client) is not a clean checkout of the pinned $want_core"
 fi
 
+# the page's look: every element play.mjs looks up ($("id")) must be in the shell's index.html, or the game
+# would not start from it; checked against oss-client's play.mjs at this commit, before anything is built
+echo "== checks: the page's look ($SHELL_DIR over oss-client's index.html and play.css)"
+for f in "${SHELL_FILES[@]}"; do [ -s "$SHELL_DIR/$f" ] || guard_die "the page's look has no $f in $SHELL_DIR"; done
+if play_mjs=$(git -C "$CLIENT" show "$PACKS_COMMIT:web/play.mjs" 2>/dev/null); then
+  ids=$(grep -oE '\$\("[A-Za-z0-9_-]+"\)' <<<"$play_mjs" | sed -E 's/^\$\("(.*)"\)$/\1/' | sort -u)
+  missing=()
+  for id in $ids; do grep -q "id=\"$id\"" "$SHELL_DIR/index.html" 2>/dev/null || missing+=("$id"); done
+  if [ ${#missing[@]} -gt 0 ]; then
+    guard_die "oss-client's play.mjs ($PACKS_COMMIT) looks up ${missing[*]}, which $SHELL_DIR/index.html lacks: add them there"
+  else
+    echo "the look has every element play.mjs uses: $(tr '\n' ' ' <<<"$ids")"
+  fi
+else
+  guard_die "oss-client $PACKS_COMMIT has no web/play.mjs"
+fi
+SHELL_COMMIT=$(git -C "$HERE/.." rev-parse HEAD 2>/dev/null || echo unknown)
+SHELL_MODIFIED=false
+[ -z "$(git -C "$HERE/.." status --porcelain -- "$SHELL_DIR" 2>/dev/null)" ] || SHELL_MODIFIED=true
+
 # the kit at exactly this commit, and the remote installer
 mkdir -p "$STAGE/kit"
 git -C "$SERVER" archive "$SERVER_COMMIT" deploy/test-zone | tar -x -C "$STAGE/kit" --strip-components 2
@@ -197,13 +221,14 @@ c["gateway"] = f"https://{host}:4543/play/transport"
 c["certHash"] = ""
 print(json.dumps(c, indent=2))
 PY
-python3 - "$SERVER_COMMIT" "$GUARD_CORE" "$PACKS_COMMIT" "$PACKS_URL" "$TZ_HOST" "${offered[*]:-}" ${VISUALS[@]+"${VISUALS[@]}"} > "$STAGE/play-config/deploy.json" <<'PY'
+python3 - "$SERVER_COMMIT" "$GUARD_CORE" "$PACKS_COMMIT" "$PACKS_URL" "$TZ_HOST" "${offered[*]:-}" "$SHELL_COMMIT" "$SHELL_MODIFIED" ${VISUALS[@]+"${VISUALS[@]}"} > "$STAGE/play-config/deploy.json" <<'PY'
 import json, sys
-server, core, client, client_url, host, offered = sys.argv[1:7]
+server, core, client, client_url, host, offered, shell, shell_modified = sys.argv[1:9]
 print(json.dumps({"oss_server_commit": server, "oss_core_commit": core,
                   "client_repo": client_url, "client_commit": client, "page": "oss-client web/build.sh",
+                  "page_look": {"from": "dare-zone deploy/test-zone/site", "commit": shell, "modified": shell_modified == "true"},
                   "packs_repo": client_url, "packs_commit": client, "packs": offered.split(), "host": host,
-                  "ship_visual": sys.argv[7:]}, indent=2))
+                  "ship_visual": sys.argv[9:]}, indent=2))
 PY
 
 remote_args=(--host "$TZ_HOST" --name "$TZ_NAME")
@@ -229,7 +254,9 @@ It would:
     and refuse a binary that is not Linux x86-64
  2. build the page: CARGO_TARGET_DIR=$WEB_TARGET $CLIENT/web/build.sh <stage>/play
     (wasm-bindgen ${have_bindgen:-none}), and refuse it unless its build.json names oss-client
-    $PACKS_COMMIT, unmodified; then write config.json and deploy.json (below) into it
+    $PACKS_COMMIT, unmodified; then put Wormhole's look over it ($SHELL_DIR: ${SHELL_FILES[*]};
+    oss-client's play.mjs, transport.mjs, pkg/ and build.json stay as built) and write config.json and
+    deploy.json (below) into it
  3. read the live record $GUARD_HOST:$RECORD and refuse unless this deploy keeps what is live
     ($([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if a record exists" || echo "server commit and client commit")); refuse files changed by hand
  4. take the deploy lock $GUARD_HOST:$GUARD_LOCK_FILE (shared with the Dare deploys), check again
@@ -305,6 +332,8 @@ python3 -c 'import json,sys; b = json.load(open(sys.argv[1])); sys.exit(0 if b.g
   guard_die "the page's build.json does not name oss-client $PACKS_COMMIT, unmodified: $(cat "$STAGE/play/build.json")"
 { [ "$(git -C "$CLIENT" rev-parse HEAD)" = "$PACKS_COMMIT" ] && [ -z "$(git -C "$CLIENT" status --porcelain --untracked-files=no)" ]; } ||
   guard_die "$CLIENT changed during the build"
+for f in "${SHELL_FILES[@]}"; do cp "$SHELL_DIR/$f" "$STAGE/play/$f"; done
+echo "the page's look: ${SHELL_FILES[*]} from $SHELL_DIR (dare-zone $SHELL_COMMIT$([ "$SHELL_MODIFIED" = true ] && echo ', modified'))"
 cp "$STAGE/play-config/config.json" "$STAGE/play-config/deploy.json" "$STAGE/play/"
 rm -rf "$STAGE/play-config"
 

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Play SubSpace in the Wormhole zone, in your browser. No download, no install.">
+<title>Play Wormhole</title>
+<!-- Wormhole's browser page: the Foundation site's look around oss-client's own page script.
+     deploy/deploy-test-zone.sh puts this file and play.css, wormhole.mjs and jump.webp over oss-client's
+     index.html and play.css in the built page; play.mjs, setup.mjs, transport.mjs, pkg/ and build.json
+     stay oss-client's, untouched. play.mjs needs every id it looks up (deploy-test-zone.sh checks):
+     entry login zone-name zone-blurb name password arena start start-label status links source. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="play.css">
+<script type="module" src="play.mjs"></script>
+<script type="module" src="wormhole.mjs"></script>
+</head>
+<body>
+<main id="entry">
+  <header class="bar">
+    <a class="brand" href="./" aria-label="Wormhole: play"><span class="logo" aria-hidden="true">◈</span>
+      <span class="word">SubSpace <em id="brand-name">Wormhole</em></span></a>
+    <nav class="toplinks" aria-label="Site">
+      <a href="./" aria-current="page">Play</a>
+      <a href="https://github.com/subspace-foundation" title="Open SubSpace: the code this zone runs on">Open SubSpace</a>
+    </nav>
+  </header>
+
+  <section class="launch" aria-labelledby="zone-name">
+    <form class="dest" id="login" autocomplete="on">
+      <p class="kicker">Next stop</p>
+      <h1 class="destname" id="zone-name">Wormhole</h1>
+      <p class="destmeta" id="zone-blurb">Play in your browser. No download, no install.</p>
+      <div class="fields">
+        <label>Name <input id="name" name="username" maxlength="20" autocomplete="username" required></label>
+        <label>Password <input id="password" name="password" type="password" maxlength="32" autocomplete="current-password"></label>
+        <label>Arena <input id="arena" maxlength="15" placeholder="public" autocomplete="off"></label>
+      </div>
+      <button type="submit" id="start" disabled><span class="play-icon" aria-hidden="true"></span><span id="start-label">Enter</span></button>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p class="links" id="links"></p>
+      <p class="note">Desktop Chrome, Edge or Firefox, with a keyboard.</p>
+    </form>
+  </section>
+
+  <aside class="dock" id="zone" aria-label="The zone">
+    <section class="panel">
+      <h2>The zone</h2>
+      <dl class="facts">
+        <dt>Desktop clients</dt><dd><code id="zone-address">…</code></dd>
+        <dt>Runs</dt><dd><a href="https://github.com/subspace-foundation/oss-server" id="server-link">oss-server</a></dd>
+      </dl>
+    </section>
+    <section class="panel" id="packs-panel" hidden>
+      <h2>Packs on offer</h2>
+      <p class="dim">Client packs this zone offers your game. In the browser, packs that run a script don't load yet.</p>
+      <ul class="packs" id="packs"></ul>
+    </section>
+  </aside>
+
+  <footer class="foot">
+    This is <a href="https://github.com/subspace-foundation/oss-client">Open SubSpace</a>'s game client,
+    free software under the <a href="LICENSE.txt">GNU GPL v2 or later</a>
+    (<a id="source" href="https://github.com/subspace-foundation/oss-client">source code</a>).
+    SubSpace and Continuum graphics belong to their authors (<a href="ASSETS.md">about them</a>).
+  </footer>
+</main>
+</body>
+</html>

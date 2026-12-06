@@ -203,6 +203,8 @@ mkrepo oss-client; C=$H/src/oss-client; mkdir -p "$C/examples" "$C/web"
 printf '%s\n' "$CORE1" > "$C/oss-core.rev"
 printf '[[package]]\nname = "wasm-bindgen"\nversion = "0.2.130"\n' > "$C/Cargo.lock"
 echo '{"name": "My zone", "blurb": "", "zone": "", "gateway": "", "certHash": "", "security": "", "arena": "", "links": {}}' > "$C/web/config.example.json"
+# the page script's element lookups, which the Wormhole look (deploy/test-zone/site/index.html) must have
+printf 'const $ = (id) => document.getElementById(id);\nconst entry = $("entry"), button = $("start");\n$("zone-name").textContent = "x";\n' > "$C/web/play.mjs"
 cat > "$C/web/build.sh" <<'EOF'
 #!/bin/bash
 # fake: the page's files and its build.json, as oss-client's web/build.sh writes them
@@ -211,7 +213,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd); out=$1
 [ -e "$FAKE/page-dirties" ] && echo dirty >> "$repo/Cargo.lock"
 echo "$CARGO_TARGET_DIR" > "$FAKE/web-target"
 mkdir -p "$out/pkg"
-echo page > "$out/index.html"; for f in play.mjs transport.mjs pkg/oss_client.js; do echo js > "$out/$f"; done
+echo page > "$out/index.html"; echo "oss css" > "$out/play.css"; for f in play.mjs transport.mjs pkg/oss_client.js; do echo js > "$out/$f"; done
 echo wasm > "$out/pkg/oss_client_bg.wasm"
 [ -f "$out/config.json" ] || cp "$repo/web/config.example.json" "$out/config.json"
 dirty=false; [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ] && dirty=true
@@ -265,6 +267,9 @@ check "dry run prints config.json for the host" 'grep -q "\"zone\": \"wormhole.e
 check "dry run carries the ship visual" 'grep -q "Javelin 28 example.big-ship:1" <<<"$LAST_OUT"'
 check "dry run builds the page with oss-client's web/build.sh" 'grep -q "/oss-client/web/build.sh <stage>/play" <<<"$LAST_OUT" && grep -q "build.json names oss-client" <<<"$LAST_OUT"'
 check "dry run config.json is oss-client's, with the kit's security and blurb" 'grep -q "\"security\": \"vie\"" <<<"$LAST_OUT" && grep -q "\"blurb\": \"kit blurb\"" <<<"$LAST_OUT" && ! grep -q "\"checksum\"" <<<"$LAST_OUT"'
+check "dry run checks the look against play.mjs" 'grep -q "the look has every element play.mjs uses: entry start zone-name" <<<"$LAST_OUT"'
+check "dry run says the look goes over oss-client's page" 'grep -q "put Wormhole.s look over it" <<<"$LAST_OUT" && grep -q "index.html play.css wormhole.mjs jump.webp" <<<"$LAST_OUT"'
+check "dry run deploy.json names where the look comes from" 'grep -q "\"from\": \"dare-zone deploy/test-zone/site\"" <<<"$LAST_OUT"'
 check "dry run built nothing" '[ ! -e "$FAKE/web-target" ]'
 echo 0.2.99 > "$FAKE/bindgen-version"
 expect refused "WOULD REFUSE: the page needs wasm-bindgen-cli 0.2.130 (have 0.2.99)" "dry run: wrong wasm-bindgen" -- "${DT[@]}" --by t1 --dry-run
@@ -306,6 +311,11 @@ check "prepare-zone got the packs, name, port and ship visual" 'grep -q -- "--na
 check "binary is the build of s1" 'grep -q "$SRV1" "$SRV/opt/bin/oss-server"'
 check "page has config.json for the host" '[ "$(field "$SRV/www/play/config.json" zone)" = wormhole.example.org:5400 ] && [ -z "$(field "$SRV/www/play/config.json" certHash)" ] && [ "$(field "$SRV/www/play/config.json" gateway)" = https://wormhole.example.org:4543/play/transport ] && [ "$(field "$SRV/www/play/config.json" name)" = Wormhole ]'
 check "the page is oss-client's build of p1" '[ "$(field "$SRV/www/play/build.json" commit)" = "$P1" ] && [ -s "$SRV/www/play/pkg/oss_client_bg.wasm" ] && [ "$(cat "$FAKE/web-target")" = "$H/webtarget" ]'
+LOOK=$REPO/deploy/test-zone/site
+check "the page wears the Wormhole look: index.html and play.css replaced, two files added" 'cmp -s "$SRV/www/play/index.html" "$LOOK/index.html" && cmp -s "$SRV/www/play/play.css" "$LOOK/play.css" && cmp -s "$SRV/www/play/wormhole.mjs" "$LOOK/wormhole.mjs" && cmp -s "$SRV/www/play/jump.webp" "$LOOK/jump.webp"'
+check "oss-client's game files are as built" '[ "$(cat "$SRV/www/play/play.mjs")" = js ] && [ "$(cat "$SRV/www/play/transport.mjs")" = js ] && [ "$(cat "$SRV/www/play/pkg/oss_client.js")" = js ] && [ "$(cat "$SRV/www/play/pkg/oss_client_bg.wasm")" = wasm ]'
+check "deploy.json names the look's source" 'python3 -c "import json,sys; d = json.load(open(sys.argv[1]))[\"page_look\"]; sys.exit(0 if d[\"from\"] == \"dare-zone deploy/test-zone/site\" and len(d[\"commit\"]) == 40 else 1)" "$SRV/www/play/deploy.json"'
+check "the record covers the look's files" 'grep -q "wormhole.mjs" "$SRV/www/play/DEPLOYED.json" && grep -q "play.css" "$SRV/www/play/DEPLOYED.json"'
 check "record names s1, the core pin and the client" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV1" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" core_commit)" = "$CORE1" ] && [ "$(field "$SRV/www/play/deploy.json" client_commit)" = "$P1" ] && [ "$(field "$SRV/www/play/deploy.json" packs_commit)" = "$P1" ] && grep -q "pkg/oss_client_bg.wasm" "$SRV/www/play/DEPLOYED.json"'
 check "the record lists the page's CI" 'grep -q "page and packs (oss-client $P1)" "$SRV/www/play/DEPLOYED.json"'
 check "the Dare unit was never restarted, stopped or changed" '! grep -Eq "systemctl (restart|start|stop|reload|enable|disable).* subspace( |$)" "$FAKE/calls" && grep -q "show -p MainPID --value subspace" "$FAKE/calls"'
@@ -323,9 +333,9 @@ echo "## refusals on redeploy"
 git -C "$S" switch -q --detach "$SRV1"
 expect refused "is not the pushed tip" "an older oss-server checkout" -- "${DT[@]}" --by t3
 git -C "$S" switch -q main
-echo changed > "$SRV/www/play/index.html"
+cp "$SRV/www/play/index.html" "$H/index.live"; echo changed > "$SRV/www/play/index.html"
 expect refused "changed since the last recorded deploy" "page changed by hand" -- "${DT[@]}" --by t3
-echo page > "$SRV/www/play/index.html"
+cp "$H/index.live" "$SRV/www/play/index.html"
 mkzip alpha example.alpha 1.0.1; P2=$(push oss-client "alpha changed, README not updated")
 expect refused "but examples/README.md lists" "pack hash not the listed one" -- "${DT[@]}" --by t3
 readme; P3=$(push oss-client "README updated")
@@ -367,6 +377,17 @@ check "record s4" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV4" ]
 git -C "$C" switch -q --detach "$P1"; git -C "$C" push -q -f origin HEAD:main
 expect refused "does not contain" "packs older than live"         -- "${DT[@]}" --by t5
 git -C "$C" switch -q main; git -C "$C" push -q -f origin main
+
+echo "## the look must fit oss-client's page script"
+printf '$("rank-board").hidden = false;\n' >> "$C/web/play.mjs"; P6=$(push oss-client "play.mjs looks up a new element")
+expect refused "WOULD REFUSE: oss-client's play.mjs ($P6) looks up rank-board, which" "dry run: play.mjs needs an element the look lacks" -- "${DT[@]}" --by t6 --dry-run
+before=$(srv_snapshot)
+expect refused "looks up rank-board" "a look without play.mjs's element is refused" -- "${DT[@]}" --by t6
+check "nothing changed live" '[ "$(srv_snapshot)" = "$before" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV4" ]'
+git -C "$C" rm -q web/play.mjs; P7=$(push oss-client "no page script")
+expect refused "WOULD REFUSE: oss-client $P7 has no web/play.mjs" "an oss-client without web/play.mjs" -- "${DT[@]}" --by t6 --dry-run
+printf 'const $ = (id) => document.getElementById(id);\nconst entry = $("entry"), button = $("start");\n' > "$C/web/play.mjs"; P8=$(push oss-client "page script back")
+expect ok "DRY RUN: the checks pass" "and passes once it fits" -- "${DT[@]}" --by t6 --dry-run
 
 echo "## open the zone"
 ZP=$SRV/varlib/zone/conf/passwd.conf

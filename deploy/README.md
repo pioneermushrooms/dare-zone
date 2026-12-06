@@ -141,6 +141,19 @@ with the zone password: `journalctl -u oss-test-zone | grep password=` on the se
 prints which). The browser page is oss-client's own build: it loads the packs but not their scripts
 and has no sound yet, so in the browser only packs without a script (Big Ship, Lighting) show.
 
+**The page's look:** the game, its page script and its build are oss-client's (`web/build.sh`), but the
+page wears the Foundation site's look, branded Wormhole: `deploy/test-zone/site/` (`index.html`,
+`play.css`, `wormhole.mjs`, `jump.webp`) replaces oss-client's `index.html` and `play.css` in the built
+page; `play.mjs`, `setup.mjs`, `transport.mjs`, `pkg/`, `build.json`, `LICENSE.txt` and `ASSETS.md` stay
+as built, so the GPL source link and the build checks hold. The look stays in dare-zone: oss-client's
+`web/` stays neutral. The deploy refuses an oss-client whose `play.mjs` looks up an element
+(`$("id")`) the look's `index.html` lacks, and `deploy.json` records `page_look` (the dare-zone commit).
+The zone panel shows only what the page can read: the zone's address from `config.json`, the oss-server
+commit and the packs offered from `deploy.json`. No player counts or chat: oss-server has no web API for
+them. `https://<host>/` redirects to `/play/` (the Caddy block). To change the look, edit those files and
+check the page in a browser (`node --test tests/js/wormhole-page.test.js` covers the panel's helpers and
+the ids); it goes live with the next `deploy-test-zone.sh`.
+
 **Rollback:** a failed install rolls itself back (previous binary, page, gateway, units, Caddyfile;
 on a first install it removes both units and the block and keeps only `/var/lib/oss-test-zone`). By
 hand: the newest `/root/backup-test-zone-*` holds what an install replaced, and the install prints
