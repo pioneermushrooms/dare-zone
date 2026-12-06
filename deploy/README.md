@@ -158,7 +158,11 @@ form): the pilot name and password, into the arena picked in the list. The live 
 (`[{name, ship, freq}]`) and `chat?arena=&after=` (`{lines: [{id, kind, name, text, at}], next}`; `id` a
 number, `kind` optional; the main public arena is `arena=0`), every 5 seconds, one round at a time. Without
 it they say "Not available", nothing else is shown (no made-up numbers), and the page asks again only once
-a minute. With no `?arena=` in the URL the page starts at `config.json`'s `arena`, as `play.mjs` does.
+a minute. With no `?arena=` in the URL the page starts at `config.json`'s `arena`, as `play.mjs` does. **Chat** joins the
+picked arena's chat from the page through webstatus's `api/chat/ws` (the zone's own chat protocol: the same
+name and password as in the game, checked by the zone; the zone needs `[WebStatus] ChatBridge = 1`). While
+joined the chat comes live from it; on leaving the page reads `api/chat` again. Without the bridge, Chat
+says "Talking from the page isn't available here."
 `https://<host>/` redirects to `/play/` (the Caddy block). `node --test tests/js/wormhole-page.test.js`
 covers the panels' helpers and the ids.
 

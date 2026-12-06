@@ -67,3 +67,25 @@ test("the page has every element oss-client's play.mjs looks up, and the GPL not
   assert.match(html, /href="LICENSE\.txt"/);
   assert.match(html, /<link rel="stylesheet" href="play\.css">/); // the Foundation site's, copied in by the deploy
 });
+
+test("the chat protocol's lines read as the page uses them; colons stay in the text", async () => {
+  const { parseChat } = await load();
+  assert.deepEqual(parseChat("LOGINOK:carol"), { type: "loginok", name: "carol" });
+  assert.deepEqual(parseChat("LOGINBAD:Wrong password"), { type: "loginbad", reason: "Wrong password" });
+  assert.equal(parseChat("LOGINBAD:").reason, "The zone refused the login.");
+  assert.deepEqual(parseChat("INARENA:0:8025"), { type: "inarena", arena: "0" });
+  assert.deepEqual(parseChat("MSG:PUB:bob:hi: there"), { type: "line", kind: "pub", name: "bob", text: "hi: there" });
+  assert.deepEqual(parseChat("MSG:PUBM:bob:macro"), { type: "line", kind: "pub", name: "bob", text: "macro" });
+  assert.deepEqual(parseChat("MSG:PRIV:bob:psst"), { type: "line", kind: "priv", name: "bob", text: "psst" });
+  assert.deepEqual(parseChat("MSG:FREQ:bob:team"), { type: "line", kind: "team", name: "bob", text: "team" });
+  assert.deepEqual(parseChat("MSG:ARENA:Zone: restart at 5"), { type: "line", kind: "arena", name: "", text: "Zone: restart at 5" });
+  assert.deepEqual(parseChat("ENTERING:bob:8:8025"), { type: "players" });
+  for (const junk of ["", "NOOP", "MSG:PUB:noname", "MSG:CHAT:1:x", "KILL:a:b:1:0", undefined]) assert.equal(parseChat(junk), null, String(junk));
+});
+
+test("the login line keeps the name and password on one line, with no colon in the name", async () => {
+  const { loginLine } = await load();
+  assert.equal(loginLine("carol", "pw"), "LOGIN:1;Wormhole web:carol:pw");
+  assert.equal(loginLine("ca:rol", "p:w"), "LOGIN:1;Wormhole web:carol:p:w");
+  assert.equal(loginLine("carol\nSEND:PUB:x", "pw\r\n"), "LOGIN:1;Wormhole web:carolSENDPUBx:pw");
+});

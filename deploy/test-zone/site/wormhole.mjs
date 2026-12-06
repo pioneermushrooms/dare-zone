@@ -5,6 +5,9 @@
 //   picked arena and its public chat, polled every 5 s, one round at a time. Without it the panels say so, nothing is
 //   made up, and it is asked again only once a minute.
 // - Enter opens the sign-in window; its form is play.mjs's #login, so submitting it starts the game in the picked arena.
+// - Chat joins the picked arena's chat from the page: api/chat/ws carries the zone's own chat protocol (LOGIN, GO,
+//   SEND:PUB; the zone checks the name and password as in the game). While joined the chat comes live from it; on
+//   leaving, the page goes back to reading api/chat.
 // The DOM-free helpers are exported for tests (tests/js/wormhole-page.test.js).
 
 const POLL_MS = 5000;
@@ -62,6 +65,42 @@ export function mergeLines(shown, incoming, keep = 200) {
   return [...byId.values()].sort((a, b) => a.id - b.id).slice(-keep);
 }
 
+/** One line from the zone's chat protocol (api/chat/ws), as the page uses it; null for lines it ignores. */
+export function parseChat(line) {
+  const s = String(line ?? "");
+  const i = s.indexOf(":");
+  const type = i < 0 ? s : s.slice(0, i);
+  const rest = i < 0 ? "" : s.slice(i + 1);
+  const field = (n) => { // the first n fields, then the rest (which may hold colons)
+    const out = []; let r = rest;
+    for (let k = 0; k < n; k++) { const j = r.indexOf(":"); if (j < 0) return null; out.push(r.slice(0, j)); r = r.slice(j + 1); }
+    out.push(r); return out;
+  };
+  switch (type) {
+    case "LOGINOK": return { type: "loginok", name: rest };
+    case "LOGINBAD": return { type: "loginbad", reason: rest || "The zone refused the login." };
+    case "INARENA": { const f = field(1); return f && { type: "inarena", arena: f[0] }; }
+    case "ENTERING": case "LEAVING": case "PLAYER": return { type: "players" };
+    case "MSG": {
+      const f = field(1); if (!f) return null;
+      const [kind, body] = f;
+      if (kind === "ARENA" || kind === "SYSOP") return { type: "line", kind: "arena", name: "", text: body };
+      if (kind === "PUB" || kind === "PUBM" || kind === "PRIV" || kind === "FREQ") {
+        const j = body.indexOf(":"); if (j < 0) return null;
+        return { type: "line", kind: kind === "PRIV" ? "priv" : kind === "FREQ" ? "team" : "pub", name: body.slice(0, j), text: body.slice(j + 1) };
+      }
+      return null;
+    }
+    default: return null;
+  }
+}
+
+/** The chat protocol's login line for a name and password from the page (no line breaks; no colon in the name). */
+export function loginLine(name, password) {
+  const clean = (v) => String(v ?? "").replace(/[\r\n]/g, "");
+  return `LOGIN:1;Wormhole web:${clean(name).replace(/:/g, "")}:${clean(password)}`;
+}
+
 /** hh:mm for a line's time (ms since 1970), in the reader's time zone. */
 export function clock(at) {
   const d = new Date(Number(at));
@@ -83,6 +122,9 @@ function page() {
   let lines = [];
   let after = 0;
   let live = true;          // false while api/arenas does not answer (no webstatus): polled only every OFF_MS then
+  let sock = null;          // api/chat/ws while joined (or joining): the chat comes live from it, not from api/chat
+  let joined = false;       // in the arena on sock
+  let localId = 0;          // ids for lines that came over sock (below api/chat's, which are milliseconds)
   let busy = null;          // the round of requests in flight; a slow api/ never gets a second one beside it
   let again = false;        // an arena was picked during a round: refresh its panels when the round ends
 
@@ -124,6 +166,7 @@ function page() {
     picked = value; chosen = true;
     try { history.replaceState(null, "", value ? `?arena=${encodeURIComponent(value)}` : location.pathname); } catch {}
     lines = []; after = 0; $("chatlines").replaceChildren();
+    if (sock && joined) sock.send(`GO:${picked}`);
     renderArenas(); showDest(); refreshArena();
   }
   function renderArenas() {
@@ -177,10 +220,10 @@ function page() {
     const atBottom = ol.scrollHeight - ol.scrollTop - ol.clientHeight < 40;
     ol.replaceChildren();
     for (const l of lines) {
-      const li = el("li", `line k-${l.kind === "arena" ? "arena" : "pub"}`);
+      const li = el("li", `line k-${l.kind === "arena" ? "arena" : l.kind === "priv" ? "priv" : "pub"}`);
       const t = el("time", null, clock(l.at)); t.dateTime = new Date(Number(l.at) || 0).toISOString();
       li.append(t);
-      if (l.name) li.append(el("span", "from", l.name));
+      if (l.name) li.append(el("span", "from", l.kind === "priv" ? `${l.name} (private)` : l.kind === "team" ? `${l.name} (team)` : l.name));
       li.append(el("span", "text", l.text ?? ""));
       ol.append(li);
     }
@@ -198,7 +241,7 @@ function page() {
     const q = `arena=${encodeURIComponent(arena)}`;
     const [players, chat] = await Promise.all([
       getJson(`api/players?${q}`).catch(() => null),
-      getJson(`api/chat?${q}&after=${after}`).catch(() => null),
+      sock ? null : getJson(`api/chat?${q}&after=${after}`).catch(() => null), // joined: the chat comes over sock
     ]);
     if (current().name !== arena) return; // picked another meanwhile
     if (players) renderPlayers(players);
@@ -217,11 +260,75 @@ function page() {
       } catch {
         live = false; arenas = [];
       }
-      renderArenas(); showDest();
+      renderArenas(); showDest(); chatState();
       await arenaRound();
     })().finally(() => { busy = null; if (again) { again = false; refreshArena(); } });
     return busy;
   }
+
+  // ---- talking: the zone's chat protocol over api/chat/ws -----------------------------------------------------
+  const note = (t) => { $("chatnote").textContent = t; };
+  function chatState() {
+    $("chatform").hidden = !joined;
+    $("chatjoin").hidden = joined;
+    $("chatgo").disabled = !live || !!sock;
+    if (!live && !sock) note("Chat isn't available for this zone yet.");
+  }
+  function addLine(l) {
+    lines = mergeLines(lines, [{ id: ++localId, at: Date.now(), ...l }]);
+    renderLines();
+  }
+  function leave(why) {
+    const s = sock; sock = null; joined = false;
+    if (s) { try { s.close(); } catch {} }
+    lines = []; after = 0; // back to api/chat, from the start, so nothing is shown twice
+    note(why || "Read along, or join to talk.");
+    chatState(); refreshArena();
+  }
+  function join(name, password) {
+    let url;
+    try { url = here("api/chat/ws"); url.protocol = url.protocol === "https:" ? "wss:" : "ws:"; } catch { return; }
+    note("Joining…");
+    const s = new WebSocket(url);
+    sock = s; chatState();
+    let ok = false;
+    s.addEventListener("open", () => s.send(loginLine(name, password)));
+    s.addEventListener("message", (e) => {
+      if (s !== sock) return;
+      const m = parseChat(e.data);
+      if (!m) return;
+      if (m.type === "loginok") { ok = true; s.send(`GO:${picked}`); }
+      else if (m.type === "loginbad") leave(m.reason);
+      else if (m.type === "inarena") {
+        if (!joined) { joined = true; lines = []; renderLines(); }
+        note(""); chatState(); $("chatinput").focus();
+      } else if (m.type === "line" && joined) addLine(m);
+    });
+    s.addEventListener("close", () => {
+      if (s === sock) leave(ok ? "Chat closed." : "Talking from the page isn't available here.");
+    });
+  }
+  const chatDialog = $("chatdialog");
+  $("chatgo").addEventListener("click", () => {
+    $("chatdialog-arena").textContent = current().label;
+    if (!$("chatname").value) $("chatname").value = $("name").value;
+    if (!$("chatpass").value) $("chatpass").value = $("password").value;
+    chatDialog.showModal();
+    ($("chatname").value ? $("chatpass") : $("chatname")).focus();
+  });
+  $("chatlogin-cancel").addEventListener("click", () => chatDialog.close());
+  $("chatlogin").addEventListener("submit", () => join($("chatname").value.trim(), $("chatpass").value));
+  $("chatleave").addEventListener("click", () => leave());
+  $("chatform").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("chatinput").value.replace(/[\r\n]/g, " ").trim();
+    if (!text || !sock || !joined) return;
+    sock.send(`SEND:PUB:${text}`);
+    if (!/^[?*]/.test(text)) addLine({ kind: "pub", name: $("chatname").value.trim(), text }); // the zone doesn't echo it
+    $("chatinput").value = "";
+  });
+  // the game logs in with the same name: leave the page's chat first
+  $("login").addEventListener("submit", () => { if (sock) leave(); });
 
   $("chatfold").addEventListener("click", () => {
     const folded = $("chat").classList.toggle("folded");
