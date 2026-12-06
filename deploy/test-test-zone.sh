@@ -140,6 +140,7 @@ export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_LOCK_FILE=$SRV/lock/deploy.
   TEST_ZONE_WEB_TARGET=$H/webtarget \
   GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export PATH="$H/lstubs:$PATH"
+unset WASI_SDK_PATH   # the Lua cases set it themselves
 
 # ---- fake repositories: oss-core, oss-server (with the kit), oss-client (packs), each with a bare origin
 mkrepo() { git init -q --bare "$H/$1.git"; git init -q -b main "$H/src/$1"; git -C "$H/src/$1" remote add origin "$H/$1.git"; }
@@ -327,6 +328,7 @@ check "oss-client's game files are as built" '[ "$(cat "$SRV/www/play/play.mjs")
 check "deploy.json names the look's source" 'python3 -c "import json,sys; d = json.load(open(sys.argv[1]))[\"page_look\"]; sys.exit(0 if d[\"from\"].startswith(\"dare-zone deploy/test-zone/site\") and d[\"commit\"] == sys.argv[2] and d[\"modified\"] is False else 1)" "$SRV/www/play/deploy.json" "$L1"'
 check "the record covers the look's files" 'grep -q "wormhole.mjs" "$SRV/www/play/DEPLOYED.json" && grep -q "chat.css" "$SRV/www/play/DEPLOYED.json"'
 check "record names s1, the core pin and the client" '[ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV1" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" core_commit)" = "$CORE1" ] && [ "$(field "$SRV/www/play/deploy.json" client_commit)" = "$P1" ] && [ "$(field "$SRV/www/play/deploy.json" packs_commit)" = "$P1" ] && grep -q "pkg/oss_client_bg.wasm" "$SRV/www/play/DEPLOYED.json"'
+check "the page was built without Lua, as this oss-client's web/build.sh does, and deploy.json says so" '[ "$(field "$SRV/www/play/deploy.json" page_lua)" = False ]'
 check "the record lists the page's CI" 'grep -q "page and packs (oss-client $P1)" "$SRV/www/play/DEPLOYED.json"'
 check "the Dare unit was never restarted, stopped or changed" '! grep -Eq "systemctl (restart|start|stop|reload|enable|disable).* subspace( |$)" "$FAKE/calls" && grep -q "show -p MainPID --value subspace" "$FAKE/calls"'
 check "the user was created" 'grep -q "useradd --system" "$FAKE/calls"'
@@ -490,6 +492,44 @@ cp "$H/passwd-open" "$ZP"
 mv "$K/open-zone.sh" "$H/open-zone.sh.kept"; SRV7=$(push oss-server "kit without open-zone.sh")
 expect refused "WOULD REFUSE: --open needs oss-server's deploy/test-zone/open-zone.sh, which $SRV7 does not have" "--open with a kit too old for it" -- "${DT[@]}" --by t9 --open --dry-run
 mv "$H/open-zone.sh.kept" "$K/open-zone.sh"; SRV8=$(push oss-server "open-zone.sh back")
+
+echo "## the page with Lua (a web/build.sh that needs the WASI SDK)"
+cat > "$C/web/build.sh" <<'EOF'
+#!/bin/bash
+# fake: builds Lua, so needs WASI_SDK_PATH (as oss-client's does), and says so in build.json
+set -e
+repo=$(cd "$(dirname "$0")/.." && pwd); out=$1
+[ -n "${WASI_SDK_PATH:-}" ] || { echo "build: Lua needs the WASI SDK: set WASI_SDK_PATH, or pass --no-scripts" >&2; exit 1; }
+echo "$WASI_SDK_PATH" > "$FAKE/wasi-path"
+mkdir -p "$out/pkg"
+echo page > "$out/index.html"; for f in play.mjs transport.mjs pkg/oss_client.js; do echo js > "$out/$f"; done
+echo wasm > "$out/pkg/oss_client_bg.wasm"
+[ -f "$out/config.json" ] || cp "$repo/web/config.example.json" "$out/config.json"
+scripts=true; [ -e "$FAKE/lua-lies" ] && scripts=false
+printf '{"client": "oss-client", "commit": "%s", "modified": false, "scripts": %s}\n' "$(git -C "$repo" rev-parse HEAD)" "$scripts" > "$out/build.json"
+EOF
+P_LUA=$(push oss-client "page with Lua")
+HP=$(cd "$H" && pwd)   # $H as the deploy prints it (no doubled /)
+mksdk() { mkdir -p "$1/bin"; printf '#!/bin/sh\n' > "$1/bin/clang++"; chmod +x "$1/bin/clang++"; printf '%s\nwasi-libc: x\n' "$2" > "$1/VERSION"; }
+mksdk "$HP/wasi34" 34.0; mksdk "$HP/wasi33" 33.0; mksdk "$HP/home/.local/wasi-sdk-34.0-arm64-macos" 34.0
+mkdir -p "$HP/nohome"
+NOHOME=(env HOME="$HP/nohome"); WHOME=(env HOME="$H/home")
+expect refused "WOULD REFUSE: the page builds Lua, which needs the WASI SDK 34: set WASI_SDK_PATH" "dry run: Lua and no WASI SDK" -- "${NOHOME[@]}" "${DT[@]}" --by t10 --dry-run
+check "it never offers to build without Lua instead" '! grep -q "no-scripts" <<<"$LAST_OUT" && grep -q "never builds the page without Lua" <<<"$LAST_OUT"'
+expect refused "WOULD REFUSE: the page builds Lua with the WASI SDK 34, but $HP/wasi33 is version 33.0" "dry run: a WASI SDK 33" -- "${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi33" "${DT[@]}" --by t10 --dry-run
+expect refused "WOULD REFUSE: WASI_SDK_PATH=$HP/nowhere is not an unpacked WASI SDK" "dry run: WASI_SDK_PATH names no SDK" -- "${NOHOME[@]}" WASI_SDK_PATH="$HP/nowhere" "${DT[@]}" --by t10 --dry-run
+rm "$H/wasi34/VERSION"
+expect refused "is version unknown (no VERSION file)" "dry run: a WASI SDK with no VERSION" -- "${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t10 --dry-run
+printf '34.0\n' > "$H/wasi34/VERSION"
+expect ok "page: with Lua, WASI SDK 34.0 at $HP/home/.local/wasi-sdk-34.0-arm64-macos" "dry run: WASI_SDK_PATH unset, the SDK at ~/.local is used" -- "${WHOME[@]}" "${DT[@]}" --by t10 --dry-run
+check "dry run says the page is built with Lua and deploy.json records it" 'grep -q "with Lua (WASI_SDK_PATH=$HP/home/.local/wasi-sdk-34.0-arm64-macos, version 34.0)" <<<"$LAST_OUT" && grep -q "built with Lua" <<<"$LAST_OUT" && grep -q "\"page_lua\": true" <<<"$LAST_OUT"'
+expect refused "WOULD REFUSE: the page builds Lua with the WASI SDK 34, but $HP/wasi33" "a WASI_SDK_PATH that is set wins over ~/.local" -- "${WHOME[@]}" WASI_SDK_PATH="$HP/wasi33" "${DT[@]}" --by t10 --dry-run
+touch "$FAKE/lua-lies"
+expect refused "built with Lua, but its build.json says otherwise" "a page whose build.json says no Lua is refused" -- "${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t10
+rm "$FAKE/lua-lies"
+check "and nothing was deployed" '[ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t7 ]'
+expect ok "live record: .*(main, by t10)" "deploy the page with Lua" -- "${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t10
+check "the build got the WASI SDK; build.json and deploy.json say Lua" '[ "$(cat "$FAKE/wasi-path")" = "$HP/wasi34" ] && [ "$(field "$SRV/www/play/build.json" scripts)" = True ] && [ "$(field "$SRV/www/play/deploy.json" page_lua)" = True ] && [ "$(field "$SRV/www/play/deploy.json" client_commit)" = "$P_LUA" ]'
 
 echo "## server side alone"
 expect refused "no deploy holds" "install without the deploy lock" -- \

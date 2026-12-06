@@ -44,7 +44,9 @@
 # name the clean client commit; a deploy while another one runs (the same server lock as the Dare deploys).
 # Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm) and the browser page with oss-client's
 # web/build.sh (wasm; needs Rust's wasm32-unknown-unknown target and the wasm-bindgen-cli version in
-# oss-client's Cargo.lock), takes the kit (oss-server deploy/test-zone), copies all of it to /root/test-zone-deploy-<utc ts>/ and runs
+# oss-client's Cargo.lock; a web/build.sh that builds Lua, i.e. mentions WASI_SDK_PATH, also needs the
+# WASI SDK 34: WASI_SDK_PATH, or ~/.local/wasi-sdk-34.0-arm64-macos if it exists; deploy.json records
+# page_lua), takes the kit (oss-server deploy/test-zone), copies all of it to /root/test-zone-deploy-<utc ts>/ and runs
 # deploy/remote-install-test-zone.sh there, which installs it beside the Dare zone without touching it,
 # health-checks it and rolls back by itself on failure (see that script). Then writes the live record.
 # Rollback by hand: the newest /root/backup-test-zone-* on the server holds what the install replaced
@@ -73,6 +75,8 @@ ADVISORY=("test (macos-latest)")
 CLIENT_CHECKS=("${CHECKS[@]}" wasm)
 BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
 WEB_TARGET=${TEST_ZONE_WEB_TARGET:-$HOME/.cache/oss-web/target}   # cargo target of the page's wasm build
+WASI_DEFAULT=$HOME/.local/wasi-sdk-34.0-arm64-macos   # the WASI SDK used when WASI_SDK_PATH is unset
+WASI_VERSION=34   # the major version oss-client's web/build.sh asks for
 PAGE_FILES=(index.html play.mjs transport.mjs pkg/oss_client.js pkg/oss_client_bg.wasm build.json)
 # Wormhole's look: the Foundation front page for Wormhole, over oss-client's page. <source in dare-zone>:<name in the
 # page>. The page's own files (deploy/test-zone/site) and the Foundation site's stylesheets and art (site/, so the two
@@ -154,6 +158,30 @@ have_bindgen=$(wasm-bindgen --version 2>/dev/null | awk '{ print $2 }' || true)
   guard_die "the page needs wasm-bindgen-cli ${want_bindgen:-?} (have ${have_bindgen:-none}): cargo install wasm-bindgen-cli --version ${want_bindgen:-?}"
 rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown ||
   guard_die "the page needs Rust's wasm32-unknown-unknown target: rustup target add wasm32-unknown-unknown"
+# Lua in the page: a web/build.sh that mentions WASI_SDK_PATH builds it, and needs the WASI SDK. Never
+# --no-scripts: a page without Lua is not deployed in place of one with it.
+PAGE_LUA=false wasi_note=""
+if git -C "$CLIENT" show "$PACKS_COMMIT:web/build.sh" 2>/dev/null | grep -q WASI_SDK_PATH; then
+  PAGE_LUA=true
+  if [ -z "${WASI_SDK_PATH:-}" ] && [ -d "$WASI_DEFAULT" ]; then WASI_SDK_PATH=$WASI_DEFAULT; fi
+  if [ -z "${WASI_SDK_PATH:-}" ]; then
+    guard_die "the page builds Lua, which needs the WASI SDK $WASI_VERSION: set WASI_SDK_PATH to it (or unpack it at $WASI_DEFAULT); the deploy never builds the page without Lua"
+  elif [ ! -d "$WASI_SDK_PATH" ] || [ ! -x "$WASI_SDK_PATH/bin/clang++" ]; then
+    guard_die "WASI_SDK_PATH=$WASI_SDK_PATH is not an unpacked WASI SDK (no bin/clang++); the page builds Lua and needs the WASI SDK $WASI_VERSION"
+  else
+    WASI_SDK_PATH=$(cd "$WASI_SDK_PATH" && pwd)
+    wasi_have=$(head -1 "$WASI_SDK_PATH/VERSION" 2>/dev/null | tr -d '[:space:]' || true)
+    if [ "${wasi_have%%.*}" != "$WASI_VERSION" ]; then
+      guard_die "the page builds Lua with the WASI SDK $WASI_VERSION, but $WASI_SDK_PATH is version ${wasi_have:-unknown (no VERSION file)}: point WASI_SDK_PATH at a WASI SDK $WASI_VERSION"
+    else
+      export WASI_SDK_PATH
+      echo "page: with Lua, WASI SDK $wasi_have at $WASI_SDK_PATH"
+      wasi_note=" with Lua (WASI_SDK_PATH=$WASI_SDK_PATH, version $wasi_have)"
+    fi
+  fi
+else
+  echo "page: without Lua (this oss-client's web/build.sh does not build it)"
+fi
 offered=()
 for p in $PACKS; do
   zip=$CLIENT/examples/$p.zip
@@ -236,14 +264,15 @@ c["gateway"] = f"https://{host}:4543/play/transport"
 c["certHash"] = ""
 print(json.dumps(c, indent=2))
 PY
-python3 - "$SERVER_COMMIT" "$GUARD_CORE" "$PACKS_COMMIT" "$PACKS_URL" "$TZ_HOST" "${offered[*]:-}" "$SHELL_COMMIT" "$SHELL_MODIFIED" ${VISUALS[@]+"${VISUALS[@]}"} > "$STAGE/play-config/deploy.json" <<'PY'
+python3 - "$SERVER_COMMIT" "$GUARD_CORE" "$PACKS_COMMIT" "$PACKS_URL" "$TZ_HOST" "${offered[*]:-}" "$SHELL_COMMIT" "$SHELL_MODIFIED" "$PAGE_LUA" ${VISUALS[@]+"${VISUALS[@]}"} > "$STAGE/play-config/deploy.json" <<'PY'
 import json, sys
-server, core, client, client_url, host, offered, shell, shell_modified = sys.argv[1:9]
+server, core, client, client_url, host, offered, shell, shell_modified, lua = sys.argv[1:10]
 print(json.dumps({"oss_server_commit": server, "oss_core_commit": core,
                   "client_repo": client_url, "client_commit": client, "page": "oss-client web/build.sh",
+                  "page_lua": lua == "true",
                   "page_look": {"from": "dare-zone deploy/test-zone/site and site/ (stylesheets, art)", "commit": shell, "modified": shell_modified == "true"},
                   "packs_repo": client_url, "packs_commit": client, "packs": offered.split(), "host": host,
-                  "ship_visual": sys.argv[9:]}, indent=2))
+                  "ship_visual": sys.argv[10:]}, indent=2))
 PY
 
 remote_args=(--host "$TZ_HOST" --name "$TZ_NAME")
@@ -268,8 +297,9 @@ It would:
  1. build: $build_desc
     and refuse a binary that is not Linux x86-64
  2. build the page: CARGO_TARGET_DIR=$WEB_TARGET $CLIENT/web/build.sh <stage>/play
-    (wasm-bindgen ${have_bindgen:-none}), and refuse it unless its build.json names oss-client
-    $PACKS_COMMIT, unmodified; then put Wormhole's look over it (${SHELL_FILES[*]##*:}, from dare-zone;
+    (wasm-bindgen ${have_bindgen:-none})${wasi_note}, and refuse it unless its build.json names oss-client
+    $PACKS_COMMIT, unmodified, built $([ "$PAGE_LUA" = true ] && echo "with" || echo "without") Lua;
+    then put Wormhole's look over it (${SHELL_FILES[*]##*:}, from dare-zone;
     oss-client's play.mjs, transport.mjs, pkg/ and build.json stay as built) and write config.json and
     deploy.json (below) into it
  3. read the live record $GUARD_HOST:$RECORD and refuse unless this deploy keeps what is live
@@ -361,6 +391,9 @@ for f in "${PAGE_FILES[@]}"; do [ -s "$STAGE/play/$f" ] || guard_die "the page h
 python3 -c 'import json,sys; b = json.load(open(sys.argv[1])); sys.exit(0 if b.get("commit") == sys.argv[2] and b.get("modified") is False else 1)' \
   "$STAGE/play/build.json" "$PACKS_COMMIT" ||
   guard_die "the page's build.json does not name oss-client $PACKS_COMMIT, unmodified: $(cat "$STAGE/play/build.json")"
+python3 -c 'import json,sys; sys.exit(0 if (json.load(open(sys.argv[1])).get("scripts") is True) == (sys.argv[2] == "true") else 1)' \
+  "$STAGE/play/build.json" "$PAGE_LUA" ||
+  guard_die "the page was to be built $([ "$PAGE_LUA" = true ] && echo with || echo without) Lua, but its build.json says otherwise: $(cat "$STAGE/play/build.json")"
 { [ "$(git -C "$CLIENT" rev-parse HEAD)" = "$PACKS_COMMIT" ] && [ -z "$(git -C "$CLIENT" status --porcelain --untracked-files=no)" ]; } ||
   guard_die "$CLIENT changed during the build"
 { [ "$(git -C "$LOOK" rev-parse HEAD)" = "$SHELL_COMMIT" ] && [ -z "$(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}")" ]; } ||
