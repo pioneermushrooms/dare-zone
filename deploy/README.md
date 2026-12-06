@@ -158,7 +158,11 @@ form): the pilot name and password, into the arena picked in the list. The live 
 (`[{name, ship, freq}]`) and `chat?arena=&after=` (`{lines: [{id, kind, name, text, at}], next}`; `id` a
 number, `kind` optional; the main public arena is `arena=0`), every 5 seconds, one round at a time. Without
 it they say "Not available", nothing else is shown (no made-up numbers), and the page asks again only once
-a minute. With no `?arena=` in the URL the page starts at `config.json`'s `arena`, as `play.mjs` does. **Chat** joins the
+a minute. With no `?arena=` in the URL the page starts at `config.json`'s `arena`, as `play.mjs` does. The deploy switches
+webstatus on in the kept zone (once; `remote-install-test-zone.sh` adds `webstatus` to `conf/modules.conf` and
+`[WebStatus] Listen = 127.0.0.1:5480`, `ChatBridge = 1` to `conf/global.conf` where missing, checked first on a
+copy, backed up and restored on rollback) when the oss-server kit's Caddyfile serves `/play/api/`; a zone
+whose `[WebStatus] Listen` is anything else (above all not loopback) is refused. **Chat** joins the
 picked arena's chat from the page through webstatus's `api/chat/ws` (the zone's own chat protocol: the same
 name and password as in the game, checked by the zone; the zone needs `[WebStatus] ChatBridge = 1`). While
 joined the chat comes live from it; on leaving the page reads `api/chat` again. Without the bridge, Chat

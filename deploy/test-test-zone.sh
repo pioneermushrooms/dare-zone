@@ -181,6 +181,7 @@ echo "$*" > "$FAKE/prepare-args"
 zone=${*: -1}; [ -e "$zone/conf/global.conf" ] && { echo "already a zone" >&2; exit 1; }
 mkdir -p "$zone/conf" "$zone/packs"; printf '[Listen]\nPort = 5400\n\n[Packs]\nDirectory = packs\nOptional = from-prepare\n' > "$zone/conf/global.conf"
 printf '[General]\nAllowUnknown = yes\n[Users]\n' > "$zone/conf/passwd.conf"
+printf 'chatnet\nchat\n' > "$zone/conf/modules.conf"
 case " $* " in *" --open "*) bash "$(dirname "$0")/open-zone.sh" "$zone" ;; esac
 EOF
 cat > "$K/open-zone.sh" <<'EOF'
@@ -387,6 +388,42 @@ git -C "$C" switch -q --detach "$P1"; git -C "$C" push -q -f origin HEAD:main
 expect refused "does not contain" "packs older than live"         -- "${DT[@]}" --by t5
 git -C "$C" switch -q main; git -C "$C" push -q -f origin main
 
+echo "## webstatus: the deploy switches it on in the kept zone, once"
+ZC=$SRV/varlib/zone/conf
+check "an older kit (no /play/api/ route) leaves the zone's settings alone" '! grep -qi webstatus "$ZC/global.conf" && ! grep -qx webstatus "$ZC/modules.conf"'
+python3 - "$K/Caddyfile" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("test.example.org {\n", "test.example.org {\n\thandle_path /play/api/* {\n\t\treverse_proxy 127.0.0.1:5480\n\t}\n", 1)
+open(p, "w").write(s)
+PY
+SRV5=$(push oss-server "the kit serves webstatus")
+cp "$ZC/global.conf" "$H/g.before"; cp "$ZC/modules.conf" "$H/m.before"
+nbackups() { find "$SRV/root" -maxdepth 1 -name 'backup-test-zone-2*' | wc -l | tr -d ' '; }
+printf '\n[ WebStatus ]\nListen = 0.0.0.0:5480\n' >> "$ZC/global.conf"; cp "$ZC/global.conf" "$H/g.public"
+b0=$(nbackups)
+expect refused "not a loopback address" "a zone whose webstatus listens beyond loopback is refused" -- "${DT[@]}" --by t7
+check "refused in the preflight: no backup, the settings and the record as they were" '[ "$(nbackups)" = "$b0" ] && cmp -s "$ZC/global.conf" "$H/g.public" && cmp -s "$ZC/modules.conf" "$H/m.before" && [ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV4" ]'
+printf '\n[ WebStatus ]\nListen = 127.0.0.1:9999\n' > "$H/g.port"; cat "$H/g.before" "$H/g.port" > "$ZC/global.conf"
+expect refused "the kit's Caddy route goes to 127.0.0.1:5480" "a loopback Listen on another port is refused too" -- "${DT[@]}" --by t7
+cp "$H/g.before" "$ZC/global.conf"
+expect ok "webstatus: added \[WebStatus\] Listen = 127.0.0.1:5480, \[WebStatus\] ChatBridge = 1, webstatus in modules.conf" "the deploy switches webstatus on" -- "${DT[@]}" --by t7
+check "Listen and ChatBridge in [WebStatus], webstatus in modules.conf" 'sed -n "/^\[ WebStatus \]/,/^\[/p" "$ZC/global.conf" | grep -qx "Listen = 127.0.0.1:5480" && sed -n "/^\[ WebStatus \]/,/^\[/p" "$ZC/global.conf" | grep -qx "ChatBridge = 1" && grep -qx webstatus "$ZC/modules.conf"'
+check "every line that was there is kept" '[ -z "$(diff "$H/g.before" "$ZC/global.conf" | grep "^<")" ] && [ -z "$(diff "$H/m.before" "$ZC/modules.conf" | grep "^<")" ]'
+check "the backup holds both settings files as they were" 'b=$(cat "$SRV/root/backup-test-zone-latest"); cmp -s "$b/global.conf" "$H/g.before" && cmp -s "$b/modules.conf" "$H/m.before"'
+check "and the zone was restarted with them" '[ "$(grep -c "systemctl restart oss-test-zone" "$FAKE/calls")" -ge 1 ] && [ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV5" ]'
+cp "$ZC/global.conf" "$H/g.on"; cp "$ZC/modules.conf" "$H/m.on"
+expect ok "webstatus: already on (nothing changed)" "deploying again" -- "${DT[@]}" --by t7
+check "changes nothing" 'cmp -s "$ZC/global.conf" "$H/g.on" && cmp -s "$ZC/modules.conf" "$H/m.on"'
+printf 'chatnet\nchat\n' > "$ZC/modules.conf"; sed -i.bak "/^\[ WebStatus \]/,\$d" "$ZC/global.conf"; rm -f "$ZC/global.conf.bak"
+printf '\n[ WebStatus ]\nChatBridge = 0\n' >> "$ZC/global.conf"; cp "$ZC/global.conf" "$H/g.off"; cp "$ZC/modules.conf" "$H/m.off"
+touch "$FAKE/break-oss-test-zone"
+expect refused "rolling back" "the zone does not come up with webstatus on" -- "${DT[@]}" --by t7
+check "the rollback restores both settings files" 'cmp -s "$ZC/global.conf" "$H/g.off" && cmp -s "$ZC/modules.conf" "$H/m.off"'
+rm "$FAKE/break-oss-test-zone"
+expect ok "webstatus: added \[WebStatus\] Listen = 127.0.0.1:5480, webstatus in modules.conf" "an operator's ChatBridge = 0 is kept" -- "${DT[@]}" --by t7
+check "ChatBridge stays 0" 'grep -qx "ChatBridge = 0" "$ZC/global.conf" && ! grep -qx "ChatBridge = 1" "$ZC/global.conf"'
+
 echo "## the look ships only from a clean, pushed dare-zone main"
 before=$(srv_snapshot)
 echo "/* local edit */" >> "$L/deploy/test-zone/site/wormhole.css"
@@ -412,7 +449,7 @@ printf '$("rank-board").hidden = false;\n' >> "$C/web/play.mjs"; P6=$(push oss-c
 expect refused "WOULD REFUSE: oss-client's play.mjs ($P6) looks up rank-board, which" "dry run: play.mjs needs an element the look lacks" -- "${DT[@]}" --by t6 --dry-run
 before=$(srv_snapshot)
 expect refused "looks up rank-board" "a look without play.mjs's element is refused" -- "${DT[@]}" --by t6
-check "nothing changed live" '[ "$(srv_snapshot)" = "$before" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV4" ]'
+check "nothing changed live" '[ "$(srv_snapshot)" = "$before" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" commit)" = "$SRV5" ]'
 git -C "$C" rm -q web/play.mjs; P7=$(push oss-client "no page script")
 expect refused "WOULD REFUSE: oss-client $P7 has no web/play.mjs" "an oss-client without web/play.mjs" -- "${DT[@]}" --by t6 --dry-run
 printf 'const $ = (id) => document.getElementById(id);\nconst entry = $("entry"), button = $("start");\n' > "$C/web/play.mjs"; P8=$(push oss-client "page script back")

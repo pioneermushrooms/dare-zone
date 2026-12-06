@@ -277,7 +277,8 @@ It would:
  4. take the deploy lock $GUARD_HOST:$GUARD_LOCK_FILE (shared with the Dare deploys), check again
  5. copy bin/ kit/ packs/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
-    (preflight: DNS, ports, Caddyfile, Dare zone noted; backup to /root/backup-test-zone-<ts>; zone,
+    (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus settings checked on a copy;
+     backup to /root/backup-test-zone-<ts>; zone (webstatus switched on when the kit serves /play/api/),
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
 ${open_note}    (the page's config.json blurb becomes how to log in if the zone is open, by --open or before)
  7. write the live record $GUARD_HOST:$RECORD (commit $SERVER_COMMIT, by '$GUARD_BY'), release the lock
