@@ -424,11 +424,11 @@ printf '; zone password: any name may log in with this\nGeneral:ZonePassword = g
 check "before --open: the zone has its zone password and the page the kit's blurb" 'grep -q ZonePassword "$ZP" && [ "$(field "$SRV/www/play/config.json" blurb)" = "kit blurb" ]'
 expect ok "(--open: tries the kit's open-zone.sh" "dry run --open says what it would do" -- "${DT[@]}" --by t6 --open --dry-run
 check "dry run --open passes --open to the installer and opens nothing" 'grep -q "remote-install-test-zone.sh <that folder> .*--open" <<<"$LAST_OUT" && grep -q ZonePassword "$ZP" && [ ! -e "$FAKE/open-calls" ]'
-cp "$ZP" "$H/passwd-before"
+cp "$ZP" "$H/passwd-before"; live_bin=$(shasum -a 256 < "$SRV/opt/bin/oss-server"); live_by=$(field "$SRV/www/play/DEPLOYED.json" by)
 touch "$FAKE/open-refuses"
 expect refused "--open: open-zone: staff.conf names with no \[Users\] entry" "--open refused for unregistered staff names" -- "${DT[@]}" --by t6 --open
 rm "$FAKE/open-refuses"
-check "the refusal changed nothing: logins, binary, record" 'cmp -s "$ZP" "$H/passwd-before" && grep -q "$SRV4" "$SRV/opt/bin/oss-server" && [ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t4 ] && [ ! -e "$FAKE/open-calls" ]'
+check "the refusal changed nothing: logins, binary, record" 'cmp -s "$ZP" "$H/passwd-before" && [ "$(shasum -a 256 < "$SRV/opt/bin/oss-server")" = "$live_bin" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" by)" = "$live_by" ] && [ ! -e "$FAKE/open-calls" ]'
 expect ok "logins: open (a new name logs in with any password" "deploy --open opens the zone" -- "${DT[@]}" --by t6 --open
 check "the zone password is gone, RegisterUnknown is set, the zone kept" '! grep -q ZonePassword "$ZP" && grep -qx "RegisterUnknown = yes" "$ZP" && grep -q "^Optional = example.alpha 1.0.1, example.big-ship 1.0.0$" "$SRV/varlib/zone/conf/global.conf" && [ -f "$SRV/varlib/zone/packs/example.alpha-1.0.0.zip" ] && [ "$(grep -cx "$SRV/varlib/zone" "$FAKE/open-calls")" = 1 ]'
 check "the page tells players how to log in" '[ "$(field "$SRV/www/play/config.json" blurb)" = "Pick any name and a password, and play. The first time you use a name, that password becomes its own." ]'
