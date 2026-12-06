@@ -128,8 +128,9 @@ else in the zone changes. The installer runs oss-server's `deploy/test-zone/open
 server's `RegisterUnknown` setting), tries it on a copy first, and refuses while `staff.conf` names
 someone with no password in `passwd.conf`: an open zone never registers a staff name, so they could
 not log in. Give them one first: oss-server's `deploy/test-zone/passwd-hash.sh <name>` prints the
-`passwd.conf` line, or an authenticated sysop runs `?set_local_password` on them while they are
-logged in (`?passwd` itself needs an authenticated player); or take the name out of `staff.conf`.
+`passwd.conf` line (`?passwd` can't: it needs an authenticated player); or take the name out of
+`staff.conf`. Avoid `?set_local_password` here: it stores the password the player logged in with,
+which before opening is the zone password.
 The zone also refuses empty passwords and names ending in a space. If the deploy that opens the
 zone fails, the rollback puts the old logins back; other deploys never touch `passwd.conf`. Once open, the zone stays open on later deploys, and
 the page's text says how to log in. Needs an oss-server with `open-zone.sh`.
