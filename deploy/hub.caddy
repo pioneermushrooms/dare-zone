@@ -6,7 +6,8 @@
 #
 # The Hub's own headers, from website deploy/Caddyfile.snippet (deploy-hub.sh refuses a website
 # commit whose snippet has a different Content-Security-Policy). Its pages load nothing from other
-# origins; the home page's search is a GET form to /packs/; the creator offers a blob: download.
+# origins; the home page's search is a GET form to /packs/; its hero is a video from /static/hero/
+# (media-src); the creator offers a blob: download.
 @hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/*
 handle @hub {
 	root * @HUB_ROOT@
@@ -16,7 +17,7 @@ handle @hub {
 		Referrer-Policy strict-origin-when-cross-origin
 		X-Frame-Options DENY
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-		Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 	}
 	# a version's zip never changes; a day, in case one is pulled
 	@packzips path /packs/files/*
@@ -41,7 +42,7 @@ handle_errors {
 			Referrer-Policy strict-origin-when-cross-origin
 			X-Frame-Options DENY
 			Permissions-Policy "camera=(), microphone=(), geolocation=()"
-			Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		}
 		file_server
 	}
