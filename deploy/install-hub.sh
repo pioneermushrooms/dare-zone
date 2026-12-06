@@ -13,7 +13,8 @@
 #     markers right after the site block's first line (an older marked block is replaced; nothing
 #     else in the Caddyfile changes, checked); validates, then reloads Caddy
 #  4. checks the routes: /, /index.html, /packs/, a pack page, a pack zip, /create/, /docs/,
-#     /static/site.css and /404.html are the Hub's files with the Hub's Content-Security-Policy (and nosniff, DENY);
+#     /static/site.css, /404.html and the account pages (/sign-up/, /sign-in/, /settings/ and their
+#     sub-pages, when the build has them) are the Hub's files with the Hub's Content-Security-Policy (and nosniff, DENY);
 #     a missing page gets the Hub's 404 page; /fly.html is still /var/www/foundation's; /arena/ and
 #     /account/signup still answer. Any failure: the Caddyfile and the Hub are put back, Caddy reloaded.
 # The Dare zone, its plugin, /var/www/foundation and /play/ are not touched.
@@ -159,6 +160,10 @@ hub_file /create/ create/index.html
 hub_file /docs/ docs/index.html
 hub_file /static/site.css static/site.css
 hub_file /404.html 404.html
+# the account pages, when this build has them (older builds do not; their paths then get the Hub's 404)
+for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings; do
+  [ ! -f "$new/$a/index.html" ] || hub_file "/$a/" "$a/index.html"
+done
 hub_file "/no-such-page-$$.html" 404.html 404
 fetch /fly.html
 if [ "$CODE" = 200 ] && cmp -s "$BODY" "$SITE/fly.html"; then printf '  %-34s %s  %s\n' /fly.html "$CODE" "$SITE"

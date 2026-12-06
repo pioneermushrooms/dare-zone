@@ -195,9 +195,14 @@ check "the backup holds the Caddyfile as it was" 'cmp -s "$(cat "$SRV/root/backu
 expect refused "--first-deploy, but" "--first-deploy again"                    -- "${DH[@]}" --by t2 --first-deploy "$WEB2"
 
 echo "## redeploy"
-echo '<h1>Hub v3</h1>' > "$X/index.html"; WEB3=$(push website "hub v3")
+check "before the Hub has account pages, /sign-in/ is the Hub's 404" '[ "$(code /sign-in/)" = 404 ] && [ "$(get /sign-in/)" = "<h1>Not here</h1>" ]'
+echo '<h1>Hub v3</h1>' > "$X/index.html"
+for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings; do mkdir -p "$X/$a"; echo "<h1>$a</h1>" > "$X/$a/index.html"; done
+WEB3=$(push website "hub v3")
 expect ok "keeps everything live" "a newer website commit deploys"           -- "${DH[@]}" --by t3 "$WEB3"
 check "/ is the new Hub; still one marked block; outside unchanged" '[ "$(get /)" = "<h1>Hub v3</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
+check "the account pages are the Hub's, with the Hub's CSP" '[ "$(get /sign-up/)" = "<h1>sign-up</h1>" ] && [ "$(get /sign-up/confirm/)" = "<h1>sign-up/confirm</h1>" ] && [ "$(get /sign-in/)" = "<h1>sign-in</h1>" ] && [ "$(get /sign-in/forgot/)" = "<h1>sign-in/forgot</h1>" ] && [ "$(get /sign-in/reset/)" = "<h1>sign-in/reset</h1>" ] && [ "$(get /settings/)" = "<h1>settings</h1>" ] && [ "$(csp /settings/)" = "$CSP" ]'
+check "/account/ is still the zone plugin's" '[ "$(get /account/signup)" = "account pages" ] && [ "$(get /account/verify)" = "account pages" ]'
 check "the backup holds the Hub it replaced" '[ "$(cat "$(cat "$SRV/root/backup-hub-latest")/hub/index.html")" = "$(git -C "$W" show "$WEB2:dist-src/index.html")" ]'
 expect refused "DROP these live commits" "an older website commit"            -- "${DH[@]}" --by t3 "$WEB2"
 echo hand > "$SRV/www/hub/index.html"
