@@ -275,7 +275,7 @@ check "dry run prints the gateway origin" 'grep -q "GATEWAY_ORIGIN=https://wormh
 check "dry run prints config.json for the host" 'grep -q "\"zone\": \"wormhole.example.org:5400\"" <<<"$LAST_OUT" && grep -q "wormhole.example.org:4543/play/transport" <<<"$LAST_OUT"'
 check "dry run carries the ship visual" 'grep -q "Javelin 28 example.big-ship:1" <<<"$LAST_OUT"'
 check "dry run builds the page with oss-client's web/build.sh" 'grep -q "/oss-client/web/build.sh <stage>/play" <<<"$LAST_OUT" && grep -q "build.json names oss-client" <<<"$LAST_OUT"'
-check "dry run config.json is oss-client's, with the kit's security and Wormhole's blurb" 'grep -q "\"security\": \"vie\"" <<<"$LAST_OUT" && grep -q "\"blurb\": \"Wormhole runs SubSpace Foundation Server. Play in your browser: no download, no install.\"" <<<"$LAST_OUT" && ! grep -q "\"checksum\"" <<<"$LAST_OUT"'
+check "dry run config.json is oss-client's, with the kit's security and Wormhole's blurb" 'grep -q "\"security\": \"vie\"" <<<"$LAST_OUT" && grep -q "\"blurb\": \"Wormhole runs SubSpace Foundation Server.\"" <<<"$LAST_OUT" && ! grep -q "\"checksum\"" <<<"$LAST_OUT"'
 check "dry run checks the look against play.mjs" 'grep -q "the look has every element play.mjs uses: entry start zone-name" <<<"$LAST_OUT"'
 check "dry run says the look goes over oss-client's page" 'grep -q "put Wormhole.s look over it" <<<"$LAST_OUT" && grep -q "index.html wormhole.css wormhole.mjs licenses.html licenses.mjs art/wormhole.css art/wormhole.png art/wormhole-still.png play.css header.css chat.css jump.webp, from dare-zone" <<<"$LAST_OUT"'
 check "dry run deploy.json names where the look comes from" 'grep -q "\"from\": \"dare-zone deploy/test-zone/site and site/" <<<"$LAST_OUT"'
@@ -463,7 +463,7 @@ expect ok "DRY RUN: the checks pass" "and passes once it fits" -- "${DT[@]}" --b
 echo "## open the zone"
 ZP=$SRV/varlib/zone/conf/passwd.conf
 printf '; zone password: any name may log in with this\nGeneral:ZonePassword = generated\n' >> "$ZP"
-check "before --open: the zone has its zone password and the page Wormhole's blurb" 'grep -q ZonePassword "$ZP" && [ "$(field "$SRV/www/play/config.json" blurb)" = "Wormhole runs SubSpace Foundation Server. Play in your browser: no download, no install." ]'
+check "before --open: the zone has its zone password and the page Wormhole's blurb" 'grep -q ZonePassword "$ZP" && [ "$(field "$SRV/www/play/config.json" blurb)" = "Wormhole runs SubSpace Foundation Server." ]'
 expect ok "(--open: tries the kit's open-zone.sh" "dry run --open says what it would do" -- "${DT[@]}" --by t6 --open --dry-run
 check "dry run --open passes --open to the installer and opens nothing" 'grep -q "remote-install-test-zone.sh <that folder> .*--open" <<<"$LAST_OUT" && grep -q ZonePassword "$ZP" && [ ! -e "$FAKE/open-calls" ]'
 cp "$ZP" "$H/passwd-before"; live_bin=$(shasum -a 256 < "$SRV/opt/bin/oss-server"); live_by=$(field "$SRV/www/play/DEPLOYED.json" by)

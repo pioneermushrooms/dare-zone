@@ -95,6 +95,17 @@ test("the header is Wormhole with its mark and a Foundation link; the old descri
   for (const f of ["wormhole.css", "wormhole.png", "wormhole-still.png"]) assert.ok(fs.existsSync(path.join(SITE, "art", f)), f);
 });
 
+test("the old tagline is gone from the page's description and the zone's blurb", () => {
+  const html = fs.readFileSync(path.join(SITE, "index.html"), "utf8");
+  const description = html.match(/<meta name="description" content="([^"]*)">/)[1];
+  const deploy = fs.readFileSync(path.join(__dirname, "../../deploy/deploy-test-zone.sh"), "utf8");
+  const blurb = deploy.match(/^TZ_BLURB="([^"]*)"$/m)[1];
+  for (const [what, text] of [["description", description], ["TZ_BLURB", blurb]]) {
+    assert.equal(text, "Wormhole runs SubSpace Foundation Server.", what);
+    for (const old of ["Play SubSpace", "in your browser", "no download", "no install"]) assert.ok(!text.toLowerCase().includes(old.toLowerCase()), `${what}: ${old}`);
+  }
+});
+
 test("the chat protocol's lines read as the page uses them; colons stay in the text", async () => {
   const { parseChat } = await load();
   assert.deepEqual(parseChat("LOGINOK:carol"), { type: "loginok", name: "carol" });

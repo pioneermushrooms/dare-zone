@@ -6,14 +6,14 @@
 #   install-hub.sh <stageDir>      (stageDir/hub = the built dist, stageDir/deploy/hub.caddy = the routes)
 #
 #  1. checks the staged Hub has its pages (/, 404, packs, a pack page and its zip, create, docs, static)
-#     and the Caddyfile has one `subspacefoundation.com {` block and no handle_errors of its own
+#     and the Caddyfile has one `subspacefoundation.com {` block, with no handle_errors of its own
 #     (the Hub's 404 page would clash with it); refuses otherwise, before anything changes
 #  2. backs up the Caddyfile and the live Hub to /root/backup-hub-<utc timestamp>/
 #  3. puts the new Hub in place (built beside it, then two renames) and deploy/hub.caddy between its
 #     markers right after the site block's first line (an older marked block is replaced; nothing
 #     else in the Caddyfile changes, checked); validates, then reloads Caddy
 #  4. checks the routes: /, /index.html, /packs/, a pack page, a pack zip, /create/, /docs/,
-#     /static/site.css and /404.html are the Hub's files with the Hub's Content-Security-Policy;
+#     /static/site.css and /404.html are the Hub's files with the Hub's Content-Security-Policy (and nosniff, DENY);
 #     a missing page gets the Hub's 404 page; /fly.html is still /var/www/foundation's; /arena/ and
 #     /account/signup still answer. Any failure: the Caddyfile and the Hub are put back, Caddy reloaded.
 # The Dare zone, its plugin, /var/www/foundation and /play/ are not touched.
@@ -65,8 +65,15 @@ nhost=$(grep -cxF "$SITE_HOST {" "$CADDYFILE" || true)
 nb=$(grep -cxF "$BEGIN" "$CADDYFILE" || true); ne=$(grep -cxF "$END" "$CADDYFILE" || true)
 [ "$nb" = "$ne" ] && [ "$nb" -le 1 ] || die "$CADDYFILE has $nb BEGIN and $ne END foundation-hub markers; fix it by hand"
 without_block() { awk -v b="$BEGIN" -v e="$END" '$0 == b { skip = 1; next } skip && $0 == e { skip = 0; next } !skip' "$1"; }
-if without_block "$CADDYFILE" | grep -qE '^[[:space:]]*handle_errors'; then
-  die "$CADDYFILE already has a handle_errors; the Hub's 404 page would clash with it. Merge them by hand through a reviewed change."
+# the site block (its `host {` line to the brace that closes it), outside the Hub's own block;
+# braces in comments don't count. Other sites' handle_errors are theirs.
+site_block() {
+  without_block "$CADDYFILE" | awk -v host="$SITE_HOST {" '
+    $0 == host { on = 1; d = 0 }
+    on { l = $0; sub(/(^|[[:space:]])#.*/, "", l); d += gsub(/\{/, "{", l) - gsub(/\}/, "}", l); print; if (d <= 0) on = 0 }'
+}
+if site_block | grep -qE '^[[:space:]]*handle_errors'; then
+  die "the $SITE_HOST site block in $CADDYFILE already has a handle_errors; the Hub's 404 page would clash with it. Merge them by hand through a reviewed change."
 fi
 
 # the routes, indented one tab, with the Hub's root filled in
@@ -131,7 +138,8 @@ fetch() {  # fetch <path>: sets CODE, BODY (file), HDRS (file)
   CODE=$(curl "${args[@]}" "$HUB_URL$1" 2>/dev/null) || CODE=000
   BODY=$work/b HDRS=$work/h
 }
-csp_of() { tr -d '\r' < "$HDRS" | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p' | head -n 1; }
+hdr_of() { tr -d '\r' < "$HDRS" | awk -v n="$(printf '%s' "$1" | tr 'A-Z' 'a-z')" 'index(tolower($0), n ": ") == 1 { print substr($0, length(n) + 3); exit }'; }
+csp_of() { hdr_of Content-Security-Policy; }
 problems=""
 hub_file() {  # hub_file <path> <file in the Hub> [status]
   fetch "$1"
@@ -139,6 +147,7 @@ hub_file() {  # hub_file <path> <file in the Hub> [status]
   if [ "$CODE" != "$want" ]; then problems+=" $1=$CODE"
   elif ! cmp -s "$BODY" "$HUB/$2"; then problems+=" $1:not-the-Hub's-$2"
   elif [ "$(csp_of)" != "$CSP" ]; then problems+=" $1:CSP=$(csp_of | cut -c1-40)"
+  elif [ "$(hdr_of X-Content-Type-Options)" != nosniff ] || [ "$(hdr_of X-Frame-Options)" != DENY ]; then problems+=" $1:no-nosniff/DENY"
   else printf '  %-34s %s  Hub %s\n' "$1" "$CODE" "$2"; fi
 }
 hub_file / index.html

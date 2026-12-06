@@ -30,13 +30,19 @@ handle @hub {
 	file_server
 }
 # A path no handler serves (a static file missing from /var/www/foundation or the Hub) gets the
-# Hub's 404 page. Proxied pages (/arena/*, /account/*, /pilot/*) keep their own answers.
+# Hub's 404 page, with the Hub's headers. Proxied pages (/arena/*, /account/*, /pilot/*) keep their own answers.
 handle_errors {
 	@hub404 expression {err.status_code} == 404
 	handle @hub404 {
 		root * @HUB_ROOT@
 		rewrite * /404.html
-		header Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		header {
+			X-Content-Type-Options nosniff
+			Referrer-Policy strict-origin-when-cross-origin
+			X-Frame-Options DENY
+			Permissions-Policy "camera=(), microphone=(), geolocation=()"
+			Content-Security-Policy "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		}
 		file_server
 	}
 }

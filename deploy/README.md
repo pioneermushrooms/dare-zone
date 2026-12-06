@@ -80,9 +80,10 @@ deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback
   ancestry, files changed by hand; `--first-deploy` the first time).
 - `install-hub.sh`, on the server, backs up the Caddyfile and the live Hub to `/root/backup-hub-<ts>/`,
   installs, reloads Caddy and checks the routes: the Hub's pages (a pack page and its zip too) are the
-  installed files with the Hub's CSP, a missing page gets the Hub's 404, `/fly.html` is still the
+  installed files with the Hub's CSP (and `nosniff`, `DENY`), a missing page gets the Hub's 404 with all the Hub's headers, `/fly.html` is still the
   Foundation site's, and `/arena/` and `/account/signup` answer. Any failure puts both back.
-- It refuses a site block that has its own `handle_errors` (it would clash with the Hub's 404 page).
+- It refuses a `subspacefoundation.com` site block that has its own `handle_errors` (it would clash
+  with the Hub's 404 page). Other sites' `handle_errors` are left alone.
   If the site block sets a Content-Security-Policy with `defer`, that one wins over the Hub's, so the
   route check fails and the deploy rolls back: exclude the Hub's paths from it first, in a reviewed change.
 

@@ -40,6 +40,14 @@ $HOSTLINE {
 	}
 	file_server
 }
+
+# another site on the server, with a handle_errors of its own: not the Hub's business
+http://other.example.org:$PORT {
+	handle_errors {
+		respond "other site's error" 404
+	}
+	respond "other site" 200
+}
 EOF
 cp "$SRV/etc/Caddyfile" "$H/Caddyfile.orig"
 caddy start --config "$SRV/etc/Caddyfile" --adapter caddyfile >/dev/null 2>&1 || { echo "could not start caddy" >&2; exit 1; }
@@ -135,6 +143,7 @@ check() { n=$((n + 1)); if eval "$2"; then echo "ok   $n $1"; else echo "FAIL $n
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
 get() { curl -s --max-time 5 --resolve "subspacefoundation.com:$PORT:127.0.0.1" "$HOSTLINE$1"; }
 code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 --resolve "subspacefoundation.com:$PORT:127.0.0.1" "$HOSTLINE$1"; }
+hdr() { curl -s -D - -o /dev/null --max-time 5 --resolve "subspacefoundation.com:$PORT:127.0.0.1" "$HOSTLINE$2" | tr -d '\r' | awk -v n="$(printf '%s' "$1" | tr 'A-Z' 'a-z')" 'index(tolower($0), n ": ") == 1 { print substr($0, length(n) + 3); exit }'; }
 csp() { curl -s -D - -o /dev/null --max-time 5 --resolve "subspacefoundation.com:$PORT:127.0.0.1" "$HOSTLINE$1" | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p'; }
 # the Caddyfile without the Hub's block equals the original
 outside_same() { diff <(awk '/^\t# BEGIN foundation-hub/ { s = 1; next } s && /^\t# END foundation-hub$/ { s = 0; next } !s' "$SRV/etc/Caddyfile") "$H/Caddyfile.orig" >/dev/null; }
@@ -176,6 +185,9 @@ check "/packs/, a pack page, its zip, /create/, /docs/, /static/ are the Hub's" 
 check "/fly.html and /style.css stay the Foundation site's, with its own CSP" '[ "$(get /fly.html)" = "<h1>fly in Wormhole</h1>" ] && [ "$(get /style.css)" = "body{}" ] && [ "$(csp /fly.html)" != "$CSP" ]'
 check "/arena/ and /account/ still answer"                '[ "$(get /arena/x)" = "arena pages" ] && [ "$(get /account/signup)" = "account pages" ]'
 check "a missing page gets the Hub's 404 page, as a 404" '[ "$(code /nope.html)" = 404 ] && [ "$(get /nope.html)" = "<h1>Not here</h1>" ]'
+check "the 404 page has all the Hub's headers" '[ "$(csp /nope.html)" = "$CSP" ] && [ "$(hdr X-Content-Type-Options /nope.html)" = nosniff ] && [ "$(hdr X-Frame-Options /nope.html)" = DENY ] && [ "$(hdr Referrer-Policy /nope.html)" = strict-origin-when-cross-origin ] && [ "$(hdr Permissions-Policy /nope.html)" = "camera=(), microphone=(), geolocation=()" ]'
+check "so do the Hub's other pages" '[ "$(hdr X-Frame-Options /packs/)" = DENY ] && [ "$(hdr Referrer-Policy /)" = strict-origin-when-cross-origin ] && [ "$(hdr Permissions-Policy /docs/)" = "camera=(), microphone=(), geolocation=()" ]'
+check "another site's handle_errors didn't stop the deploy, and still answers" '[ "$(curl -s --max-time 5 --resolve "other.example.org:$PORT:127.0.0.1" "http://other.example.org:$PORT/")" = "other site" ]'
 check "one marked block, nothing else in the Caddyfile changed" '[ "$(nblocks)" = 1 ] && outside_same'
 check "the record: website commit, by, hub part, file hashes" '[ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB2" ] && [ "$(field "$SRV/www/hub/DEPLOYED.json" by)" = t2 ] && grep -q "\"hub\"" "$SRV/www/hub/DEPLOYED.json" && grep -q "index.html" "$SRV/www/hub/DEPLOYED.json"'
 check "deploy.json names the dare-zone commit of the routes" 'grep -q "$DZ1" "$SRV/www/hub/deploy.json"'

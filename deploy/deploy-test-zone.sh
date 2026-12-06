@@ -63,7 +63,7 @@ CLIENT=${OSS_CLIENT_DIR:-$HOME/open-subspace/deploy/oss-client}
 TZ_HOST=wormhole.subspacefoundation.com
 TZ_NAME=Wormhole
 # the page's line about the zone (the kit's config.json has the template's; an open zone says how to log in instead)
-TZ_BLURB="Wormhole runs SubSpace Foundation Server. Play in your browser: no download, no install."
+TZ_BLURB="Wormhole runs SubSpace Foundation Server."
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
 DRY=0 FIRST=0 OPEN=0
 PACKS=${TEST_ZONE_PACKS:-arena-clock chimes voice-menu big-ship kill-streak lighting}
