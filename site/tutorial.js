@@ -53,8 +53,8 @@
   const TRAINING_FILES = ["/tutorial/script.json", "/tutorial/training.lvl", "/tutorial/settings.json"];
   const DONE_API = "/arena/api/tutorial/done";
   const PROFILE_API = "/account/api/me";
-  /** Back to the home page, pressing Enter once it's ready (index.html's enter=1). */
-  const PLAY_URL = "/?enter=1";
+  /** Back to the Foundation zone's play page, pressing Enter once it's ready (fly.html's enter=1). */
+  const PLAY_URL = "/fly.html?enter=1";
   const PREFIX = "~tut~ ";
   const PARTS = new Set(["radar", "energy", "statbox", "items", "chat"]);
   /** The zone's name for the main public arena (the page lists it as ""). */
@@ -192,12 +192,12 @@
   }
 
   /** Where Fly in Foundation goes, from the arena list's rows: into the busiest open arena with pilots in
-   *  it (Enter pressed for you), or the home page with its arena list when nobody is on. */
+   *  it (Enter pressed for you), or the play page with its arena list when nobody is on. */
   function flyUrl(rows) {
     const open = (Array.isArray(rows) ? rows : [])
       .filter((a) => a && !a.mine && !/^#training\d*$/i.test(a.value ?? "") && (a.players ?? 0) > 0 && commandFor("go", a.value))
       .sort((a, b) => b.players - a.players);
-    return open.length ? `/?arena=${encodeURIComponent(open[0].value ?? "")}&enter=1` : "/";
+    return open.length ? `/fly.html?arena=${encodeURIComponent(open[0].value ?? "")}&enter=1` : "/fly.html";
   }
 
   /** The countdown's words for `seconds` left. */
