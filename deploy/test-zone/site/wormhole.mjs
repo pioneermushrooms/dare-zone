@@ -101,6 +101,21 @@ export function loginLine(name, password) {
   return `LOGIN:1;Wormhole web:${clean(name).replace(/:/g, "")}:${clean(password)}`;
 }
 
+/** The chat protocol's GO line for an arena name (no line breaks, no colon: one line, one field). */
+export function goLine(arena) {
+  return `GO:${String(arena ?? "").replace(/[\r\n:]/g, "")}`;
+}
+
+/** The chat socket's address for the page's api/chat/ws URL: wss for an https page; plain ws only on localhost
+ *  (a password must not cross the network in the clear); null otherwise. */
+export function chatSocketUrl(api) {
+  const url = new URL(api);
+  if (url.protocol === "https:") { url.protocol = "wss:"; return url; }
+  const local = url.hostname === "localhost" || url.hostname.endsWith(".localhost") || url.hostname === "[::1]" || /^127\./.test(url.hostname);
+  if (url.protocol === "http:" && local) { url.protocol = "ws:"; return url; }
+  return null;
+}
+
 /** hh:mm for a line's time (ms since 1970), in the reader's time zone. */
 export function clock(at) {
   const d = new Date(Number(at));
@@ -166,7 +181,7 @@ function page() {
     picked = value; chosen = true;
     try { history.replaceState(null, "", value ? `?arena=${encodeURIComponent(value)}` : location.pathname); } catch {}
     lines = []; after = 0; $("chatlines").replaceChildren();
-    if (sock && joined) sock.send(`GO:${picked}`);
+    if (sock && joined) sock.send(goLine(picked));
     renderArenas(); showDest(); refreshArena();
   }
   function renderArenas() {
@@ -287,7 +302,8 @@ function page() {
   }
   function join(name, password) {
     let url;
-    try { url = here("api/chat/ws"); url.protocol = url.protocol === "https:" ? "wss:" : "ws:"; } catch { return; }
+    try { url = chatSocketUrl(here("api/chat/ws")); } catch { return; }
+    if (!url) { note("Talking from the page needs https."); return; }
     note("Joining…");
     const s = new WebSocket(url);
     sock = s; chatState();
@@ -297,7 +313,7 @@ function page() {
       if (s !== sock) return;
       const m = parseChat(e.data);
       if (!m) return;
-      if (m.type === "loginok") { ok = true; s.send(`GO:${picked}`); }
+      if (m.type === "loginok") { ok = true; s.send(goLine(picked)); }
       else if (m.type === "loginbad") leave(m.reason);
       else if (m.type === "inarena") {
         if (!joined) { joined = true; lines = []; renderLines(); }

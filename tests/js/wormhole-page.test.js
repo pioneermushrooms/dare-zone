@@ -89,3 +89,19 @@ test("the login line keeps the name and password on one line, with no colon in t
   assert.equal(loginLine("ca:rol", "p:w"), "LOGIN:1;Wormhole web:carol:p:w");
   assert.equal(loginLine("carol\nSEND:PUB:x", "pw\r\n"), "LOGIN:1;Wormhole web:carolSENDPUBx:pw");
 });
+
+test("the GO line keeps the arena on one line, as one field", async () => {
+  const { goLine } = await load();
+  assert.equal(goLine(""), "GO:");
+  assert.equal(goLine("duel"), "GO:duel");
+  assert.equal(goLine("du:el\r\nSEND:PUB:x"), "GO:duelSENDPUBx");
+});
+
+test("the chat socket is wss on https, and plain ws only on localhost", async () => {
+  const { chatSocketUrl } = await load();
+  assert.equal(String(chatSocketUrl("https://zone.example.org/play/api/chat/ws")), "wss://zone.example.org/play/api/chat/ws");
+  for (const local of ["http://localhost:8080/api/chat/ws", "http://127.0.0.1/api/chat/ws", "http://[::1]:8080/api/chat/ws", "http://zone.localhost/api/chat/ws"])
+    assert.equal(chatSocketUrl(local)?.protocol, "ws:", local);
+  for (const open of ["http://zone.example.org/play/api/chat/ws", "http://192.0.2.7/api/chat/ws", "http://localhost.example.org/x", "ftp://localhost/x"])
+    assert.equal(chatSocketUrl(open), null, open);
+});
