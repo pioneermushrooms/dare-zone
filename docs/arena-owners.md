@@ -1,9 +1,8 @@
 # Owning an arena on Foundation
 
-On the Foundation zone (`5.161.238.245:5000`, Continuum or oss-client) any player can ask for an
-arena of their own. If staff say yes, the arena is yours: you choose its settings, its map and
-its graphics, and you can pick up to five co-mods to help run it. Everything is public: who asked
-for what, who decided, and why.
+On the Foundation zone any player can ask for an arena of their own. If staff say yes, the arena
+is yours: you choose its settings, its map and its graphics, and you can pick up to five co-mods
+to help run it. Everything is public: who asked for what, who decided, and why.
 
 ## First: you need a password on your name
 

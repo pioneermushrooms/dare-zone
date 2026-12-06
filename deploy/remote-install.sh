@@ -24,7 +24,8 @@
 #     FoundationAuth line in its place (before AuthBan; the plugin imports passwd.conf [Users] once
 #     on first load), cmd_passwd removed from groupdef.dir/default, groupdef sections and files,
 #     default caps, arenas/_template (existing files kept), arenas/#training (the tutorial arena,
-#     overwritten), the plugin folder bin/modules/Dare.Arenas;
+#     overwritten), DirectoryPublisher commented out (the zone is hidden: not on the zone lists),
+#     the plugin folder bin/modules/Dare.Arenas;
 #     --sysop <name>: adds "<name> = sysop" to staff.conf [(global)] unless already listed there
 #  5. unless --no-restart: restarts subspace (whoever is online), and requires the module
 #     to load, 8088 to listen on loopback only and the local API to answer 200. Otherwise it rolls

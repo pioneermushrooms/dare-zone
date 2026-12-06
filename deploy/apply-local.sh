@@ -27,6 +27,8 @@
 # - adds the Dare.Arenas.TeamBalance line right after SS.Matchmaking.Modules.TeamVersusStats (once): fairer teams
 # - comments out the core SS.Core.Modules.Quickfix line in conf/Modules.config: Dare.Arenas
 #   answers ?quickfix / ?getsettings and the settings editor's changes itself
+# - comments out the SS.Core.Modules.DirectoryPublisher line in conf/Modules.config: the Foundation zone is hidden,
+#   so it is not announced to the directory servers (zone lists); it still answers on its address
 # - if pluginDir is given (e.g. out/modules/Dare.Arenas), replaces <zone>/bin/modules/Dare.Arenas with it
 set -euo pipefail
 
@@ -248,6 +250,25 @@ if grep -Eq "$QF_RE" "$CONF/Modules.config"; then
 else
   echo "Modules.config: core Quickfix already off"
 fi
+
+# the Foundation zone is hidden (Chris's test zone since 2026-12-05; Wormhole is the public zone): it is not
+# announced to the directory servers, so it drops off every zone list. It keeps running and answers on its address.
+DP_RE='^[[:space:]]*<module[[:space:]]+type="SS\.Core\.Modules\.DirectoryPublisher,[[:space:]]*SS\.Core"[[:space:]]*/>[[:space:]]*$'
+DP_OFF='	<!--<module type="SS.Core.Modules.DirectoryPublisher, SS.Core" />--><!-- Dare: the Foundation zone is hidden, not on the zone lists -->'
+if grep -Eq "$DP_RE" "$CONF/Modules.config"; then
+  tmp=$(mktemp)
+  RE="$DP_RE" awk -v off="$DP_OFF" 'BEGIN { re = ENVIRON["RE"] } $0 ~ re { print off; next } { print }' "$CONF/Modules.config" > "$tmp"
+  cat "$tmp" > "$CONF/Modules.config"; rm -f "$tmp"
+  echo "Modules.config: DirectoryPublisher commented out (the zone is not listed on the directory servers)"
+  DP_CHANGED=1
+fi
+# anything else that still loads it (another spelling, an open/close tag pair): outside XML comments, the name
+# must not appear at all; never report "off" for a zone that is still listed
+if perl -0777 -ne 's/<!--.*?-->//gs; exit(/DirectoryPublisher/ ? 0 : 1)' "$CONF/Modules.config"; then
+  echo "Modules.config still loads DirectoryPublisher in a form this script does not recognise; comment it out by hand (the zone must not be listed)" >&2
+  exit 1
+fi
+[ "${DP_CHANGED:-0}" = 1 ] || echo "Modules.config: DirectoryPublisher already off (the zone is not listed)"
 
 if grep -qxF 'cmd_passwd' "$CONF/groupdef.dir/default"; then
   tmp=$(mktemp)

@@ -12,7 +12,7 @@
   const HEADERS = { "Content-Type": "application/json", "X-Requested-With": "dare-arena" };
   const KEY = "foundation.header"; // { name, staff, seen } from last time
   const path = location.pathname;
-  const home = path === "/" || path === "/index.html";
+  const home = path === "/fly.html"; // the Foundation zone's play page keeps its own bar and pilot menu
   const bar = document.querySelector("header.bar");
   if (!bar) return;
 
@@ -61,7 +61,7 @@
     const nav = el("nav", { class: "toplinks", "aria-label": "Site" });
     admin = link("admin", "/arena/staff", "Admin", "Zone staff: arenas, server commands, how-tos");
     nav.append(
-      link("home", "/", "Home", "The home page: pick an arena, chat, and fly"),
+      link("home", "/", "Home", "The home page: play SubSpace in Wormhole"),
       link("foundry", "/foundry.html", "Foundry", "The Foundry: ships and graphics pilots designed, for everyone"),
       link("features", "/features.html", "Features", "Features: the roadmap, and suggestions you can vote on"),
       link("rankings", "/account/leaderboard", "Rankings", "Rankings: the top pilots in each ranked playlist"),

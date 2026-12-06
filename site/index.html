@@ -3,226 +3,36 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Fly SubSpace in your browser in the Foundation zone, and build arenas of your own.">
+<meta name="description" content="Play SubSpace in the Wormhole zone: in your browser, or with a desktop client.">
 <title>SubSpace Foundation</title>
+<!-- The public front page. Players go to the Wormhole zone; the Foundation zone is hidden (staff and
+     testing only). Wormhole gets its own site later. -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=Press+Start+2P&family=VT323&display=swap">
-<link rel="stylesheet" href="/header.css?v=10">
-<link rel="stylesheet" href="/chat.css?v=7">
-<link rel="stylesheet" href="/play.css?v=41">
-<link rel="stylesheet" href="/tutorial.css?v=7">
-<!-- The game, its download and Play: /play/start.mjs (from the client's build). It uses the ids below.
-     Raise ?v= with every client deploy: the script passes it on to every game file it loads. -->
-<script type="module" src="/play/start.mjs?v=25"></script>
-<script type="module" src="/chat.js?v=21"></script>
-<script type="module" src="/arena-list.js?v=2"></script>
-<script src="/arena/sprites.js?v=1" defer></script>
-<script src="/arena/dropdown.js?v=1" defer></script>
-<script src="/account/armory-kit.js?v=9" defer></script>
-<script src="/account/armory-sets.js?v=2" defer></script>
-<script src="/account/armory-icons.js?v=1" defer></script>
-<script type="module" src="/graphics-sets.js?v=3"></script>
-<script type="module" src="/graphics.js?v=34"></script>
-<script type="module" src="/tutorial.js?v=7"></script>
-<script type="module" src="/loading.js?v=17"></script>
-<script type="module" src="/graphics-other.js?v=21"></script>
-<script type="module" src="/graphics-armory.js?v=31"></script>
-<script>
-// If the page script never starts (an old cached copy, a blocked script), say so instead of a grey button.
-// Once it has started (it sets foundationSignIn first thing), a slow game download is not a failure.
-setTimeout(function () {
-  var b = document.getElementById("start"), s = document.getElementById("status");
-  if (!window.foundationSignIn && b && b.disabled && s && !s.textContent) {
-    s.textContent = "The game didn't load. Reload the page (Shift+Reload), or use desktop Chrome or Edge.";
-    s.className = "error";
-  }
-}, 15000);
-// /?arena=<name>&enter=1 (the arena editor's Enter arena): press Enter once the page is ready, so the
-// link drops you straight into that arena. The flag comes off the address so a reload doesn't repeat it.
-(function () {
-  var q = new URLSearchParams(location.search);
-  if (q.get("enter") !== "1") return;
-  q.delete("enter");
-  history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash);
-  var tries = 0, timer = setInterval(function () {
-    var b = document.getElementById("start");
-    // and once tutorial.js is up (5 s at most): Enter asks it whether to train (?tutorial's reload wants it)
-    if (b && !b.disabled && window.foundationSignIn && (window.foundationTrainingGate || tries > 20)) { clearInterval(timer); b.click(); }
-    else if (++tries > 120) clearInterval(timer); // 30 s: leave it to the player
-  }, 250);
-})();
-</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/style.css?v=6">
+<link rel="stylesheet" href="/home.css">
 </head>
-<body data-dropdowns="opt-in">
-<div id="entry">
-  <header class="bar">
-    <a class="brand" href="/" aria-label="SubSpace Foundation home"><span class="logo" aria-hidden="true">◈</span>
-      <h1 class="word"><span>SubSpace</span> <em>Foundation</em></h1></a>
-    <div class="topright">
-    <nav class="toplinks" aria-label="Site">
-      <a href="/" aria-current="page" title="The home page: pick an arena, chat, and fly">Home</a>
-      <a href="/foundry.html" title="The Foundry: ships and graphics pilots designed, for everyone">Foundry</a>
-      <a href="/features.html" title="Features: the roadmap, and suggestions you can vote on">Features</a>
-      <a href="/account/armory" title="Your Armory: the ships, weapons, items and effects you made or kept">Armory</a>
-      <a href="/arena/me#overview" title="Make an arena; draw its map, set its rules, graphics and crew">Arena Editor</a>
-      <a href="/arena/staff" id="adminlink" title="Zone staff: arenas, server commands, how-tos" style="display:none">Admin</a>
-    </nav>
-    <div class="pilotbox">
-      <button type="button" class="pilot" id="pilot" aria-haspopup="menu" aria-expanded="false">
-        <span class="pilot-label" id="pilot-label" hidden>Pilot</span><span class="pilot-name" id="pilot-name">Sign in</span><span class="caret" id="pilot-caret" aria-hidden="true" hidden>▾</span>
-      </button>
-      <div class="pilotmenu" id="pilotmenu" role="menu" hidden>
-        <p class="menuhead">Fly as</p>
-        <div id="pilotlist"></div>
-        <a role="menuitem" class="acctbtn" href="/account/">Account</a>
-        <button type="button" role="menuitem" class="signout" id="signout">Sign out</button>
-      </div>
+<body>
+<header><div class="wrap" style="padding-block:18px"><a class="brand" href="/" aria-label="SubSpace Foundation home"><span class="logo" aria-hidden="true">◈</span> <span class="word">SubSpace <em>Foundation</em></span></a></div></header>
+<main>
+  <section class="wrap destination">
+    <p class="eyebrow">Play SubSpace</p>
+    <h1>Fly in <em>Wormhole</em></h1>
+    <p class="intro">Wormhole is our public zone. Play it in your browser, or point a desktop client at its address.</p>
+  </section>
+  <section class="wrap section destination-grid" aria-label="Ways to play">
+    <div class="panel">
+      <h2>In your browser</h2>
+      <p>No download, no install. Desktop Chrome, Edge or Firefox.</p>
+      <div class="actions"><a class="primary" href="https://wormhole.subspacefoundation.com/play/">Play in your browser</a></div>
     </div>
+    <div class="panel">
+      <h2>Desktop client</h2>
+      <p>Add a zone with this address:</p>
+      <p><code>wormhole.subspacefoundation.com:5400</code></p>
     </div>
-  </header>
-  <script src="/header.js?v=4"></script>
-
-  <main class="launch">
-    <!-- the arena you'll enter: picked in the arena list beside the chat -->
-    <section class="dest" aria-labelledby="destname">
-      <p class="kicker">Next stop</p>
-      <h2 class="destname" id="destname">public</h2>
-      <p class="destmeta" id="destmeta">&nbsp;</p>
-      <div class="controls">
-        <label class="arena" for="arena" hidden><span>Arena</span>
-          <select id="arena" title="Remembered for next time"><option value="">public</option></select>
-        </label>
-        <button id="start" type="button" disabled><span class="play-icon" aria-hidden="true"></span><span id="start-label">Enter</span></button>
-      </div>
-    </section>
-    <p role="status" id="status"></p>
-    <p class="newhere" id="newhere" hidden>New here? <a href="/account/signup">Claim a pilot name</a> (email optional), or press Enter and fly as a guest.</p>
-  </main>
-
-
-  <aside class="chat" id="chat" aria-label="Arenas and chat">
-    <section class="arenas" aria-labelledby="arenashead">
-      <header class="arenashead">
-        <h3 id="arenashead">Arenas</h3>
-        <div class="sortby" role="group" aria-label="Sort arenas">
-          <button type="button" data-sort="players" aria-pressed="true" title="Busiest first">Players</button><button type="button" data-sort="name" aria-pressed="false" title="Alphabetical">A–Z</button>
-        </div>
-      </header>
-      <ul class="arenalist" id="arenalist" role="listbox" aria-label="Arena" tabindex="0"></ul>
-    </section>
-    <div class="chatcol">
-    <header class="chathead">
-      <span><b id="chatarena">public</b> <span class="dim" id="chatcount"></span></span>
-      <button type="button" class="ghostbtn" id="chatfold" aria-expanded="true" aria-controls="chatbody">Hide</button>
-    </header>
-    <div class="chatbody" id="chatbody">
-      <section class="players" aria-label="Players"><h3>Players</h3><ul id="chatplayers"></ul></section>
-      <div class="chatmain">
-      <ol class="lines" id="chatlines" aria-live="polite"></ol>
-      <form class="say" id="chatform" hidden>
-        <p class="to" id="chatto" hidden><span>To <b id="chattoname"></b></span><button type="button" class="ghostbtn" id="chattoclear" aria-label="Back to public chat">✕</button></p>
-        <div class="sayrow"><input id="chatinput" maxlength="240" autocomplete="off" placeholder="Say something (// team, ? commands)" aria-label="Message">
-          <button type="submit">Send</button></div>
-        <button type="button" class="ghostbtn leave" id="chatleave">Leave chat</button>
-      </form>
-      <div class="join" id="chatjoin"><button type="button" id="chatgo">Chat</button><span class="dim" id="chatnote">Read along, or join to talk.</span></div>
-      </div>
-    </div>
-    </div>
-  </aside>
-
-</div>
-
-<!-- after Enter, until the pilot is in the arena (loading.js): a warp through the stars while the game
-     downloads, connects and loads the arena, over the game's canvas. Outside #entry, which the game's start hides. -->
-<section class="loader" id="loader" hidden aria-live="polite" aria-label="Loading the game">
-  <canvas class="ld-warp" id="loader-warp" aria-hidden="true"></canvas>
-  <div class="ld-center">
-    <p class="ld-kicker">Entering</p>
-    <h2 class="ld-arena" id="loader-arena">public</h2>
-    <div class="ld-progress" id="loader-bar"><span></span></div>
-    <p class="ld-status" id="loader-text"></p>
-    <div class="ld-error" id="loader-error" hidden>
-      <p id="loader-errortext"></p>
-      <button type="button" class="ghostbtn" id="loader-back">Back</button>
-    </div>
-  </div>
-  <p class="ld-tip" id="loader-tip"></p>
-  <div class="ld-flash" aria-hidden="true"></div>
-</section>
-
-<dialog id="signin" aria-labelledby="signin-title">
-  <form id="signin-form" method="dialog">
-    <h2 id="signin-title">Sign in to fly</h2>
-    <label>Pilot name <input id="signin-name" name="username" autocomplete="username" maxlength="24" required></label>
-    <label>Password <input id="signin-password" name="password" type="password" autocomplete="current-password" maxlength="31" required></label>
-    <p class="msg" id="signin-msg" role="alert"></p>
-    <p class="forgot" id="signin-forgot" hidden><a href="/account/forgot">Forgot your password?</a></p>
-    <div class="row">
-      <button type="submit" id="signin-go">Sign in and enter</button>
-      <button type="button" class="ghost" id="signin-cancel">Cancel</button>
-    </div>
-    <div class="guest" id="signin-guestbox">
-      <p class="small">No pilot name yet? <a href="/account/signup">Claim one</a>: email optional, takes a few seconds.</p>
-      <button type="button" class="ghost" id="signin-guest">Fly as a guest</button>
-      <p class="small dim">Get a quirky space name, new every time. No password, nothing to set up.</p>
-    </div>
-  </form>
-</dialog>
-
-<!-- In the game: Esc then G, or F8 (graphics.js). Laid out as the Armory page (/account/armory), with its cards
-     and windows from /account/armory-kit.js. -->
-<dialog id="graphics" class="gfx" aria-labelledby="gfx-title">
-  <header class="gfxhead">
-    <h2 id="gfx-title">Armory</h2>
-    <nav class="gfxtabs" aria-label="Armory"><button type="button" class="tab" data-tab="ships" aria-current="page">Ships</button><button type="button" class="tab" data-tab="Weapons">Weapons</button><button type="button" class="tab" data-tab="other">Items &amp; effects</button></nav>
-    <button type="button" class="ghostbtn" id="gfx-wearset" data-always hidden title="Put one of your sets on: every picture in it at once">Wear set</button>
-    <label class="useown" title="Off: you see the arena's ships and graphics; yours are kept for when you turn it back on"><input type="checkbox" id="gfx-useown" data-always checked> Use my own</label>
-    <button type="button" class="ghostbtn" id="gfx-close" data-always aria-label="Close the Armory">✕</button>
-  </header>
-  <!-- which ship Wear is for: Ships puts a ship on one; Weapons wears on every ship or one ship's shots -->
-  <div class="gfxbar" id="gfx-bar" hidden><span class="gfxbarlabel" id="gfx-forlabel">Wear on</span><div class="shiplist forship" id="gfx-for" role="group" aria-labelledby="gfx-forlabel"></div></div>
-  <div class="gfxarm">
-    <nav class="armnav" id="gfx-sections" aria-label="Items and effects" hidden></nav>
-    <section class="armmain" id="gfx-main" aria-live="polite">
-      <p class="msg" id="gfx-msg" role="status"></p>
-      <p class="gfxsignedout" id="gfx-signedout" hidden>Sign in to keep your own ships, weapons, items and effects, and wear them here.
-        <button type="button" class="small" id="gfx-signin">Sign in</button></p>
-      <div id="gfx-groups"></div>
-      <p class="dim small gfxcap" id="gfx-capacity"></p>
-    </section>
-  </div>
-  <input type="file" id="gfx-file" accept=".png,.bmp,.bm2,.gif,image/png,image/bmp,image/gif" hidden>
-</dialog>
-<!-- A new picture: describe it (Prompt), then see it before it's kept; Random and Upload start at the picture. -->
-<dialog id="gfx-gen" class="armgen" aria-labelledby="gfx-gentitle">
-  <h3 id="gfx-gentitle"></h3>
-  <form class="armprompt" id="gfx-promptform" hidden>
-    <label for="gfx-prompt" id="gfx-promptlabel">Describe it</label>
-    <div class="row"><input id="gfx-prompt" maxlength="500" placeholder="e.g. glowing green plasma" autocomplete="off">
-      <button type="submit" class="small hot" id="gfx-drawbtn">Draw it</button></div>
-    <div class="turnpick" id="gfx-lookbox" hidden></div>
-    <div id="gfx-guidebox" hidden></div>
-    <p class="dim small">Up and Down bring back what you described before.</p>
-  </form>
-  <div class="armreview" id="gfx-review" hidden>
-    <div class="armreviewart" id="gfx-reviewart" aria-label="The new picture"></div>
-    <div class="akfrontbox" id="gfx-frontbox" hidden></div>
-    <div class="gfxnamerow">
-      <label class="armname">Name <input id="gfx-reviewname" maxlength="40" autocomplete="off"></label>
-      <label class="armname" id="gfx-wearonbox" hidden>Wear on <select id="gfx-wearon" data-dd></select></label>
-    </div>
-    <div class="turnpick" id="gfx-turnbox" hidden></div>
-  </div>
-  <p class="msg" id="gfx-genmsg" role="status"></p>
-  <div class="row armgenacts">
-    <button type="button" class="small hot" id="gfx-wear" hidden>Add and wear</button>
-    <button type="button" class="small" id="gfx-keep" hidden title="Keep it in your Armory without wearing it">Add to Armory</button>
-    <button type="button" class="small ghost" id="gfx-fly" hidden title="Fly it at the game's own size and speed before you keep it">Watch it fly</button>
-    <button type="button" class="small" id="gfx-publish" hidden title="Add it to your Armory and share it on the Foundry, for every pilot to keep">Publish</button>
-    <button type="button" class="small ghost" id="gfx-again" hidden>Try again</button>
-    <button type="button" class="small ghost" id="gfx-discard">Cancel</button>
-  </div>
-</dialog>
+  </section>
+</main>
+<footer><div class="wrap"><a class="brand" href="/">SUBSPACE FOUNDATION</a></div></footer>
 </body>
 </html>

@@ -7,8 +7,9 @@
 | `dotnet test Dare.sln` | xUnit tests in `tests/Dare.Arenas.Tests` for the plugin and `Dare.Arenas.Core` |
 | `node --test tests/js/*.test.js` | Web tools (editor, tiles, LVZ, timers, tutorial page, ...) |
 | `bash deploy/test-live-guard.sh` | The deploy guard: no rollback of live commits, hand-changed files, lock |
+| `bash deploy/test-apply-local.sh` | Zone config edits: DirectoryPublisher off, so the hidden Foundation zone stays off the zone lists |
 | `bash deploy/test-test-zone.sh` | The Open SubSpace test zone deploy: dry run, refusals, install beside the Dare zone, rollback |
-| `bash tools/check-site.sh` | Site install list, font links, client cache buster |
+| `bash tools/check-site.sh` | Site install list, font links, client cache buster, front page sends players to Wormhole |
 | `bash tools/test-sync-tutorial-vectors.sh` | `tools/sync-tutorial-vectors.sh` only copies into a dare-client task worktree |
 | `cd ships && python -m unittest` | Ship, tile and graphics generators (`pip install -r requirements.txt`) |
 

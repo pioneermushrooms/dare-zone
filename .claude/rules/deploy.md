@@ -14,7 +14,7 @@ paths:
   404s live while the publish reports ok (`tools/check-site.sh` catches it).
 - Don't name a site file `arenas.js`: the zone already serves an unrelated `/arenas.js`. A preview proxy for
   `/arena` must match `/arena/`, not the prefix.
-- Bump `start.mjs?v=` in `site/index.html` with each client release so browsers fetch the new client.
+- Bump `start.mjs?v=` in `site/fly.html` (the Foundation zone's play page; hidden, `/` points at Wormhole) with each client release so browsers fetch the new client.
 - The zone's bot program (`oss-bot`) ships only with a zone deploy that bundles a Linux build
   (`OSS_BOT_LINUX=<path> deploy/deploy.sh`); a client deploy alone leaves the old bot running. Build it in
   Docker (`rust:1-bookworm`, linux/amd64) with oss-core mounted as the sibling `../oss-core`.

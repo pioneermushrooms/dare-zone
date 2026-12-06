@@ -249,7 +249,7 @@ function editingForChat(arena) {
 const PUBLIC = "(public)"; // the public arenas' shared folder; in game it is arena 0
 const playName = (arena) => arena === PUBLIC ? "0" : arena;
 const arenaLabel = (arena) => arena === PUBLIC ? "Public (0)" : arena;
-const enterUrl = (arena) => "/?arena=" + encodeURIComponent(playName(arena)) + "&enter=1"; // the home page presses Enter
+const enterUrl = (arena) => "/fly.html?arena=" + encodeURIComponent(playName(arena)) + "&enter=1"; // the play page presses Enter
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const andList = (xs) => xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
 let planTimer = 0;

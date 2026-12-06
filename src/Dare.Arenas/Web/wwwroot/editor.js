@@ -837,7 +837,7 @@ function signedIn() {
   // the running arena doesn't have yet
   const PUBLIC = "(public)"; // the public arenas' shared folder; in game it is arena 0
   const playName = (a) => a === PUBLIC ? "0" : a;
-  const enterUrl = (a) => "/?arena=" + encodeURIComponent(playName(a)) + "&enter=1"; // the home page presses Enter
+  const enterUrl = (a) => "/fly.html?arena=" + encodeURIComponent(playName(a)) + "&enter=1"; // the play page presses Enter
   $("enterarena").addEventListener("click", async (e) => {
     if (!arena) { e.preventDefault(); return; }
     $("enterarena").href = enterUrl(arena);
