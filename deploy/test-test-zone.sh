@@ -180,6 +180,20 @@ cat > "$K/prepare-zone.sh" <<'EOF'
 echo "$*" > "$FAKE/prepare-args"
 zone=${*: -1}; [ -e "$zone/conf/global.conf" ] && { echo "already a zone" >&2; exit 1; }
 mkdir -p "$zone/conf" "$zone/packs"; printf '[Listen]\nPort = 5400\n\n[Packs]\nDirectory = packs\nOptional = from-prepare\n' > "$zone/conf/global.conf"
+printf '[General]\nAllowUnknown = yes\n[Users]\n' > "$zone/conf/passwd.conf"
+case " $* " in *" --open "*) bash "$(dirname "$0")/open-zone.sh" "$zone" ;; esac
+EOF
+cat > "$K/open-zone.sh" <<'EOF'
+#!/bin/bash
+# fake: oss-server's open-zone.sh on the fake zone's conf/passwd.conf; refuses if $FAKE/open-refuses
+check=0; [ "$1" = --check ] && { check=1; shift; }
+p=$1/conf/passwd.conf
+if [ "$check" = 1 ]; then grep -qx "RegisterUnknown = yes" "$p" 2>/dev/null && ! grep -q ZonePassword "$p"; exit; fi
+[ -e "$FAKE/open-refuses" ] && { echo "open-zone: staff.conf names with no [Users] entry in passwd.conf: boss" >&2; exit 2; }
+echo "$1" >> "$FAKE/open-calls"
+grep -v ZonePassword "$p" > "$p.new" || true; mv "$p.new" "$p"
+grep -qx "RegisterUnknown = yes" "$p" || echo "RegisterUnknown = yes" >> "$p"
+echo "open-zone: $1 is open"
 EOF
 printf '#!/bin/bash\nexit 1\n' > "$K/fetch-play.sh"
 echo '{"name": "x", "blurb": "kit blurb", "zone": "test.example.org:5400", "gateway": "", "certHash": "abc", "security": "vie", "checksum": "auto"}' > "$K/play/config.json"
@@ -354,6 +368,39 @@ git -C "$C" switch -q --detach "$P1"; git -C "$C" push -q -f origin HEAD:main
 expect refused "does not contain" "packs older than live"         -- "${DT[@]}" --by t5
 git -C "$C" switch -q main; git -C "$C" push -q -f origin main
 
+echo "## open the zone"
+ZP=$SRV/varlib/zone/conf/passwd.conf
+printf '; zone password: any name may log in with this\nGeneral:ZonePassword = generated\n' >> "$ZP"
+check "before --open: the zone has its zone password and the page the kit's blurb" 'grep -q ZonePassword "$ZP" && [ "$(field "$SRV/www/play/config.json" blurb)" = "kit blurb" ]'
+expect ok "(--open: tries the kit's open-zone.sh" "dry run --open says what it would do" -- "${DT[@]}" --by t6 --open --dry-run
+check "dry run --open passes --open to the installer and opens nothing" 'grep -q "remote-install-test-zone.sh <that folder> .*--open" <<<"$LAST_OUT" && grep -q ZonePassword "$ZP" && [ ! -e "$FAKE/open-calls" ]'
+cp "$ZP" "$H/passwd-before"
+touch "$FAKE/open-refuses"
+expect refused "--open: open-zone: staff.conf names with no \[Users\] entry" "--open refused for unregistered staff names" -- "${DT[@]}" --by t6 --open
+rm "$FAKE/open-refuses"
+check "the refusal changed nothing: logins, binary, record" 'cmp -s "$ZP" "$H/passwd-before" && grep -q "$SRV4" "$SRV/opt/bin/oss-server" && [ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t4 ] && [ ! -e "$FAKE/open-calls" ]'
+expect ok "logins: open (a new name logs in with any password" "deploy --open opens the zone" -- "${DT[@]}" --by t6 --open
+check "the zone password is gone, RegisterUnknown is set, the zone kept" '! grep -q ZonePassword "$ZP" && grep -qx "RegisterUnknown = yes" "$ZP" && grep -q "^Optional = example.alpha 1.0.1, example.big-ship 1.0.0$" "$SRV/varlib/zone/conf/global.conf" && [ -f "$SRV/varlib/zone/packs/example.alpha-1.0.0.zip" ] && [ "$(grep -cx "$SRV/varlib/zone" "$FAKE/open-calls")" = 1 ]'
+check "the page tells players how to log in" '[ "$(field "$SRV/www/play/config.json" blurb)" = "Pick any name and a password, and play. The first time you use a name, that password becomes its own." ]'
+check "the backup holds the logins as they were" 'cmp -s "$(cat "$SRV/root/backup-test-zone-latest")/passwd.conf" "$H/passwd-before"'
+check "the record is t6, and nothing was flagged as changed by hand" '[ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t6 ]'
+expect ok "logins: open" "a later deploy without --open keeps the zone open" -- "${DT[@]}" --by t7
+check "and the page still says how to log in, the zone opened only once" '[ "$(field "$SRV/www/play/config.json" blurb)" != "kit blurb" ] && grep -qx "RegisterUnknown = yes" "$ZP" && [ "$(grep -cx "$SRV/varlib/zone" "$FAKE/open-calls")" = 1 ]'
+touch "$FAKE/break-oss-test-zone"; cp "$ZP" "$H/passwd-open"
+printf 'users:Registered Meanwhile = 0123\n' >> "$ZP"; cp "$ZP" "$H/passwd-registered"
+expect refused "rolling back" "a failed deploy of an open zone" -- "${DT[@]}" --by t8
+check "it keeps the names players registered (passwd.conf neither backed up nor restored)" 'cmp -s "$ZP" "$H/passwd-registered" && [ ! -e "$(cat "$SRV/root/backup-test-zone-latest")/passwd.conf" ]'
+expect refused "rolling back" "a failed --open deploy of a zone already open" -- "${DT[@]}" --by t8 --open
+check "it says the zone is already open and leaves the logins alone" 'grep -q "already open" <<<"$LAST_OUT" && cmp -s "$ZP" "$H/passwd-registered" && [ ! -e "$(cat "$SRV/root/backup-test-zone-latest")/passwd.conf" ]'
+cp "$H/passwd-before" "$ZP"
+expect refused "rolling back" "--open on a closed zone that then fails to come up" -- "${DT[@]}" --by t8 --open
+rm "$FAKE/break-oss-test-zone"
+check "the rollback puts the closed zone's logins back" 'cmp -s "$ZP" "$H/passwd-before"'
+cp "$H/passwd-open" "$ZP"
+mv "$K/open-zone.sh" "$H/open-zone.sh.kept"; SRV5=$(push oss-server "kit without open-zone.sh")
+expect refused "WOULD REFUSE: --open needs oss-server's deploy/test-zone/open-zone.sh, which $SRV5 does not have" "--open with a kit too old for it" -- "${DT[@]}" --by t9 --open --dry-run
+mv "$H/open-zone.sh.kept" "$K/open-zone.sh"; SRV6=$(push oss-server "open-zone.sh back")
+
 echo "## server side alone"
 expect refused "no deploy holds" "install without the deploy lock" -- \
   env DEPLOY_LOCK_CHECK=1 DEPLOY_LOCK_FILE="$SRV/lock/other.lock" PATH="$H/stubs:$PATH" bash "$REPO/deploy/remote-install-test-zone.sh" "$H" --host wormhole.example.org
@@ -377,6 +424,18 @@ expect refused "first install: stopped and removed both units" "failed first ins
 check "no units, no page, no binary, Caddyfile as it was" '[ -z "$(ls "$F/units")" ] && [ ! -e "$F/www/play" ] && [ ! -e "$F/opt/bin/oss-server" ] && cmp -s "$F/etc/Caddyfile" "$H/Caddyfile.orig"'
 check "the zone directory is kept" '[ -f "$F/varlib/zone/conf/global.conf" ]'
 rm "$FAKE/break-oss-test-zone-gateway"
+# a first install with --open: prepare-zone.sh makes the zone open, and the page says so
+O=$H/firstopen; mkdir -p "$O"/{opt,varlib,www,units,caddy,root,etc}
+cp "$H/Caddyfile.orig" "$O/etc/Caddyfile"; cp -R "$F/stage" "$O/stage"; rm -f "$FAKE/state-oss-test-zone" "$FAKE/state-oss-test-zone-gateway"
+expect ok "logins: open" "first install with --open" -- \
+  env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$O/opt" VARLIB="$O/varlib" WWW="$O/www" UNIT_DIR="$O/units" \
+  CADDYFILE="$O/etc/Caddyfile" CADDY_DATA="$O/caddy" BACKUP_ROOT="$O/root" PROC="$SRV/proc" HEALTH_TRIES=1 HEALTH_SLEEP=0 CERT_WAIT=4 \
+  ZONE_PING_CMD='echo 0' DARE_PING_CMD='echo 3' GATEWAY_VENV_CMD='mkdir -p "$1/bin"' \
+  bash "$REPO/deploy/remote-install-test-zone.sh" "$O/stage" --host wormhole.example.org --open
+check "prepare-zone got --open; the zone is open; the page says how to log in" 'grep -q -- " --open " "$FAKE/prepare-args" && grep -qx "RegisterUnknown = yes" "$O/varlib/zone/conf/passwd.conf" && grep -q "first time you use a name" "$O/www/play/config.json"'
+rm -rf "$O/stage/kit/open-zone.sh"
+expect refused "--open, but the staged kit has no open-zone.sh" "installer --open with a kit too old for it" -- \
+  env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" bash "$REPO/deploy/remote-install-test-zone.sh" "$O/stage" --host wormhole.example.org --open
 # hand-edited markers in the wrong order, a kit with a second site, a listener without a pid: refused, nothing changed
 G=$H/guard; mkdir -p "$G"; cp -R "$F/stage" "$G/stage"; rm -rf "$F/varlib/zone"
 RI=(env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$F/opt" VARLIB="$F/varlib" WWW="$F/www" UNIT_DIR="$F/units"

@@ -121,9 +121,24 @@ install also sets `--ship-visual "Javelin 28 example.big-ship:1"` and `--name Wo
 deploys keep the zone's settings, passwords and data and only update the binary, page, gateway and
 offered packs.
 
+**Open the zone (`--open`):** `deploy/deploy-test-zone.sh --by '<label>' --open` (dry run first)
+makes it a zone anyone can join: no zone password; any new name logs in, and the password it first
+uses becomes that name's password; names already in `passwd.conf` (staff) keep theirs; nothing
+else in the zone changes. The installer runs oss-server's `deploy/test-zone/open-zone.sh` (the
+server's `RegisterUnknown` setting), tries it on a copy first, and refuses while `staff.conf` names
+someone with no password in `passwd.conf`: an open zone never registers a staff name, so they could
+not log in. Give them one first: oss-server's `deploy/test-zone/passwd-hash.sh <name>` prints the
+`passwd.conf` line (`?passwd` can't: it needs an authenticated player); or take the name out of
+`staff.conf`. Avoid `?set_local_password` here: it stores the password the player logged in with,
+which before opening is the zone password.
+The zone also refuses empty passwords and names ending in a space. If the deploy that opens the
+zone fails, the rollback puts the old logins back; other deploys never touch `passwd.conf`. Once open, the zone stays open on later deploys, and
+the page's text says how to log in. Needs an oss-server with `open-zone.sh`.
+
 **Players:** browser `https://<host>/play/` (desktop Chrome, Edge or Firefox); desktop clients
-`<host>:5400`. Everyone logs in with the zone password: `journalctl -u oss-test-zone | grep password=`
-on the server. The browser page is oss-client's own build: it loads the packs but not their scripts
+`<host>:5400`. On an open zone, players pick a name and a password and play. Otherwise everyone logs in
+with the zone password: `journalctl -u oss-test-zone | grep password=` on the server (the install
+prints which). The browser page is oss-client's own build: it loads the packs but not their scripts
 and has no sound yet, so in the browser only packs without a script (Big Ship, Lighting) show.
 
 **Rollback:** a failed install rolls itself back (previous binary, page, gateway, units, Caddyfile;

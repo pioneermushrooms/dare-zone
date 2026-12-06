@@ -3,7 +3,7 @@
 # server, beside the Dare zone. Runs ON the server as root; deploy/deploy-test-zone.sh copies a staging
 # folder there and calls this script. Safe to re-run.
 #
-#   remote-install-test-zone.sh <stageDir> --host <name> [--name <zone name>] [--ship-visual "<spec>"]...
+#   remote-install-test-zone.sh <stageDir> --host <name> [--name <zone name>] [--ship-visual "<spec>"]... [--open]
 #   remote-install-test-zone.sh <stageDir> --host <name> --print-config
 #       prints the Caddy block and the units it would install, and changes nothing (any machine)
 #
@@ -27,8 +27,15 @@
 #  1. backs up everything it may change to /root/backup-test-zone-<utc timestamp>/
 #  2. the binary, the user oss-test-zone, the zone: on first install the kit's prepare-zone.sh writes
 #     it (port 5400, the packs offered, --name, --ship-visual); afterwards only the pack zips are added
-#     and [Packs] Optional is set to the staged packs (settings, passwords, data, ship visuals kept)
-#  3. the page, the gateway files (a new venv only when requirements.txt changed)
+#     and [Packs] Optional is set to the staged packs (settings, passwords, data, ship visuals kept).
+#     --open: the kit's open-zone.sh opens the zone (no zone password; a new name keeps the password it
+#     first uses; listed names keep theirs; nothing else in the zone changes). It is tried on a copy of
+#     conf/ during preflight first, so a zone it refuses (staff names nobody registered) is never touched.
+#     Without --open the zone's logins stay as they are: an open zone stays open. passwd.conf is backed
+#     up (and put back by a rollback) only when this run opens the zone, so a failed deploy never takes
+#     back the names players registered.
+#  3. the page (on an open zone its config.json blurb says how to log in), the gateway files (a new
+#     venv only when requirements.txt changed)
 #  4. Caddy: the marked block for --host (from the kit's Caddyfile) added or replaced; nothing else in
 #     the Caddyfile changes (checked); validated before it is installed, then caddy reloaded; waits for
 #     Caddy's certificate for --host (the gateway serves WebTransport with it)
@@ -47,7 +54,7 @@ set -Eeuo pipefail
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 STAGE=$(cd "$1" && pwd); shift
-HOST="" NAME="Wormhole" PRINT=0
+HOST="" NAME="Wormhole" PRINT=0 OPEN=0
 VISUALS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -55,6 +62,7 @@ while [ $# -gt 0 ]; do
     --name) [ $# -ge 2 ] || usage; NAME=$2; shift 2 ;;
     --ship-visual) [ $# -ge 2 ] || usage; VISUALS+=("$2"); shift 2 ;;
     --print-config) PRINT=1; shift ;;
+    --open) OPEN=1; shift ;;
     *) echo "unknown option $1" >&2; usage ;;
   esac
 done
@@ -121,6 +129,9 @@ gw=$KIT/gateway/oss-test-zone-gateway.service
 [ "$(grep -c '^LoadCredential=\(cert\|key\)\.pem:' "$gw")" = 2 ] && grep -q '^Environment=GATEWAY_ORIGIN=' "$gw" &&
   grep -qx "Environment=GATEWAY_ZONE=127.0.0.1:$GAME_PORT" "$gw" && grep -qx "Environment=GATEWAY_PORT=$GATEWAY_PORT" "$gw" ||
   die "the kit's gateway unit is not the shape this script fills in (2 LoadCredential, GATEWAY_ORIGIN, zone 127.0.0.1:$GAME_PORT, port $GATEWAY_PORT)"
+[ "$OPEN" = 0 ] || [ -f "$KIT/open-zone.sh" ] || die "--open, but the staged kit has no open-zone.sh (oss-server too old to open a zone)"
+# what the page tells players on an open zone (config.json "blurb")
+OPEN_BLURB="Pick any name and a password, and play. The first time you use a name, that password becomes its own."
 
 if [ "$PRINT" = 1 ]; then
   echo "---- Caddyfile: this block, appended (an older marked block is replaced; nothing else changes)"; caddy_block
@@ -184,6 +195,7 @@ restore_commands() {
     [ -d $BACKUP/gateway ] && { rm -rf $OPT/gateway && cp -a $BACKUP/gateway $OPT/gateway; }
     [ -d $BACKUP/units ] && cp -a $BACKUP/units/. $UNIT_DIR/
     [ -f $BACKUP/global.conf ] && cat $BACKUP/global.conf > $VARLIB/zone/conf/global.conf
+    [ -f $BACKUP/passwd.conf ] && cat $BACKUP/passwd.conf > $VARLIB/zone/conf/passwd.conf
   This install does not touch the Dare zone; check it anyway: systemctl status $DARE_UNIT
 EOF
 }
@@ -203,6 +215,7 @@ rollback() {
   rm -rf "$WWW/play"; if [ "$HAD_PLAY" = 1 ]; then cp -a "$BACKUP/play" "$WWW/play"; fi
   rm -rf "$OPT/gateway"; if [ "$HAD_GATEWAY" = 1 ]; then cp -a "$BACKUP/gateway" "$OPT/gateway"; fi
   if [ -f "$BACKUP/global.conf" ]; then cat "$BACKUP/global.conf" > "$VARLIB/zone/conf/global.conf"; fi
+  if [ -f "$BACKUP/passwd.conf" ]; then cat "$BACKUP/passwd.conf" > "$VARLIB/zone/conf/passwd.conf"; fi
   if [ "$HAD_UNITS" = 1 ]; then
     cp -a "$BACKUP/units/." "$UNIT_DIR/"
     systemctl daemon-reload
@@ -268,6 +281,19 @@ DARE_PID=$(main_pid "$DARE_UNIT")
 DARE_PING=$(dare_ping)
 echo "Dare zone: $DARE_UNIT pid ${DARE_PID:-0}, pings: $DARE_PING (checked again at the end)"
 echo "first install: $([ "$FIRST" = 1 ] && echo yes || echo "no (the zone in $VARLIB/zone is kept)")"
+OPENING=0   # this run turns an existing zone open (and so backs up, and may restore, its passwd.conf)
+if [ "$OPEN" = 1 ] && [ "$FIRST" = 0 ] && ! bash "$KIT/open-zone.sh" --check "$VARLIB/zone" >/dev/null 2>&1; then
+  OPENING=1
+  # --open, tried first on a copy of the zone's logins: a refusal changes nothing
+  trial=$(mktemp -d)
+  mkdir -p "$trial/conf"
+  for f in passwd.conf staff.conf; do if [ -f "$VARLIB/zone/conf/$f" ]; then cp "$VARLIB/zone/conf/$f" "$trial/conf/"; fi; done
+  if ! out=$(bash "$KIT/open-zone.sh" "$trial" 2>&1); then rm -rf "$trial"; die "--open: $out"; fi
+  rm -rf "$trial"
+  echo "--open: the zone can be opened (tried on a copy of its logins)"
+elif [ "$OPEN" = 1 ] && [ "$FIRST" = 0 ]; then
+  echo "--open: the zone is already open; its logins are left as they are"
+fi
 
 # ---- 1. backup ----------------------------------------------------------------------------
 step "backup to $BACKUP"
@@ -281,6 +307,7 @@ if [ "$HAD_UNITS" = 1 ]; then
   for u in "$UNIT" "$GW_UNIT"; do if [ -f "$UNIT_DIR/$u.service" ]; then cp -a "$UNIT_DIR/$u.service" "$BACKUP/units/"; fi; done
 fi
 if [ "$FIRST" = 0 ]; then cp -a "$VARLIB/zone/conf/global.conf" "$BACKUP/global.conf"; fi
+if [ "$OPENING" = 1 ]; then cp -a "$VARLIB/zone/conf/passwd.conf" "$BACKUP/passwd.conf"; fi
 echo "$BACKUP" > "$BACKUP_ROOT/backup-test-zone-latest"
 ls "$BACKUP" | sed 's/^/  /'
 
@@ -300,6 +327,7 @@ install -d -m 0750 "$VARLIB"
 if [ "$FIRST" = 1 ]; then
   args=(--server "$OPT/bin/oss-server" --packs "$STAGE/packs" --name "$NAME" --port "$GAME_PORT")
   for v in ${VISUALS[@]+"${VISUALS[@]}"}; do args+=(--ship-visual "$v"); done
+  if [ "$OPEN" = 1 ]; then args+=(--open); fi
   bash "$KIT/prepare-zone.sh" "${args[@]}" "$VARLIB/zone"
 else
   # the zone keeps its settings; only the offered packs follow the deploy
@@ -322,11 +350,22 @@ else
   cat "$conf.new" > "$conf"; rm -f "$conf.new"
   echo "zone kept; [Packs] Optional = $offered"
   [ ${#VISUALS[@]} -eq 0 ] || echo "note: --ship-visual applies on first install only; the zone's arena.conf is kept"
+  if [ "$OPENING" = 1 ]; then bash "$KIT/open-zone.sh" "$VARLIB/zone"; fi
 fi
 chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"
+LOGINS="zone password"
+if [ -f "$KIT/open-zone.sh" ] && bash "$KIT/open-zone.sh" --check "$VARLIB/zone" >/dev/null 2>&1; then LOGINS=open; fi
+echo "logins: $LOGINS"
 
 # ---- 3. page and gateway files ------------------------------------------------------------
 step "page ($WWW/play) and gateway files ($OPT/gateway)"
+if [ "$LOGINS" = open ]; then
+  python3 -c 'import json, sys
+p, blurb = sys.argv[1:3]
+c = json.load(open(p)); c["blurb"] = blurb
+open(p, "w").write(json.dumps(c, indent=2) + "\n")' "$STAGE/play/config.json" "$OPEN_BLURB"
+  echo "config.json blurb: $OPEN_BLURB"
+fi
 install -d -m 0755 "$WWW"
 rm -rf "$WWW/play.new" "$WWW/play.old"
 cp -R "$STAGE/play" "$WWW/play.new"; chmod -R a+rX "$WWW/play.new"
@@ -406,7 +445,11 @@ if [ "$dare_pid_now" != "$DARE_PID" ] || { [ "$DARE_PING" != unknown ] && [ "$(d
   rollback "the Dare zone changed"
 fi
 echo "Dare zone untouched: $DARE_UNIT pid $dare_pid_now, pings $(dare_ping)"
-[ "$FIRST" = 0 ] || echo "the zone password: journalctl -u $UNIT | grep password=  (players log in with any name and it)"
+if [ "$LOGINS" = open ]; then
+  echo "logins: open (a new name logs in with any password and keeps it; listed names keep their own)"
+elif [ "$FIRST" = 1 ]; then
+  echo "the zone password: journalctl -u $UNIT | grep password=  (players log in with any name and it)"
+fi
 
 # ---- staging cleanup: keep the 3 newest test-zone-deploy-* beside this stage --------------
 parent=$(dirname "$STAGE")
