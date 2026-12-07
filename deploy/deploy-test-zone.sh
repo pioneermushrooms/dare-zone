@@ -38,10 +38,11 @@
 #                    foundation.bots; the example voice-menu is not offered beside the real one, so
 #                    players don't get two voice menus)
 #                    All the packs offered must fit one CAPS_ACK datagram (about 7 packs; checked)
-#   TEST_ZONE_EXTRA_ARENAS  a folder of arenas kept outside this repository (default: none), installed
+#   TEST_ZONE_EXTRA_ARENAS  another folder of arenas (default: none), installed
 #                    beside the ones in deploy/test-zone/arenas/ (see the README there). Each <name>/ in
-#                    either is an arena: its top-level files (arena.conf, its map) go to the zone's
-#                    arenas/<name>/; subfolders are not installed. An arena in both, a name that is not
+#                    either is an arena: its top-level files (arena.conf, its map; not *.md) go to the
+#                    zone's arenas/<name>/; subfolders are not installed. An arena the zone already has
+#                    is replaced file by file, and the install says which files and where it backed them up. An arena in both, a name that is not
 #                    lower-case letters, digits, - and _, no arena.conf, or an arena.conf whose Map is
 #                    not beside it is refused, and so are uncommitted changes when the folder is in git.
 #   DEPLOY_HOST      ssh target (default root@5.161.238.245)
@@ -380,7 +381,8 @@ SHELL_MODIFIED=false
 # arenas/<name>/ (top-level files only)
 echo "== checks: arenas"
 ARENAS=()
-# stage_arenas <folder> <label>: copies each <name>/'s top-level files to $STAGE/arenas/<name>/
+# stage_arenas <folder> <label>: copies each <name>/'s top-level files to $STAGE/arenas/<name>/, but not *.md
+# (an arena's README stays in the repository, not in the zone)
 stage_arenas() {
   local src=$1 label=$2 d a f
   for d in "$src"/*/; do
@@ -390,7 +392,10 @@ stage_arenas() {
     [ ! -e "$STAGE/arenas/$a" ] || { guard_die "arena $a is in both deploy/test-zone/arenas and $EXTRA_ARENAS: keep one"; continue; }
     [ -f "$d/arena.conf" ] || { guard_die "$label/$a has no arena.conf"; continue; }
     mkdir -p "$STAGE/arenas/$a"
-    for f in "$d"*; do if [ -f "$f" ]; then cp "$f" "$STAGE/arenas/$a/"; fi; done
+    for f in "$d"*; do
+      case "$f" in *.md) continue ;; esac
+      if [ -f "$f" ]; then cp "$f" "$STAGE/arenas/$a/"; fi
+    done
     ARENAS+=("$a")
     echo "arena $a ($label): $(cd "$STAGE/arenas/$a" && for f in *; do printf '%s %s; ' "$f" "$(sha256 "$f" | cut -c1-12)"; done)"
   done
@@ -414,7 +419,7 @@ fi
 for a in ${ARENAS[@]+"${ARENAS[@]}"}; do
   map=$(sed -n 's/^[[:space:]]*Map[[:space:]]*=[[:space:]]*\([^[:space:];]*\).*$/\1/p' "$STAGE/arenas/$a/arena.conf" | tail -1)
   [ -z "$map" ] || [ -f "$STAGE/arenas/$a/$map" ] ||
-    guard_die "arena $a: arena.conf says Map = $map, which is not beside it$([ -z "$EXTRA_ARENAS" ] && echo " (is it kept outside this repository? set TEST_ZONE_EXTRA_ARENAS)")"
+    guard_die "arena $a: arena.conf says Map = $map, which is not beside it$([ -z "$EXTRA_ARENAS" ] && echo " (is the arena in another folder? set TEST_ZONE_EXTRA_ARENAS)")"
 done
 [ ${#ARENAS[@]} -gt 0 ] || echo "no arenas to install"
 

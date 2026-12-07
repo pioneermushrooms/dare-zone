@@ -2,9 +2,7 @@
 
 **Witch Doom race map and tileset by ZiGNoTZaG** ([zignotzag.net](http://zignotzag.net)).
 
-The map and tileset come from ZiGNoTZaG's site. No licence is stated there; the owner chose to
-use them on Wormhole, credited. They are kept in this repository only, never in the
-subspace-foundation repositories.
+The map and tileset come from ZiGNoTZaG's site, and are used on Wormhole with this credit.
 
 | File | What it is |
 |---|---|

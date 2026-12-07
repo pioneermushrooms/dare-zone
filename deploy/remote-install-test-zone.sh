@@ -125,6 +125,13 @@ KIT=$STAGE/kit
 # the staged arenas (arenas/<name>/)
 STAGED_ARENAS=()
 for d in "$STAGE/arenas"/*/; do if [ -d "$d" ]; then STAGED_ARENAS+=("$(basename "$d")"); fi; done
+# arena_files <arena>: the staged arena's files; arena_replacing <arena>: those of them the zone has already
+arena_files() { (cd "$STAGE/arenas/$1" && ls) | paste -sd, - | sed 's/,/, /g'; }
+arena_replacing() {
+  local f out=()
+  for f in "$STAGE/arenas/$1"/*; do if [ -e "$VARLIB/zone/arenas/$1/$(basename "$f")" ]; then out+=("$(basename "$f")"); fi; done
+  if [ ${#out[@]} -gt 0 ]; then printf '%s\n' "${out[@]}" | paste -sd, - | sed 's/,/, /g'; fi
+}
 
 # ---- what it installs (also printed by --print-config, and so by the deploy's --dry-run) --
 # caddy_block: the kit's Caddyfile for --host, between the markers; / goes to /play/
@@ -480,7 +487,16 @@ if [ "$PRINT" = 1 ]; then
   if [ -n "$FEATURE_ERR" ]; then echo "---- WOULD REFUSE: $FEATURE_ERR"; fi
   if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
     for a in "${STAGED_ARENAS[@]}"; do
-      echo "---- arena $a: $(cd "$STAGE/arenas/$a" && ls | tr '\n' ' ')into the zone's arenas/$a/ (its other files kept)"
+      echo "---- arena $a: $(arena_files "$a") into the zone's arenas/$a/ (its other files kept)"
+      if [ -d "$VARLIB/zone/arenas/$a" ]; then
+        r=$(arena_replacing "$a")
+        echo "     arena $a exists: replacing ${r:-none of its files} (backed up first to $BACKUP_ROOT/backup-test-zone-<ts>/arenas/$a)"
+      elif [ -f "$VARLIB/zone/conf/global.conf" ]; then
+        echo "     arena $a is new in this zone"
+      else
+        echo "     no zone at $VARLIB/zone to look at here: if the zone has arena $a already, the install says which"
+        echo "     of these files it replaces and backs the arena up first"
+      fi
     done
   else
     echo "---- arenas: none staged; the zone's arenas are left alone"
@@ -730,7 +746,13 @@ fi
 if [ "$HAD_BOT" = 1 ]; then cp -a "$OPT/bin/oss-bot" "$BACKUP/oss-bot"; fi
 if [ "$OPENING" = 1 ]; then cp -a "$VARLIB/zone/conf/passwd.conf" "$BACKUP/passwd.conf"; fi
 for a in ${STAGED_ARENAS[@]+"${STAGED_ARENAS[@]}"}; do
-  if [ -d "$VARLIB/zone/arenas/$a" ]; then mkdir -p "$BACKUP/arenas"; cp -a "$VARLIB/zone/arenas/$a" "$BACKUP/arenas/"; fi
+  if [ -d "$VARLIB/zone/arenas/$a" ]; then
+    mkdir -p "$BACKUP/arenas"; cp -a "$VARLIB/zone/arenas/$a" "$BACKUP/arenas/"
+    r=$(arena_replacing "$a")
+    echo "arena $a exists: replacing ${r:-none of its files, adding $(arena_files "$a")} (backed up to $BACKUP/arenas/$a)"
+  else
+    echo "arena $a is new: adding $(arena_files "$a")"
+  fi
 done
 echo "$BACKUP" > "$BACKUP_ROOT/backup-test-zone-latest"
 ls "$BACKUP" | sed 's/^/  /'
@@ -812,7 +834,7 @@ if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
   for a in "${STAGED_ARENAS[@]}"; do
     mkdir -p "$VARLIB/zone/arenas/$a"
     cp "$STAGE/arenas/$a/"* "$VARLIB/zone/arenas/$a/"
-    echo "arena $a: $(cd "$STAGE/arenas/$a" && ls | tr '\n' ' ')installed in $VARLIB/zone/arenas/$a"
+    echo "arena $a: $(arena_files "$a") installed in $VARLIB/zone/arenas/$a"
   done
 fi
 chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"

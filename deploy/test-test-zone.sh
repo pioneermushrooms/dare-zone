@@ -697,27 +697,32 @@ LUA=("${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34")
 check "so far no arenas staged: the deploys said so" 'grep -q "no arenas to install" <<<"$LAST_OUT"'
 X=$H/extra; mkdir -p "$X/dummy/source"; git init -q -b main "$X"
 printf '#include arenas/(default)/arena.conf\n\n[ General ]\nMap = dummy.lvl ; the map\n' > "$X/dummy/arena.conf"
-printf 'lvl-1' > "$X/dummy/dummy.lvl"; echo notes > "$X/dummy/source/notes.txt"
+printf 'lvl-1' > "$X/dummy/dummy.lvl"; echo notes > "$X/dummy/source/notes.txt"; echo '# dummy' > "$X/dummy/README.md"
 git -C "$X" add -A; git -C "$X" commit -qm dummy
 XA=(TEST_ZONE_EXTRA_ARENAS="$X")
 before=$(srv_snapshot)
 expect ok "arena dummy ($HP/extra): arena.conf [0-9a-f]\{12\}; dummy.lvl [0-9a-f]\{12\}; " "dry run with an extra arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t11 --dry-run
-check "it says what the install does with it, and changes nothing" 'grep -q "the arenas above: dummy)" <<<"$LAST_OUT" && grep -q "^---- arena dummy: arena.conf dummy.lvl into the zone.s arenas/dummy/" <<<"$LAST_OUT" && [ "$(srv_snapshot)" = "$before" ]'
+check "it says what the install does with it, and changes nothing" 'grep -q "the arenas above: dummy)" <<<"$LAST_OUT" && grep -q "^---- arena dummy: arena.conf, dummy.lvl into the zone.s arenas/dummy/" <<<"$LAST_OUT" && [ "$(srv_snapshot)" = "$before" ]'
+check "the README in the arena folder is not staged" '! grep -q "README.md" <<<"$(grep "arena dummy" <<<"$LAST_OUT")"'
+check "the dry run, which cannot see the server, says the install will name what it replaces" 'grep -q "no zone at .* to look at here: if the zone has arena dummy already, the install says which" <<<"$LAST_OUT"'
 mkdir -p "$SRV/varlib/zone/arenas/dummy"; echo kept > "$SRV/varlib/zone/arenas/dummy/scores.dat"
-expect ok "arena dummy: arena.conf dummy.lvl installed in" "deploy with an extra arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t11
+expect ok "arena dummy: arena.conf, dummy.lvl installed in" "deploy with an extra arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t11
 A=$SRV/varlib/zone/arenas
+check "an arena the zone has: it says so, and where it backed it up" 'grep -q "^arena dummy exists: replacing none of its files, adding arena.conf, dummy.lvl (backed up to $SRV/root/backup-test-zone-[0-9-]*/arenas/dummy)$" <<<"$LAST_OUT"'
+check "no README.md in the zone's arena" '[ ! -e "$A/dummy/README.md" ]'
 check "its top-level files are the zone's arenas/dummy/, its subfolder is not, other files there are kept" 'cmp -s "$A/dummy/arena.conf" "$X/dummy/arena.conf" && cmp -s "$A/dummy/dummy.lvl" "$X/dummy/dummy.lvl" && [ ! -e "$A/dummy/source" ] && [ "$(cat "$A/dummy/scores.dat")" = kept ]'
 check "the backup holds the arena as it was" 'b=$(cat "$SRV/root/backup-test-zone-latest"); [ "$(cat "$b/arenas/dummy/scores.dat")" = kept ] && [ ! -e "$b/arenas/dummy/dummy.lvl" ]'
 mkdir -p "$L/deploy/test-zone/arenas/local1"; printf '[ Misc ]\nTimedGame = 0\n' > "$L/deploy/test-zone/arenas/local1/arena.conf"
 cp "$REPO/deploy/test-zone/arenas/README.md" "$L/deploy/test-zone/arenas/"; push dare-zone "an arena in dare-zone" >/dev/null
 expect ok "arena local1: arena.conf installed in" "an arena from deploy/test-zone/arenas, beside the extra one" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t12
+check "it names the files of the existing arena it replaces and the backup; the new arena as new" 'grep -q "^arena dummy exists: replacing arena.conf, dummy.lvl (backed up to $SRV/root/backup-test-zone-[0-9-]*/arenas/dummy)$" <<<"$LAST_OUT" && grep -q "^arena local1 is new: adding arena.conf$" <<<"$LAST_OUT" && b=$(cat "$SRV/root/backup-test-zone-latest") && cmp -s "$b/arenas/dummy/dummy.lvl" "$A/dummy/dummy.lvl"'
 check "both are installed; the README beside the arenas is not one" 'cmp -s "$A/local1/arena.conf" "$L/deploy/test-zone/arenas/local1/arena.conf" && [ -f "$A/dummy/dummy.lvl" ] && [ ! -e "$A/README.md" ] && ! grep -q "arena README" <<<"$LAST_OUT"'
 echo x >> "$L/deploy/test-zone/arenas/local1/arena.conf"
 expect refused "WOULD REFUSE: deploy/test-zone/arenas has local changes" "local changes in deploy/test-zone/arenas" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
 git -C "$L" checkout -q -- deploy/test-zone/arenas
 mkdir -p "$L/deploy/test-zone/arenas/dummy"; cp "$X/dummy/arena.conf" "$L/deploy/test-zone/arenas/dummy/"; L_BOTH=$(push dare-zone "dummy in both")
 expect refused "WOULD REFUSE: arena dummy is in both deploy/test-zone/arenas and $HP/extra" "an arena in both places" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
-expect refused "WOULD REFUSE: arena dummy: arena.conf says Map = dummy.lvl, which is not beside it (is it kept outside this repository? set TEST_ZONE_EXTRA_ARENAS)" "an arena whose map is kept elsewhere, without TEST_ZONE_EXTRA_ARENAS" -- "${LUA[@]}" "${DT[@]}" --by t13 --dry-run
+expect refused "WOULD REFUSE: arena dummy: arena.conf says Map = dummy.lvl, which is not beside it (is the arena in another folder? set TEST_ZONE_EXTRA_ARENAS)" "an arena whose map is kept elsewhere, without TEST_ZONE_EXTRA_ARENAS" -- "${LUA[@]}" "${DT[@]}" --by t13 --dry-run
 git -C "$L" rm -rq deploy/test-zone/arenas/dummy; push dare-zone "dummy only in the extra folder" >/dev/null
 printf 'lvl-2' > "$X/dummy/dummy.lvl"
 expect refused "WOULD REFUSE: TEST_ZONE_EXTRA_ARENAS has uncommitted changes: *M dummy/dummy.lvl" "uncommitted changes in a git extra folder" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
@@ -734,6 +739,15 @@ rm "$FAKE/break-oss-test-zone"
 check "the rollback put the old map back and removed the arena it added" '[ "$(cat "$A/dummy/dummy.lvl")" = lvl-1 ] && [ "$(cat "$A/dummy/scores.dat")" = kept ] && [ ! -e "$A/new2" ] && [ -f "$A/local1/arena.conf" ]'
 expect ok "arena new2: arena.conf installed in" "then it deploys" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t14
 check "the new map and the new arena are in the zone" '[ "$(cat "$A/dummy/dummy.lvl")" = lvl-2 ] && [ -f "$A/new2/arena.conf" ]'
+# the committed race arena (deploy/test-zone/arenas/race) and its sources (deploy/test-zone/race-source), as in
+# this checkout: race passes the checks; nothing from race-source, and not its README, is ever staged
+cp -R "$REPO/deploy/test-zone/arenas/race" "$L/deploy/test-zone/arenas/"; cp -R "$REPO/deploy/test-zone/race-source" "$L/deploy/test-zone/"
+push dare-zone "the race arena and its sources" >/dev/null
+expect ok "arena race (dare-zone deploy/test-zone/arenas): arena.conf [0-9a-f]\{12\}; race.lvl [0-9a-f]\{12\}; $" "dry run: the committed race arena passes the staging checks" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t15 --dry-run
+check "no refusal about it" '! grep -q "WOULD REFUSE.*race" <<<"$LAST_OUT" && grep -q "^---- arena race: arena.conf, race.lvl into" <<<"$LAST_OUT"'
+expect ok "arena race is new: adding arena.conf, race.lvl$" "deploy the committed race arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t15
+check "the zone's race arena is exactly arena.conf and race.lvl, as committed" '[ "$(cd "$A/race" && ls | tr "\n" " ")" = "arena.conf race.lvl " ] && cmp -s "$A/race/race.lvl" "$REPO/deploy/test-zone/arenas/race/race.lvl" && cmp -s "$A/race/arena.conf" "$REPO/deploy/test-zone/arenas/race/arena.conf"'
+check "nothing from race-source was staged or installed anywhere" '! ls "$REPO/deploy/test-zone/race-source" | while read -r f; do find "$SRV/varlib/zone" "$SRV/root" -name "$f" | grep -q . && echo "$f"; done | grep -q . && [ ! -e "$A/race-source" ] && ! grep -q "race-source" <<<"$LAST_OUT"'
 
 echo "## server side alone"
 expect refused "no deploy holds" "install without the deploy lock" -- \

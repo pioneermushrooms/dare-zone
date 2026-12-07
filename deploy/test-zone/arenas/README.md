@@ -1,9 +1,11 @@
 # Wormhole's arenas
 
 `deploy/deploy-test-zone.sh` installs each `<name>/` folder here as the test zone's
-`arenas/<name>/`: its top-level files (`arena.conf` and the map it names), not its subfolders.
-Arenas whose files are kept out of this public repository come from the folder named by
-`TEST_ZONE_EXTRA_ARENAS` instead, installed the same way. See `deploy/README.md`, "Arenas".
+`arenas/<name>/`: its top-level files (`arena.conf` and the map it names), not its subfolders
+and not `*.md`, so a README stays here. Arenas can also come from another folder, named by
+`TEST_ZONE_EXTRA_ARENAS`, installed the same way. Before replacing an arena the zone already
+has, the install says which of its files it replaces and where it backed them up. See
+`deploy/README.md`, "Arenas".
 
 ## `race`: the Witch Doom race map
 

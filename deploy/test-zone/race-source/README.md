@@ -1,8 +1,7 @@
 # Sources of the `race` arena
 
-**Witch Doom race map and tileset by ZiGNoTZaG** ([zignotzag.net](http://zignotzag.net)). No
-licence is stated; used on Wormhole by the owner's choice, credited, and kept in this repository
-only.
+**Witch Doom race map and tileset by ZiGNoTZaG** ([zignotzag.net](http://zignotzag.net)), used
+on Wormhole with this credit.
 
 | File | What it is |
 |---|---|
