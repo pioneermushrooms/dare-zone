@@ -58,6 +58,8 @@
 #              arena has its own [Hill]. An scf arena on another map is refused.
 #       bots:  `bots` in modules.conf (at the end: after the auth modules, which it wraps); managebots in
 #              conf/groupdef.dir/smod; bin/oss-bot installed as $OPT/bin/oss-bot, where the module looks.
+#       cmdlist: when the staged packs hold example.zone-commands (Zone Commands, which lists the zone's commands),
+#              `cmdlist` in modules.conf (at the end: after extension and cmdman, as the module asks); no settings.
 #     On a kept zone this is checked on a copy in the preflight like the webstatus and voice steps; the files
 #     are backed up and put back by a rollback (a file the step created is removed).
 #  3. the page (on an open zone its config.json blurb says how to log in), the gateway files (a new
@@ -286,7 +288,7 @@ PY
 }
 # The shop, the hill and the bots (oss-server's items, hill and bots modules): see 2. in the header. FEATURES says
 # which; FEATURE_ERR why one that is asked for (its pack is staged) can't be (refused, except by --print-config).
-HILL_PACK=foundation.hill BOTS_PACK=foundation.bots
+HILL_PACK=foundation.hill BOTS_PACK=foundation.bots CMDLIST_PACK=example.zone-commands
 staged_pack() {
   local zip
   for zip in "$STAGE/packs/"*.zip; do
@@ -303,6 +305,9 @@ if staged_pack "$HILL_PACK"; then
 fi
 if staged_pack "$BOTS_PACK"; then
   if bundled_has bots; then FEATURES+=(bots); else FEATURE_ERR="$BOTS_PACK is staged, but this oss-server has no bots module"; fi
+fi
+if staged_pack "$CMDLIST_PACK"; then
+  if bundled_has cmdlist; then FEATURES+=(cmdlist); else FEATURE_ERR="$CMDLIST_PACK is staged, but this oss-server has no cmdlist module"; fi
 fi
 has_feature() { case " ${FEATURES[*]:-} " in *" $1 "*) return 0 ;; esac; return 1; }
 # the zone files the step reads (relative to the zone), besides conf/global.conf and conf/modules.conf
@@ -425,6 +430,8 @@ if "bots" in steps:
     else:
         append(m, ["; add and remove bots with the Bots pack (remote-install-test-zone.sh)", "managebots"])
         done.append(f"managebots in {rel}")
+if "cmdlist" in steps:
+    module("cmdlist", "command discovery for clients that offer `commands` (example.zone-commands lists them); after extension and cmdman")
 for rel, lines in files.items():
     if lines is None:
         continue
@@ -481,8 +488,9 @@ if [ "$PRINT" = 1 ]; then
     if has_feature items; then echo "     items: the shop, in modules.conf; [Items] with the bundled sample catalogue (conf/items.conf); attached in the public arenas"; fi
     if has_feature hill; then echo "     hill: in modules.conf; [Hill] X 498 Y 388 Radius 10 in arenas/scf/arena.conf (scf.lvl, the great hall's pod)"; fi
     if has_feature bots; then echo "     bots: in modules.conf; managebots for smod; oss-bot installed as $OPT/bin/oss-bot"; fi
+    if has_feature cmdlist; then echo "     cmdlist: command discovery, in modules.conf (after extension and cmdman); example.zone-commands lists the commands"; fi
   else
-    echo "---- zone conf: this oss-server bundles none of items, hill, bots; their settings are left alone"
+    echo "---- zone conf: this oss-server bundles none of items, hill, bots, cmdlist; their settings are left alone"
   fi
   if [ -n "$FEATURE_ERR" ]; then echo "---- WOULD REFUSE: $FEATURE_ERR"; fi
   if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then

@@ -709,6 +709,24 @@ check "while the modules, the attachment and managebots are added" 'grep -qx ite
 expect ok "" "a deploy without the hill and bots packs" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t13
 check "keeps the shop on and leaves the hill and bots settings alone" 'grep -q "shop/hill/bots (items): already on (nothing changed)" <<<"$LAST_OUT" && grep -qx hill "$ZC/modules.conf" && grep -qx bots "$ZC/modules.conf" && grep -q "^oss-bot " "$SRV/opt/bin/oss-bot"'
 
+echo "## Zone Commands turns on command discovery (oss-server's cmdlist module; example.zone-commands)"
+mkzip zone-commands example.zone-commands 1.0.0; readme; push oss-client "zone-commands" >/dev/null
+DTZ=("${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha big-ship time-trial hill zone-commands}")
+expect refused "WOULD REFUSE: example.zone-commands is offered, but oss-server .* has no cmdlist module" "dry run: Zone Commands on an oss-server without cmdlist" -- "${DTZ[@]}" --by t13 --dry-run
+check "and the installer would refuse too" 'grep -q "WOULD REFUSE: example.zone-commands is staged, but this oss-server has no cmdlist module" <<<"$LAST_OUT"'
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+push oss-server "the bundled zone has cmdlist" >/dev/null
+expect ok "cmdlist: command discovery, in modules.conf (after extension and cmdman)" "dry run: it says it would turn cmdlist on" -- "${DTZ[@]}" --by t13 --dry-run
+check "among the server modules and the ones turned on" 'grep -q "server modules: items hill bots cmdlist" <<<"$LAST_OUT" && grep -q "zone conf: turned on where missing (every other line kept): items hill bots cmdlist" <<<"$LAST_OUT"'
+cp "$ZC/modules.conf" "$H/m.cmd-before"
+expect ok "shop/hill/bots (items hill bots cmdlist): added cmdlist in modules.conf" "the deploy turns cmdlist on" -- "${DTZ[@]}" --by t13
+check "cmdlist last in modules.conf, every line kept, the pack offered" '[ "$(grep -v "^\(;.*\)\?$" "$ZC/modules.conf" | tail -n 1)" = cmdlist ] && [ -z "$(diff "$H/m.cmd-before" "$ZC/modules.conf" | grep "^<")" ] && grep -q "example.zone-commands 1.0.0" "$ZC/global.conf"'
+cp "$ZC/modules.conf" "$H/m.cmd-on"
+expect ok "shop/hill/bots (items hill bots cmdlist): already on (nothing changed)" "deploying it again" -- "${DTZ[@]}" --by t13
+check "changes nothing" 'cmp -s "$ZC/modules.conf" "$H/m.cmd-on"'
+expect ok "" "a deploy without Zone Commands" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t13
+check "leaves cmdlist on" '! grep -q "cmdlist in modules.conf" <<<"$LAST_OUT" && grep -qx cmdlist "$ZC/modules.conf"'
+
 echo "## arenas: deploy/test-zone/arenas and TEST_ZONE_EXTRA_ARENAS"
 # a dummy arena only: never a real map. The extra folder is a git repo of its own, as a private one would be.
 LUA=("${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34")

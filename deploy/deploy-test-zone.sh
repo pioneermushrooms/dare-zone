@@ -32,7 +32,8 @@
 #                    it must be clean and the pushed tip of main, like oss-server and oss-client
 #
 #   TEST_ZONE_PACKS  the example packs offered (folders of oss-client examples/; default
-#                    "time-trial hill big-ship lighting arena-clock")
+#                    "time-trial hill big-ship lighting arena-clock chimes kill-streak zone-commands"; ten packs with
+#                    the shipped ones, so older clients get the first that fit one CAPS_ACK, reported)
 #   TEST_ZONE_CLIENT_PACKS  the packs oss-client ships, offered too (zips in oss-client packs/; default
 #                    "voice-menu bots": the real Voice Menu pack foundation.voice-menu, and the Bots pack
 #                    foundation.bots; the example voice-menu is not offered beside the real one, so
@@ -88,7 +89,7 @@ TZ_NAME=Wormhole
 TZ_BLURB="Wormhole runs SubSpace Foundation Server."
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
 DRY=0 FIRST=0 OPEN=0
-PACKS=${TEST_ZONE_PACKS:-time-trial hill big-ship lighting arena-clock}
+PACKS=${TEST_ZONE_PACKS:-time-trial hill big-ship lighting arena-clock chimes kill-streak zone-commands}
 CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu bots}
 # CAPS_ACK (oss-core crates/oss-proto/src/ext.rs) lists every pack the zone offers, and the server sends it before
 # any larger datagram is granted, so it must fit DEFAULT_FRAME_LIMIT (480 bytes, the 8-byte header included). Its
@@ -112,6 +113,7 @@ CLIENT_CHECKS=("${CHECKS[@]}" wasm)
 BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
 BOT_BUILD_CMD=${TEST_ZONE_BOT_BUILD_CMD:-}   # test seam: replaces the oss-bot Docker build; gets <client> <core> <out binary>
 BOTS_PACK=foundation.bots
+CMDLIST_PACK=example.zone-commands   # needs oss-server's cmdlist module (command discovery)
 WEB_TARGET=${TEST_ZONE_WEB_TARGET:-$HOME/.cache/oss-web/target}   # cargo target of the page's wasm build
 WASI_DEFAULT=$HOME/.local/wasi-sdk-34.0-arm64-macos   # the WASI SDK used when WASI_SDK_PATH is unset
 WASI_VERSION=34   # the major version oss-client's web/build.sh asks for
@@ -305,7 +307,7 @@ done
 # bound what an older client gets: the first packs that fit, required first (the zone offers them all as
 # Optional, in the order staged here, which is the order [Packs] Optional lists them)
 PACK_LIST=0
-if git -C "$SERVER" show "HEAD:$PACK_LIST_SRC" 2>/dev/null | grep -q "$PACK_LIST_GRANT"; then PACK_LIST=1; fi
+if git -C "$SERVER" show "HEAD:$PACK_LIST_SRC" 2>/dev/null | grep -qF "$PACK_LIST_GRANT"; then PACK_LIST=1; fi
 caps_ack=$CAPS_ACK_FIXED old_fit=0 old_ids=()
 for id in ${staged_ids[@]+"${staged_ids[@]}"}; do
   caps_ack=$((caps_ack + CAPS_ACK_PER_PACK + ${#id}))
@@ -366,7 +368,7 @@ for f in conf/modules.conf conf/items.conf; do
   git -C "$SERVER" show "$SERVER_COMMIT:zone/$f" > "$STAGE/zone/$f" 2>/dev/null || rm -f "$STAGE/zone/$f"
 done
 has_module() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/zone/conf/modules.conf"; }
-for m in "hill foundation.hill" "bots $BOTS_PACK"; do
+for m in "hill foundation.hill" "bots $BOTS_PACK" "cmdlist $CMDLIST_PACK"; do
   read -r mod pid <<<"$m"
   if offers "$pid" && ! has_module "$mod"; then
     guard_die "$pid is offered, but oss-server $SERVER_COMMIT has no $mod module (zone/conf/modules.conf): deploy an oss-server that has it"
@@ -375,7 +377,7 @@ done
 if has_module items && [ ! -f "$STAGE/zone/conf/items.conf" ]; then
   guard_die "oss-server $SERVER_COMMIT has the items module but no zone/conf/items.conf (the sample catalogue)"
 fi
-echo "server modules: $(for m in items hill bots; do has_module "$m" && printf '%s ' "$m"; done)(the installer turns on those the zone lacks)"
+echo "server modules: $(for m in items hill bots cmdlist; do has_module "$m" && printf '%s ' "$m"; done)(the installer turns on those the zone lacks)"
 # the bot program: oss-client's oss-bot, from the same commit as the page and the packs
 if [ "$BOTS" = 1 ]; then
   if [ -f "$CLIENT/crates/oss-bot/Cargo.toml" ]; then
@@ -538,7 +540,7 @@ It would:
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
     (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus and voice settings checked on a copy;
      backup to /root/backup-test-zone-<ts>; zone ([Packs] Optional = the packs above; webstatus switched on when the kit serves /play/api/;
-     the voice module on for foundation.voice-menu; the shop, the hill and the bots on as below;
+     the voice module on for foundation.voice-menu; the shop, the hill, the bots and command discovery (cmdlist) on as below;
      the arenas above: ${ARENAS[*]:-none}),
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
 ${open_note}    (the page's config.json blurb becomes how to log in if the zone is open, by --open or before)

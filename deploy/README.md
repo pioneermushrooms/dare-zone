@@ -155,8 +155,8 @@ builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
 clean oss-client commit. When that `web/build.sh` builds Lua (it mentions `WASI_SDK_PATH`), the page
 needs the WASI SDK 34: set `WASI_SDK_PATH`, or unpack it at `~/.local/wasi-sdk-34.0-arm64-macos`. The
 deploy, dry run included, refuses a missing SDK or another version rather than build without Lua, and
-`deploy.json` records `page_lua`. It offers seven packs: the examples Time Trial, Hill, Big Ship,
-Lighting and Arena Clock (`TEST_ZONE_PACKS`), and the real Voice Menu and Bots packs
+`deploy.json` records `page_lua`. It offers ten packs: the examples Time Trial, Hill, Big Ship,
+Lighting, Arena Clock, Chimes, Kill Streak and Zone Commands (`TEST_ZONE_PACKS`), and the real Voice Menu and Bots packs
 (`foundation.voice-menu` and `foundation.bots`, oss-client `packs/`; `TEST_ZONE_CLIENT_PACKS`; the
 example voice menu is not offered beside the real one). How many packs the zone may offer depends on
 the oss-server: one whose extension module grants `pack_list` (extension-packet 0.8.0; the deploy
@@ -174,9 +174,10 @@ offered packs (`[Packs] Optional`). When the Voice Menu pack is offered, the zon
 switched on if missing (`voice` in `modules.conf`, and `foundation.voice-menu` added to a
 `[VoiceMenu] Packs` the zone set without it); the module reads the phrase table from the pack.
 
-**The shop, the hill and the bots** (oss-server's `items`, `hill` and `bots` modules) are switched on
-the same way, each only if the deployed oss-server bundles the module (its `zone/conf/modules.conf`,
-shipped with the deploy) and, for the hill and the bots, their pack is offered. Only what is missing is
+**The shop, the hill, the bots and command discovery** (oss-server's `items`, `hill`, `bots` and
+`cmdlist` modules) are switched on the same way, each only if the deployed oss-server bundles the module
+(its `zone/conf/modules.conf`, shipped with the deploy) and, for the hill, the bots and command
+discovery, their pack is offered (`foundation.hill`, `foundation.bots`, `example.zone-commands`). Only what is missing is
 added; every other line stays:
 - **items** (the shop: `?shop`, `?buy`, `?sell`, `?money`): `items` in `modules.conf`; an `[Items]`
   section that `#include`s `conf/items.conf`, oss-server's bundled sample catalogue (written only if the
@@ -191,6 +192,9 @@ added; every other line stays:
   and remove bots); oss-client's `oss-bot`, built in Docker from the same oss-client commit as the page
   (target `~/.cache/oss-linux/client-target`), is installed as `/opt/oss-test-zone/bin/oss-bot`, where
   the module looks by default.
+- **cmdlist** (command discovery, for Zone Commands): `cmdlist` in `modules.conf`, at the end, after
+  `extension` and `cmdman` as the module asks; it has no settings. Offering Zone Commands from an
+  oss-server without the module is refused.
 
 They are checked on a copy in the preflight; the files they change and `oss-bot` are backed up, and a
 rollback puts them back (and removes a catalogue the deploy added).
