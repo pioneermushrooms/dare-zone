@@ -227,6 +227,33 @@ The zone also refuses empty passwords and names ending in a space. If the deploy
 zone fails, the rollback puts the old logins back; other deploys never touch `passwd.conf`. Once open, the zone stays open on later deploys, and
 the page's text says how to log in. Needs an oss-server with `open-zone.sh`.
 
+**The central biller (`--central-biller`):** `deploy/deploy-test-zone.sh --by '<label>'
+--central-biller` (dry run first) moves the zone's logins to the Foundation site's central biller, so
+a site account's pilot name and password log in here, in the browser and in Continuum alike. It also
+links the zone to the site (`wss://$SITE_HOST/link/v1`; `SITE_HOST` defaults to
+subspacefoundation.com), so its sysop can type `?link <code>` from the site's My zones. In the zone:
+`billing_ssc` in place of `auth_file` and `zonelink` in `modules.conf`; `[Billing]` `IP =
+127.0.0.1`, `Port = 1855`, `Password` and `ServerName`, and `[ZoneLink]` `Site` and `Scopes` in
+`global.conf`; and `zonelink_link` and `zonelink_zone` for sysop. Every other line stays as it is.
+Before it changes anything, the installer refuses unless:
+
+- the site service's central biller holds UDP 1855 on this server (`SITE_BILLER_LISTEN`);
+- the zone's own biller password is in `/etc/oss-test-zone.env` (mode 600, as
+  `WORMHOLE_BILLER_PASSWORD`, put there by foundation-ops `scripts/trust-zone-biller.sh`). It is
+  never printed;
+- **every `staff.conf` name is already a pilot name of a confirmed site account**, asked of the site
+  service with `site-service names`. Whoever holds a name on the site *is* that player here, staff
+  rights included, so add the staff names to the right site accounts first.
+
+`passwd.conf` is left alone, so the zone's own logins come back if `modules.conf` and `global.conf`
+are restored from a backup. A failed deploy does that by itself. Once on, it stays on for later
+deploys. The page then tells players to log in with their Foundation account. Not with `--open`.
+
+**After a new biller password** (`trust-zone-biller.sh wormhole --rotate`): deploy with
+`--central-biller` again right away. Only that step writes the password from the env file into
+`global.conf`; a deploy without it keeps the old password there, and the zone stays shut out of the
+biller (no logins) until a `--central-biller` deploy.
+
 **Players:** browser `https://<host>/play/` (desktop Chrome, Edge or Firefox); desktop clients
 `<host>:5400`. On an open zone, players pick a name and a password and play. Otherwise everyone logs in
 with the zone password: `journalctl -u oss-test-zone | grep password=` on the server (the install

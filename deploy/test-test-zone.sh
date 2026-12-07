@@ -835,6 +835,88 @@ expect ok "shop/hill/bots (items hill bots): added items in modules.conf" "a fir
 FZ=$FI/varlib/zone
 check "they are on in the new zone, and oss-bot is beside oss-server" 'grep -qx items "$FZ/conf/modules.conf" && grep -qx hill "$FZ/conf/modules.conf" && grep -qx bots "$FZ/conf/modules.conf" && grep -qx "AttachModules = points_kill items" "$FZ/arenas/(default)/arena.conf" && grep -qx "X = 498" "$FZ/arenas/scf/arena.conf" && grep -qx managebots "$FZ/conf/groupdef.dir/smod" && cmp -s "$FZ/conf/items.conf" "$S/zone/conf/items.conf" && [ "$(cat "$FI/opt/bin/oss-bot")" = bot ]'
 expect ok "zone conf: turned on where missing (every other line kept): items hill bots" "--print-config says what it would turn on" -- "${RIF[@]}" "$FI/stage" --host wormhole.example.org --print-config
+echo "## --central-biller: the site's biller and the zone link"
+expect refused "--central-biller needs an oss-server with billing_ssc and zonelink" "deploy: --central-biller with an oss-server without the modules" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t20 --central-biller --dry-run
+printf '%s\n' '; billing_ssc' >> "$S/zone/conf/modules.conf"; printf '; [ZoneLink]\n; Site = wss://site.example/link/v1\n' >> "$S/zone/conf/global.conf"
+push oss-server "billing_ssc and zonelink" >/dev/null
+DTW=(env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}")
+expect ok "(--central-biller: logins through subspacefoundation.com's biller" "deploy: the dry run says what --central-biller does" -- "${DTW[@]}" --by t20 --central-biller --dry-run
+check "and passes the site to the installer" 'grep -q "remote-install-test-zone.sh <that folder> .*--central-biller subspacefoundation.com" <<<"$LAST_OUT"'
+expect ok "--central-biller site.example.org" "SITE_HOST names another site" -- env SITE_HOST=site.example.org "${DTW[@]}" --by t20 --central-biller --dry-run
+expect refused "--open and --central-biller" "deploy: not with --open" -- "${DT[@]}" --by t20 --central-biller --open --dry-run
+
+CBD=$H/cb; mkdir -p "$CBD"/{opt,varlib,www,units,caddy,root,etc}; cp "$H/Caddyfile.orig" "$CBD/etc/Caddyfile"
+cp -R "$F/stage" "$CBD/stage"; mkdir -p "$CBD/stage/zone/conf"
+printf 'chatnet\nchat\nauth_file\n; billing_ssc\n; zonelink\n' > "$CBD/stage/zone/conf/modules.conf"
+printf '[Packs]\nOptional =\n; [ZoneLink]\n; Site = wss://site.example/link/v1\n' > "$CBD/stage/zone/conf/global.conf"
+mkdir -p "$SRV/proc/888"; printf '0::/system.slice/site-service.service\n' > "$SRV/proc/888/cgroup"
+printf 'WORMHOLE_BILLER_PASSWORD=Zq8-not-a-real-password-x\n' > "$CBD/wormhole.env"; chmod 600 "$CBD/wormhole.env"
+# the site holds Boss; anyone else is free
+printf '#!/bin/bash\nfor n; do if [ "$n" = Boss ]; then echo "taken $n"; else echo "free $n"; fi; done\n' > "$H/names"; chmod +x "$H/names"
+rm -f "$FAKE/state-oss-test-zone" "$FAKE/state-oss-test-zone-gateway"
+RCB=(env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$CBD/opt" VARLIB="$CBD/varlib" WWW="$CBD/www" UNIT_DIR="$CBD/units"
+  CADDYFILE="$CBD/etc/Caddyfile" CADDY_DATA="$CBD/caddy" BACKUP_ROOT="$CBD/root" PROC="$SRV/proc" HEALTH_TRIES=1 HEALTH_SLEEP=0 CERT_WAIT=4
+  ZONE_PING_CMD='echo 0' DARE_PING_CMD='echo 3' GATEWAY_VENV_CMD='mkdir -p "$1/bin"' BILLER_ENV="$CBD/wormhole.env" SITE_NAMES_CMD="$H/names"
+  bash "$REPO/deploy/remote-install-test-zone.sh")
+expect ok "" "a zone to switch (first install, its own logins)" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+CZ=$CBD/varlib/zone/conf
+printf 'chatnet\nchat\nauth_file\nextension\n' > "$CZ/modules.conf"
+printf '[Users]\n' > "$CZ/passwd.conf"; cp "$CZ/passwd.conf" "$H/cb-passwd"
+printf '[GroupPasswords]\nsysop = secretgroup\n\n[(global)]\nBoss = sysop\n' > "$CZ/staff.conf"
+mkdir -p "$CZ/groupdef.dir"; printf '; sysop\ncmd_aa\n' > "$CZ/groupdef.dir/sysop"
+cbsnap() { mkdir -p "$H/$1"; cp "$CZ/global.conf" "$CZ/modules.conf" "$CZ/groupdef.dir/sysop" "$H/$1/"; }
+cbsame() { cmp -s "$CZ/global.conf" "$H/$1/global.conf" && cmp -s "$CZ/modules.conf" "$H/$1/modules.conf" && cmp -s "$CZ/groupdef.dir/sysop" "$H/$1/sysop"; }
+cbsnap cb-before
+nb_cb=$(find "$CBD/root" -maxdepth 1 -name 'backup-test-zone-2*' | wc -l | tr -d ' ')
+cbn() { find "$CBD/root" -maxdepth 1 -name 'backup-test-zone-2*' | wc -l | tr -d ' '; }
+expect ok "logins: the central biller (127.0.0.1:1855, the site service); the zone links to wss://site.example.org/link/v1" "--print-config says what --central-biller does" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org --print-config
+expect refused "--open and --central-biller" "not with --open" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org --open
+expect refused "is not a plain host name" "the site host is checked" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller 'x;y'
+expect refused "nothing listens on UDP 1855" "refused while the site's biller is off" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+echo 999 > "$FAKE/busy-1855"
+expect refused "UDP 1855 is held by pid 999 (something-else.service), not by site-service" "refused when another program holds the port" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+echo 888 > "$FAKE/busy-1855"
+chmod 644 "$CBD/wormhole.env"
+expect refused "is readable by others (mode 644)" "refused with a password file others can read" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+chmod 600 "$CBD/wormhole.env"; mv "$CBD/wormhole.env" "$CBD/wormhole.env.kept"
+expect refused "run foundation-ops scripts/trust-zone-biller.sh for this zone first" "refused with no password file" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+printf 'WORMHOLE_BILLER_PASSWORD=%s\n' "$(printf 'x%.0s' $(seq 32))" > "$CBD/wormhole.env"; chmod 600 "$CBD/wormhole.env"
+expect refused "does not fit the biller protocol" "refused with a password over 31 bytes" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+mv "$CBD/wormhole.env.kept" "$CBD/wormhole.env"
+printf '[GroupPasswords]\nsysop = secretgroup\n\n[(global)]\nBoss = sysop\nHelper = smod\n' > "$CZ/staff.conf"
+expect refused "staff.conf names no confirmed site account holds yet, .*: Helper" "refused while a staff name is free on the site" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+check "and the group password is not taken for a name" '! grep -q "secretgroup\|sysop = " <<<"$LAST_OUT" && ! grep -q "GroupPasswords" <<<"$LAST_OUT"'
+check "every refusal in the preflight: no backup, the zone as it was" '[ "$(cbn)" = "$nb_cb" ] && cbsame cb-before'
+check "and the password never printed" '! grep -q "Zq8-not-a-real" <<<"$LAST_OUT"'
+printf '[GroupPasswords]\nsysop = secretgroup\n\n[(global)]\nBoss = sysop\n' > "$CZ/staff.conf"
+expect ok "central biller: billing_ssc in place of auth_file; zonelink in modules.conf; \[Billing\] IP, Port, Password, ServerName; \[ZoneLink\] Site, Scopes; zonelink_link, zonelink_zone in conf/groupdef.dir/sysop (checked on a copy" "the switch" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+CB_OUT=$LAST_OUT
+check "the password is not in the output" '! grep -q "Zq8-not-a-real" <<<"$CB_OUT"'
+check "billing_ssc where auth_file was, zonelink added, the other modules kept" 'grep -qx billing_ssc "$CZ/modules.conf" && ! grep -qx auth_file "$CZ/modules.conf" && grep -qx zonelink "$CZ/modules.conf" && grep -qx extension "$CZ/modules.conf" && [ "$(grep -nx billing_ssc "$CZ/modules.conf" | cut -d: -f1)" -lt "$(grep -nx extension "$CZ/modules.conf" | cut -d: -f1)" ]'
+check "[Billing] points at the site's biller with the zone's password" 'sed -n "/^\[Billing\]/,/^\[/p" "$CZ/global.conf" | grep -qx "IP = 127.0.0.1" && sed -n "/^\[Billing\]/,/^\[/p" "$CZ/global.conf" | grep -qx "Port = 1855" && grep -qx "Password = Zq8-not-a-real-password-x" "$CZ/global.conf" && grep -qx "ServerName = Wormhole" "$CZ/global.conf"'
+check "[ZoneLink] links to the site" 'grep -qx "Site = wss://site.example.org/link/v1" "$CZ/global.conf" && grep -qx "Scopes = read" "$CZ/global.conf" && grep -qx "Optional = example.alpha 1.0.1, example.big-ship 1.0.0" "$CZ/global.conf" || grep -q "^Optional = " "$CZ/global.conf"'
+check "sysop may link and unlink; its other lines kept" 'grep -qx zonelink_link "$CZ/groupdef.dir/sysop" && grep -qx zonelink_zone "$CZ/groupdef.dir/sysop" && grep -qx cmd_aa "$CZ/groupdef.dir/sysop"'
+check "passwd.conf kept as it was (the way back)" 'cmp -s "$CZ/passwd.conf" "$H/cb-passwd"'
+check "the page tells players to log in with their site account" 'grep -q "Log in with your Foundation name and password. No account yet? Sign up at https://site.example.org/sign-up/" "$CBD/www/play/config.json" && grep -q "logins: the central biller" <<<"$CB_OUT"'
+B=$(cat "$CBD/root/backup-test-zone-latest")
+check "the backup holds the zone's files as they were" 'cmp -s "$B/global.conf" "$H/cb-before/global.conf" && cmp -s "$B/modules.conf" "$H/cb-before/modules.conf" && cmp -s "$B/zone/conf/groupdef.dir/sysop" "$H/cb-before/sysop"'
+cbsnap cb-on
+expect ok "central biller: already on (nothing changed)" "the same switch again changes nothing" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+check "nothing changed" 'cbsame cb-on'
+expect ok "logins: the central biller" "a later deploy without the flag keeps it on" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "and still tells players how to log in" 'grep -q "Sign up at https://site.example.org/sign-up/" "$CBD/www/play/config.json" && cbsame cb-on'
+cp "$H/cb-before/global.conf" "$H/cb-before/modules.conf" "$CZ/"; cp "$H/cb-before/sysop" "$CZ/groupdef.dir/sysop"
+touch "$FAKE/break-oss-test-zone"
+expect refused "rolling back" "a switch whose zone does not come up" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+rm "$FAKE/break-oss-test-zone"
+check "is put back: the zone's own logins again" 'cbsame cb-before && cmp -s "$CZ/passwd.conf" "$H/cb-passwd"'
+printf 'chatnet\nchat\n' > "$CZ/modules.conf"
+expect refused "no single auth_file line" "a zone with no auth_file line is refused" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+cp "$H/cb-before/modules.conf" "$CZ/modules.conf"
+printf 'chatnet\nchat\nauth_file\n' > "$CBD/stage/zone/conf/modules.conf"
+expect refused "this oss-server has no billing_ssc or zonelink module" "an oss-server without the modules" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+rm -f "$FAKE/busy-1855"
+
 # hand-edited markers in the wrong order, a kit with a second site, a listener without a pid: refused, nothing changed
 G=$H/guard; mkdir -p "$G"; cp -R "$F/stage" "$G/stage"; rm -rf "$F/varlib/zone"
 RI=(env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$F/opt" VARLIB="$F/varlib" WWW="$F/www" UNIT_DIR="$F/units"

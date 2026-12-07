@@ -4,6 +4,7 @@
 # folder there and calls this script. Safe to re-run.
 #
 #   remote-install-test-zone.sh <stageDir> --host <name> [--name <zone name>] [--ship-visual "<spec>"]... [--open]
+#       [--central-biller <site host>]
 #   remote-install-test-zone.sh <stageDir> --host <name> --print-config
 #       prints the Caddy block and the units it would install, and changes nothing (any machine)
 #
@@ -72,6 +73,18 @@
 #     config.json served; and the Dare zone still the same process, answering as before.
 #     Otherwise (or on any error from step 2 on) it rolls everything back.
 #
+# --central-biller <site host>: logins go to the Foundation site's central biller (the site service on this
+#     server, UDP $BILLER_PORT on loopback) and the zone links to the site (wss://<site host>/link/v1). In the
+#     zone: billing_ssc in place of auth_file and zonelink in modules.conf; [Billing] IP, Port, Password and
+#     ServerName, and [ZoneLink] Site and Scopes, in global.conf; zonelink_link and zonelink_zone for sysop.
+#     The password is the zone's own on the biller (foundation-ops trust-zone-biller.sh puts it in $BILLER_ENV
+#     as WORMHOLE_BILLER_PASSWORD; it is never printed). Preflight refuses unless: the password is there and fits
+#     the protocol (1-31 bytes, no spaces at either end, no line breaks), the site service holds UDP
+#     $BILLER_PORT, and every staff.conf name is a pilot name of a confirmed site account (whoever owns a
+#     name on the site is that player here, staff rights included). Checked on a copy first, like webstatus.
+#     passwd.conf is kept as it is, so the zone's own logins come back if billing_ssc is swapped back for
+#     auth_file (restore conf/modules.conf and conf/global.conf from a backup). Later deploys keep it on.
+#
 # Never deletes the zone directory. Keeps the 3 newest staging folders (test-zone-deploy-*).
 #
 # Test seams (production defaults): DEPLOY_LOCK_CHECK, OPT, VARLIB, WWW, UNIT_DIR, CADDYFILE, CADDY_DATA,
@@ -82,7 +95,7 @@ set -Eeuo pipefail
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 STAGE=$(cd "$1" && pwd); shift
-HOST="" NAME="Wormhole" PRINT=0 OPEN=0
+HOST="" NAME="Wormhole" PRINT=0 OPEN=0 CB_SITE=""
 VISUALS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -91,6 +104,7 @@ while [ $# -gt 0 ]; do
     --ship-visual) [ $# -ge 2 ] || usage; VISUALS+=("$2"); shift 2 ;;
     --print-config) PRINT=1; shift ;;
     --open) OPEN=1; shift ;;
+    --central-biller) [ $# -ge 2 ] || usage; CB_SITE=$2; shift 2 ;;
     *) echo "unknown option $1" >&2; usage ;;
   esac
 done
@@ -98,6 +112,8 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
 # a plain DNS name, lower case: it goes into the Caddyfile and a unit file
 [[ $HOST =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "--host '$HOST' is not a plain host name"
+[ -z "$CB_SITE" ] || [[ $CB_SITE =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "--central-biller '$CB_SITE' is not a plain host name"
+[ "$OPEN" = 0 ] || [ -z "$CB_SITE" ] || die "--open and --central-biller: a zone on the central biller is not open (its logins are the site's)"
 
 # Only a guarded deploy may install (it holds the deploy lock: deploy/live-guard.sh).
 DEPLOY_LOCK_FILE=${DEPLOY_LOCK_FILE:-/var/lock/foundation-deploy.lock}
@@ -115,6 +131,11 @@ CADDY_DATA=${CADDY_DATA:-/var/lib/caddy}
 BACKUP_ROOT=${BACKUP_ROOT:-/root}
 ZONE_USER=${ZONE_USER:-oss-test-zone}
 PROC=${PROC:-/proc}
+BILLER_ENV=${BILLER_ENV:-/etc/oss-test-zone.env}   # WORMHOLE_BILLER_PASSWORD, from foundation-ops trust-zone-biller.sh
+BILLER_PORT=${BILLER_PORT:-1855}                    # the site service's SITE_BILLER_LISTEN (127.0.0.1)
+SITE_UNIT=${SITE_UNIT:-site-service}
+SITE_DIR=${SITE_DIR:-/srv/site-service}
+SITE_ENV=${SITE_ENV:-/etc/site-service.env}
 HEALTH_TRIES=${HEALTH_TRIES:-30}
 HEALTH_SLEEP=${HEALTH_SLEEP:-2}
 CERT_WAIT=${CERT_WAIT:-120}
@@ -133,6 +154,143 @@ arena_replacing() {
   local f out=()
   for f in "$STAGE/arenas/$1"/*; do if [ -e "$VARLIB/zone/arenas/$1/$(basename "$f")" ]; then out+=("$(basename "$f")"); fi; done
   if [ ${#out[@]} -gt 0 ]; then printf '%s\n' "${out[@]}" | paste -sd, - | sed 's/,/, /g'; fi
+}
+
+# biller_conf <zone dir> <out dir>: writes conf/global.conf, conf/modules.conf and conf/groupdef.dir/sysop with the
+# central biller and the zone link on into <out dir> (only what differs changes) and says what it did, never the
+# password, which it reads from CB_PASSWORD in its environment. Exit 3: refused; the reason is on stderr.
+biller_conf() {
+  python3 - "$1" "$2" "$BILLER_PORT" "wss://$CB_SITE/link/v1" "$NAME" <<'PY'
+import os, re, sys
+src, out, port, site, name = sys.argv[1:6]
+pw = os.environ.get("CB_PASSWORD", "")
+def refuse(msg):
+    print(msg, file=sys.stderr); sys.exit(3)
+def read(rel, need=True):
+    path = os.path.join(src, rel)
+    if not os.path.isfile(path):
+        if need:
+            refuse(f"the zone has no {rel}")
+        return None
+    with open(path, encoding="latin-1", newline="") as f:
+        return f.read()
+def write(rel, text):
+    path = os.path.join(out, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="latin-1", newline="") as f:
+        f.write(text)
+done = []
+# modules.conf: billing_ssc where auth_file was (the biller is then the zone's password check), and zonelink
+m = read("conf/modules.conf").split("\n")
+active = [l.strip() for l in m if l.strip() and l.strip()[0] not in ";#"]
+if "billing_ssc" not in active:
+    at = [i for i, l in enumerate(m) if l.strip() == "auth_file"]
+    if len(at) != 1:
+        refuse("conf/modules.conf has no single auth_file line to put billing_ssc in place of; set it by hand first")
+    m[at[0]] = "billing_ssc"
+    m[at[0]:at[0]] = [";; remote-install-test-zone.sh --central-biller: the site's biller checks passwords (was auth_file)"]
+    done.append("billing_ssc in place of auth_file")
+if "zonelink" not in active:
+    while m and m[-1] == "":
+        m.pop()
+    m += ["", ";; remote-install-test-zone.sh --central-biller: the link to the site (My zones)", "zonelink", ""]
+    done.append("zonelink in modules.conf")
+# global.conf: set keys in [Billing] and [ZoneLink] (other keys there kept)
+g = read("conf/global.conf").split("\n")
+def set_keys(section, want, secret=()):
+    global g
+    start = end = None
+    sec = None
+    for i, line in enumerate(g):
+        mm = re.match(r"^\s*\[\s*([^\]]*?)\s*\]", line)
+        if mm:
+            if sec == section and end is None:
+                end = i
+            sec = mm.group(1).strip().lower()
+            if sec == section and start is None:
+                start = i
+    if start is not None and end is None:
+        end = len(g)
+    if start is None:
+        while g and g[-1] == "":
+            g.pop()
+        g += ["", "[ZoneLink]" if section == "zonelink" else f"[{section.title()}]", ";; remote-install-test-zone.sh --central-biller", ""]
+        start, end = len(g) - 3, len(g) - 1
+    changed = []
+    for key, value in want:
+        hit = None
+        for i in range(start + 1, end):
+            t = g[i].strip()
+            if t and t[0] not in ";#" and "=" in t and t.split("=", 1)[0].strip().lower() == key.lower():
+                hit = i
+                break
+        line = f"{key} = {value}"
+        if hit is None:
+            at = end
+            while at > start + 1 and g[at - 1].strip() == "":
+                at -= 1
+            g[at:at] = [line]
+            end += 1
+            changed.append(key)
+        elif g[hit].strip() != line:
+            g[hit] = line
+            changed.append(key)
+    return changed
+c = set_keys("billing", [("IP", "127.0.0.1"), ("Port", port), ("Password", pw), ("ServerName", name)])
+if c:
+    done.append("[Billing] " + ", ".join(c))
+c = set_keys("zonelink", [("Site", site), ("Scopes", "read")])
+if c:
+    done.append("[ZoneLink] " + ", ".join(c))
+# sysop may link the zone and unlink it
+rel = "conf/groupdef.dir/sysop"
+sysop = read(rel, need=False)
+lines = [] if sysop is None else sysop.rstrip("\n").split("\n")
+add = [cap for cap in ("zonelink_link", "zonelink_zone") if not any(l.strip() == cap for l in lines)]
+if add:
+    lines += ["; link the zone to the site (remote-install-test-zone.sh --central-biller)"] + add
+    done.append(f"{', '.join(add)} in {rel}")
+write("conf/modules.conf", "\n".join(m))
+if g and g[-1] != "":
+    g.append("")
+write("conf/global.conf", "\n".join(g))
+write(rel, "\n".join(lines) + "\n")
+print("central biller: " + ("; ".join(done) if done else "already on (nothing changed)"))
+PY
+}
+# biller_password: WORMHOLE_BILLER_PASSWORD from $BILLER_ENV on stdout, or refuses (exit 3) with the reason on stderr
+biller_password() {
+  python3 - "$BILLER_ENV" <<'PY'
+import os, stat, sys
+path = sys.argv[1]
+def refuse(msg):
+    print(msg, file=sys.stderr); sys.exit(3)
+if not os.path.isfile(path):
+    refuse(f"{path} is missing: run foundation-ops scripts/trust-zone-biller.sh for this zone first")
+st = os.stat(path)
+if st.st_mode & 0o077:
+    refuse(f"{path} is readable by others (mode {stat.S_IMODE(st.st_mode):o}); it must be 600")
+vals = [l[len("WORMHOLE_BILLER_PASSWORD="):] for l in open(path, encoding="latin-1").read().split("\n") if l.startswith("WORMHOLE_BILLER_PASSWORD=")]
+pw = vals[-1] if vals else ""
+if not pw:
+    refuse(f"{path} has no WORMHOLE_BILLER_PASSWORD: run foundation-ops scripts/trust-zone-biller.sh for this zone first")
+if pw != pw.strip() or len(pw.encode("latin-1", "replace")) > 31 or "\0" in pw or "\r" in pw:
+    refuse(f"WORMHOLE_BILLER_PASSWORD in {path} does not fit the biller protocol (1-31 bytes, no spaces at either end)")
+sys.stdout.write(pw)
+PY
+}
+# staff_names <staff.conf>: the player names it gives a group, one per line ([GroupPasswords] is not names)
+staff_names() {
+  [ -f "$1" ] || return 0
+  awk '/^[ \t]*\[/ { s = $0; gsub(/^[ \t]*\[[ \t]*|[ \t]*\].*$/, "", s); sec = tolower(s); next }
+    /^[ \t]*[;#]/ || !/=/ || sec == "grouppasswords" { next }
+    { k = $0; sub(/[ \t]*=.*$/, "", k); sub(/^[ \t]+/, "", k); if (k != "") print k }' "$1" | sort -u
+}
+# site_names <name>...: asks the site service, as its user with its settings, which pilot names are taken
+# ("taken <name>" / "free <name>" per line). SITE_NAMES_CMD replaces it in tests.
+site_names() {
+  if [ -n "${SITE_NAMES_CMD:-}" ]; then bash -c "$SITE_NAMES_CMD"' "$@"' _ "$@"; return; fi
+  runuser -u "$SITE_UNIT" -- bash -c 'set -a; . "$1"; set +a; shift; exec "$0" names "$@"' "$SITE_DIR/site-service" "$SITE_ENV" "$@"
 }
 
 # ---- what it installs (also printed by --print-config, and so by the deploy's --dry-run) --
@@ -311,7 +469,7 @@ if staged_pack "$CMDLIST_PACK"; then
 fi
 has_feature() { case " ${FEATURES[*]:-} " in *" $1 "*) return 0 ;; esac; return 1; }
 # the zone files the step reads (relative to the zone), besides conf/global.conf and conf/modules.conf
-FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod)
+FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop)
 # features_conf <zone dir> <out dir>: writes each zone file the step changes (or creates), at its path relative to
 # the zone, into <out dir>, and says what it added. Exit 3: refused; the reason is on stderr.
 features_conf() {
@@ -493,6 +651,12 @@ if [ "$PRINT" = 1 ]; then
     echo "---- zone conf: this oss-server bundles none of items, hill, bots, cmdlist; their settings are left alone"
   fi
   if [ -n "$FEATURE_ERR" ]; then echo "---- WOULD REFUSE: $FEATURE_ERR"; fi
+  if [ -n "$CB_SITE" ]; then
+    echo "---- logins: the central biller (127.0.0.1:$BILLER_PORT, the site service); the zone links to wss://$CB_SITE/link/v1"
+    echo "     billing_ssc in place of auth_file and zonelink in modules.conf; [Billing] IP, Port, Password (from"
+    echo "     $BILLER_ENV), ServerName; [ZoneLink] Site, Scopes; zonelink_link and zonelink_zone for sysop."
+    echo "     Refused unless every staff.conf name is a confirmed site account's pilot name. passwd.conf is kept."
+  fi
   if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
     for a in "${STAGED_ARENAS[@]}"; do
       echo "---- arena $a: $(arena_files "$a") into the zone's arenas/$a/ (its other files kept)"
@@ -730,6 +894,40 @@ if [ ${#FEATURES[@]} -gt 0 ] && [ "$FIRST" = 0 ]; then
   rm -rf "$FEAT_TRY"
 fi
 
+if [ -n "$CB_SITE" ]; then
+  grep -q 'billing_ssc' "$STAGE/zone/conf/modules.conf" 2>/dev/null && grep -q '^\(; \)\{0,1\}\[ZoneLink\]' "$STAGE/zone/conf/global.conf" 2>/dev/null ||
+    die "--central-biller: this oss-server has no billing_ssc or zonelink module (its bundled zone names neither); nothing was changed"
+  rc=0; CB_PASSWORD=$(biller_password) || rc=$?; export CB_PASSWORD
+  [ "$rc" = 0 ] || die "--central-biller: refused (see above); nothing was changed"
+  holders=$(port_holders udp "$BILLER_PORT")
+  [ -n "$holders" ] || die "--central-biller: nothing listens on UDP $BILLER_PORT; the site service's central biller must be on (SITE_BILLER_LISTEN=127.0.0.1:$BILLER_PORT) first"
+  for pid in $holders; do
+    [ "$(cgroup_unit "$pid")" = "$SITE_UNIT.service" ] || die "--central-biller: UDP $BILLER_PORT is held by pid $pid ($(cgroup_unit "$pid")), not by $SITE_UNIT"
+  done
+  echo "central biller: $SITE_UNIT holds UDP $BILLER_PORT; the zone's biller password is set ($BILLER_ENV)"
+  # whoever owns a staff name on the site is that player here: each must be taken already (by the right person)
+  mapfile -t STAFF < <(staff_names "$VARLIB/zone/conf/staff.conf")
+  if [ ${#STAFF[@]} -gt 0 ]; then
+    said=$(site_names "${STAFF[@]}") || die "--central-biller: the site service could not say which names are taken; nothing was changed"
+    free=()
+    for n in "${STAFF[@]}"; do grep -qxF "taken $n" <<<"$said" || free+=("$n"); done
+    [ ${#free[@]} -eq 0 ] || die "--central-biller: staff.conf names no confirmed site account holds yet, which anyone could sign up with and so get their staff rights here: ${free[*]}. Add each as a pilot name on the staff member's site account first (or take it out of staff.conf); nothing was changed"
+    echo "central biller: staff names held on the site: ${STAFF[*]}"
+  else
+    echo "central biller: staff.conf names nobody"
+  fi
+  if [ "$FIRST" = 0 ]; then
+    CB_TRY=$(mktemp -d)
+    for f in conf/global.conf conf/modules.conf conf/groupdef.dir/sysop; do
+      if [ -f "$VARLIB/zone/$f" ]; then mkdir -p "$(dirname "$CB_TRY/zone/$f")"; cp -a "$VARLIB/zone/$f" "$CB_TRY/zone/$f"; fi
+    done
+    rc=0; CB_PASSWORD=$CB_PASSWORD biller_conf "$CB_TRY/zone" "$CB_TRY/out" > "$CB_TRY/said" || rc=$?
+    [ "$rc" = 0 ] || { rm -rf "$CB_TRY"; die "--central-biller: refused (see above); nothing was changed"; }
+    echo "$(cat "$CB_TRY/said") (checked on a copy; applied in step 2)"
+    rm -rf "$CB_TRY"
+  fi
+fi
+
 # ---- 1. backup ----------------------------------------------------------------------------
 step "backup to $BACKUP"
 mkdir -p "$BACKUP"
@@ -837,6 +1035,13 @@ if [ ${#FEATURES[@]} -gt 0 ]; then
   apply_zone_out "$feat_out"
   rm -rf "$feat_out"
 fi
+if [ -n "$CB_SITE" ]; then
+  # the same edit the preflight checked on a copy (on a first install, on the zone prepare-zone.sh just wrote)
+  cb_out=$(mktemp -d)
+  CB_PASSWORD=$CB_PASSWORD biller_conf "$VARLIB/zone" "$cb_out"
+  apply_zone_out "$cb_out"
+  rm -rf "$cb_out"
+fi
 if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
   ARENAS_INSTALLING=1
   for a in "${STAGED_ARENAS[@]}"; do
@@ -847,17 +1052,24 @@ if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
 fi
 chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"
 LOGINS="zone password"
-if [ -f "$KIT/open-zone.sh" ] && bash "$KIT/open-zone.sh" --check "$VARLIB/zone" >/dev/null 2>&1; then LOGINS=open; fi
+if grep -qx 'billing_ssc' "$VARLIB/zone/conf/modules.conf" 2>/dev/null; then LOGINS="central biller"
+elif [ -f "$KIT/open-zone.sh" ] && bash "$KIT/open-zone.sh" --check "$VARLIB/zone" >/dev/null 2>&1; then LOGINS=open; fi
 echo "logins: $LOGINS"
 
 # ---- 3. page and gateway files ------------------------------------------------------------
 step "page ($WWW/play) and gateway files ($OPT/gateway)"
-if [ "$LOGINS" = open ]; then
+BLURB=""
+[ "$LOGINS" != open ] || BLURB=$OPEN_BLURB
+if [ "$LOGINS" = "central biller" ]; then
+  site=${CB_SITE:-$(sed -n 's#^Site = wss://\([^/]*\)/.*#\1#p' "$VARLIB/zone/conf/global.conf" | head -1)}
+  BLURB="Log in with your Foundation name and password. No account yet? Sign up at https://$site/sign-up/ and come back."
+fi
+if [ -n "$BLURB" ]; then
   python3 -c 'import json, sys
 p, blurb = sys.argv[1:3]
 c = json.load(open(p)); c["blurb"] = blurb
-open(p, "w").write(json.dumps(c, indent=2) + "\n")' "$STAGE/play/config.json" "$OPEN_BLURB"
-  echo "config.json blurb: $OPEN_BLURB"
+open(p, "w").write(json.dumps(c, indent=2) + "\n")' "$STAGE/play/config.json" "$BLURB"
+  echo "config.json blurb: $BLURB"
 fi
 install -d -m 0755 "$WWW"
 rm -rf "$WWW/play.new" "$WWW/play.old"
@@ -938,7 +1150,9 @@ if [ "$dare_pid_now" != "$DARE_PID" ] || { [ "$DARE_PING" != unknown ] && [ "$(d
   rollback "the Dare zone changed"
 fi
 echo "Dare zone untouched: $DARE_UNIT pid $dare_pid_now, pings $(dare_ping)"
-if [ "$LOGINS" = open ]; then
+if [ "$LOGINS" = "central biller" ]; then
+  echo "logins: the central biller (site accounts' pilot names and passwords); link the zone from My zones with ?link <code>"
+elif [ "$LOGINS" = open ]; then
   echo "logins: open (a new name logs in with any password and keeps it; listed names keep their own)"
 elif [ "$FIRST" = 1 ]; then
   echo "the zone password: journalctl -u $UNIT | grep password=  (players log in with any name and it)"
