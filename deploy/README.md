@@ -196,7 +196,7 @@ deploy refuses an arena in both places, a name other than lower-case letters, di
 `_`, an arena without `arena.conf`, an `arena.conf` whose `Map =` file is not beside it, local
 changes in `deploy/test-zone/arenas`, and uncommitted changes in an extra folder that is in git.
 The install backs up the arenas it replaces and a rollback puts them back. Wormhole's `race`
-arena is one such extra arena: `deploy/test-zone/arenas/README.md` describes it.
+arena (the Witch Doom race map by ZiGNoTZaG) is `deploy/test-zone/arenas/race/`.
 
 **Open the zone (`--open`):** `deploy/deploy-test-zone.sh --by '<label>' --open` (dry run first)
 makes it a zone anyone can join: no zone password; any new name logs in, and the password it first
