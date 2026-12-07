@@ -78,6 +78,12 @@ sys.exit(subprocess.call(sys.argv[2:]))' "$f" "$@"
 EOF
 if command -v sha256sum >/dev/null; then ln -s "$(command -v sha256sum)" "$H/stubs/sha256sum"
 else printf '#!/bin/bash\nexec shasum -a 256 "$@"\n' > "$H/stubs/sha256sum"; fi
+# date: the real one, unless $FAKE/date-epoch holds a time to stay at (two deploys in the same second)
+cat > "$H/stubs/date" <<'S'
+#!/bin/bash
+[ -f "$FAKE/date-epoch" ] || { PATH=${PATH#*/stubs:} exec date "$@"; }
+exec python3 -c 'import sys, time; f = [a for a in sys.argv[2:] if a.startswith("+")]; print(time.strftime(f[0][1:] if f else "%c", time.gmtime(int(sys.argv[1]))))' "$(cat "$FAKE/date-epoch")" "$@"
+S
 chmod +x "$H/stubs/"*
 SRVENV="PATH=$H/stubs:\$PATH TMPDIR=$H/srvtmp DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock HUB=$SRV/www/hub SITE=$SRV/www/foundation \
 CADDYFILE=$SRV/etc/Caddyfile BACKUP_ROOT=$SRV/root SITE_HOST=$HOSTLINE HUB_URL=$HOSTLINE HUB_RESOLVE=subspacefoundation.com:$PORT:127.0.0.1"
@@ -232,6 +238,8 @@ cp "$SRV/etc/Caddyfile" "$H/Caddyfile.errs"
 expect refused "already has a handle_errors" "a site block with its own handle_errors" -- "${DH[@]}" --by t4 "$WEB6"
 check "nothing changed" 'cmp -s "$SRV/etc/Caddyfile" "$H/Caddyfile.errs" && [ "$(get /)" = "<h1>Hub v3</h1>" ]'
 cp "$H/Caddyfile.v3" "$SRV/etc/Caddyfile"
+# this deploy and the next one (refused, rolled back) start in the same second: each needs a backup of its own
+date -u +%s > "$FAKE/date-epoch"
 expect ok "keeps everything live" "and the deploy goes through once it is gone" -- "${DH[@]}" --by t5 "$WEB6"
 check "/ is v4's Hub" '[ "$(get /)" = "<h1>Hub v4</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
 
@@ -249,6 +257,7 @@ cp "$SRV/etc/Caddyfile" "$H/Caddyfile.deferred"; cp -R "$SRV/www/hub" "$H/hub.v4
 echo '<h1>Hub v7</h1>' > "$X/index.html"; WEB7=$(push website "hub v7")
 expect refused "route check failed: /:CSP=" "the Hub's pages would go out without the Hub's CSP" -- "${DH[@]}" --by t6 "$WEB7"
 check "the Caddyfile and the Hub are as before" 'cmp -s "$SRV/etc/Caddyfile" "$H/Caddyfile.deferred" && diff -r "$SRV/www/hub" "$H/hub.v4" >/dev/null && [ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB6" ]'
+rm "$FAKE/date-epoch"
 
 echo
 if [ "$fail" = 0 ]; then echo "all $n cases passed"; else echo "FAILED"; fi
