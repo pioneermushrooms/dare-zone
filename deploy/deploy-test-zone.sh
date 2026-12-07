@@ -37,7 +37,9 @@
 #                    "voice-menu bots": the real Voice Menu pack foundation.voice-menu, and the Bots pack
 #                    foundation.bots; the example voice-menu is not offered beside the real one, so
 #                    players don't get two voice menus)
-#                    All the packs offered must fit one CAPS_ACK datagram (about 7 packs; checked)
+#                    With an oss-server that grants pack_list, up to TEST_ZONE_PACK_LIST_MAX packs (default 64;
+#                    older clients get the first that fit one CAPS_ACK, reported); with an older oss-server, all
+#                    the packs offered must fit one CAPS_ACK datagram (about 7 packs; checked)
 #   TEST_ZONE_EXTRA_ARENAS  another folder of arenas (default: none), installed
 #                    beside the ones in deploy/test-zone/arenas/ (see the README there). Each <name>/ in
 #                    either is an arena: its top-level files (arena.conf, its map; not *.md) go to the
@@ -53,8 +55,9 @@
 # (oss-server and oss-client: test on Linux and Windows, docs, deny; oss-client also wasm; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
 # a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a shipped pack (packs/<p>.zip)
 # that is not its source packs/<p>/ (manifest.toml the same, every file the hash its [files] lists, nothing else);
-# the example voice-menu and the shipped one offered together; more packs than one CAPS_ACK datagram holds (the
-# server would quietly leave the last ones out); foundation.hill or foundation.bots offered by an oss-server without
+# the example voice-menu and the shipped one offered together; with an oss-server without pack_list, more packs than
+# one CAPS_ACK datagram holds (the server would quietly leave the last ones out), and with one, more than
+# TEST_ZONE_PACK_LIST_MAX packs or a pack id too long for a PACK_LIST frame; foundation.hill or foundation.bots offered by an oss-server without
 # that module; a deploy that drops
 # live commits (server, client or look) or overwrites files changed by hand; a page whose build.json does not
 # name the clean client commit; a deploy while another one runs (the same server lock as the Dare deploys).
@@ -93,7 +96,10 @@ CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu bots}
 # ship_visual 2, compress 3, max_datagram 4, position_rate 3, commands 2) + 1 pack_count, then per pack 1 + the
 # pack id + 6 version + 32 SHA-256 + 1 required + 2 pack_idx. Seven packs with ids of 15-21 letters come to 444;
 # an eighth never fits. Over the limit, the server drops packs from the end of the list without saying so to players.
+# That limit is for an oss-server without pack_list; with it, the deploy allows up to PACK_LIST_MAX packs.
 CAPS_ACK_LIMIT=480 CAPS_ACK_FIXED=27 CAPS_ACK_PER_PACK=42
+PACK_LIST_EMPTY=11 PACK_LIST_MAX=${TEST_ZONE_PACK_LIST_MAX:-64}
+PACK_LIST_SRC=crates/oss-server/src/modules/extension.rs PACK_LIST_GRANT='grant_pack_list = caps.caps.pack_list'
 EXTRA_ARENAS=${TEST_ZONE_EXTRA_ARENAS:-}
 PLAY_DIR=${TEST_ZONE_PLAY_DIR:-/var/www/oss-test-zone/play}
 RECORD=$PLAY_DIR/DEPLOYED.json
@@ -165,6 +171,7 @@ advisory_ci() {
 }
 guard_need_by
 [[ $TZ_HOST =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || guard_die "--host '$TZ_HOST' is not a plain host name"
+[[ $PACK_LIST_MAX =~ ^[1-9][0-9]{0,3}$ ]] || { guard_die "TEST_ZONE_PACK_LIST_MAX='$PACK_LIST_MAX' is not a number from 1 to 9999"; PACK_LIST_MAX=64; }
 case $TZ_NAME in *[\;\[\]\\]* | '') guard_die "--name: not empty, and no ; [ ] or \\" ;; esac
 [ -f "$SERVER/deploy/test-zone/prepare-zone.sh" ] || { echo "DEPLOY REFUSED: $SERVER is not an oss-server checkout with deploy/test-zone" >&2; exit 1; }
 [ -d "$CLIENT/examples" ] && [ -f "$CLIENT/web/build.sh" ] || { echo "DEPLOY REFUSED: $CLIENT is not an oss-client checkout with examples/ and web/build.sh" >&2; exit 1; }
@@ -293,10 +300,44 @@ for zip in "$STAGE/packs/"*.zip; do
   id=$(unzip -p "$zip" manifest.toml 2>/dev/null | sed -n 's/^pack_id = "\([a-z0-9._-]*\)"$/\1/p' || true)
   [ -n "$id" ] && staged_ids+=("$id")
 done
-caps_ack=$CAPS_ACK_FIXED
-for id in ${staged_ids[@]+"${staged_ids[@]}"}; do caps_ack=$((caps_ack + CAPS_ACK_PER_PACK + ${#id})); done
-if [ "$caps_ack" -gt "$CAPS_ACK_LIMIT" ]; then
-  guard_die "${#staged_ids[@]} packs offered: their CAPS_ACK is $caps_ack bytes, over the $CAPS_ACK_LIMIT one datagram holds, so the zone would quietly leave the last ones out. Offer fewer (TEST_ZONE_PACKS, TEST_ZONE_CLIENT_PACKS)"
+# an oss-server with pack_list (extension-packet 0.8.0; oss-server's extension module grants it to every client
+# that offers it) sends the whole list in PACK_LIST frames after a CAPS_ACK that lists none, so the 480 bytes only
+# bound what an older client gets: the first packs that fit, required first (the zone offers them all as
+# Optional, in the order staged here, which is the order [Packs] Optional lists them)
+PACK_LIST=0
+if git -C "$SERVER" show "HEAD:$PACK_LIST_SRC" 2>/dev/null | grep -q "$PACK_LIST_GRANT"; then PACK_LIST=1; fi
+caps_ack=$CAPS_ACK_FIXED old_fit=0 old_ids=()
+for id in ${staged_ids[@]+"${staged_ids[@]}"}; do
+  caps_ack=$((caps_ack + CAPS_ACK_PER_PACK + ${#id}))
+  if [ "$caps_ack" -le "$CAPS_ACK_LIMIT" ]; then old_fit=$((old_fit + 1)); old_ids+=("$id"); fi
+done
+if [ "$PACK_LIST" = 1 ]; then
+  # PACK_LIST frames: 8 header + 2 total + 1 count, then the same entries as CAPS_ACK, as many as fit in one
+  # datagram (480 bytes before max_datagram is granted), at most 255 a frame; the server sends them reliably
+  frames=0 size=0 count=0 bad=""
+  for id in ${staged_ids[@]+"${staged_ids[@]}"}; do
+    n=$((CAPS_ACK_PER_PACK + ${#id}))
+    if [ $((PACK_LIST_EMPTY + n)) -gt "$CAPS_ACK_LIMIT" ]; then bad="$bad $id"; continue; fi
+    if [ "$frames" = 0 ] || [ $((size + n)) -gt "$CAPS_ACK_LIMIT" ] || [ "$count" -ge 255 ]; then
+      frames=$((frames + 1)) size=$PACK_LIST_EMPTY count=0
+    fi
+    size=$((size + n)) count=$((count + 1))
+  done
+  [ "$frames" -gt 0 ] || frames=1
+  if [ -n "$bad" ]; then
+    guard_die "pack ids too long for one PACK_LIST frame:$bad"
+  elif [ "${#staged_ids[@]}" -gt "$PACK_LIST_MAX" ]; then
+    guard_die "${#staged_ids[@]} packs offered, over the $PACK_LIST_MAX this deploy allows (PACK_LIST_MAX: every client is sent the list, and fetches each pack it wants). Offer fewer (TEST_ZONE_PACKS, TEST_ZONE_CLIENT_PACKS)"
+  else
+    echo "PACK_LIST (oss-server grants pack_list): all ${#staged_ids[@]} packs, in $frames frame(s) of at most $CAPS_ACK_LIMIT bytes (limit $PACK_LIST_MAX packs)"
+  fi
+  if [ "$old_fit" -lt "${#staged_ids[@]}" ]; then
+    echo "older clients (no pack_list): the first $old_fit of ${#staged_ids[@]} packs fit their CAPS_ACK (${old_ids[*]:-none}); the rest are left out for them"
+  else
+    echo "older clients (no pack_list): all ${#staged_ids[@]} packs fit their CAPS_ACK ($caps_ack of $CAPS_ACK_LIMIT bytes)"
+  fi
+elif [ "$caps_ack" -gt "$CAPS_ACK_LIMIT" ]; then
+  guard_die "${#staged_ids[@]} packs offered: their CAPS_ACK is $caps_ack bytes, over the $CAPS_ACK_LIMIT one datagram holds, so the zone would quietly leave the last ones out (this oss-server has no pack_list). Offer fewer (TEST_ZONE_PACKS, TEST_ZONE_CLIENT_PACKS)"
 else
   echo "CAPS_ACK with these ${#staged_ids[@]} packs: $caps_ack of $CAPS_ACK_LIMIT bytes"
 fi

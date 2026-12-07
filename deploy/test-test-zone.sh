@@ -633,6 +633,24 @@ expect refused "WOULD REFUSE: 8 packs offered: their CAPS_ACK is 484 bytes, over
 expect refused "8 packs offered: their CAPS_ACK is 484 bytes" "a deploy of eight packs is refused" -- "${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha big-ship time-trial hill c1 c2}" --by t11
 check "before anything was built or changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/bot-core" ]'
 
+echo "## an oss-server with pack_list: the whole list in PACK_LIST frames"
+mkzip c3 example.c3 1.0.0; mkzip c4 example.c4 1.0.0; mkzip c5 example.c5 1.0.0; mkzip c6 example.c6 1.0.0; readme
+push oss-client "four more examples" >/dev/null
+TWELVE="TEST_ZONE_PACKS=alpha big-ship time-trial hill c1 c2 c3 c4 c5 c6"
+expect refused "WOULD REFUSE: 12 packs offered: their CAPS_ACK is 692 bytes, .*(this oss-server has no pack_list)" "an oss-server without pack_list: twelve packs are refused" -- "${DTF[@]/#TEST_ZONE_PACKS=*/$TWELVE}" --by t11 --dry-run
+mkdir -p "$S/crates/oss-server/src/modules"
+printf 'fn caps_ack() {\n    let grant_pack_list = caps.caps.pack_list;\n}\n' > "$S/crates/oss-server/src/modules/extension.rs"
+push oss-server "extension grants pack_list" >/dev/null
+expect ok "PACK_LIST (oss-server grants pack_list): all 12 packs, in 2 frame(s) of at most 480 bytes (limit 64 packs)" "dry run: twelve packs with pack_list" -- "${DTF[@]/#TEST_ZONE_PACKS=*/$TWELVE}" --by t11 --dry-run
+check "it says what older clients get: the first eight, in the order the zone lists them" 'grep -q "older clients (no pack_list): the first 8 of 12 packs fit their CAPS_ACK (example.alpha example.big-ship foundation.bots example.c1 example.c2 example.c3 example.c4 example.c5); the rest are left out for them" <<<"$LAST_OUT"'
+check "no 480-byte refusal" '! grep -q "REFUSE" <<<"$LAST_OUT"'
+expect ok "older clients (no pack_list): all 6 packs fit their CAPS_ACK (380 of 480 bytes)" "six packs: older clients get them all" -- "${DTF[@]}" --by t11 --dry-run
+check "in one frame" 'grep -q "PACK_LIST (oss-server grants pack_list): all 6 packs, in 1 frame(s)" <<<"$LAST_OUT"'
+expect refused "12 packs offered, over the 10 this deploy allows" "a deploy over TEST_ZONE_PACK_LIST_MAX is refused" -- env TEST_ZONE_PACK_LIST_MAX=10 "${DTF[@]/#TEST_ZONE_PACKS=*/$TWELVE}" --by t11
+expect refused "WOULD REFUSE: TEST_ZONE_PACK_LIST_MAX='lots' is not a number" "a TEST_ZONE_PACK_LIST_MAX that is not a number" -- env TEST_ZONE_PACK_LIST_MAX=lots "${DTF[@]}" --by t11 --dry-run
+check "before anything was built or changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/bot-core" ]'
+git -C "$S" rm -rq crates/oss-server; push oss-server "no pack_list again" >/dev/null
+
 echo "## refusals for the shop, the hill and the bots"
 printf 'chatnet\nchat\nitems\nvoice\n' > "$S/zone/conf/modules.conf"; push oss-server "no hill or bots module" >/dev/null
 expect refused "WOULD REFUSE: foundation.hill is offered, but oss-server .* has no hill module" "dry run: the hill pack on an oss-server without the module" -- "${DTF[@]}" --by t11 --dry-run
