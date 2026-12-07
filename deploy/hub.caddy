@@ -8,7 +8,10 @@
 # commit whose snippet has a different Content-Security-Policy). Its pages load nothing from other
 # origins; the home page's search is a GET form to /packs/; its hero is a video from /static/hero/
 # (media-src); the creator offers a blob: download.
-@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/*
+# The account pages (/sign-up/, /sign-in/, /settings/) are the Hub's too: their forms call the site
+# service under /api/ on this origin (CSP connect-src 'self'). /account/* stays the zone plugin's.
+# /download/ (the client and server downloads) is the Hub's as well; it links to GitHub releases.
+@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/* /sign-up /sign-up/* /sign-in /sign-in/* /settings /settings/* /download /download/*
 handle @hub {
 	root * @HUB_ROOT@
 	encode zstd gzip
