@@ -32,10 +32,19 @@
 #                    it must be clean and the pushed tip of main, like oss-server and oss-client
 #
 #   TEST_ZONE_PACKS  the example packs offered (folders of oss-client examples/; default
-#                    "arena-clock chimes big-ship kill-streak lighting")
+#                    "time-trial hill big-ship lighting arena-clock")
 #   TEST_ZONE_CLIENT_PACKS  the packs oss-client ships, offered too (zips in oss-client packs/; default
-#                    "voice-menu", the real Voice Menu pack foundation.voice-menu; the example voice-menu
-#                    is not offered beside it, so players don't get two voice menus)
+#                    "voice-menu bots": the real Voice Menu pack foundation.voice-menu, and the Bots pack
+#                    foundation.bots; the example voice-menu is not offered beside the real one, so
+#                    players don't get two voice menus)
+#                    All the packs offered must fit one CAPS_ACK datagram (about 7 packs; checked)
+#   TEST_ZONE_EXTRA_ARENAS  another folder of arenas (default: none), installed
+#                    beside the ones in deploy/test-zone/arenas/ (see the README there). Each <name>/ in
+#                    either is an arena: its top-level files (arena.conf, its map; not *.md) go to the
+#                    zone's arenas/<name>/; subfolders are not installed. An arena the zone already has
+#                    is replaced file by file, and the install says which files and where it backed them up. An arena in both, a name that is not
+#                    lower-case letters, digits, - and _, no arena.conf, or an arena.conf whose Map is
+#                    not beside it is refused, and so are uncommitted changes when the folder is in git.
 #   DEPLOY_HOST      ssh target (default root@5.161.238.245)
 #
 # Refuses: a checkout that is not clean and the pushed tip of main (oss-server, oss-client, and the dare-zone
@@ -44,14 +53,19 @@
 # (oss-server and oss-client: test on Linux and Windows, docs, deny; oss-client also wasm; macOS is reported but not required while GitHub's macOS runners keep cancelling jobs);
 # a pack zip whose SHA-256 is not the one oss-client's examples/README.md lists; a shipped pack (packs/<p>.zip)
 # that is not its source packs/<p>/ (manifest.toml the same, every file the hash its [files] lists, nothing else);
-# the example voice-menu and the shipped one offered together; a deploy that drops
+# the example voice-menu and the shipped one offered together; more packs than one CAPS_ACK datagram holds (the
+# server would quietly leave the last ones out); foundation.hill or foundation.bots offered by an oss-server without
+# that module; a deploy that drops
 # live commits (server, client or look) or overwrites files changed by hand; a page whose build.json does not
 # name the clean client commit; a deploy while another one runs (the same server lock as the Dare deploys).
-# Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm) and the browser page with oss-client's
+# Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm), and with foundation.bots offered also oss-client's
+# oss-bot (the program the bots module starts, installed beside oss-server), and the browser page with oss-client's
 # web/build.sh (wasm; needs Rust's wasm32-unknown-unknown target and the wasm-bindgen-cli version in
 # oss-client's Cargo.lock; a web/build.sh that builds Lua, i.e. mentions WASI_SDK_PATH, also needs the
 # WASI SDK 34: WASI_SDK_PATH, or ~/.local/wasi-sdk-34.0-arm64-macos if it exists; deploy.json records
-# page_lua), takes the kit (oss-server deploy/test-zone), copies all of it to /root/test-zone-deploy-<utc ts>/ and runs
+# page_lua), takes the kit (oss-server deploy/test-zone) and the bundled zone files the installer may add to the zone
+# (oss-server zone/conf/items.conf, the sample shop catalogue, and zone/conf/modules.conf, which says which modules
+# this oss-server has), copies all of it to /root/test-zone-deploy-<utc ts>/ and runs
 # deploy/remote-install-test-zone.sh there, which installs it beside the Dare zone without touching it,
 # health-checks it and rolls back by itself on failure (see that script). Then writes the live record.
 # Rollback by hand: the newest /root/backup-test-zone-* on the server holds what the install replaced
@@ -71,8 +85,16 @@ TZ_NAME=Wormhole
 TZ_BLURB="Wormhole runs SubSpace Foundation Server."
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
 DRY=0 FIRST=0 OPEN=0
-PACKS=${TEST_ZONE_PACKS:-arena-clock chimes big-ship kill-streak lighting}
-CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu}
+PACKS=${TEST_ZONE_PACKS:-time-trial hill big-ship lighting arena-clock}
+CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu bots}
+# CAPS_ACK (oss-core crates/oss-proto/src/ext.rs) lists every pack the zone offers, and the server sends it before
+# any larger datagram is granted, so it must fit DEFAULT_FRAME_LIMIT (480 bytes, the 8-byte header included). Its
+# size: 8 header + 1 ext_protocol + 17 for the most capabilities oss-server grants (cap_count, positions_ext 2,
+# ship_visual 2, compress 3, max_datagram 4, position_rate 3, commands 2) + 1 pack_count, then per pack 1 + the
+# pack id + 6 version + 32 SHA-256 + 1 required + 2 pack_idx. Seven packs with ids of 15-21 letters come to 444;
+# an eighth never fits. Over the limit, the server drops packs from the end of the list without saying so to players.
+CAPS_ACK_LIMIT=480 CAPS_ACK_FIXED=27 CAPS_ACK_PER_PACK=42
+EXTRA_ARENAS=${TEST_ZONE_EXTRA_ARENAS:-}
 PLAY_DIR=${TEST_ZONE_PLAY_DIR:-/var/www/oss-test-zone/play}
 RECORD=$PLAY_DIR/DEPLOYED.json
 CHECKS=("test (ubuntu-latest)" "test (windows-latest)" docs deny)
@@ -82,6 +104,8 @@ ADVISORY=("test (macos-latest)")
 # oss-client also needs its browser build checked: the page is built from it
 CLIENT_CHECKS=("${CHECKS[@]}" wasm)
 BUILD_CMD=${TEST_ZONE_BUILD_CMD:-}   # test seam: replaces the Docker build; gets <server> <core> <out binary>
+BOT_BUILD_CMD=${TEST_ZONE_BOT_BUILD_CMD:-}   # test seam: replaces the oss-bot Docker build; gets <client> <core> <out binary>
+BOTS_PACK=foundation.bots
 WEB_TARGET=${TEST_ZONE_WEB_TARGET:-$HOME/.cache/oss-web/target}   # cargo target of the page's wasm build
 WASI_DEFAULT=$HOME/.local/wasi-sdk-34.0-arm64-macos   # the WASI SDK used when WASI_SDK_PATH is unset
 WASI_VERSION=34   # the major version oss-client's web/build.sh asks for
@@ -118,7 +142,7 @@ done
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-mkdir -p "$STAGE/packs" "$STAGE/bin" "$STAGE/deploy"
+mkdir -p "$STAGE/packs" "$STAGE/bin" "$STAGE/deploy" "$STAGE/arenas"
 
 # A dry run reports every refusal and goes on, so one run shows all that stands in the way.
 REFUSALS=0
@@ -262,6 +286,22 @@ PY
   offered+=("$p")
   echo "pack $p (oss-client packs/): $(sha256 "$zip"), $said"
 done
+# the pack ids offered (from the staged manifests): what CAPS_ACK lists, and which server sides the zone needs
+staged_ids=()
+for zip in "$STAGE/packs/"*.zip; do
+  [ -f "$zip" ] || continue
+  id=$(unzip -p "$zip" manifest.toml 2>/dev/null | sed -n 's/^pack_id = "\([a-z0-9._-]*\)"$/\1/p' || true)
+  [ -n "$id" ] && staged_ids+=("$id")
+done
+caps_ack=$CAPS_ACK_FIXED
+for id in ${staged_ids[@]+"${staged_ids[@]}"}; do caps_ack=$((caps_ack + CAPS_ACK_PER_PACK + ${#id})); done
+if [ "$caps_ack" -gt "$CAPS_ACK_LIMIT" ]; then
+  guard_die "${#staged_ids[@]} packs offered: their CAPS_ACK is $caps_ack bytes, over the $CAPS_ACK_LIMIT one datagram holds, so the zone would quietly leave the last ones out. Offer fewer (TEST_ZONE_PACKS, TEST_ZONE_CLIENT_PACKS)"
+else
+  echo "CAPS_ACK with these ${#staged_ids[@]} packs: $caps_ack of $CAPS_ACK_LIMIT bytes"
+fi
+offers() { case " ${staged_ids[*]:-} " in *" $1 "*) return 0 ;; esac; return 1; }
+BOTS=0; if offers "$BOTS_PACK"; then BOTS=1; fi
 
 echo "== checks: oss-server ($SERVER)"
 guard_check_tree "$SERVER" origin crates deploy zone Cargo.toml Cargo.lock
@@ -278,6 +318,35 @@ GUARD_CORE=$want_core
 check_ci "${CHECKS[@]}"
 advisory_ci
 GUARD_CI="oss-server $GUARD_CI; page and packs (oss-client $PACKS_COMMIT) $PACKS_CI"
+# the bundled zone files the installer may add to the kept zone: the sample shop catalogue, and the bundled
+# modules.conf, which says which modules this oss-server has (the installer turns on only those)
+mkdir -p "$STAGE/zone/conf"
+for f in conf/modules.conf conf/items.conf; do
+  git -C "$SERVER" show "$SERVER_COMMIT:zone/$f" > "$STAGE/zone/$f" 2>/dev/null || rm -f "$STAGE/zone/$f"
+done
+has_module() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/zone/conf/modules.conf"; }
+for m in "hill foundation.hill" "bots $BOTS_PACK"; do
+  read -r mod pid <<<"$m"
+  if offers "$pid" && ! has_module "$mod"; then
+    guard_die "$pid is offered, but oss-server $SERVER_COMMIT has no $mod module (zone/conf/modules.conf): deploy an oss-server that has it"
+  fi
+done
+if has_module items && [ ! -f "$STAGE/zone/conf/items.conf" ]; then
+  guard_die "oss-server $SERVER_COMMIT has the items module but no zone/conf/items.conf (the sample catalogue)"
+fi
+echo "server modules: $(for m in items hill bots; do has_module "$m" && printf '%s ' "$m"; done)(the installer turns on those the zone lacks)"
+# the bot program: oss-client's oss-bot, from the same commit as the page and the packs
+if [ "$BOTS" = 1 ]; then
+  if [ -f "$CLIENT/crates/oss-bot/Cargo.toml" ]; then
+    echo "bots: oss-bot from oss-client $PACKS_COMMIT (crates/oss-bot), installed beside oss-server"
+    bot_server=$(head -1 "$CLIENT/oss-server.rev" 2>/dev/null | tr -d '[:space:]' || true)
+    if [ -n "$bot_server" ] && [ "$bot_server" != "$SERVER_COMMIT" ]; then
+      echo "note (not required): oss-client's CI runs its bots against oss-server $bot_server (oss-server.rev), not $SERVER_COMMIT"
+    fi
+  else
+    guard_die "$BOTS_PACK is offered, but oss-client $PACKS_COMMIT has no crates/oss-bot (the program the bots module starts)"
+  fi
+fi
 # the page builds against the oss-core beside oss-client: the same pin, clean
 client_pin=$(head -1 "$CLIENT/oss-core.rev" 2>/dev/null | tr -d '[:space:]')
 [ "$client_pin" = "$want_core" ] ||
@@ -307,6 +376,52 @@ fi
 SHELL_MODIFIED=false
 [ -z "$(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}" 2>/dev/null)" ] || SHELL_MODIFIED=true
 [ "$SHELL_MODIFIED" = false ] || guard_die "the page's look has local changes in $LOOK: $(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}" | tr '\n' ' ')"
+
+# the arenas: dare-zone's deploy/test-zone/arenas/<name>/ and TEST_ZONE_EXTRA_ARENAS/<name>/, each to the zone's
+# arenas/<name>/ (top-level files only)
+echo "== checks: arenas"
+ARENAS=()
+# stage_arenas <folder> <label>: copies each <name>/'s top-level files to $STAGE/arenas/<name>/, but not *.md
+# (an arena's README stays in the repository, not in the zone)
+stage_arenas() {
+  local src=$1 label=$2 d a f
+  for d in "$src"/*/; do
+    [ -d "$d" ] || continue
+    a=$(basename "$d")
+    [[ $a =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { guard_die "$label: arena folder '$a' is not a plain name (lower-case letters, digits, - and _)"; continue; }
+    [ ! -e "$STAGE/arenas/$a" ] || { guard_die "arena $a is in both deploy/test-zone/arenas and $EXTRA_ARENAS: keep one"; continue; }
+    [ -f "$d/arena.conf" ] || { guard_die "$label/$a has no arena.conf"; continue; }
+    mkdir -p "$STAGE/arenas/$a"
+    for f in "$d"*; do
+      case "$f" in *.md) continue ;; esac
+      if [ -f "$f" ]; then cp "$f" "$STAGE/arenas/$a/"; fi
+    done
+    ARENAS+=("$a")
+    echo "arena $a ($label): $(cd "$STAGE/arenas/$a" && for f in *; do printf '%s %s; ' "$f" "$(sha256 "$f" | cut -c1-12)"; done)"
+  done
+}
+[ -z "$(git -C "$LOOK" status --porcelain -- deploy/test-zone/arenas 2>/dev/null)" ] ||
+  guard_die "deploy/test-zone/arenas has local changes in $LOOK: $(git -C "$LOOK" status --porcelain -- deploy/test-zone/arenas | tr '\n' ' ')"
+stage_arenas "$LOOK/deploy/test-zone/arenas" "dare-zone deploy/test-zone/arenas"
+if [ -n "$EXTRA_ARENAS" ]; then
+  if [ ! -d "$EXTRA_ARENAS" ]; then
+    guard_die "TEST_ZONE_EXTRA_ARENAS=$EXTRA_ARENAS is not a folder"
+  else
+    EXTRA_ARENAS=$(cd "$EXTRA_ARENAS" && pwd)
+    if git -C "$EXTRA_ARENAS" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
+      [ -n "$(git -C "$EXTRA_ARENAS" status --porcelain -- . 2>/dev/null)" ]; then
+      guard_die "TEST_ZONE_EXTRA_ARENAS has uncommitted changes: $(git -C "$EXTRA_ARENAS" status --porcelain -- . | tr '\n' ' ')"
+    fi
+    stage_arenas "$EXTRA_ARENAS" "$EXTRA_ARENAS"
+  fi
+fi
+# an arena's map must come with it: a Map = that is not beside its arena.conf would leave the arena without one
+for a in ${ARENAS[@]+"${ARENAS[@]}"}; do
+  map=$(sed -n 's/^[[:space:]]*Map[[:space:]]*=[[:space:]]*\([^[:space:];]*\).*$/\1/p' "$STAGE/arenas/$a/arena.conf" | tail -1)
+  [ -z "$map" ] || [ -f "$STAGE/arenas/$a/$map" ] ||
+    guard_die "arena $a: arena.conf says Map = $map, which is not beside it$([ -z "$EXTRA_ARENAS" ] && echo " (is the arena in another folder? set TEST_ZONE_EXTRA_ARENAS)")"
+done
+[ ${#ARENAS[@]} -gt 0 ] || echo "no arenas to install"
 
 # the kit at exactly this commit, and the remote installer
 mkdir -p "$STAGE/kit"
@@ -352,6 +467,8 @@ open_note=""
 [ "$OPEN" = 0 ] || open_note="    (--open: tries the kit's open-zone.sh on a copy of the zone's logins, then opens the zone)
 "
 build_desc="docker run --rm --platform linux/amd64 rust:1-bookworm cargo build --release --locked -p oss-server  (oss-server and oss-core mounted read-only; target ${TEST_ZONE_LINUX_TARGET:-$HOME/.cache/oss-linux/target})"
+bot_desc="no oss-bot ($BOTS_PACK is not offered)"
+[ "$BOTS" = 0 ] || bot_desc="docker run --rm --platform linux/amd64 rust:1-bookworm cargo build --release --locked -p oss-bot  (oss-client $PACKS_COMMIT and oss-core mounted read-only; target ${TEST_ZONE_LINUX_CLIENT_TARGET:-$HOME/.cache/oss-linux/client-target})"
 
 if [ "$DRY" = 1 ]; then
   cat <<EOF
@@ -365,6 +482,7 @@ by          $GUARD_BY
 
 It would:
  1. build: $build_desc
+    then: $bot_desc
     and refuse a binary that is not Linux x86-64
  2. build the page: CARGO_TARGET_DIR=$WEB_TARGET $CLIENT/web/build.sh <stage>/play
     (wasm-bindgen ${have_bindgen:-none})${wasi_note}, and refuse it unless its build.json names oss-client
@@ -375,11 +493,12 @@ It would:
  3. read the live record $GUARD_HOST:$RECORD and refuse unless this deploy keeps what is live
     ($([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if a record exists" || echo "server commit and client commit")); refuse files changed by hand
  4. take the deploy lock $GUARD_HOST:$GUARD_LOCK_FILE (shared with the Dare deploys), check again
- 5. copy bin/ kit/ packs/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
+ 5. copy bin/ kit/ zone/ packs/ arenas/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
     (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus and voice settings checked on a copy;
      backup to /root/backup-test-zone-<ts>; zone ([Packs] Optional = the packs above; webstatus switched on when the kit serves /play/api/;
-     the voice module on for foundation.voice-menu),
+     the voice module on for foundation.voice-menu; the shop, the hill and the bots on as below;
+     the arenas above: ${ARENAS[*]:-none}),
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
 ${open_note}    (the page's config.json blurb becomes how to log in if the zone is open, by --open or before)
  7. write the live record $GUARD_HOST:$RECORD (commit $SERVER_COMMIT, by '$GUARD_BY'), release the lock
@@ -454,6 +573,22 @@ file -b "$STAGE/bin/oss-server" | grep -Eq '^ELF 64-bit.*x86-64' || guard_die "t
 [ "$(git -C "$SERVER" rev-parse HEAD)" = "$SERVER_COMMIT" ] && [ -z "$(git -C "$SERVER" status --porcelain --untracked-files=no)" ] ||
   guard_die "$SERVER changed during the build"
 [ "$(git -C "$CORE" rev-parse HEAD)" = "$GUARD_CORE" ] || guard_die "$CORE moved during the build"
+if [ "$BOTS" = 1 ]; then
+  echo "== build oss-bot from oss-client $PACKS_COMMIT (Linux x86-64)"
+  if [ -n "$BOT_BUILD_CMD" ]; then bash -c "$BOT_BUILD_CMD" _ "$CLIENT" "$CLIENT_CORE" "$STAGE/bin/oss-bot"
+  else
+    T=${TEST_ZONE_LINUX_CLIENT_TARGET:-$HOME/.cache/oss-linux/client-target} R=${TEST_ZONE_LINUX_REGISTRY:-$HOME/.cache/oss-linux/registry}
+    mkdir -p "$T" "$R"
+    docker run --rm --platform linux/amd64 -v "$CLIENT:/w/oss-client:ro" -v "$CLIENT_CORE:/w/oss-core:ro" \
+      -v "$T:/target" -v "$R:/usr/local/cargo/registry" -e CARGO_TARGET_DIR=/target -w /w/oss-client \
+      rust:1-bookworm cargo build --release --locked -p oss-bot
+    install -m 0755 "$T/release/oss-bot" "$STAGE/bin/oss-bot"
+  fi
+  file -b "$STAGE/bin/oss-bot" | grep -Eq '^ELF 64-bit.*x86-64' || guard_die "the oss-bot build is not a Linux x86-64 executable: $(file -b "$STAGE/bin/oss-bot")"
+  { [ "$(git -C "$CLIENT" rev-parse HEAD)" = "$PACKS_COMMIT" ] && [ -z "$(git -C "$CLIENT" status --porcelain --untracked-files=no)" ]; } ||
+    guard_die "$CLIENT changed during the oss-bot build"
+  [ "$(git -C "$CLIENT_CORE" rev-parse HEAD)" = "$GUARD_CORE" ] || guard_die "$CLIENT_CORE moved during the oss-bot build"
+fi
 
 echo "== page: oss-client $PACKS_COMMIT web/build.sh"
 mkdir -p "$STAGE/play"
@@ -482,7 +617,7 @@ TS=$(date -u +%Y%m%d-%H%M%S)
 REMOTE=$GUARD_BACKUP_ROOT/test-zone-deploy-$TS
 echo "== copy to $GUARD_HOST:$REMOTE"
 # shellcheck disable=SC2016  # runs on the server
-COPYFILE_DISABLE=1 tar --no-xattrs -C "$STAGE" -cz bin kit packs play deploy |
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$STAGE" -cz bin kit zone packs arenas play deploy |
   guard_remote bash -c 'mkdir -p "$1" && tar -C "$1" -xz --no-same-owner' _ "$REMOTE"
 
 echo "== install"

@@ -98,8 +98,8 @@ sys.exit(subprocess.call(sys.argv[2:]))' "$f" "$@"
 EOF
 if command -v sha256sum >/dev/null; then ln -s "$(command -v sha256sum)" "$H/stubs/sha256sum"
 else printf '#!/bin/bash\nexec shasum -a 256 "$@"\n' > "$H/stubs/sha256sum"; fi
-# local side: `file` says the fake build is a Linux executable unless $FAKE/bad-build
-printf '#!/bin/bash\n[ -e "$FAKE/bad-build" ] && echo "Mach-O 64-bit executable arm64" || echo "ELF 64-bit LSB pie executable, x86-64, dynamically linked"\n' > "$H/lstubs/file"
+# local side: `file` says the fake build is a Linux executable unless $FAKE/bad-build ($FAKE/bad-bot: oss-bot only)
+printf '#!/bin/bash\n{ [ -e "$FAKE/bad-build" ] || { [ -e "$FAKE/bad-bot" ] && [[ $2 == */oss-bot ]]; }; } && echo "Mach-O 64-bit executable arm64" || echo "ELF 64-bit LSB pie executable, x86-64, dynamically linked"\n' > "$H/lstubs/file"
 # the page's build tools: wasm-bindgen 0.2.130 (or $FAKE/bindgen-version) and the wasm32 target
 printf '#!/bin/bash\necho "wasm-bindgen $(cat "$FAKE/bindgen-version" 2>/dev/null || echo 0.2.130)"\n' > "$H/lstubs/wasm-bindgen"
 printf '#!/bin/bash\necho aarch64-apple-darwin; echo wasm32-unknown-unknown\n' > "$H/lstubs/rustup"
@@ -183,6 +183,10 @@ zone=${*: -1}; [ -e "$zone/conf/global.conf" ] && { echo "already a zone" >&2; e
 mkdir -p "$zone/conf" "$zone/packs"; printf '[Listen]\nPort = 5400\n\n[Packs]\nDirectory = packs\nOptional = from-prepare\n' > "$zone/conf/global.conf"
 printf '[General]\nAllowUnknown = yes\n[Users]\n' > "$zone/conf/passwd.conf"
 printf 'chatnet\nchat\n' > "$zone/conf/modules.conf"
+mkdir -p "$zone/arenas/(default)" "$zone/arenas/scf" "$zone/conf/groupdef.dir"
+printf '[ General ]\nMap = smallmap.lvl\n\n[ Modules ]\nAttachModules = points_kill\n' > "$zone/arenas/(default)/arena.conf"
+printf '#include arenas/(default)/arena.conf\n\n[ General ]\nMap = scf.lvl\n' > "$zone/arenas/scf/arena.conf"
+printf '; conf/groups/smod\ncmd_aa\n' > "$zone/conf/groupdef.dir/smod"
 case " $* " in *" --open "*) bash "$(dirname "$0")/open-zone.sh" "$zone" ;; esac
 EOF
 cat > "$K/open-zone.sh" <<'EOF'
@@ -229,7 +233,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
 PY
 }
 readme() { { echo '| Pack | pack_id | Version | SHA-256 |'; echo '|---|---|---|---|'
-  for p in alpha big-ship; do
+  for z in "$C/examples/"*.zip; do p=$(basename "$z" .zip)
     h=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$C/examples/$p.zip")
     echo "| [${p}](${p}) | \`example.$p\` | 1.0.0 | \`$h\` |"; done; } > "$C/examples/README.md"; }
 mkzip alpha example.alpha 1.0.0; mkzip big-ship example.big-ship 1.0.0; readme
@@ -494,18 +498,22 @@ expect refused "WOULD REFUSE: --open needs oss-server's deploy/test-zone/open-zo
 mv "$H/open-zone.sh.kept" "$K/open-zone.sh"; SRV8=$(push oss-server "open-zone.sh back")
 
 echo "## the shipped Voice Menu pack (oss-client packs/voice-menu.zip) and the voice module"
-# mkpack: oss-client's packs/voice-menu/ source and the zip oss-pack makes of it (manifest [files] = SHA-256s)
-mkpack() { python3 - "$C/packs" <<'PY'
+# mkpack [<name> <pack id>]: oss-client's packs/<name>/ source and the zip oss-pack makes of it (manifest [files] =
+# SHA-256s of every file in the folder); default the Voice Menu pack
+mkpack() { python3 - "$C/packs" "${1:-voice-menu}" "${2:-foundation.voice-menu}" <<'PY'
 import hashlib, os, sys, zipfile
-root = sys.argv[1]; src = os.path.join(root, "voice-menu")
-files = {"assets/voice/phrases.txt": None, "sounds/voice1/gh.wav": None}
-for f in files:
-    with open(os.path.join(src, f), "rb") as fh:
-        files[f] = hashlib.sha256(fh.read()).hexdigest()
-man = 'pack_id = "foundation.voice-menu"\nversion = "1.0.0"\n\n[files]\n' + "".join(f'"{k}" = "{v}"\n' for k, v in sorted(files.items()))
+root, name, pid = sys.argv[1:4]; src = os.path.join(root, name)
+files = {}
+for d, _, fs in os.walk(src):
+    for f in fs:
+        rel = os.path.relpath(os.path.join(d, f), src)
+        if rel != "manifest.toml":
+            with open(os.path.join(src, rel), "rb") as fh:
+                files[rel] = hashlib.sha256(fh.read()).hexdigest()
+man = f'pack_id = "{pid}"\nversion = "1.0.0"\n\n[files]\n' + "".join(f'"{k}" = "{v}"\n' for k, v in sorted(files.items()))
 with open(os.path.join(src, "manifest.toml"), "w") as fh:
     fh.write(man)
-with zipfile.ZipFile(os.path.join(root, "voice-menu.zip"), "w") as z:
+with zipfile.ZipFile(os.path.join(root, name + ".zip"), "w") as z:
     z.writestr("manifest.toml", man)
     for f in sorted(files):
         z.write(os.path.join(src, f), f)
@@ -516,7 +524,7 @@ printf 'voice\t1\tVet Pilot\nmenu\tg\tGlobal\nsay\tgh\tglobal\tHi\tHi!\n' > "$C/
 printf 'RIFF' > "$C/packs/voice-menu/sounds/voice1/gh.wav"
 mkpack; push oss-client "the shipped voice-menu pack" >/dev/null
 DTV=(env TEST_ZONE_CLIENT_PACKS=voice-menu "${DT[@]}")
-expect ok "pack voice-menu (oss-client packs/): .*foundation.voice-menu 1.0.0, 2 files" "by default the dry run offers the shipped voice-menu" -- env -u TEST_ZONE_CLIENT_PACKS "${DT[@]}" --by t9 --dry-run
+expect ok "pack voice-menu (oss-client packs/): .*foundation.voice-menu 1.0.0, 2 files" "the dry run offers the shipped voice-menu" -- "${DTV[@]}" --by t9 --dry-run
 check "and the dry run says the voice module serves it" 'grep -q "zone conf: the voice module serves foundation.voice-menu" <<<"$LAST_OUT" && grep -q "the packs alpha big-ship voice-menu" <<<"$LAST_OUT"'
 expect refused "offered both as an example" "the example voice-menu and the shipped one together" -- env TEST_ZONE_PACKS="alpha big-ship voice-menu" "${DTV[@]}" --by t9 --dry-run
 printf 'voice\t1\tVet Pilot\nmenu\tg\tGlobal\nsay\tgh\tglobal\tHi\tHello!\n' > "$C/packs/voice-menu/assets/voice/phrases.txt"
@@ -581,6 +589,166 @@ check "and nothing was deployed (the record is still the last deploy, t9)" '[ "$
 expect ok "live record: .*(main, by t10)" "deploy the page with Lua" -- "${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t10
 check "the build got the WASI SDK; build.json and deploy.json say Lua" '[ "$(cat "$FAKE/wasi-path")" = "$HP/wasi34" ] && [ "$(field "$SRV/www/play/build.json" scripts)" = True ] && [ "$(field "$SRV/www/play/deploy.json" page_lua)" = True ] && [ "$(field "$SRV/www/play/deploy.json" client_commit)" = "$P_LUA" ]'
 
+echo "## the shop, the hill and the bots (oss-server's items, hill and bots modules; foundation.hill and foundation.bots)"
+# oss-server bundles the modules (zone/conf/modules.conf) and the sample catalogue (zone/conf/items.conf)
+mkdir -p "$S/zone/conf"
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\nvoice\nhill\nbots\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+printf ';; the sample catalogue\n[ Items ]\nCategory1 = Power\n\n[ Item1 ]\nName = Capacitor Bank\nBuy = 400\nSell = 200\nShips = all\nMax = 4\nProps = energy:150\n' > "$S/zone/conf/items.conf"
+SRV_F=$(push oss-server "the bundled zone has items, hill and bots")
+# oss-client: Time Trial and Hill (examples/), the Bots pack (packs/bots), and the bot program's crate
+mkzip time-trial foundation.time-trial 1.0.0; mkzip hill foundation.hill 1.0.0; readme
+mkdir -p "$C/packs/bots/scripts" "$C/crates/oss-bot"
+printf 'print("bots")\n' > "$C/packs/bots/scripts/main.lua"
+mkpack bots foundation.bots
+printf '[package]\nname = "oss-bot"\n' > "$C/crates/oss-bot/Cargo.toml"
+printf '%s\n' "$SRV_F" > "$C/oss-server.rev"
+P_F=$(push oss-client "time-trial, hill, the Bots pack and oss-bot")
+# the live zone, as an older oss-server's --init-zone made it: arenas, groups, no shop, hill or bots
+mkdir -p "$SRV/varlib/zone/arenas/(default)" "$SRV/varlib/zone/arenas/scf" "$ZC/groupdef.dir"
+printf '[ General ]\nMap = smallmap.lvl\n\n[ Modules ]\n; this key holds the names of the modules\nAttachModules = points_kill points_flag\n;; oss-server: add `items` to run the shop\n\n[ Packs ]\n' > "$SRV/varlib/zone/arenas/(default)/arena.conf"
+printf '#include arenas/(default)/arena.conf\n\n[ General ]\n\nMap = scf.lvl\nLevelFiles = scf-demo.lvz\n' > "$SRV/varlib/zone/arenas/scf/arena.conf"
+printf '; conf/groups/smod\n\nseesysoplogarena\ncmd_aa\n' > "$ZC/groupdef.dir/smod"
+DEFA="$SRV/varlib/zone/arenas/(default)/arena.conf" SCFA=$SRV/varlib/zone/arenas/scf/arena.conf SMOD=$ZC/groupdef.dir/smod
+snap_feat() { mkdir -p "$H/$1"; for f in global.conf modules.conf; do cp "$ZC/$f" "$H/$1/$f"; done; cp "$DEFA" "$H/$1/default.conf"; cp "$SCFA" "$H/$1/scf.conf"; cp "$SMOD" "$H/$1/smod"; }
+same_feat() { for f in global.conf modules.conf; do cmp -s "$ZC/$f" "$H/$1/$f" || return 1; done; cmp -s "$DEFA" "$H/$1/default.conf" && cmp -s "$SCFA" "$H/$1/scf.conf" && cmp -s "$SMOD" "$H/$1/smod"; }
+kept_lines() { [ -z "$(diff "$H/$1/$2" "$3" | grep "^<")" ]; }
+snap_feat feat-before
+BOTB='printf "oss-bot %s\n" "$(git -C "$1" rev-parse HEAD)" > "$3"; chmod +x "$3"; echo "$2" > "$FAKE/bot-core"'
+DTF=(env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" TEST_ZONE_PACKS="alpha big-ship time-trial hill" TEST_ZONE_CLIENT_PACKS="voice-menu bots"
+  TEST_ZONE_BOT_BUILD_CMD="$BOTB" "${DT[@]}")
+before=$(srv_snapshot)
+expect ok "DRY RUN: the checks pass" "dry run: the shop, the hill and the bots" -- "${DTF[@]}" --by t11 --dry-run
+check "it counts the CAPS_ACK" 'grep -q "CAPS_ACK with these 6 packs: 380 of 480 bytes" <<<"$LAST_OUT"'
+check "it would build oss-bot from the same oss-client" 'grep -q "then: docker run .* cargo build --release --locked -p oss-bot  (oss-client $P_F" <<<"$LAST_OUT" && grep -q "bots: oss-bot from oss-client $P_F" <<<"$LAST_OUT"'
+check "it names the modules and what the installer turns on" 'grep -q "server modules: items hill bots" <<<"$LAST_OUT" && grep -q "zone conf: turned on where missing (every other line kept): items hill bots" <<<"$LAST_OUT" && grep -q "\[Hill\] X 498 Y 388 Radius 10 in arenas/scf/arena.conf" <<<"$LAST_OUT"'
+check "it ships the bundled zone files" 'grep -q "copy bin/ kit/ zone/ packs/ arenas/ play/ deploy/" <<<"$LAST_OUT"'
+check "and changed nothing (nothing built, nothing on the server)" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/bot-core" ]'
+expect ok "pack bots (oss-client packs/): .*foundation.bots 1.0.0, 1 files" "by default it offers the shipped voice-menu and bots" -- env -u TEST_ZONE_CLIENT_PACKS HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t11 --dry-run
+check "both of them" 'grep -q "pack voice-menu (oss-client packs/)" <<<"$LAST_OUT"'
+
+echo "## more packs than one CAPS_ACK holds"
+mkzip c1 example.c1 1.0.0; mkzip c2 example.c2 1.0.0; readme; push oss-client "two more examples" >/dev/null
+expect ok "CAPS_ACK with these 7 packs: 432 of 480 bytes" "seven packs fit" -- "${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha big-ship time-trial hill c1}" --by t11 --dry-run
+expect refused "WOULD REFUSE: 8 packs offered: their CAPS_ACK is 484 bytes, over the 480 one datagram holds" "dry run: eight packs are refused" -- "${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha big-ship time-trial hill c1 c2}" --by t11 --dry-run
+expect refused "8 packs offered: their CAPS_ACK is 484 bytes" "a deploy of eight packs is refused" -- "${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha big-ship time-trial hill c1 c2}" --by t11
+check "before anything was built or changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/bot-core" ]'
+
+echo "## refusals for the shop, the hill and the bots"
+printf 'chatnet\nchat\nitems\nvoice\n' > "$S/zone/conf/modules.conf"; push oss-server "no hill or bots module" >/dev/null
+expect refused "WOULD REFUSE: foundation.hill is offered, but oss-server .* has no hill module" "dry run: the hill pack on an oss-server without the module" -- "${DTF[@]}" --by t11 --dry-run
+check "and the bots pack too" 'grep -q "WOULD REFUSE: foundation.bots is offered, but oss-server .* has no bots module" <<<"$LAST_OUT" && grep -q "WOULD REFUSE: foundation.bots is staged, but this oss-server has no bots module" <<<"$LAST_OUT"'
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\nvoice\nhill\nbots\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"; push oss-server "the modules back" >/dev/null
+git -C "$C" rm -rq crates/oss-bot; push oss-client "no oss-bot" >/dev/null
+expect refused "WOULD REFUSE: foundation.bots is offered, but oss-client .* has no crates/oss-bot" "dry run: the bots pack from an oss-client without oss-bot" -- "${DTF[@]}" --by t11 --dry-run
+mkdir -p "$C/crates/oss-bot"; printf '[package]\nname = "oss-bot"\n' > "$C/crates/oss-bot/Cargo.toml"; push oss-client "oss-bot back" >/dev/null
+touch "$FAKE/bad-bot"
+expect refused "the oss-bot build is not a Linux x86-64 executable" "an oss-bot built for the wrong system" -- "${DTF[@]}" --by t11
+rm "$FAKE/bad-bot"
+nb_f=$(nbackups)
+sed -i.bak 's/^AttachModules = points_kill points_flag$/AttachModules = points_kill buy/' "$DEFA"; rm -f "$DEFA.bak"; cp "$DEFA" "$H/default.buy"
+expect refused "arenas/(default)/arena.conf attaches buy, which also answers ?buy" "a public arena that attaches buy is refused" -- "${DTF[@]}" --by t11
+check "in the preflight: no backup, the zone and the record as they were" '[ "$(nbackups)" = "$nb_f" ] && cmp -s "$DEFA" "$H/default.buy" && cmp -s "$ZC/modules.conf" "$H/feat-before/modules.conf" && [ ! -e "$SRV/opt/bin/oss-bot" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t10 ]'
+cp "$H/feat-before/default.conf" "$DEFA"
+sed -i.bak 's/^Map = scf.lvl$/Map = other.lvl/' "$SCFA"; rm -f "$SCFA.bak"
+expect refused "arenas/scf/arena.conf uses the map other.lvl, not scf.lvl" "an scf arena on another map is refused" -- "${DTF[@]}" --by t11
+check "in the preflight too" '[ "$(nbackups)" = "$nb_f" ] && cmp -s "$ZC/modules.conf" "$H/feat-before/modules.conf" && [ ! -e "$ZC/items.conf" ]'
+cp "$H/feat-before/scf.conf" "$SCFA"
+
+echo "## the deploy turns them on, keeping every other line"
+expect ok "shop/hill/bots (items hill bots): added items in modules.conf, \[Items\] with the sample catalogue in global.conf, conf/items.conf (the sample catalogue), items in arenas/(default)/arena.conf AttachModules, hill in modules.conf, \[Hill\] in arenas/scf/arena.conf, bots in modules.conf, managebots in conf/groupdef.dir/smod (checked on a copy" "the deploy turns on the shop, the hill and the bots" -- "${DTF[@]}" --by t11
+check "items, hill and bots in modules.conf, after everything that was there" 'tail -n 12 "$ZC/modules.conf" | grep -qx items && tail -n 8 "$ZC/modules.conf" | grep -qx hill && tail -n 3 "$ZC/modules.conf" | grep -qx bots && kept_lines feat-before modules.conf "$ZC/modules.conf"'
+check "[Items] includes the bundled sample catalogue; only [Packs] Optional changed among the lines there" 'sed -n "/^\[ Items \]/,\$p" "$ZC/global.conf" | grep -qx "#include conf/items.conf" && cmp -s "$ZC/items.conf" "$S/zone/conf/items.conf" && [ -z "$(diff "$H/feat-before/global.conf" "$ZC/global.conf" | grep "^<" | grep -v "^< Optional = ")" ]'
+check "items attached in the public arenas, the arena's other lines kept" 'grep -qx "AttachModules = points_kill points_flag items" "$DEFA" && [ "$(diff "$H/feat-before/default.conf" "$DEFA" | grep -c "^<")" = 1 ] && grep -q ";; oss-server: add .items. to run the shop" "$DEFA"'
+check "the hill in scf, at the great hall's pod" 'sed -n "/^\[ Hill \]/,\$p" "$SCFA" | grep -qx "X = 498" && sed -n "/^\[ Hill \]/,\$p" "$SCFA" | grep -qx "Y = 388" && sed -n "/^\[ Hill \]/,\$p" "$SCFA" | grep -qx "Radius = 10" && kept_lines feat-before scf.conf "$SCFA"'
+check "managebots for smod" 'grep -qx managebots "$SMOD" && kept_lines feat-before smod "$SMOD"'
+check "oss-bot is the build of the same oss-client, beside oss-server, on the pinned oss-core" 'grep -q "^oss-bot $(git -C "$C" rev-parse HEAD)$" "$SRV/opt/bin/oss-bot" && [ -x "$SRV/opt/bin/oss-bot" ] && [ "$(cat "$FAKE/bot-core")" = "$(cd "$H/src/oss-core" && pwd)" ]'
+check "the zone offers the six packs" 'grep -qx "Optional = example.alpha 1.0.1, example.big-ship 1.0.0, foundation.bots 1.0.0, foundation.hill 1.0.0, foundation.time-trial 1.0.0, foundation.voice-menu 1.0.0" "$ZC/global.conf"'
+B=$(cat "$SRV/root/backup-test-zone-latest")
+check "the backup holds the files as they were, and lists the catalogue it had none of" 'cmp -s "$B/zone/arenas/(default)/arena.conf" "$H/feat-before/default.conf" && cmp -s "$B/zone/arenas/scf/arena.conf" "$H/feat-before/scf.conf" && cmp -s "$B/zone/conf/groupdef.dir/smod" "$H/feat-before/smod" && grep -qx conf/items.conf "$B/zone-absent" && cmp -s "$B/modules.conf" "$H/feat-before/modules.conf"'
+snap_feat feat-on; cp "$ZC/items.conf" "$H/feat-on/items.conf"
+expect ok "shop/hill/bots (items hill bots): already on (nothing changed); kept the zone's own \[Items\], items attached in arenas/(default)/arena.conf, the arena's own \[Hill\] in arenas/scf/arena.conf, managebots in conf/groupdef.dir/smod" "deploying again" -- "${DTF[@]}" --by t11
+check "changes nothing" 'same_feat feat-on && cmp -s "$ZC/items.conf" "$H/feat-on/items.conf"'
+
+echo "## a failed deploy puts them back"
+for f in global.conf modules.conf; do cp "$H/feat-before/$f" "$ZC/$f"; done
+cp "$H/feat-before/default.conf" "$DEFA"; cp "$H/feat-before/scf.conf" "$SCFA"; cp "$H/feat-before/smod" "$SMOD"; rm "$ZC/items.conf"
+echo "oss-bot old" > "$SRV/opt/bin/oss-bot"
+snap_feat feat-off
+touch "$FAKE/break-oss-test-zone"
+expect refused "rolling back" "the zone does not come up with them on" -- "${DTF[@]}" --by t12
+rm "$FAKE/break-oss-test-zone"
+check "the restore commands name the zone files and oss-bot" 'grep -q "cp -a .*/backup-test-zone-[^ ]*/zone/\. .*/varlib/zone/" <<<"$LAST_OUT" && grep -q "zone-absent" <<<"$LAST_OUT" && grep -q "install -m 0755 .*/oss-bot .*/opt/bin/oss-bot" <<<"$LAST_OUT"'
+check "every file as it was, the catalogue it added removed, the old oss-bot back" 'same_feat feat-off && [ ! -e "$ZC/items.conf" ] && [ "$(cat "$SRV/opt/bin/oss-bot")" = "oss-bot old" ] && [ "$(field "$SRV/www/play/DEPLOYED.json" by)" = t11 ]'
+
+echo "## a zone's own catalogue and hill are kept"
+printf '\n[ Items ]\nStartMoney = 50\n' >> "$ZC/global.conf"
+printf '\n[ Hill ]\nX = 100\nY = 100\nRadius = 5\n' >> "$SCFA"
+printf '[ Item9 ]\nName = Mine\n' > "$ZC/items.conf"; cp "$ZC/items.conf" "$H/items.own"
+snap_feat feat-own
+expect ok "kept the zone's own \[Items\], the arena's own \[Hill\] in arenas/scf/arena.conf" "a deploy over the zone's own [Items] and [Hill]" -- "${DTF[@]}" --by t12
+check "they stay as the zone set them" '! grep -q "#include conf/items.conf" "$ZC/global.conf" && cmp -s "$ZC/items.conf" "$H/items.own" && [ "$(grep -c "^\[ Hill \]" "$SCFA")" = 1 ] && grep -qx "Radius = 5" "$SCFA" && cmp -s "$SCFA" "$H/feat-own/scf.conf"'
+check "while the modules, the attachment and managebots are added" 'grep -qx items "$ZC/modules.conf" && grep -qx bots "$ZC/modules.conf" && grep -qx "AttachModules = points_kill points_flag items" "$DEFA" && grep -qx managebots "$SMOD" && grep -q "^oss-bot " "$SRV/opt/bin/oss-bot" && ! grep -q old "$SRV/opt/bin/oss-bot"'
+expect ok "" "a deploy without the hill and bots packs" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t13
+check "keeps the shop on and leaves the hill and bots settings alone" 'grep -q "shop/hill/bots (items): already on (nothing changed)" <<<"$LAST_OUT" && grep -qx hill "$ZC/modules.conf" && grep -qx bots "$ZC/modules.conf" && grep -q "^oss-bot " "$SRV/opt/bin/oss-bot"'
+
+echo "## arenas: deploy/test-zone/arenas and TEST_ZONE_EXTRA_ARENAS"
+# a dummy arena only: never a real map. The extra folder is a git repo of its own, as a private one would be.
+LUA=("${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34")
+check "so far no arenas staged: the deploys said so" 'grep -q "no arenas to install" <<<"$LAST_OUT"'
+X=$H/extra; mkdir -p "$X/dummy/source"; git init -q -b main "$X"
+printf '#include arenas/(default)/arena.conf\n\n[ General ]\nMap = dummy.lvl ; the map\n' > "$X/dummy/arena.conf"
+printf 'lvl-1' > "$X/dummy/dummy.lvl"; echo notes > "$X/dummy/source/notes.txt"; echo '# dummy' > "$X/dummy/README.md"
+git -C "$X" add -A; git -C "$X" commit -qm dummy
+XA=(TEST_ZONE_EXTRA_ARENAS="$X")
+before=$(srv_snapshot)
+expect ok "arena dummy ($HP/extra): arena.conf [0-9a-f]\{12\}; dummy.lvl [0-9a-f]\{12\}; " "dry run with an extra arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t11 --dry-run
+check "it says what the install does with it, and changes nothing" 'grep -q "the arenas above: dummy)" <<<"$LAST_OUT" && grep -q "^---- arena dummy: arena.conf, dummy.lvl into the zone.s arenas/dummy/" <<<"$LAST_OUT" && [ "$(srv_snapshot)" = "$before" ]'
+check "the README in the arena folder is not staged" '! grep -q "README.md" <<<"$(grep "arena dummy" <<<"$LAST_OUT")"'
+check "the dry run, which cannot see the server, says the install will name what it replaces" 'grep -q "no zone at .* to look at here: if the zone has arena dummy already, the install says which" <<<"$LAST_OUT"'
+mkdir -p "$SRV/varlib/zone/arenas/dummy"; echo kept > "$SRV/varlib/zone/arenas/dummy/scores.dat"
+expect ok "arena dummy: arena.conf, dummy.lvl installed in" "deploy with an extra arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t11
+A=$SRV/varlib/zone/arenas
+check "an arena the zone has: it says so, and where it backed it up" 'grep -q "^arena dummy exists: replacing none of its files, adding arena.conf, dummy.lvl (backed up to $SRV/root/backup-test-zone-[0-9-]*/arenas/dummy)$" <<<"$LAST_OUT"'
+check "no README.md in the zone's arena" '[ ! -e "$A/dummy/README.md" ]'
+check "its top-level files are the zone's arenas/dummy/, its subfolder is not, other files there are kept" 'cmp -s "$A/dummy/arena.conf" "$X/dummy/arena.conf" && cmp -s "$A/dummy/dummy.lvl" "$X/dummy/dummy.lvl" && [ ! -e "$A/dummy/source" ] && [ "$(cat "$A/dummy/scores.dat")" = kept ]'
+check "the backup holds the arena as it was" 'b=$(cat "$SRV/root/backup-test-zone-latest"); [ "$(cat "$b/arenas/dummy/scores.dat")" = kept ] && [ ! -e "$b/arenas/dummy/dummy.lvl" ]'
+mkdir -p "$L/deploy/test-zone/arenas/local1"; printf '[ Misc ]\nTimedGame = 0\n' > "$L/deploy/test-zone/arenas/local1/arena.conf"
+cp "$REPO/deploy/test-zone/arenas/README.md" "$L/deploy/test-zone/arenas/"; push dare-zone "an arena in dare-zone" >/dev/null
+expect ok "arena local1: arena.conf installed in" "an arena from deploy/test-zone/arenas, beside the extra one" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t12
+check "it names the files of the existing arena it replaces and the backup; the new arena as new" 'grep -q "^arena dummy exists: replacing arena.conf, dummy.lvl (backed up to $SRV/root/backup-test-zone-[0-9-]*/arenas/dummy)$" <<<"$LAST_OUT" && grep -q "^arena local1 is new: adding arena.conf$" <<<"$LAST_OUT" && b=$(cat "$SRV/root/backup-test-zone-latest") && cmp -s "$b/arenas/dummy/dummy.lvl" "$A/dummy/dummy.lvl"'
+check "both are installed; the README beside the arenas is not one" 'cmp -s "$A/local1/arena.conf" "$L/deploy/test-zone/arenas/local1/arena.conf" && [ -f "$A/dummy/dummy.lvl" ] && [ ! -e "$A/README.md" ] && ! grep -q "arena README" <<<"$LAST_OUT"'
+echo x >> "$L/deploy/test-zone/arenas/local1/arena.conf"
+expect refused "WOULD REFUSE: deploy/test-zone/arenas has local changes" "local changes in deploy/test-zone/arenas" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
+git -C "$L" checkout -q -- deploy/test-zone/arenas
+mkdir -p "$L/deploy/test-zone/arenas/dummy"; cp "$X/dummy/arena.conf" "$L/deploy/test-zone/arenas/dummy/"; L_BOTH=$(push dare-zone "dummy in both")
+expect refused "WOULD REFUSE: arena dummy is in both deploy/test-zone/arenas and $HP/extra" "an arena in both places" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
+expect refused "WOULD REFUSE: arena dummy: arena.conf says Map = dummy.lvl, which is not beside it (is the arena in another folder? set TEST_ZONE_EXTRA_ARENAS)" "an arena whose map is kept elsewhere, without TEST_ZONE_EXTRA_ARENAS" -- "${LUA[@]}" "${DT[@]}" --by t13 --dry-run
+git -C "$L" rm -rq deploy/test-zone/arenas/dummy; push dare-zone "dummy only in the extra folder" >/dev/null
+printf 'lvl-2' > "$X/dummy/dummy.lvl"
+expect refused "WOULD REFUSE: TEST_ZONE_EXTRA_ARENAS has uncommitted changes: *M dummy/dummy.lvl" "uncommitted changes in a git extra folder" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
+git -C "$X" commit -qam "map 2"
+expect refused "WOULD REFUSE: TEST_ZONE_EXTRA_ARENAS=$H/none is not a folder" "an extra folder that is not there" -- "${LUA[@]}" TEST_ZONE_EXTRA_ARENAS="$H/none" "${DT[@]}" --by t13 --dry-run
+B=$H/extra-bad; mkdir -p "$B/Bad.Name" "$B/noconf" "$B/nomap"; echo '[ General ]' > "$B/Bad.Name/arena.conf"; echo x > "$B/noconf/x.lvl"
+printf '[ General ]\nMap = gone.lvl\n' > "$B/nomap/arena.conf"
+expect refused "WOULD REFUSE: .*arena folder 'Bad.Name' is not a plain name" "a folder name that is not a plain arena name" -- "${LUA[@]}" TEST_ZONE_EXTRA_ARENAS="$B" "${DT[@]}" --by t13 --dry-run
+check "an arena without arena.conf, and an arena.conf whose map is missing, refused in the same run" 'grep -q "WOULD REFUSE: $HP/extra-bad/noconf has no arena.conf" <<<"$LAST_OUT" && grep -q "WOULD REFUSE: arena nomap: arena.conf says Map = gone.lvl, which is not beside it$" <<<"$LAST_OUT"'
+mkdir -p "$X/new2"; echo '[ Misc ]' > "$X/new2/arena.conf"; git -C "$X" add -A; git -C "$X" commit -qm new2
+touch "$FAKE/break-oss-test-zone"
+expect refused "restored the zone's arenas as they were: dummy local1 new2\|restored the zone's arenas as they were: local1 dummy new2" "a failed install with a changed map and a new arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t14
+rm "$FAKE/break-oss-test-zone"
+check "the rollback put the old map back and removed the arena it added" '[ "$(cat "$A/dummy/dummy.lvl")" = lvl-1 ] && [ "$(cat "$A/dummy/scores.dat")" = kept ] && [ ! -e "$A/new2" ] && [ -f "$A/local1/arena.conf" ]'
+expect ok "arena new2: arena.conf installed in" "then it deploys" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t14
+check "the new map and the new arena are in the zone" '[ "$(cat "$A/dummy/dummy.lvl")" = lvl-2 ] && [ -f "$A/new2/arena.conf" ]'
+# the committed race arena (deploy/test-zone/arenas/race) and its sources (deploy/test-zone/race-source), as in
+# this checkout: race passes the checks; nothing from race-source, and not its README, is ever staged
+cp -R "$REPO/deploy/test-zone/arenas/race" "$L/deploy/test-zone/arenas/"; cp -R "$REPO/deploy/test-zone/race-source" "$L/deploy/test-zone/"
+push dare-zone "the race arena and its sources" >/dev/null
+expect ok "arena race (dare-zone deploy/test-zone/arenas): arena.conf [0-9a-f]\{12\}; race.lvl [0-9a-f]\{12\}; $" "dry run: the committed race arena passes the staging checks" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t15 --dry-run
+check "no refusal about it" '! grep -q "WOULD REFUSE.*race" <<<"$LAST_OUT" && grep -q "^---- arena race: arena.conf, race.lvl into" <<<"$LAST_OUT"'
+expect ok "arena race is new: adding arena.conf, race.lvl$" "deploy the committed race arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t15
+check "the zone's race arena is exactly arena.conf and race.lvl, as committed" '[ "$(cd "$A/race" && ls | tr "\n" " ")" = "arena.conf race.lvl " ] && cmp -s "$A/race/race.lvl" "$REPO/deploy/test-zone/arenas/race/race.lvl" && cmp -s "$A/race/arena.conf" "$REPO/deploy/test-zone/arenas/race/arena.conf"'
+check "nothing from race-source was staged or installed anywhere" '! ls "$REPO/deploy/test-zone/race-source" | while read -r f; do find "$SRV/varlib/zone" "$SRV/root" -name "$f" | grep -q . && echo "$f"; done | grep -q . && [ ! -e "$A/race-source" ] && ! grep -q "race-source" <<<"$LAST_OUT"'
+
 echo "## server side alone"
 expect refused "no deploy holds" "install without the deploy lock" -- \
   env DEPLOY_LOCK_CHECK=1 DEPLOY_LOCK_FILE="$SRV/lock/other.lock" PATH="$H/stubs:$PATH" bash "$REPO/deploy/remote-install-test-zone.sh" "$H" --host wormhole.example.org
@@ -616,6 +784,21 @@ check "prepare-zone got --open; the zone is open; the page says how to log in" '
 rm -rf "$O/stage/kit/open-zone.sh"
 expect refused "--open, but the staged kit has no open-zone.sh" "installer --open with a kit too old for it" -- \
   env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" bash "$REPO/deploy/remote-install-test-zone.sh" "$O/stage" --host wormhole.example.org --open
+# a first install turns the shop, the hill and the bots on in the zone prepare-zone.sh writes
+FI=$H/firstfeat; mkdir -p "$FI"/{opt,varlib,www,units,caddy,root,etc}; cp "$H/Caddyfile.orig" "$FI/etc/Caddyfile"
+cp -R "$F/stage" "$FI/stage"; mkdir -p "$FI/stage/zone/conf"; cp "$S/zone/conf/modules.conf" "$S/zone/conf/items.conf" "$FI/stage/zone/conf/"
+cp "$C/examples/hill.zip" "$C/packs/bots.zip" "$FI/stage/packs/"; printf 'bot\n' > "$FI/stage/bin/oss-bot"; chmod +x "$FI/stage/bin/oss-bot"
+rm -f "$FAKE/state-oss-test-zone" "$FAKE/state-oss-test-zone-gateway"
+RIF=(env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$FI/opt" VARLIB="$FI/varlib" WWW="$FI/www" UNIT_DIR="$FI/units"
+  CADDYFILE="$FI/etc/Caddyfile" CADDY_DATA="$FI/caddy" BACKUP_ROOT="$FI/root" PROC="$SRV/proc" HEALTH_TRIES=1 HEALTH_SLEEP=0 CERT_WAIT=4
+  ZONE_PING_CMD='echo 0' DARE_PING_CMD='echo 3' GATEWAY_VENV_CMD='mkdir -p "$1/bin"' bash "$REPO/deploy/remote-install-test-zone.sh")
+cp -R "$FI/stage" "$FI/nobot"; rm "$FI/nobot/bin/oss-bot"
+expect refused "foundation.bots is staged, but .*/bin/oss-bot (the bot program) is missing" "a stage with the bots pack and no oss-bot is refused" -- "${RIF[@]}" "$FI/nobot" --host wormhole.example.org
+check "before anything was installed" '[ ! -e "$FI/opt/bin/oss-server" ] && [ ! -e "$FI/varlib/zone" ]'
+expect ok "shop/hill/bots (items hill bots): added items in modules.conf" "a first install with the shop, the hill and the bots" -- "${RIF[@]}" "$FI/stage" --host wormhole.example.org
+FZ=$FI/varlib/zone
+check "they are on in the new zone, and oss-bot is beside oss-server" 'grep -qx items "$FZ/conf/modules.conf" && grep -qx hill "$FZ/conf/modules.conf" && grep -qx bots "$FZ/conf/modules.conf" && grep -qx "AttachModules = points_kill items" "$FZ/arenas/(default)/arena.conf" && grep -qx "X = 498" "$FZ/arenas/scf/arena.conf" && grep -qx managebots "$FZ/conf/groupdef.dir/smod" && cmp -s "$FZ/conf/items.conf" "$S/zone/conf/items.conf" && [ "$(cat "$FI/opt/bin/oss-bot")" = bot ]'
+expect ok "zone conf: turned on where missing (every other line kept): items hill bots" "--print-config says what it would turn on" -- "${RIF[@]}" "$FI/stage" --host wormhole.example.org --print-config
 # hand-edited markers in the wrong order, a kit with a second site, a listener without a pid: refused, nothing changed
 G=$H/guard; mkdir -p "$G"; cp -R "$F/stage" "$G/stage"; rm -rf "$F/varlib/zone"
 RI=(env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$F/opt" VARLIB="$F/varlib" WWW="$F/www" UNIT_DIR="$F/units"
