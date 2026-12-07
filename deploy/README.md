@@ -249,6 +249,11 @@ Before it changes anything, the installer refuses unless:
 are restored from a backup. A failed deploy does that by itself. Once on, it stays on for later
 deploys. The page then tells players to log in with their Foundation account. Not with `--open`.
 
+**After a new biller password** (`trust-zone-biller.sh wormhole --rotate`): deploy with
+`--central-biller` again right away. Only that step writes the password from the env file into
+`global.conf`; a deploy without it keeps the old password there, and the zone stays shut out of the
+biller (no logins) until a `--central-biller` deploy.
+
 **Players:** browser `https://<host>/play/` (desktop Chrome, Edge or Firefox); desktop clients
 `<host>:5400`. On an open zone, players pick a name and a password and play. Otherwise everyone logs in
 with the zone password: `journalctl -u oss-test-zone | grep password=` on the server (the install
