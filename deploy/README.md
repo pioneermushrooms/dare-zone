@@ -197,6 +197,15 @@ added; every other line stays:
 - **cmdlist** (command discovery, for Zone Commands): `cmdlist` in `modules.conf`, at the end, after
   `extension` and `cmdman` as the module asks; it has no settings. Offering Zone Commands from an
   oss-server without the module is refused.
+- **skins** and **nameeffects** (ship skins and name effects, when `example.skins` / `foundation.name-fx`
+  are offered; both are in the default `TEST_ZONE_PACKS`): `grants`, `shipvisual` and `skins`, and
+  `nameeffects`, in `modules.conf` where missing (oss-server bundles them commented out, which is enough).
+  Who gets what, with the modules' `Free` / `Staff` rules: everyone may wear the skins Ember and Glacier
+  and the effects Flames, Sparkles and Smoke; staff (any group but `default`: mod, smod, sysop) may also
+  wear the skin Gold and the effects Electric, Frost and Orbit, so all of them. `cmd_skin` and
+  `cmd_nameeffect` go in `groupdef.dir/default`; `cmd_grant`, `cmd_revoke`, `cmd_grants` in `smod`. A
+  `[Skins]` or `[NameEffects]` with a setting of the zone's own is kept; one with only comments gets the
+  settings at its end. Offering either pack from an oss-server without the module is refused.
 
 They are checked on a copy in the preflight; the files they change and `oss-bot` are backed up, and a
 rollback puts them back (and removes a catalogue the deploy added).

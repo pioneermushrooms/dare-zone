@@ -61,6 +61,18 @@
 #              conf/groupdef.dir/smod; bin/oss-bot installed as $OPT/bin/oss-bot, where the module looks.
 #       cmdlist: when the staged packs hold example.zone-commands (Zone Commands, which lists the zone's commands),
 #              `cmdlist` in modules.conf (at the end: after extension and cmdman, as the module asks); no settings.
+#       skins: when the staged packs hold example.skins (oss-client's three Warbird skins) and the oss-server bundles
+#              the skins, grants and shipvisual modules (commented out is enough): `grants`, `shipvisual` and
+#              `skins` in modules.conf, in that order, each only if missing; a [Skins] in global.conf: Pack
+#              example.skins, Skin1-3 Ember, Glacier, Gold (Warbird), Free = 1 2 (everyone), Staff = 3 (any group
+#              but default, who may wear the free ones too); cmd_skin for everyone (conf/groupdef.dir/default);
+#              cmd_grant, cmd_revoke and cmd_grants for smod (and sysop, which includes smod).
+#       nameeffects: when the staged packs hold foundation.name-fx and the oss-server bundles nameeffects and grants:
+#              `grants` and `nameeffects` in modules.conf; a [NameEffects] in global.conf: Pack foundation.name-fx,
+#              Effect1-6 Flames, Sparkles, Smoke, Electric, Frost, Orbit, Free = 1 2 3, Staff = 4 5 6;
+#              cmd_nameeffect for everyone; the grant commands for smod as above.
+#              A [Skins] or [NameEffects] with a setting of the zone's own is kept as it is; one with only
+#              comments (as oss-server's bundled global.conf has) gets the settings at its end.
 #     On a kept zone this is checked on a copy in the preflight like the webstatus and voice steps; the files
 #     are backed up and put back by a rollback (a file the step created is removed).
 #  3. the page (on an open zone its config.json blurb says how to log in), the gateway files (a new
@@ -447,6 +459,7 @@ PY
 # The shop, the hill and the bots (oss-server's items, hill and bots modules): see 2. in the header. FEATURES says
 # which; FEATURE_ERR why one that is asked for (its pack is staged) can't be (refused, except by --print-config).
 HILL_PACK=foundation.hill BOTS_PACK=foundation.bots CMDLIST_PACK=example.zone-commands
+SKINS_PACK=example.skins NAMEFX_PACK=foundation.name-fx
 staged_pack() {
   local zip
   for zip in "$STAGE/packs/"*.zip; do
@@ -456,6 +469,9 @@ staged_pack() {
   return 1
 }
 bundled_has() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/zone/conf/modules.conf"; }
+# bundled_knows <module>: the bundled modules.conf has it, on or commented out (oss-server ships grants, skins and
+# nameeffects commented out)
+bundled_knows() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qxE "(;[[:space:]]*)?$1" "$STAGE/zone/conf/modules.conf"; }
 FEATURES=() FEATURE_ERR=""
 if bundled_has items && [ -f "$STAGE/zone/conf/items.conf" ]; then FEATURES+=(items); fi
 if staged_pack "$HILL_PACK"; then
@@ -467,9 +483,17 @@ fi
 if staged_pack "$CMDLIST_PACK"; then
   if bundled_has cmdlist; then FEATURES+=(cmdlist); else FEATURE_ERR="$CMDLIST_PACK is staged, but this oss-server has no cmdlist module"; fi
 fi
+if staged_pack "$SKINS_PACK"; then
+  if bundled_knows skins && bundled_knows grants && bundled_knows shipvisual; then FEATURES+=(skins)
+  else FEATURE_ERR="$SKINS_PACK is staged, but this oss-server has no skins module (with grants and shipvisual)"; fi
+fi
+if staged_pack "$NAMEFX_PACK"; then
+  if bundled_knows nameeffects && bundled_knows grants; then FEATURES+=(nameeffects)
+  else FEATURE_ERR="$NAMEFX_PACK is staged, but this oss-server has no nameeffects module (with grants)"; fi
+fi
 has_feature() { case " ${FEATURES[*]:-} " in *" $1 "*) return 0 ;; esac; return 1; }
 # the zone files the step reads (relative to the zone), besides conf/global.conf and conf/modules.conf
-FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop)
+FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop conf/groupdef.dir/default)
 # features_conf <zone dir> <out dir>: writes each zone file the step changes (or creates), at its path relative to
 # the zone, into <out dir>, and says what it added. Exit 3: refused; the reason is on stderr.
 features_conf() {
@@ -590,6 +614,51 @@ if "bots" in steps:
         done.append(f"managebots in {rel}")
 if "cmdlist" in steps:
     module("cmdlist", "command discovery for clients that offer `commands` (example.zone-commands lists them); after extension and cmdman")
+def caps(rel, names, why):
+    g = load(rel)
+    missing = [n for n in names if not any(l.strip() == n for l in g)]
+    if missing:
+        append(g, [f"; {why} (remote-install-test-zone.sh)"] + missing)
+        done.append(f"{' '.join(missing)} in {rel}")
+    else:
+        kept.append(f"{' '.join(names)} in {rel}")
+def settings(name, block):
+    g = load("conf/global.conf")
+    secs = sections(g, name.lower())
+    own = any(lines_set(g, a, b) for a, b in secs)
+    if own:
+        kept.append(f"the zone's own [{name}]")
+    elif secs:
+        a, b = secs[-1]
+        at = b
+        while at > a + 1 and g[at - 1].strip() == "":
+            at -= 1
+        g[at:at] = block
+        done.append(f"[{name}] settings in global.conf")
+    else:
+        append(g, [f"[ {name} ]"] + block)
+        done.append(f"[{name}] in global.conf")
+def lines_set(g, a, b):
+    return any(g[i].strip() and g[i].strip()[0] not in ";#" for i in range(a + 1, b))
+if "skins" in steps or "nameeffects" in steps:
+    module("grants", "things players keep by name, such as ship skins and name effects (?grant, ?revoke, ?grants); after persist")
+if "skins" in steps:
+    module("shipvisual", "ship visuals, which the skins module hands its skins to (inert in an arena with no [ShipVisual])")
+    module("skins", "ship skins players wear ([Skins] in global.conf; example.skins draws them); after persist, grants, extension and shipvisual")
+    settings("Skins", [";; remote-install-test-zone.sh: oss-client's example.skins. Everyone may wear Ember and Glacier; staff",
+                       ";; (any group but default) Gold too. ?skin to wear one; ?grant skin <name>:<skin> gives one to keep.",
+                       "Pack = example.skins", "Skin1 = Warbird, Ember", "Skin2 = Warbird, Glacier", "Skin3 = Warbird, Gold",
+                       "Free = 1 2", "Staff = 3"])
+    caps("conf/groupdef.dir/default", ["cmd_skin"], "the skins module: list, wear and take off ship skins")
+if "nameeffects" in steps:
+    module("nameeffects", "name effects players wear ([NameEffects] in global.conf; foundation.name-fx draws them); after persist, grants and extension")
+    settings("NameEffects", [";; remote-install-test-zone.sh: foundation.name-fx's six effects. Everyone may wear Flames, Sparkles and",
+                             ";; Smoke; staff (any group but default) all six. ?nameeffect to wear one.",
+                             "Pack = foundation.name-fx", "Effect1 = Flames", "Effect2 = Sparkles", "Effect3 = Smoke",
+                             "Effect4 = Electric", "Effect5 = Frost", "Effect6 = Orbit", "Free = 1 2 3", "Staff = 4 5 6"])
+    caps("conf/groupdef.dir/default", ["cmd_nameeffect"], "the nameeffects module: list, wear and take off name effects")
+if "skins" in steps or "nameeffects" in steps:
+    caps("conf/groupdef.dir/smod", ["cmd_grant", "cmd_revoke", "cmd_grants"], "give and take back ship skins and name effects, and list a player's (the grants module)")
 for rel, lines in files.items():
     if lines is None:
         continue
@@ -647,8 +716,10 @@ if [ "$PRINT" = 1 ]; then
     if has_feature hill; then echo "     hill: in modules.conf; [Hill] X 498 Y 388 Radius 10 in arenas/scf/arena.conf (scf.lvl, the great hall's pod)"; fi
     if has_feature bots; then echo "     bots: in modules.conf; managebots for smod; oss-bot installed as $OPT/bin/oss-bot"; fi
     if has_feature cmdlist; then echo "     cmdlist: command discovery, in modules.conf (after extension and cmdman); example.zone-commands lists the commands"; fi
+    if has_feature skins; then echo "     skins: grants, shipvisual and skins in modules.conf; [Skins] Pack example.skins, Free 1 2 (Ember, Glacier: everyone), Staff 3 (Gold); cmd_skin for everyone, the grant commands for smod"; fi
+    if has_feature nameeffects; then echo "     nameeffects: grants and nameeffects in modules.conf; [NameEffects] Pack foundation.name-fx, Free 1 2 3 (Flames, Sparkles, Smoke: everyone), Staff 4 5 6 (Electric, Frost, Orbit); cmd_nameeffect for everyone, the grant commands for smod"; fi
   else
-    echo "---- zone conf: this oss-server bundles none of items, hill, bots, cmdlist; their settings are left alone"
+    echo "---- zone conf: this oss-server bundles none of items, hill, bots, cmdlist, skins, nameeffects; their settings are left alone"
   fi
   if [ -n "$FEATURE_ERR" ]; then echo "---- WOULD REFUSE: $FEATURE_ERR"; fi
   if [ -n "$CB_SITE" ]; then
