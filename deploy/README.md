@@ -188,6 +188,16 @@ added; every other line stays:
 They are checked on a copy in the preflight; the files they change and `oss-bot` are backed up, and a
 rollback puts them back (and removes a catalogue the deploy added).
 
+**Arenas:** each `deploy/test-zone/arenas/<name>/` here, and each `<name>/` in the folder that
+`TEST_ZONE_EXTRA_ARENAS` names (for arenas whose files are kept out of this public repository),
+is installed as the zone's `arenas/<name>/`: its top-level files (`arena.conf`, its map) are
+copied in, other files already there are kept, and subfolders (sources) are not installed. The
+deploy refuses an arena in both places, a name other than lower-case letters, digits, `-` and
+`_`, an arena without `arena.conf`, an `arena.conf` whose `Map =` file is not beside it, local
+changes in `deploy/test-zone/arenas`, and uncommitted changes in an extra folder that is in git.
+The install backs up the arenas it replaces and a rollback puts them back. Wormhole's `race`
+arena is one such extra arena: `deploy/test-zone/arenas/README.md` describes it.
+
 **Open the zone (`--open`):** `deploy/deploy-test-zone.sh --by '<label>' --open` (dry run first)
 makes it a zone anyone can join: no zone password; any new name logs in, and the password it first
 uses becomes that name's password; names already in `passwd.conf` (staff) keep theirs; nothing

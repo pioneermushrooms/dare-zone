@@ -621,7 +621,7 @@ expect ok "DRY RUN: the checks pass" "dry run: the shop, the hill and the bots" 
 check "it counts the CAPS_ACK" 'grep -q "CAPS_ACK with these 6 packs: 380 of 480 bytes" <<<"$LAST_OUT"'
 check "it would build oss-bot from the same oss-client" 'grep -q "then: docker run .* cargo build --release --locked -p oss-bot  (oss-client $P_F" <<<"$LAST_OUT" && grep -q "bots: oss-bot from oss-client $P_F" <<<"$LAST_OUT"'
 check "it names the modules and what the installer turns on" 'grep -q "server modules: items hill bots" <<<"$LAST_OUT" && grep -q "zone conf: turned on where missing (every other line kept): items hill bots" <<<"$LAST_OUT" && grep -q "\[Hill\] X 498 Y 388 Radius 10 in arenas/scf/arena.conf" <<<"$LAST_OUT"'
-check "it ships the bundled zone files" 'grep -q "copy bin/ kit/ zone/ packs/ play/ deploy/" <<<"$LAST_OUT"'
+check "it ships the bundled zone files" 'grep -q "copy bin/ kit/ zone/ packs/ arenas/ play/ deploy/" <<<"$LAST_OUT"'
 check "and changed nothing (nothing built, nothing on the server)" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/bot-core" ]'
 expect ok "pack bots (oss-client packs/): .*foundation.bots 1.0.0, 1 files" "by default it offers the shipped voice-menu and bots" -- env -u TEST_ZONE_CLIENT_PACKS HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t11 --dry-run
 check "both of them" 'grep -q "pack voice-menu (oss-client packs/)" <<<"$LAST_OUT"'
@@ -690,6 +690,50 @@ check "they stay as the zone set them" '! grep -q "#include conf/items.conf" "$Z
 check "while the modules, the attachment and managebots are added" 'grep -qx items "$ZC/modules.conf" && grep -qx bots "$ZC/modules.conf" && grep -qx "AttachModules = points_kill points_flag items" "$DEFA" && grep -qx managebots "$SMOD" && grep -q "^oss-bot " "$SRV/opt/bin/oss-bot" && ! grep -q old "$SRV/opt/bin/oss-bot"'
 expect ok "" "a deploy without the hill and bots packs" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t13
 check "keeps the shop on and leaves the hill and bots settings alone" 'grep -q "shop/hill/bots (items): already on (nothing changed)" <<<"$LAST_OUT" && grep -qx hill "$ZC/modules.conf" && grep -qx bots "$ZC/modules.conf" && grep -q "^oss-bot " "$SRV/opt/bin/oss-bot"'
+
+echo "## arenas: deploy/test-zone/arenas and TEST_ZONE_EXTRA_ARENAS"
+# a dummy arena only: never a real map. The extra folder is a git repo of its own, as a private one would be.
+LUA=("${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34")
+check "so far no arenas staged: the deploys said so" 'grep -q "no arenas to install" <<<"$LAST_OUT"'
+X=$H/extra; mkdir -p "$X/dummy/source"; git init -q -b main "$X"
+printf '#include arenas/(default)/arena.conf\n\n[ General ]\nMap = dummy.lvl ; the map\n' > "$X/dummy/arena.conf"
+printf 'lvl-1' > "$X/dummy/dummy.lvl"; echo notes > "$X/dummy/source/notes.txt"
+git -C "$X" add -A; git -C "$X" commit -qm dummy
+XA=(TEST_ZONE_EXTRA_ARENAS="$X")
+before=$(srv_snapshot)
+expect ok "arena dummy ($HP/extra): arena.conf [0-9a-f]\{12\}; dummy.lvl [0-9a-f]\{12\}; " "dry run with an extra arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t11 --dry-run
+check "it says what the install does with it, and changes nothing" 'grep -q "the arenas above: dummy)" <<<"$LAST_OUT" && grep -q "^---- arena dummy: arena.conf dummy.lvl into the zone.s arenas/dummy/" <<<"$LAST_OUT" && [ "$(srv_snapshot)" = "$before" ]'
+mkdir -p "$SRV/varlib/zone/arenas/dummy"; echo kept > "$SRV/varlib/zone/arenas/dummy/scores.dat"
+expect ok "arena dummy: arena.conf dummy.lvl installed in" "deploy with an extra arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t11
+A=$SRV/varlib/zone/arenas
+check "its top-level files are the zone's arenas/dummy/, its subfolder is not, other files there are kept" 'cmp -s "$A/dummy/arena.conf" "$X/dummy/arena.conf" && cmp -s "$A/dummy/dummy.lvl" "$X/dummy/dummy.lvl" && [ ! -e "$A/dummy/source" ] && [ "$(cat "$A/dummy/scores.dat")" = kept ]'
+check "the backup holds the arena as it was" 'b=$(cat "$SRV/root/backup-test-zone-latest"); [ "$(cat "$b/arenas/dummy/scores.dat")" = kept ] && [ ! -e "$b/arenas/dummy/dummy.lvl" ]'
+mkdir -p "$L/deploy/test-zone/arenas/local1"; printf '[ Misc ]\nTimedGame = 0\n' > "$L/deploy/test-zone/arenas/local1/arena.conf"
+cp "$REPO/deploy/test-zone/arenas/README.md" "$L/deploy/test-zone/arenas/"; push dare-zone "an arena in dare-zone" >/dev/null
+expect ok "arena local1: arena.conf installed in" "an arena from deploy/test-zone/arenas, beside the extra one" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t12
+check "both are installed; the README beside the arenas is not one" 'cmp -s "$A/local1/arena.conf" "$L/deploy/test-zone/arenas/local1/arena.conf" && [ -f "$A/dummy/dummy.lvl" ] && [ ! -e "$A/README.md" ] && ! grep -q "arena README" <<<"$LAST_OUT"'
+echo x >> "$L/deploy/test-zone/arenas/local1/arena.conf"
+expect refused "WOULD REFUSE: deploy/test-zone/arenas has local changes" "local changes in deploy/test-zone/arenas" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
+git -C "$L" checkout -q -- deploy/test-zone/arenas
+mkdir -p "$L/deploy/test-zone/arenas/dummy"; cp "$X/dummy/arena.conf" "$L/deploy/test-zone/arenas/dummy/"; L_BOTH=$(push dare-zone "dummy in both")
+expect refused "WOULD REFUSE: arena dummy is in both deploy/test-zone/arenas and $HP/extra" "an arena in both places" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
+expect refused "WOULD REFUSE: arena dummy: arena.conf says Map = dummy.lvl, which is not beside it (is it kept outside this repository? set TEST_ZONE_EXTRA_ARENAS)" "an arena whose map is kept elsewhere, without TEST_ZONE_EXTRA_ARENAS" -- "${LUA[@]}" "${DT[@]}" --by t13 --dry-run
+git -C "$L" rm -rq deploy/test-zone/arenas/dummy; push dare-zone "dummy only in the extra folder" >/dev/null
+printf 'lvl-2' > "$X/dummy/dummy.lvl"
+expect refused "WOULD REFUSE: TEST_ZONE_EXTRA_ARENAS has uncommitted changes: *M dummy/dummy.lvl" "uncommitted changes in a git extra folder" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t13 --dry-run
+git -C "$X" commit -qam "map 2"
+expect refused "WOULD REFUSE: TEST_ZONE_EXTRA_ARENAS=$H/none is not a folder" "an extra folder that is not there" -- "${LUA[@]}" TEST_ZONE_EXTRA_ARENAS="$H/none" "${DT[@]}" --by t13 --dry-run
+B=$H/extra-bad; mkdir -p "$B/Bad.Name" "$B/noconf" "$B/nomap"; echo '[ General ]' > "$B/Bad.Name/arena.conf"; echo x > "$B/noconf/x.lvl"
+printf '[ General ]\nMap = gone.lvl\n' > "$B/nomap/arena.conf"
+expect refused "WOULD REFUSE: .*arena folder 'Bad.Name' is not a plain name" "a folder name that is not a plain arena name" -- "${LUA[@]}" TEST_ZONE_EXTRA_ARENAS="$B" "${DT[@]}" --by t13 --dry-run
+check "an arena without arena.conf, and an arena.conf whose map is missing, refused in the same run" 'grep -q "WOULD REFUSE: $HP/extra-bad/noconf has no arena.conf" <<<"$LAST_OUT" && grep -q "WOULD REFUSE: arena nomap: arena.conf says Map = gone.lvl, which is not beside it$" <<<"$LAST_OUT"'
+mkdir -p "$X/new2"; echo '[ Misc ]' > "$X/new2/arena.conf"; git -C "$X" add -A; git -C "$X" commit -qm new2
+touch "$FAKE/break-oss-test-zone"
+expect refused "restored the zone's arenas as they were: dummy local1 new2\|restored the zone's arenas as they were: local1 dummy new2" "a failed install with a changed map and a new arena" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t14
+rm "$FAKE/break-oss-test-zone"
+check "the rollback put the old map back and removed the arena it added" '[ "$(cat "$A/dummy/dummy.lvl")" = lvl-1 ] && [ "$(cat "$A/dummy/scores.dat")" = kept ] && [ ! -e "$A/new2" ] && [ -f "$A/local1/arena.conf" ]'
+expect ok "arena new2: arena.conf installed in" "then it deploys" -- "${LUA[@]}" "${XA[@]}" "${DT[@]}" --by t14
+check "the new map and the new arena are in the zone" '[ "$(cat "$A/dummy/dummy.lvl")" = lvl-2 ] && [ -f "$A/new2/arena.conf" ]'
 
 echo "## server side alone"
 expect refused "no deploy holds" "install without the deploy lock" -- \
