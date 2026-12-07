@@ -243,7 +243,9 @@ links the zone to the site (`wss://$SITE_HOST/link/v1`; `SITE_HOST` defaults to
 subspacefoundation.com), so its sysop can type `?link <code>` from the site's My zones. In the zone:
 `billing_ssc` in place of `auth_file` and `zonelink` in `modules.conf`; `[Billing]` `IP =
 127.0.0.1`, `Port = 1855`, `Password` and `ServerName`, and `[ZoneLink]` `Site` and `Scopes` in
-`global.conf`; and `zonelink_link` and `zonelink_zone` for sysop. Every other line stays as it is.
+`global.conf`; `zonelink_link`, `zonelink_zone` and `cmd_unlink` for sysop; and `cmd_link` for every
+player (`groupdef.dir/default`), so players can bind their name with `?link` (oss-server's
+`docs/zone-link.md`). Every other line stays as it is.
 Before it changes anything, the installer refuses unless:
 
 - the site service's central biller holds UDP 1855 on this server (`SITE_BILLER_LISTEN`);

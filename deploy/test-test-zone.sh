@@ -906,9 +906,9 @@ CZ=$CBD/varlib/zone/conf
 printf 'chatnet\nchat\nauth_file\nextension\n' > "$CZ/modules.conf"
 printf '[Users]\n' > "$CZ/passwd.conf"; cp "$CZ/passwd.conf" "$H/cb-passwd"
 printf '[GroupPasswords]\nsysop = secretgroup\n\n[(global)]\nBoss = sysop\n' > "$CZ/staff.conf"
-mkdir -p "$CZ/groupdef.dir"; printf '; sysop\ncmd_aa\n' > "$CZ/groupdef.dir/sysop"
-cbsnap() { mkdir -p "$H/$1"; cp "$CZ/global.conf" "$CZ/modules.conf" "$CZ/groupdef.dir/sysop" "$H/$1/"; }
-cbsame() { cmp -s "$CZ/global.conf" "$H/$1/global.conf" && cmp -s "$CZ/modules.conf" "$H/$1/modules.conf" && cmp -s "$CZ/groupdef.dir/sysop" "$H/$1/sysop"; }
+mkdir -p "$CZ/groupdef.dir"; printf '; sysop\ncmd_aa\n' > "$CZ/groupdef.dir/sysop"; printf '; default\ncmd_help\ncmd_go\n' > "$CZ/groupdef.dir/default"
+cbsnap() { mkdir -p "$H/$1"; cp "$CZ/global.conf" "$CZ/modules.conf" "$CZ/groupdef.dir/sysop" "$H/$1/"; cp "$CZ/groupdef.dir/default" "$H/$1/default"; }
+cbsame() { cmp -s "$CZ/global.conf" "$H/$1/global.conf" && cmp -s "$CZ/modules.conf" "$H/$1/modules.conf" && cmp -s "$CZ/groupdef.dir/sysop" "$H/$1/sysop" && cmp -s "$CZ/groupdef.dir/default" "$H/$1/default"; }
 cbsnap cb-before
 nb_cb=$(find "$CBD/root" -maxdepth 1 -name 'backup-test-zone-2*' | wc -l | tr -d ' ')
 cbn() { find "$CBD/root" -maxdepth 1 -name 'backup-test-zone-2*' | wc -l | tr -d ' '; }
@@ -932,23 +932,24 @@ check "and the group password is not taken for a name" '! grep -q "secretgroup\|
 check "every refusal in the preflight: no backup, the zone as it was" '[ "$(cbn)" = "$nb_cb" ] && cbsame cb-before'
 check "and the password never printed" '! grep -q "Zq8-not-a-real" <<<"$LAST_OUT"'
 printf '[GroupPasswords]\nsysop = secretgroup\n\n[(global)]\nBoss = sysop\n' > "$CZ/staff.conf"
-expect ok "central biller: billing_ssc in place of auth_file; zonelink in modules.conf; \[Billing\] IP, Port, Password, ServerName; \[ZoneLink\] Site, Scopes; zonelink_link, zonelink_zone in conf/groupdef.dir/sysop (checked on a copy" "the switch" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+expect ok "central biller: billing_ssc in place of auth_file; zonelink in modules.conf; \[Billing\] IP, Port, Password, ServerName; \[ZoneLink\] Site, Scopes; zonelink_link, zonelink_zone, cmd_unlink in conf/groupdef.dir/sysop; cmd_link in conf/groupdef.dir/default (checked on a copy" "the switch" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
 CB_OUT=$LAST_OUT
 check "the password is not in the output" '! grep -q "Zq8-not-a-real" <<<"$CB_OUT"'
 check "billing_ssc where auth_file was, zonelink added, the other modules kept" 'grep -qx billing_ssc "$CZ/modules.conf" && ! grep -qx auth_file "$CZ/modules.conf" && grep -qx zonelink "$CZ/modules.conf" && grep -qx extension "$CZ/modules.conf" && [ "$(grep -nx billing_ssc "$CZ/modules.conf" | cut -d: -f1)" -lt "$(grep -nx extension "$CZ/modules.conf" | cut -d: -f1)" ]'
 check "[Billing] points at the site's biller with the zone's password" 'sed -n "/^\[Billing\]/,/^\[/p" "$CZ/global.conf" | grep -qx "IP = 127.0.0.1" && sed -n "/^\[Billing\]/,/^\[/p" "$CZ/global.conf" | grep -qx "Port = 1855" && grep -qx "Password = Zq8-not-a-real-password-x" "$CZ/global.conf" && grep -qx "ServerName = Wormhole" "$CZ/global.conf"'
 check "[ZoneLink] links to the site" 'grep -qx "Site = wss://site.example.org/link/v1" "$CZ/global.conf" && grep -qx "Scopes = read" "$CZ/global.conf" && grep -qx "Optional = example.alpha 1.0.1, example.big-ship 1.0.0" "$CZ/global.conf" || grep -q "^Optional = " "$CZ/global.conf"'
-check "sysop may link and unlink; its other lines kept" 'grep -qx zonelink_link "$CZ/groupdef.dir/sysop" && grep -qx zonelink_zone "$CZ/groupdef.dir/sysop" && grep -qx cmd_aa "$CZ/groupdef.dir/sysop"'
+check "sysop may link and unlink; its other lines kept" 'grep -qx zonelink_link "$CZ/groupdef.dir/sysop" && grep -qx zonelink_zone "$CZ/groupdef.dir/sysop" && grep -qx cmd_unlink "$CZ/groupdef.dir/sysop" && grep -qx cmd_aa "$CZ/groupdef.dir/sysop"'
+check "every player may ?link (cmd_link in default); its other lines kept" 'grep -qx cmd_link "$CZ/groupdef.dir/default" && [ -z "$(diff "$H/cb-before/default" "$CZ/groupdef.dir/default" | grep "^<")" ]'
 check "passwd.conf kept as it was (the way back)" 'cmp -s "$CZ/passwd.conf" "$H/cb-passwd"'
 check "the page tells players to log in with their site account" 'grep -q "Log in with your Foundation name and password. No account yet? Sign up at https://site.example.org/sign-up/" "$CBD/www/play/config.json" && grep -q "logins: the central biller" <<<"$CB_OUT"'
 B=$(cat "$CBD/root/backup-test-zone-latest")
-check "the backup holds the zone's files as they were" 'cmp -s "$B/global.conf" "$H/cb-before/global.conf" && cmp -s "$B/modules.conf" "$H/cb-before/modules.conf" && cmp -s "$B/zone/conf/groupdef.dir/sysop" "$H/cb-before/sysop"'
+check "the backup holds the zone's files as they were" 'cmp -s "$B/global.conf" "$H/cb-before/global.conf" && cmp -s "$B/modules.conf" "$H/cb-before/modules.conf" && cmp -s "$B/zone/conf/groupdef.dir/sysop" "$H/cb-before/sysop" && cmp -s "$B/zone/conf/groupdef.dir/default" "$H/cb-before/default"'
 cbsnap cb-on
 expect ok "central biller: already on (nothing changed)" "the same switch again changes nothing" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
 check "nothing changed" 'cbsame cb-on'
 expect ok "logins: the central biller" "a later deploy without the flag keeps it on" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
 check "and still tells players how to log in" 'grep -q "Sign up at https://site.example.org/sign-up/" "$CBD/www/play/config.json" && cbsame cb-on'
-cp "$H/cb-before/global.conf" "$H/cb-before/modules.conf" "$CZ/"; cp "$H/cb-before/sysop" "$CZ/groupdef.dir/sysop"
+cp "$H/cb-before/global.conf" "$H/cb-before/modules.conf" "$CZ/"; cp "$H/cb-before/sysop" "$CZ/groupdef.dir/sysop"; cp "$H/cb-before/default" "$CZ/groupdef.dir/default"
 touch "$FAKE/break-oss-test-zone"
 expect refused "rolling back" "a switch whose zone does not come up" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
 rm "$FAKE/break-oss-test-zone"

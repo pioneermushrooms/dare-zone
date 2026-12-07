@@ -88,7 +88,8 @@
 # --central-biller <site host>: logins go to the Foundation site's central biller (the site service on this
 #     server, UDP $BILLER_PORT on loopback) and the zone links to the site (wss://<site host>/link/v1). In the
 #     zone: billing_ssc in place of auth_file and zonelink in modules.conf; [Billing] IP, Port, Password and
-#     ServerName, and [ZoneLink] Site and Scopes, in global.conf; zonelink_link and zonelink_zone for sysop.
+#     ServerName, and [ZoneLink] Site and Scopes, in global.conf; zonelink_link, zonelink_zone and cmd_unlink for
+#     sysop, and cmd_link for every player (conf/groupdef.dir/default), as oss-server's docs/zone-link.md asks.
 #     The password is the zone's own on the biller (foundation-ops trust-zone-biller.sh puts it in $BILLER_ENV
 #     as WORMHOLE_BILLER_PASSWORD; it is never printed). Preflight refuses unless: the password is there and fits
 #     the protocol (1-31 bytes, no spaces at either end, no line breaks), the site service holds UDP
@@ -168,7 +169,7 @@ arena_replacing() {
   if [ ${#out[@]} -gt 0 ]; then printf '%s\n' "${out[@]}" | paste -sd, - | sed 's/,/, /g'; fi
 }
 
-# biller_conf <zone dir> <out dir>: writes conf/global.conf, conf/modules.conf and conf/groupdef.dir/sysop with the
+# biller_conf <zone dir> <out dir>: writes conf/global.conf, conf/modules.conf, conf/groupdef.dir/sysop and default with the
 # central biller and the zone link on into <out dir> (only what differs changes) and says what it did, never the
 # password, which it reads from CB_PASSWORD in its environment. Exit 3: refused; the reason is on stderr.
 biller_conf() {
@@ -254,19 +255,24 @@ if c:
 c = set_keys("zonelink", [("Site", site), ("Scopes", "read")])
 if c:
     done.append("[ZoneLink] " + ", ".join(c))
-# sysop may link the zone and unlink it
-rel = "conf/groupdef.dir/sysop"
-sysop = read(rel, need=False)
-lines = [] if sysop is None else sysop.rstrip("\n").split("\n")
-add = [cap for cap in ("zonelink_link", "zonelink_zone") if not any(l.strip() == cap for l in lines)]
-if add:
-    lines += ["; link the zone to the site (remote-install-test-zone.sh --central-biller)"] + add
-    done.append(f"{', '.join(add)} in {rel}")
+# the groups (oss-server docs/zone-link.md): sysop may link the zone, link any arena and unlink a player; every
+# player may bind their own name with ?link. Only missing lines are added.
+groups = []
+for rel, caps, why in (("conf/groupdef.dir/sysop", ("zonelink_link", "zonelink_zone", "cmd_unlink"), "link the zone and its arenas to the site, and unlink a player"),
+                       ("conf/groupdef.dir/default", ("cmd_link",), "?link <code>: a player binds their name to their site account")):
+    text = read(rel, need=False)
+    lines = [] if text is None else text.rstrip("\n").split("\n")
+    add = [cap for cap in caps if not any(l.strip() == cap for l in lines)]
+    if add:
+        lines += [f"; {why} (remote-install-test-zone.sh --central-biller)"] + add
+        done.append(f"{', '.join(add)} in {rel}")
+        groups.append((rel, lines))
 write("conf/modules.conf", "\n".join(m))
 if g and g[-1] != "":
     g.append("")
 write("conf/global.conf", "\n".join(g))
-write(rel, "\n".join(lines) + "\n")
+for rel, lines in groups:
+    write(rel, "\n".join(lines) + "\n")
 print("central biller: " + ("; ".join(done) if done else "already on (nothing changed)"))
 PY
 }
@@ -725,7 +731,8 @@ if [ "$PRINT" = 1 ]; then
   if [ -n "$CB_SITE" ]; then
     echo "---- logins: the central biller (127.0.0.1:$BILLER_PORT, the site service); the zone links to wss://$CB_SITE/link/v1"
     echo "     billing_ssc in place of auth_file and zonelink in modules.conf; [Billing] IP, Port, Password (from"
-    echo "     $BILLER_ENV), ServerName; [ZoneLink] Site, Scopes; zonelink_link and zonelink_zone for sysop."
+    echo "     $BILLER_ENV), ServerName; [ZoneLink] Site, Scopes; zonelink_link, zonelink_zone and cmd_unlink for sysop;"
+    echo "     cmd_link for every player (groupdef.dir/default), so ?link works."
     echo "     Refused unless every staff.conf name is a confirmed site account's pilot name. passwd.conf is kept."
   fi
   if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
@@ -989,7 +996,7 @@ if [ -n "$CB_SITE" ]; then
   fi
   if [ "$FIRST" = 0 ]; then
     CB_TRY=$(mktemp -d)
-    for f in conf/global.conf conf/modules.conf conf/groupdef.dir/sysop; do
+    for f in conf/global.conf conf/modules.conf conf/groupdef.dir/sysop conf/groupdef.dir/default; do
       if [ -f "$VARLIB/zone/$f" ]; then mkdir -p "$(dirname "$CB_TRY/zone/$f")"; cp -a "$VARLIB/zone/$f" "$CB_TRY/zone/$f"; fi
     done
     rc=0; CB_PASSWORD=$CB_PASSWORD biller_conf "$CB_TRY/zone" "$CB_TRY/out" > "$CB_TRY/said" || rc=$?
