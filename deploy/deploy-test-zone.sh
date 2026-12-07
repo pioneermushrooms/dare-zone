@@ -5,7 +5,8 @@
 #
 #   deploy/deploy-test-zone.sh --by '<session or branch label>' [--dry-run] [--first-deploy]
 #       [--host <name>] [--name <zone name>] [--ship-visual "<spec>"]... [--no-ship-visual]
-#       [--server <oss-server checkout>] [--client <oss-client checkout>] [--open] [--force-rollback]
+#       [--server <oss-server checkout>] [--client <oss-client checkout>] [--open] [--central-biller]
+#       [--force-rollback]
 #
 #   --by              who deploys; published in /play/DEPLOYED.json on --host (required)
 #   --dry-run         runs the local checks and prints exactly what the deploy would build, ship and
@@ -26,6 +27,12 @@
 #                     deploy/test-zone/open-zone.sh, run by the installer). It stays open on later
 #                     deploys, and the page then says how to log in. Refused while staff.conf names
 #                     someone with no password in passwd.conf.
+#   --central-biller  logins through the Foundation site's central biller, and the zone linked to the site
+#                     (SITE_HOST, default subspacefoundation.com): billing_ssc in place of auth_file, zonelink,
+#                     [Billing] and [ZoneLink] (remote-install-test-zone.sh says what exactly). The site service's
+#                     biller must be on, the zone's biller password in place (foundation-ops trust-zone-biller.sh),
+#                     and every staff.conf name a confirmed site account's pilot name; the installer refuses otherwise.
+#                     It stays on for later deploys. Not with --open.
 #   --force-rollback  deploy even if the live test zone has commits this one lacks (lists them first)
 #
 #   TEST_ZONE_LOOK_DIR  the dare-zone checkout the page's look comes from (default: the one this script is in);
@@ -88,7 +95,8 @@ TZ_NAME=Wormhole
 # the page's line about the zone (the kit's config.json has the template's; an open zone says how to log in instead)
 TZ_BLURB="Wormhole runs SubSpace Foundation Server."
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
-DRY=0 FIRST=0 OPEN=0
+DRY=0 FIRST=0 OPEN=0 CB=0
+SITE_HOST=${SITE_HOST:-subspacefoundation.com}
 PACKS=${TEST_ZONE_PACKS:-time-trial hill big-ship lighting arena-clock chimes kill-streak zone-commands}
 CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu bots}
 # CAPS_ACK (oss-core crates/oss-proto/src/ext.rs) lists every pack the zone offers, and the server sends it before
@@ -137,6 +145,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --first-deploy) FIRST=1; shift ;;
     --open) OPEN=1; shift ;;
+    --central-biller) CB=1; shift ;;
     --host) [ $# -ge 2 ] || usage; TZ_HOST=$2; shift 2 ;;
     --name) [ $# -ge 2 ] || usage; TZ_NAME=$2; shift 2 ;;
     --ship-visual) [ $# -ge 2 ] || usage; [ "$visuals_given" = 1 ] || VISUALS=(); visuals_given=1; VISUALS+=("$2"); shift 2 ;;
@@ -362,9 +371,10 @@ check_ci "${CHECKS[@]}"
 advisory_ci
 GUARD_CI="oss-server $GUARD_CI; page and packs (oss-client $PACKS_COMMIT) $PACKS_CI"
 # the bundled zone files the installer may add to the kept zone: the sample shop catalogue, and the bundled
-# modules.conf, which says which modules this oss-server has (the installer turns on only those)
+# modules.conf, which says which modules this oss-server has (the installer turns on only those), and global.conf,
+# whose commented sections say which settings it knows ([ZoneLink] for --central-biller)
 mkdir -p "$STAGE/zone/conf"
-for f in conf/modules.conf conf/items.conf; do
+for f in conf/modules.conf conf/items.conf conf/global.conf; do
   git -C "$SERVER" show "$SERVER_COMMIT:zone/$f" > "$STAGE/zone/$f" 2>/dev/null || rm -f "$STAGE/zone/$f"
 done
 has_module() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/zone/conf/modules.conf"; }
@@ -472,6 +482,9 @@ git -C "$SERVER" archive "$SERVER_COMMIT" deploy/test-zone | tar -x -C "$STAGE/k
 cp "$HERE/remote-install-test-zone.sh" "$STAGE/deploy/"
 [ "$OPEN" = 0 ] || [ -f "$STAGE/kit/open-zone.sh" ] ||
   guard_die "--open needs oss-server's deploy/test-zone/open-zone.sh, which $SERVER_COMMIT does not have"
+[ "$OPEN" = 0 ] || [ "$CB" = 0 ] || guard_die "--open and --central-biller: a zone on the central biller is not open (its logins are the site's)"
+[ "$CB" = 0 ] || { grep -q billing_ssc "$STAGE/zone/conf/modules.conf" 2>/dev/null && grep -q 'ZoneLink' "$STAGE/zone/conf/global.conf" 2>/dev/null; } ||
+  guard_die "--central-biller needs an oss-server with billing_ssc and zonelink (its zone/conf names them), which $SERVER_COMMIT does not have"
 
 # config.json for the page (oss-client's web/config.example.json, with what the kit's template says
 # about the zone) and deploy.json (what this deploy is made of)
@@ -506,8 +519,12 @@ PY
 remote_args=(--host "$TZ_HOST" --name "$TZ_NAME")
 for v in ${VISUALS[@]+"${VISUALS[@]}"}; do remote_args+=(--ship-visual "$v"); done
 if [ "$OPEN" = 1 ]; then remote_args+=(--open); fi
+if [ "$CB" = 1 ]; then remote_args+=(--central-biller "$SITE_HOST"); fi
 open_note=""
 [ "$OPEN" = 0 ] || open_note="    (--open: tries the kit's open-zone.sh on a copy of the zone's logins, then opens the zone)
+"
+[ "$CB" = 0 ] || open_note="    (--central-biller: logins through $SITE_HOST's biller and the zone linked to it; refused unless the
+     site service's biller is on, the zone's biller password is in place and every staff name is held on the site)
 "
 build_desc="docker run --rm --platform linux/amd64 rust:1-bookworm cargo build --release --locked -p oss-server  (oss-server and oss-core mounted read-only; target ${TEST_ZONE_LINUX_TARGET:-$HOME/.cache/oss-linux/target})"
 bot_desc="no oss-bot ($BOTS_PACK is not offered)"
