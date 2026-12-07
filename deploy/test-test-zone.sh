@@ -836,12 +836,13 @@ FZ=$FI/varlib/zone
 check "they are on in the new zone, and oss-bot is beside oss-server" 'grep -qx items "$FZ/conf/modules.conf" && grep -qx hill "$FZ/conf/modules.conf" && grep -qx bots "$FZ/conf/modules.conf" && grep -qx "AttachModules = points_kill items" "$FZ/arenas/(default)/arena.conf" && grep -qx "X = 498" "$FZ/arenas/scf/arena.conf" && grep -qx managebots "$FZ/conf/groupdef.dir/smod" && cmp -s "$FZ/conf/items.conf" "$S/zone/conf/items.conf" && [ "$(cat "$FI/opt/bin/oss-bot")" = bot ]'
 expect ok "zone conf: turned on where missing (every other line kept): items hill bots" "--print-config says what it would turn on" -- "${RIF[@]}" "$FI/stage" --host wormhole.example.org --print-config
 echo "## --central-biller: the site's biller and the zone link"
-expect refused "--central-biller needs an oss-server with billing_ssc and zonelink" "deploy: --central-biller with an oss-server without the modules" -- "${DT[@]}" --by t20 --central-biller --dry-run
+expect refused "--central-biller needs an oss-server with billing_ssc and zonelink" "deploy: --central-biller with an oss-server without the modules" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t20 --central-biller --dry-run
 printf '%s\n' '; billing_ssc' >> "$S/zone/conf/modules.conf"; printf '; [ZoneLink]\n; Site = wss://site.example/link/v1\n' >> "$S/zone/conf/global.conf"
 push oss-server "billing_ssc and zonelink" >/dev/null
-expect ok "(--central-biller: logins through subspacefoundation.com's biller" "deploy: the dry run says what --central-biller does" -- "${DT[@]}" --by t20 --central-biller --dry-run
+DTW=(env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}")
+expect ok "(--central-biller: logins through subspacefoundation.com's biller" "deploy: the dry run says what --central-biller does" -- "${DTW[@]}" --by t20 --central-biller --dry-run
 check "and passes the site to the installer" 'grep -q "remote-install-test-zone.sh <that folder> .*--central-biller subspacefoundation.com" <<<"$LAST_OUT"'
-expect ok "--central-biller site.example.org" "SITE_HOST names another site" -- env SITE_HOST=site.example.org "${DT[@]}" --by t20 --central-biller --dry-run
+expect ok "--central-biller site.example.org" "SITE_HOST names another site" -- env SITE_HOST=site.example.org "${DTW[@]}" --by t20 --central-biller --dry-run
 expect refused "--open and --central-biller" "deploy: not with --open" -- "${DT[@]}" --by t20 --central-biller --open --dry-run
 
 CBD=$H/cb; mkdir -p "$CBD"/{opt,varlib,www,units,caddy,root,etc}; cp "$H/Caddyfile.orig" "$CBD/etc/Caddyfile"
