@@ -727,6 +727,49 @@ check "changes nothing" 'cmp -s "$ZC/modules.conf" "$H/m.cmd-on"'
 expect ok "" "a deploy without Zone Commands" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t13
 check "leaves cmdlist on" '! grep -q "cmdlist in modules.conf" <<<"$LAST_OUT" && grep -qx cmdlist "$ZC/modules.conf"'
 
+echo "## ship skins and name effects (oss-server's grants, skins and nameeffects modules; example.skins and foundation.name-fx)"
+mkzip skins example.skins 1.0.0; mkzip name-fx foundation.name-fx 1.1.0; readme; push oss-client "skins and name-fx" >/dev/null
+DTS=("${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha skins name-fx}")
+expect refused "WOULD REFUSE: example.skins is offered, but oss-server .* has no skins module" "dry run: the skins pack on an oss-server without the skins module" -- "${DTS[@]}" --by t14 --dry-run
+check "the name effects pack too, and the installer would refuse" 'grep -q "WOULD REFUSE: foundation.name-fx is offered, but oss-server .* has no nameeffects module" <<<"$LAST_OUT" && grep -q "WOULD REFUSE: foundation.name-fx is staged, but this oss-server has no nameeffects module (with grants)" <<<"$LAST_OUT"'
+# as oss-server bundles them: grants, skins and nameeffects commented out, shipvisual on
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; nameeffects\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+push oss-server "the bundled zone has grants and nameeffects, no skins" >/dev/null
+expect refused "WOULD REFUSE: example.skins is offered, but oss-server .* has no skins module (zone/conf/modules.conf), which skins needs" "dry run: still no skins module" -- "${DTS[@]}" --by t14 --dry-run
+check "but name effects would do" '! grep -q "foundation.name-fx is offered" <<<"$LAST_OUT"'
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; skins\n; nameeffects\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+push oss-server "the bundled zone has grants, skins and nameeffects" >/dev/null
+expect ok "skins: grants, shipvisual and skins in modules.conf; \[Skins\] Pack example.skins, Free 1 2 (Ember, Glacier: everyone), Staff 3 (Gold)" "dry run: it says it would turn skins and name effects on" -- "${DTS[@]}" --by t14 --dry-run
+check "with who may wear what, among the modules turned on" 'grep -q "server modules: items hill bots cmdlist grants skins nameeffects" <<<"$LAST_OUT" && grep -q "zone conf: turned on where missing (every other line kept): items bots skins nameeffects" <<<"$LAST_OUT" && grep -q "Free 1 2 3 (Flames, Sparkles, Smoke: everyone), Staff 4 5 6 (Electric, Frost, Orbit)" <<<"$LAST_OUT"'
+# the kept zone: a default group, and a [Skins] with only comments, as oss-server's bundled global.conf has it
+GDEF=$ZC/groupdef.dir/default
+printf '; conf/groups/default\n\ncmd_help\ncmd_go\n' > "$GDEF"
+printf '\n;; Ship skins (the skins module)\n[Skins]\n;; The pack with the skin sheets\n; Pack = example.skins\n; Free = 1\n\n[SkinSquads]\n; Vanguard = 2\n' >> "$ZC/global.conf"
+sk_snap() { mkdir -p "$H/$1/groupdef.dir"; for f in global.conf modules.conf groupdef.dir/default groupdef.dir/smod; do cp "$ZC/$f" "$H/$1/$f"; done; }
+sk_same() { for f in global.conf modules.conf groupdef.dir/default groupdef.dir/smod; do cmp -s "$ZC/$f" "$H/$1/$f" || return 1; done; }
+sk_snap sk-before
+expect ok "shop/hill/bots (items bots skins nameeffects): added grants in modules.conf, shipvisual in modules.conf, skins in modules.conf, \[Skins\] settings in global.conf, cmd_skin in conf/groupdef.dir/default, nameeffects in modules.conf, \[NameEffects\] in global.conf, cmd_nameeffect in conf/groupdef.dir/default, cmd_grant cmd_revoke cmd_grants in conf/groupdef.dir/smod" "the deploy turns skins and name effects on" -- "${DTS[@]}" --by t14
+check "grants, shipvisual, skins and nameeffects last in modules.conf, in that order; every line kept" '[ "$(grep -vx "\(;.*\)\?" "$ZC/modules.conf" | tail -n 4 | tr "\n" " ")" = "grants shipvisual skins nameeffects " ] && kept_lines sk-before modules.conf "$ZC/modules.conf"'
+check "the skins settings go in the zone's [Skins], before [SkinSquads]" '[ "$(grep -c "^\[Skins\]" "$ZC/global.conf")" = 1 ] && sed -n "/^\[Skins\]/,/^\[SkinSquads\]/p" "$ZC/global.conf" > "$H/sk.sec" && grep -qx "Pack = example.skins" "$H/sk.sec" && grep -qx "Skin3 = Warbird, Gold" "$H/sk.sec" && grep -qx "Free = 1 2" "$H/sk.sec" && grep -qx "Staff = 3" "$H/sk.sec" && grep -qx "; Free = 1" "$H/sk.sec"'
+check "a [NameEffects]: Flames, Sparkles and Smoke for everyone, the rest for staff" 'sed -n "/^\[ NameEffects \]/,\$p" "$ZC/global.conf" > "$H/nfx.sec" && grep -qx "Pack = foundation.name-fx" "$H/nfx.sec" && grep -qx "Effect6 = Orbit" "$H/nfx.sec" && grep -qx "Free = 1 2 3" "$H/nfx.sec" && grep -qx "Staff = 4 5 6" "$H/nfx.sec"'
+check "global.conf: only [Packs] Optional changed among the lines there; both packs offered" '[ -z "$(diff "$H/sk-before/global.conf" "$ZC/global.conf" | grep "^<" | grep -v "^< Optional = ")" ] && grep "^Optional = " "$ZC/global.conf" | grep -q "example.skins 1.0.0" && grep "^Optional = " "$ZC/global.conf" | grep -q "foundation.name-fx 1.1.0"'
+check "?skin and ?nameeffect for everyone, the grant commands for smod; the groups' other lines kept" 'grep -qx cmd_skin "$GDEF" && grep -qx cmd_nameeffect "$GDEF" && kept_lines sk-before groupdef.dir/default "$GDEF" && grep -qx cmd_grant "$SMOD" && grep -qx cmd_revoke "$SMOD" && grep -qx cmd_grants "$SMOD" && kept_lines sk-before groupdef.dir/smod "$SMOD"'
+B=$(cat "$SRV/root/backup-test-zone-latest")
+check "the backup holds the default group as it was" 'cmp -s "$B/zone/conf/groupdef.dir/default" "$H/sk-before/groupdef.dir/default"'
+sk_snap sk-on
+expect ok "shop/hill/bots (items bots skins nameeffects): already on (nothing changed); .*the zone's own \[Skins\], cmd_skin in conf/groupdef.dir/default, the zone's own \[NameEffects\]" "deploying it again" -- "${DTS[@]}" --by t14
+check "changes nothing" 'sk_same sk-on'
+for f in global.conf modules.conf groupdef.dir/default groupdef.dir/smod; do cp "$H/sk-before/$f" "$ZC/$f"; done
+touch "$FAKE/break-oss-test-zone"
+expect refused "rolling back" "a failed deploy with skins and name effects" -- "${DTS[@]}" --by t15
+rm "$FAKE/break-oss-test-zone"
+check "puts every file back as it was" 'sk_same sk-before'
+printf '\n[ NameEffects ]\nPack = foundation.name-fx\nEffect6 = Orbit\nFree = 6\n' >> "$ZC/global.conf"
+expect ok "kept .*the zone's own \[NameEffects\]" "a zone with its own [NameEffects]" -- "${DTS[@]}" --by t15
+check "keeps it as the zone set it, and adds the skins" '[ "$(grep -c "NameEffects \]" "$ZC/global.conf")" = 1 ] && grep -qx "Free = 6" "$ZC/global.conf" && ! grep -qx "Free = 1 2 3" "$ZC/global.conf" && grep -qx "Free = 1 2" "$ZC/global.conf" && grep -qx nameeffects "$ZC/modules.conf"'
+expect ok "" "a deploy without the skins and name effects packs" -- "${DTF[@]}" --by t15
+check "leaves them on and their settings alone" '! grep -q "skins in modules.conf" <<<"$LAST_OUT" && grep -qx skins "$ZC/modules.conf" && grep -qx "Free = 6" "$ZC/global.conf" && grep -qx cmd_skin "$GDEF"'
+
 echo "## arenas: deploy/test-zone/arenas and TEST_ZONE_EXTRA_ARENAS"
 # a dummy arena only: never a real map. The extra folder is a git repo of its own, as a private one would be.
 LUA=("${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34")
