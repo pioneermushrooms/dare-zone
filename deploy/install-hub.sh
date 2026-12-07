@@ -8,7 +8,7 @@
 #  1. checks the staged Hub has its pages (/, 404, packs, a pack page and its zip, create, docs, static)
 #     and the Caddyfile has one `subspacefoundation.com {` block, with no handle_errors of its own
 #     (the Hub's 404 page would clash with it); refuses otherwise, before anything changes
-#  2. backs up the Caddyfile and the live Hub to /root/backup-hub-<utc timestamp>/
+#  2. backs up the Caddyfile and the live Hub to /root/backup-hub-<utc timestamp>[-<n>]/ (a folder of its own)
 #  3. puts the new Hub in place (built beside it, then two renames) and deploy/hub.caddy between its
 #     markers right after the site block's first line (an older marked block is replaced; nothing
 #     else in the Caddyfile changes, checked); validates, then reloads Caddy
@@ -96,8 +96,14 @@ if ! caddy validate --config "$tmp" --adapter caddyfile >/dev/null 2>&1; then
 fi
 
 # ---- 2. backup ----------------------------------------------------------------------------
-B=$BACKUP_ROOT/backup-hub-$(date -u +%Y%m%dT%H%M%SZ)
-mkdir -p "$B"
+# a folder of its own, even for a second deploy in the same second (reusing the last one's would put the live
+# Hub inside that backup's hub/, and a rollback would restore the older Hub)
+mkdir -p "$BACKUP_ROOT"
+base=$BACKUP_ROOT/backup-hub-$(date -u +%Y%m%dT%H%M%SZ) B=$base i=1
+while ! mkdir "$B" 2>/dev/null; do
+  [ "$i" -lt 100 ] || die "can't make a backup folder $base"
+  B=$base-$i i=$((i + 1))
+done
 cp -a "$CADDYFILE" "$B/Caddyfile"
 HAD_HUB=0; [ -d "$HUB" ] && HAD_HUB=1
 echo "$B" > "$BACKUP_ROOT/backup-hub-latest"
