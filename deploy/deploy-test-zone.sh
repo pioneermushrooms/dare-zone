@@ -38,6 +38,13 @@
 #                    foundation.bots; the example voice-menu is not offered beside the real one, so
 #                    players don't get two voice menus)
 #                    All the packs offered must fit one CAPS_ACK datagram (about 7 packs; checked)
+#   TEST_ZONE_EXTRA_ARENAS  another folder of arenas (default: none), installed
+#                    beside the ones in deploy/test-zone/arenas/ (see the README there). Each <name>/ in
+#                    either is an arena: its top-level files (arena.conf, its map; not *.md) go to the
+#                    zone's arenas/<name>/; subfolders are not installed. An arena the zone already has
+#                    is replaced file by file, and the install says which files and where it backed them up. An arena in both, a name that is not
+#                    lower-case letters, digits, - and _, no arena.conf, or an arena.conf whose Map is
+#                    not beside it is refused, and so are uncommitted changes when the folder is in git.
 #   DEPLOY_HOST      ssh target (default root@5.161.238.245)
 #
 # Refuses: a checkout that is not clean and the pushed tip of main (oss-server, oss-client, and the dare-zone
@@ -87,6 +94,7 @@ CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu bots}
 # pack id + 6 version + 32 SHA-256 + 1 required + 2 pack_idx. Seven packs with ids of 15-21 letters come to 444;
 # an eighth never fits. Over the limit, the server drops packs from the end of the list without saying so to players.
 CAPS_ACK_LIMIT=480 CAPS_ACK_FIXED=27 CAPS_ACK_PER_PACK=42
+EXTRA_ARENAS=${TEST_ZONE_EXTRA_ARENAS:-}
 PLAY_DIR=${TEST_ZONE_PLAY_DIR:-/var/www/oss-test-zone/play}
 RECORD=$PLAY_DIR/DEPLOYED.json
 CHECKS=("test (ubuntu-latest)" "test (windows-latest)" docs deny)
@@ -134,7 +142,7 @@ done
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
-mkdir -p "$STAGE/packs" "$STAGE/bin" "$STAGE/deploy"
+mkdir -p "$STAGE/packs" "$STAGE/bin" "$STAGE/deploy" "$STAGE/arenas"
 
 # A dry run reports every refusal and goes on, so one run shows all that stands in the way.
 REFUSALS=0
@@ -369,6 +377,52 @@ SHELL_MODIFIED=false
 [ -z "$(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}" 2>/dev/null)" ] || SHELL_MODIFIED=true
 [ "$SHELL_MODIFIED" = false ] || guard_die "the page's look has local changes in $LOOK: $(git -C "$LOOK" status --porcelain -- "${SHELL_FILES[@]%%:*}" | tr '\n' ' ')"
 
+# the arenas: dare-zone's deploy/test-zone/arenas/<name>/ and TEST_ZONE_EXTRA_ARENAS/<name>/, each to the zone's
+# arenas/<name>/ (top-level files only)
+echo "== checks: arenas"
+ARENAS=()
+# stage_arenas <folder> <label>: copies each <name>/'s top-level files to $STAGE/arenas/<name>/, but not *.md
+# (an arena's README stays in the repository, not in the zone)
+stage_arenas() {
+  local src=$1 label=$2 d a f
+  for d in "$src"/*/; do
+    [ -d "$d" ] || continue
+    a=$(basename "$d")
+    [[ $a =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { guard_die "$label: arena folder '$a' is not a plain name (lower-case letters, digits, - and _)"; continue; }
+    [ ! -e "$STAGE/arenas/$a" ] || { guard_die "arena $a is in both deploy/test-zone/arenas and $EXTRA_ARENAS: keep one"; continue; }
+    [ -f "$d/arena.conf" ] || { guard_die "$label/$a has no arena.conf"; continue; }
+    mkdir -p "$STAGE/arenas/$a"
+    for f in "$d"*; do
+      case "$f" in *.md) continue ;; esac
+      if [ -f "$f" ]; then cp "$f" "$STAGE/arenas/$a/"; fi
+    done
+    ARENAS+=("$a")
+    echo "arena $a ($label): $(cd "$STAGE/arenas/$a" && for f in *; do printf '%s %s; ' "$f" "$(sha256 "$f" | cut -c1-12)"; done)"
+  done
+}
+[ -z "$(git -C "$LOOK" status --porcelain -- deploy/test-zone/arenas 2>/dev/null)" ] ||
+  guard_die "deploy/test-zone/arenas has local changes in $LOOK: $(git -C "$LOOK" status --porcelain -- deploy/test-zone/arenas | tr '\n' ' ')"
+stage_arenas "$LOOK/deploy/test-zone/arenas" "dare-zone deploy/test-zone/arenas"
+if [ -n "$EXTRA_ARENAS" ]; then
+  if [ ! -d "$EXTRA_ARENAS" ]; then
+    guard_die "TEST_ZONE_EXTRA_ARENAS=$EXTRA_ARENAS is not a folder"
+  else
+    EXTRA_ARENAS=$(cd "$EXTRA_ARENAS" && pwd)
+    if git -C "$EXTRA_ARENAS" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
+      [ -n "$(git -C "$EXTRA_ARENAS" status --porcelain -- . 2>/dev/null)" ]; then
+      guard_die "TEST_ZONE_EXTRA_ARENAS has uncommitted changes: $(git -C "$EXTRA_ARENAS" status --porcelain -- . | tr '\n' ' ')"
+    fi
+    stage_arenas "$EXTRA_ARENAS" "$EXTRA_ARENAS"
+  fi
+fi
+# an arena's map must come with it: a Map = that is not beside its arena.conf would leave the arena without one
+for a in ${ARENAS[@]+"${ARENAS[@]}"}; do
+  map=$(sed -n 's/^[[:space:]]*Map[[:space:]]*=[[:space:]]*\([^[:space:];]*\).*$/\1/p' "$STAGE/arenas/$a/arena.conf" | tail -1)
+  [ -z "$map" ] || [ -f "$STAGE/arenas/$a/$map" ] ||
+    guard_die "arena $a: arena.conf says Map = $map, which is not beside it$([ -z "$EXTRA_ARENAS" ] && echo " (is the arena in another folder? set TEST_ZONE_EXTRA_ARENAS)")"
+done
+[ ${#ARENAS[@]} -gt 0 ] || echo "no arenas to install"
+
 # the kit at exactly this commit, and the remote installer
 mkdir -p "$STAGE/kit"
 git -C "$SERVER" archive "$SERVER_COMMIT" deploy/test-zone | tar -x -C "$STAGE/kit" --strip-components 2
@@ -439,11 +493,12 @@ It would:
  3. read the live record $GUARD_HOST:$RECORD and refuse unless this deploy keeps what is live
     ($([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if a record exists" || echo "server commit and client commit")); refuse files changed by hand
  4. take the deploy lock $GUARD_HOST:$GUARD_LOCK_FILE (shared with the Dare deploys), check again
- 5. copy bin/ kit/ zone/ packs/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
+ 5. copy bin/ kit/ zone/ packs/ arenas/ play/ deploy/ to $GUARD_HOST:$GUARD_BACKUP_ROOT/test-zone-deploy-<utc ts>/
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
     (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus and voice settings checked on a copy;
      backup to /root/backup-test-zone-<ts>; zone ([Packs] Optional = the packs above; webstatus switched on when the kit serves /play/api/;
-     the voice module on for foundation.voice-menu; the shop, the hill and the bots on as below),
+     the voice module on for foundation.voice-menu; the shop, the hill and the bots on as below;
+     the arenas above: ${ARENAS[*]:-none}),
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
 ${open_note}    (the page's config.json blurb becomes how to log in if the zone is open, by --open or before)
  7. write the live record $GUARD_HOST:$RECORD (commit $SERVER_COMMIT, by '$GUARD_BY'), release the lock
@@ -562,7 +617,7 @@ TS=$(date -u +%Y%m%d-%H%M%S)
 REMOTE=$GUARD_BACKUP_ROOT/test-zone-deploy-$TS
 echo "== copy to $GUARD_HOST:$REMOTE"
 # shellcheck disable=SC2016  # runs on the server
-COPYFILE_DISABLE=1 tar --no-xattrs -C "$STAGE" -cz bin kit zone packs play deploy |
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$STAGE" -cz bin kit zone packs arenas play deploy |
   guard_remote bash -c 'mkdir -p "$1" && tar -C "$1" -xz --no-same-owner' _ "$REMOTE"
 
 echo "== install"

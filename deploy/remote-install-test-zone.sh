@@ -10,7 +10,8 @@
 # <stageDir> holds bin/oss-server (Linux x86-64 release build; with the Bots pack also bin/oss-bot), kit/
 # (oss-server's deploy/test-zone at the deployed commit), zone/ (files of oss-server's bundled zone at that commit:
 # conf/modules.conf, which says which modules it has, and conf/items.conf, the sample shop catalogue), packs/ (the
-# pack zips to offer), play/ (the browser page with its config.json) and deploy/ (this folder).
+# pack zips to offer), arenas/ (optional: arenas/<name>/ with each arena's arena.conf and map), play/ (the browser
+# page with its config.json) and deploy/ (this folder).
 #
 # It owns only these, and touches nothing of the Dare zone (unit subspace, UDP 5000/5001, its gateway
 # on UDP 4443, 127.0.0.1:8088, /opt/subspace, /var/www/foundation):
@@ -33,6 +34,9 @@
 #     --open: the kit's open-zone.sh opens the zone (no zone password; a new name keeps the password it
 #     first uses; listed names keep theirs; nothing else in the zone changes). It is tried on a copy of
 #     conf/ during preflight first, so a zone it refuses (staff names nobody registered) is never touched.
+#     The staged arenas: each arenas/<name>/'s files are copied into the zone's arenas/<name>/ (other
+#     files there, and arenas not staged, are kept); what was there is backed up and put back by a
+#     rollback, and an arena folder this run created is removed by it.
 #     Without --open the zone's logins stay as they are: an open zone stays open. passwd.conf is backed
 #     up (and put back by a rollback) only when this run opens the zone, so a failed deploy never takes
 #     back the names players registered.
@@ -118,6 +122,16 @@ DARE_UNIT=subspace
 BEGIN="# BEGIN oss-test-zone (dare-zone deploy/remote-install-test-zone.sh; do not edit by hand)"
 END="# END oss-test-zone"
 KIT=$STAGE/kit
+# the staged arenas (arenas/<name>/)
+STAGED_ARENAS=()
+for d in "$STAGE/arenas"/*/; do if [ -d "$d" ]; then STAGED_ARENAS+=("$(basename "$d")"); fi; done
+# arena_files <arena>: the staged arena's files; arena_replacing <arena>: those of them the zone has already
+arena_files() { (cd "$STAGE/arenas/$1" && ls) | paste -sd, - | sed 's/,/, /g'; }
+arena_replacing() {
+  local f out=()
+  for f in "$STAGE/arenas/$1"/*; do if [ -e "$VARLIB/zone/arenas/$1/$(basename "$f")" ]; then out+=("$(basename "$f")"); fi; done
+  if [ ${#out[@]} -gt 0 ]; then printf '%s\n' "${out[@]}" | paste -sd, - | sed 's/,/, /g'; fi
+}
 
 # ---- what it installs (also printed by --print-config, and so by the deploy's --dry-run) --
 # caddy_block: the kit's Caddyfile for --host, between the markers; / goes to /play/
@@ -471,6 +485,22 @@ if [ "$PRINT" = 1 ]; then
     echo "---- zone conf: this oss-server bundles none of items, hill, bots; their settings are left alone"
   fi
   if [ -n "$FEATURE_ERR" ]; then echo "---- WOULD REFUSE: $FEATURE_ERR"; fi
+  if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
+    for a in "${STAGED_ARENAS[@]}"; do
+      echo "---- arena $a: $(arena_files "$a") into the zone's arenas/$a/ (its other files kept)"
+      if [ -d "$VARLIB/zone/arenas/$a" ]; then
+        r=$(arena_replacing "$a")
+        echo "     arena $a exists: replacing ${r:-none of its files} (backed up first to $BACKUP_ROOT/backup-test-zone-<ts>/arenas/$a)"
+      elif [ -f "$VARLIB/zone/conf/global.conf" ]; then
+        echo "     arena $a is new in this zone"
+      else
+        echo "     no zone at $VARLIB/zone to look at here: if the zone has arena $a already, the install says which"
+        echo "     of these files it replaces and backs the arena up first"
+      fi
+    done
+  else
+    echo "---- arenas: none staged; the zone's arenas are left alone"
+  fi
   exit 0
 fi
 
@@ -518,6 +548,7 @@ HAD_PLAY=0; [ -d "$WWW/play" ] && HAD_PLAY=1
 HAD_GATEWAY=0; [ -d "$OPT/gateway" ] && HAD_GATEWAY=1
 HAD_BOT=0; [ -f "$OPT/bin/oss-bot" ] && HAD_BOT=1
 STARTED=$(date '+%Y-%m-%d %H:%M:%S')
+ARENAS_INSTALLING=0   # set once step 2 starts copying arenas: a rollback then puts them back
 
 restore_commands() {
   cat >&2 <<EOF
@@ -534,6 +565,8 @@ restore_commands() {
     [ -d $BACKUP/zone ] && cp -a $BACKUP/zone/. $VARLIB/zone/   # the arena, catalogue and group files
     [ -s $BACKUP/zone-absent ] && (cd $VARLIB/zone && xargs -d '\\n' rm -f < $BACKUP/zone-absent)   # files the install added
     [ -f $BACKUP/oss-bot ] && install -m 0755 $BACKUP/oss-bot $OPT/bin/oss-bot
+    arenas it installed (${STAGED_ARENAS[*]:-none}): for each, rm -rf $VARLIB/zone/arenas/<name>, then
+      [ -d $BACKUP/arenas/<name> ] && cp -a $BACKUP/arenas/<name> $VARLIB/zone/arenas/
   This install does not touch the Dare zone; check it anyway: systemctl status $DARE_UNIT
 EOF
 }
@@ -562,6 +595,13 @@ rollback() {
     while IFS= read -r rel; do if [ -n "$rel" ]; then rm -f "$VARLIB/zone/$rel"; fi; done < "$BACKUP/zone-absent"
   fi
   if [ "$HAD_BOT" = 1 ]; then install -m 0755 "$BACKUP/oss-bot" "$OPT/bin/oss-bot"; else rm -f "$OPT/bin/oss-bot"; fi
+  if [ "$ARENAS_INSTALLING" = 1 ]; then
+    for a in ${STAGED_ARENAS[@]+"${STAGED_ARENAS[@]}"}; do
+      rm -rf "$VARLIB/zone/arenas/$a"
+      if [ -d "$BACKUP/arenas/$a" ]; then cp -a "$BACKUP/arenas/$a" "$VARLIB/zone/arenas/"; fi
+    done
+    echo "restored the zone's arenas as they were: ${STAGED_ARENAS[*]}" >&2
+  fi
   if [ "$HAD_UNITS" = 1 ]; then
     cp -a "$BACKUP/units/." "$UNIT_DIR/"
     systemctl daemon-reload
@@ -591,6 +631,10 @@ step "preflight"
 [ -x "$STAGE/bin/oss-server" ] || die "$STAGE/bin/oss-server is missing or not executable"
 for f in index.html config.json build.json pkg/oss_client_bg.wasm; do [ -s "$STAGE/play/$f" ] || die "$STAGE/play is incomplete (no $f)"; done
 compgen -G "$STAGE/packs/*.zip" >/dev/null || die "$STAGE/packs has no pack zips"
+for a in ${STAGED_ARENAS[@]+"${STAGED_ARENAS[@]}"}; do
+  [[ $a =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "staged arena '$a' is not a plain name"
+  [ -f "$STAGE/arenas/$a/arena.conf" ] || die "staged arena $a has no arena.conf"
+done
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || die "the gateway needs python3 3.10 or newer"
 command -v caddy >/dev/null || die "no caddy"
 command -v unzip >/dev/null || die "no unzip (the packs are read with it)"
@@ -701,6 +745,15 @@ if [ "$FIRST" = 0 ]; then
 fi
 if [ "$HAD_BOT" = 1 ]; then cp -a "$OPT/bin/oss-bot" "$BACKUP/oss-bot"; fi
 if [ "$OPENING" = 1 ]; then cp -a "$VARLIB/zone/conf/passwd.conf" "$BACKUP/passwd.conf"; fi
+for a in ${STAGED_ARENAS[@]+"${STAGED_ARENAS[@]}"}; do
+  if [ -d "$VARLIB/zone/arenas/$a" ]; then
+    mkdir -p "$BACKUP/arenas"; cp -a "$VARLIB/zone/arenas/$a" "$BACKUP/arenas/"
+    r=$(arena_replacing "$a")
+    echo "arena $a exists: replacing ${r:-none of its files, adding $(arena_files "$a")} (backed up to $BACKUP/arenas/$a)"
+  else
+    echo "arena $a is new: adding $(arena_files "$a")"
+  fi
+done
 echo "$BACKUP" > "$BACKUP_ROOT/backup-test-zone-latest"
 ls "$BACKUP" | sed 's/^/  /'
 
@@ -775,6 +828,14 @@ if [ ${#FEATURES[@]} -gt 0 ]; then
   features_conf "$VARLIB/zone" "$feat_out"
   apply_zone_out "$feat_out"
   rm -rf "$feat_out"
+fi
+if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
+  ARENAS_INSTALLING=1
+  for a in "${STAGED_ARENAS[@]}"; do
+    mkdir -p "$VARLIB/zone/arenas/$a"
+    cp "$STAGE/arenas/$a/"* "$VARLIB/zone/arenas/$a/"
+    echo "arena $a: $(arena_files "$a") installed in $VARLIB/zone/arenas/$a"
+  done
 fi
 chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"
 LOGINS="zone password"
