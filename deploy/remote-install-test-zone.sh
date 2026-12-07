@@ -7,13 +7,15 @@
 #   remote-install-test-zone.sh <stageDir> --host <name> --print-config
 #       prints the Caddy block and the units it would install, and changes nothing (any machine)
 #
-# <stageDir> holds bin/oss-server (Linux x86-64 release build), kit/ (oss-server's deploy/test-zone at
-# the deployed commit), packs/ (the pack zips to offer), play/ (the browser page with its config.json)
-# and deploy/ (this folder).
+# <stageDir> holds bin/oss-server (Linux x86-64 release build; with the Bots pack also bin/oss-bot), kit/
+# (oss-server's deploy/test-zone at the deployed commit), zone/ (files of oss-server's bundled zone at that commit:
+# conf/modules.conf, which says which modules it has, and conf/items.conf, the sample shop catalogue), packs/ (the
+# pack zips to offer), play/ (the browser page with its config.json) and deploy/ (this folder).
 #
 # It owns only these, and touches nothing of the Dare zone (unit subspace, UDP 5000/5001, its gateway
 # on UDP 4443, 127.0.0.1:8088, /opt/subspace, /var/www/foundation):
 #   /opt/oss-test-zone/bin/oss-server, /opt/oss-test-zone/gateway/   the binary, the gateway and its venv
+#   /opt/oss-test-zone/bin/oss-bot                                     the bot program the bots module starts
 #   /var/lib/oss-test-zone/zone                                        the zone (settings, scores, keys)
 #   /var/www/oss-test-zone/play                                        the page (and the live record)
 #   /etc/systemd/system/oss-test-zone{,-gateway}.service               the two units
@@ -39,6 +41,21 @@
 #     conf/global.conf, each only if missing (an existing ChatBridge is kept). Checked on a copy of those
 #     two files in the preflight: a [WebStatus] Listen other than 127.0.0.1:5480 (above all a
 #     non-loopback one) is refused.
+#     The shop, the hill and the bots (oss-server's items, hill and bots modules), each only if the deployed
+#     oss-server bundles the module (zone/conf/modules.conf) and, for the hill and the bots, the staged packs
+#     hold foundation.hill / foundation.bots. Only what is missing is added; every other line stays:
+#       items: `items` in modules.conf; an [Items] section that #includes conf/items.conf (the bundled sample
+#              catalogue, written only if the zone has none) in global.conf, unless the zone has its own [Items];
+#              `items` added to AttachModules in [Modules] of the public arenas' arena.conf (arenas/(public)/
+#              if the zone has one, else arenas/(default)/, which scf includes too). An arena.conf that attaches
+#              `buy` (which also answers ?buy) is refused.
+#       hill:  `hill` in modules.conf; a [Hill] section in arenas/scf/arena.conf (scf.lvl: the ring in the middle
+#              of the great hall's pod, X 498 Y 388 Radius 10, oss-server's own suggested spot), unless the
+#              arena has its own [Hill]. An scf arena on another map is refused.
+#       bots:  `bots` in modules.conf (at the end: after the auth modules, which it wraps); managebots in
+#              conf/groupdef.dir/smod; bin/oss-bot installed as $OPT/bin/oss-bot, where the module looks.
+#     On a kept zone this is checked on a copy in the preflight like the webstatus and voice steps; the files
+#     are backed up and put back by a rollback (a file the step created is removed).
 #  3. the page (on an open zone its config.json blurb says how to log in), the gateway files (a new
 #     venv only when requirements.txt changed)
 #  4. Caddy: the marked block for --host (from the kit's Caddyfile) added or replaced; nothing else in
@@ -253,6 +270,172 @@ with open(os.path.join(out, "modules.conf"), "w", encoding="latin-1", newline=""
 print("voice: " + ("added " + ", ".join(done) if done else "already on (nothing changed)"))
 PY
 }
+# The shop, the hill and the bots (oss-server's items, hill and bots modules): see 2. in the header. FEATURES says
+# which; FEATURE_ERR why one that is asked for (its pack is staged) can't be (refused, except by --print-config).
+HILL_PACK=foundation.hill BOTS_PACK=foundation.bots
+staged_pack() {
+  local zip
+  for zip in "$STAGE/packs/"*.zip; do
+    [ -f "$zip" ] || continue
+    if unzip -p "$zip" manifest.toml 2>/dev/null | grep -qx "pack_id = \"$1\""; then return 0; fi
+  done
+  return 1
+}
+bundled_has() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/zone/conf/modules.conf"; }
+FEATURES=() FEATURE_ERR=""
+if bundled_has items && [ -f "$STAGE/zone/conf/items.conf" ]; then FEATURES+=(items); fi
+if staged_pack "$HILL_PACK"; then
+  if bundled_has hill; then FEATURES+=(hill); else FEATURE_ERR="$HILL_PACK is staged, but this oss-server has no hill module"; fi
+fi
+if staged_pack "$BOTS_PACK"; then
+  if bundled_has bots; then FEATURES+=(bots); else FEATURE_ERR="$BOTS_PACK is staged, but this oss-server has no bots module"; fi
+fi
+has_feature() { case " ${FEATURES[*]:-} " in *" $1 "*) return 0 ;; esac; return 1; }
+# the zone files the step reads (relative to the zone), besides conf/global.conf and conf/modules.conf
+FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod)
+# features_conf <zone dir> <out dir>: writes each zone file the step changes (or creates), at its path relative to
+# the zone, into <out dir>, and says what it added. Exit 3: refused; the reason is on stderr.
+features_conf() {
+  python3 - "$1" "$2" "$STAGE/zone" ${FEATURES[@]+"${FEATURES[@]}"} <<'PY'
+import os, re, sys
+src, out, bundled = sys.argv[1:4]
+steps = sys.argv[4:]
+def refuse(msg):
+    print(msg, file=sys.stderr); sys.exit(3)
+files, orig = {}, {}
+def load(rel, need=True):
+    if rel not in files:
+        path = os.path.join(src, rel)
+        if not os.path.isfile(path):
+            if need:
+                refuse(f"the zone has no {rel}")
+            files[rel] = orig[rel] = None
+        else:
+            with open(path, encoding="latin-1", newline="") as f:
+                orig[rel] = f.read()
+            files[rel] = orig[rel].split("\n")
+    return files[rel]
+def header(line):
+    m = re.match(r"^\[\s*([^\]]*?)\s*\]", line.strip())
+    return m.group(1).strip().lower() if m else None
+def sections(lines, name):
+    res, cur = [], None
+    for i, l in enumerate(lines):
+        h = header(l)
+        if h is not None:
+            if cur is not None:
+                res.append((cur, i)); cur = None
+            if h == name:
+                cur = i
+    if cur is not None:
+        res.append((cur, len(lines)))
+    return res
+def key(lines, a, b, name):
+    for i in range(a + 1, b):
+        t = lines[i].strip()
+        if t and t[0] not in ";#":
+            k, _, v = t.partition("=")
+            if k.strip().lower() == name:
+                return i, v.strip()
+    return None, None
+def append(lines, block):
+    while lines and lines[-1].strip() == "":
+        lines.pop()
+    lines += [""] + block + [""]
+done, kept = [], []
+def module(name, why):
+    m = load("conf/modules.conf")
+    if not any(l.strip() == name for l in m):
+        append(m, [f";; remote-install-test-zone.sh: {why}", name])
+        done.append(f"{name} in modules.conf")
+def include(l):
+    return re.match(r"^#include\s+conf/items\.conf\s*$", l.strip()) is not None
+if "items" in steps:
+    module("items", "the shop: money, items per ship hull, ?shop ?buy ?sell ([Items] in global.conf; attached in the public arenas)")
+    g = load("conf/global.conf")
+    if sections(g, "items") or any(include(l) for l in g):
+        kept.append("the zone's own [Items]")
+    else:
+        append(g, ["[ Items ]", ";; remote-install-test-zone.sh: the items module's sample catalogue (oss-server zone/conf/items.conf)", "#include conf/items.conf"])
+        done.append("[Items] with the sample catalogue in global.conf")
+    if any(include(l) for l in g) and load("conf/items.conf", need=False) is None:
+        with open(os.path.join(bundled, "conf/items.conf"), encoding="latin-1", newline="") as f:
+            files["conf/items.conf"] = f.read().split("\n")
+        done.append("conf/items.conf (the sample catalogue)")
+    rel = "arenas/(public)/arena.conf" if os.path.isfile(os.path.join(src, "arenas/(public)/arena.conf")) else "arenas/(default)/arena.conf"
+    a = load(rel)
+    secs = sections(a, "modules")
+    if secs:
+        s0, e0 = secs[-1]
+        i, v = key(a, s0, e0, "attachmodules")
+        mods = (v or "").split()
+        if "buy" in mods:
+            refuse(f"{rel} attaches buy, which also answers ?buy: take it out of AttachModules there first")
+        if "items" in mods:
+            kept.append(f"items attached in {rel}")
+        else:
+            if i is None:
+                at = e0
+                while at > s0 + 1 and a[at - 1].strip() == "":
+                    at -= 1
+                a[at:at] = ["AttachModules = items"]
+            else:
+                a[i] = f"AttachModules = {(v + ' items').strip()}"
+            done.append(f"items in {rel} AttachModules")
+    else:
+        append(a, ["[ Modules ]", ";; remote-install-test-zone.sh: the shop runs in the public arenas", "AttachModules = items"])
+        done.append(f"items in {rel} AttachModules")
+if "hill" in steps:
+    module("hill", "the hill game mode ([Hill] in arenas/scf/arena.conf; foundation.hill draws it)")
+    rel = "arenas/scf/arena.conf"
+    a = load(rel)
+    mp = None
+    for s0, e0 in sections(a, "general"):
+        i, v = key(a, s0, e0, "map")
+        if v is not None:
+            mp = v
+    if (mp or "").lower() != "scf.lvl":
+        refuse(f"{rel} uses the map {mp or '(none)'}, not scf.lvl, where the hill's spot is: set its [Hill] by hand")
+    if sections(a, "hill"):
+        kept.append(f"the arena's own [Hill] in {rel}")
+    else:
+        append(a, ["[ Hill ]", ";; remote-install-test-zone.sh: the ring in the middle of the great hall's pod (oss-server's spot; tiles). Radius 0 turns it off.",
+                   "X = 498", "Y = 388", "Radius = 10", "CaptureSecs = 4", "Target = 120", "PauseSecs = 6"])
+        done.append(f"[Hill] in {rel}")
+if "bots" in steps:
+    module("bots", "the Bots pack's server side: staff with managebots add and remove bots, each an oss-bot beside oss-server ([Bots] in global.conf)")
+    rel = "conf/groupdef.dir/smod"
+    m = load(rel)
+    if any(l.strip() == "managebots" for l in m):
+        kept.append(f"managebots in {rel}")
+    else:
+        append(m, ["; add and remove bots with the Bots pack (remote-install-test-zone.sh)", "managebots"])
+        done.append(f"managebots in {rel}")
+for rel, lines in files.items():
+    if lines is None:
+        continue
+    text = "\n".join(lines)
+    if text != orig[rel]:
+        path = os.path.join(out, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="latin-1", newline="") as f:
+            f.write(text)
+said = "added " + ", ".join(done) if done else "already on (nothing changed)"
+print(f"shop/hill/bots ({' '.join(steps)}): {said}" + (f"; kept {', '.join(kept)}" if kept else ""))
+PY
+}
+# apply_zone_out <out dir>: every file features_conf wrote replaces (or becomes) the zone's own
+apply_zone_out() {
+  local rel
+  while IFS= read -r rel; do
+    rel=${rel#./}
+    if [ -f "$VARLIB/zone/$rel" ]; then
+      cmp -s "$1/$rel" "$VARLIB/zone/$rel" || cat "$1/$rel" > "$VARLIB/zone/$rel"
+    else
+      mkdir -p "$(dirname "$VARLIB/zone/$rel")"; cp "$1/$rel" "$VARLIB/zone/$rel"
+    fi
+  done < <(cd "$1" && find . -type f)
+}
 CERT_GLOB="$CADDY_DATA/.local/share/caddy/certificates/*/$HOST/$HOST.crt"
 
 for f in Caddyfile oss-test-zone.service gateway/oss-test-zone-gateway.service gateway/gateway.py gateway/requirements.txt prepare-zone.sh; do
@@ -279,6 +462,15 @@ if [ "$PRINT" = 1 ]; then
   else
     echo "---- zone conf: no $VOICE_PACK staged; the voice settings are left alone"
   fi
+  if [ ${#FEATURES[@]} -gt 0 ]; then
+    echo "---- zone conf: turned on where missing (every other line kept): ${FEATURES[*]}"
+    if has_feature items; then echo "     items: the shop, in modules.conf; [Items] with the bundled sample catalogue (conf/items.conf); attached in the public arenas"; fi
+    if has_feature hill; then echo "     hill: in modules.conf; [Hill] X 498 Y 388 Radius 10 in arenas/scf/arena.conf (scf.lvl, the great hall's pod)"; fi
+    if has_feature bots; then echo "     bots: in modules.conf; managebots for smod; oss-bot installed as $OPT/bin/oss-bot"; fi
+  else
+    echo "---- zone conf: this oss-server bundles none of items, hill, bots; their settings are left alone"
+  fi
+  if [ -n "$FEATURE_ERR" ]; then echo "---- WOULD REFUSE: $FEATURE_ERR"; fi
   exit 0
 fi
 
@@ -324,6 +516,7 @@ HAD_BIN=0; [ -f "$OPT/bin/oss-server" ] && HAD_BIN=1
 HAD_UNITS=0; [ -f "$UNIT_DIR/$UNIT.service" ] && HAD_UNITS=1
 HAD_PLAY=0; [ -d "$WWW/play" ] && HAD_PLAY=1
 HAD_GATEWAY=0; [ -d "$OPT/gateway" ] && HAD_GATEWAY=1
+HAD_BOT=0; [ -f "$OPT/bin/oss-bot" ] && HAD_BOT=1
 STARTED=$(date '+%Y-%m-%d %H:%M:%S')
 
 restore_commands() {
@@ -338,6 +531,9 @@ restore_commands() {
     [ -f $BACKUP/global.conf ] && cat $BACKUP/global.conf > $VARLIB/zone/conf/global.conf
     [ -f $BACKUP/passwd.conf ] && cat $BACKUP/passwd.conf > $VARLIB/zone/conf/passwd.conf
     [ -f $BACKUP/modules.conf ] && cat $BACKUP/modules.conf > $VARLIB/zone/conf/modules.conf
+    [ -d $BACKUP/zone ] && cp -a $BACKUP/zone/. $VARLIB/zone/   # the arena, catalogue and group files
+    [ -s $BACKUP/zone-absent ] && (cd $VARLIB/zone && xargs -d '\\n' rm -f < $BACKUP/zone-absent)   # files the install added
+    [ -f $BACKUP/oss-bot ] && install -m 0755 $BACKUP/oss-bot $OPT/bin/oss-bot
   This install does not touch the Dare zone; check it anyway: systemctl status $DARE_UNIT
 EOF
 }
@@ -359,11 +555,18 @@ rollback() {
   if [ -f "$BACKUP/global.conf" ]; then cat "$BACKUP/global.conf" > "$VARLIB/zone/conf/global.conf"; fi
   if [ -f "$BACKUP/passwd.conf" ]; then cat "$BACKUP/passwd.conf" > "$VARLIB/zone/conf/passwd.conf"; fi
   if [ -f "$BACKUP/modules.conf" ]; then cat "$BACKUP/modules.conf" > "$VARLIB/zone/conf/modules.conf"; fi
+  if [ -d "$BACKUP/zone" ]; then
+    (cd "$BACKUP/zone" && find . -type f) | while IFS= read -r rel; do cat "$BACKUP/zone/$rel" > "$VARLIB/zone/${rel#./}"; done
+  fi
+  if [ -f "$BACKUP/zone-absent" ]; then
+    while IFS= read -r rel; do if [ -n "$rel" ]; then rm -f "$VARLIB/zone/$rel"; fi; done < "$BACKUP/zone-absent"
+  fi
+  if [ "$HAD_BOT" = 1 ]; then install -m 0755 "$BACKUP/oss-bot" "$OPT/bin/oss-bot"; else rm -f "$OPT/bin/oss-bot"; fi
   if [ "$HAD_UNITS" = 1 ]; then
     cp -a "$BACKUP/units/." "$UNIT_DIR/"
     systemctl daemon-reload
     systemctl restart "$UNIT" "$GW_UNIT" || true
-    echo "restored the previous binary, page, gateway, units, pack and webstatus settings; restarted both units" >&2
+    echo "restored the previous binaries, page, gateway, units, and the zone's pack, webstatus, voice, shop, hill and bots settings; restarted both units" >&2
     echo "  $UNIT: $(systemctl is-active "$UNIT" || true), $GW_UNIT: $(systemctl is-active "$GW_UNIT" || true), pings: $(zone_ping)" >&2
   else
     systemctl disable --now "$GW_UNIT" "$UNIT" >/dev/null 2>&1 || true
@@ -459,6 +662,21 @@ if [ "$VOICE" = 1 ] && [ "$FIRST" = 0 ]; then
   echo "$(cat "$VOICE_TRY/said") (checked on a copy; applied in step 2)"
   rm -rf "$VOICE_TRY"
 fi
+[ -z "$FEATURE_ERR" ] || die "$FEATURE_ERR; nothing was changed"
+if has_feature bots && [ ! -x "$STAGE/bin/oss-bot" ]; then
+  die "$BOTS_PACK is staged, but $STAGE/bin/oss-bot (the bot program) is missing or not executable; nothing was changed"
+fi
+if [ ${#FEATURES[@]} -gt 0 ] && [ "$FIRST" = 0 ]; then
+  FEAT_TRY=$(mktemp -d)
+  # only the files the step reads (the zone's logins stay out of temp)
+  for f in conf/global.conf conf/modules.conf "${FEATURE_FILES[@]}"; do
+    if [ -f "$VARLIB/zone/$f" ]; then mkdir -p "$(dirname "$FEAT_TRY/zone/$f")"; cp -a "$VARLIB/zone/$f" "$FEAT_TRY/zone/$f"; fi
+  done
+  rc=0; features_conf "$FEAT_TRY/zone" "$FEAT_TRY/out" > "$FEAT_TRY/said" || rc=$?
+  [ "$rc" = 0 ] || { rm -rf "$FEAT_TRY"; die "shop/hill/bots: refused (see above); nothing was changed"; }
+  echo "$(cat "$FEAT_TRY/said") (checked on a copy; applied in step 2)"
+  rm -rf "$FEAT_TRY"
+fi
 
 # ---- 1. backup ----------------------------------------------------------------------------
 step "backup to $BACKUP"
@@ -474,7 +692,14 @@ fi
 if [ "$FIRST" = 0 ]; then
   cp -a "$VARLIB/zone/conf/global.conf" "$BACKUP/global.conf"
   if [ -f "$VARLIB/zone/conf/modules.conf" ]; then cp -a "$VARLIB/zone/conf/modules.conf" "$BACKUP/modules.conf"; fi
+  # the other zone files the shop, hill and bots step may change; those missing are listed, so a rollback removes them
+  : > "$BACKUP/zone-absent"
+  for f in "${FEATURE_FILES[@]}"; do
+    if [ -f "$VARLIB/zone/$f" ]; then mkdir -p "$(dirname "$BACKUP/zone/$f")"; cp -a "$VARLIB/zone/$f" "$BACKUP/zone/$f"
+    else echo "$f" >> "$BACKUP/zone-absent"; fi
+  done
 fi
+if [ "$HAD_BOT" = 1 ]; then cp -a "$OPT/bin/oss-bot" "$BACKUP/oss-bot"; fi
 if [ "$OPENING" = 1 ]; then cp -a "$VARLIB/zone/conf/passwd.conf" "$BACKUP/passwd.conf"; fi
 echo "$BACKUP" > "$BACKUP_ROOT/backup-test-zone-latest"
 ls "$BACKUP" | sed 's/^/  /'
@@ -487,6 +712,12 @@ install -d -m 0755 "$OPT/bin"
 install -m 0755 "$STAGE/bin/oss-server" "$OPT/bin/oss-server.new"
 mv -f "$OPT/bin/oss-server.new" "$OPT/bin/oss-server"
 echo "installed $OPT/bin/oss-server"
+if has_feature bots; then
+  # where the bots module looks for its program by default: beside oss-server
+  install -m 0755 "$STAGE/bin/oss-bot" "$OPT/bin/oss-bot.new"
+  mv -f "$OPT/bin/oss-bot.new" "$OPT/bin/oss-bot"
+  echo "installed $OPT/bin/oss-bot"
+fi
 if ! id -u "$ZONE_USER" >/dev/null 2>&1; then
   useradd --system --home-dir "$VARLIB" --shell /usr/sbin/nologin "$ZONE_USER"
   echo "created the user $ZONE_USER"
@@ -537,6 +768,13 @@ if [ "$VOICE" = 1 ]; then
     cmp -s "$voice_out/$f" "$VARLIB/zone/conf/$f" || cat "$voice_out/$f" > "$VARLIB/zone/conf/$f"
   done
   rm -rf "$voice_out"
+fi
+if [ ${#FEATURES[@]} -gt 0 ]; then
+  # the same edit the preflight checked on a copy (on a first install, on the zone prepare-zone.sh just wrote)
+  feat_out=$(mktemp -d)
+  features_conf "$VARLIB/zone" "$feat_out"
+  apply_zone_out "$feat_out"
+  rm -rf "$feat_out"
 fi
 chown -R "$ZONE_USER:$ZONE_USER" "$VARLIB"
 LOGINS="zone password"

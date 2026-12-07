@@ -145,7 +145,8 @@ contact the server. The deploy refuses the same things as the others (not the pu
 CI not green on that exact commit for oss-server and for oss-client (oss-client also its `wasm` job; macOS is reported but not
 required for now: GitHub's macOS runners keep cancelling jobs), a pack zip whose SHA-256 is not
 the one in oss-client's `examples/README.md`, a shipped pack zip that is not its `packs/<name>/`
-source, dropping live commits or files changed by hand). It
+source, more packs than one `CAPS_ACK` holds, the Hill or Bots pack from an oss-server without that
+module, dropping live commits or files changed by hand). It
 builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
 `~/.cache/oss-linux/`), builds the browser page with oss-client's `web/build.sh` (wasm; needs
 `rustup target add wasm32-unknown-unknown` and the `wasm-bindgen-cli` version in oss-client's
@@ -153,14 +154,39 @@ builds oss-server for Linux x86-64 in Docker (`rust:1-bookworm`; target kept in
 clean oss-client commit. When that `web/build.sh` builds Lua (it mentions `WASI_SDK_PATH`), the page
 needs the WASI SDK 34: set `WASI_SDK_PATH`, or unpack it at `~/.local/wasi-sdk-34.0-arm64-macos`. The
 deploy, dry run included, refuses a missing SDK or another version rather than build without Lua, and
-`deploy.json` records `page_lua`. It offers the examples Arena Clock, Chimes, Big Ship, Kill Streak
-and Lighting, and the real Voice Menu pack (`foundation.voice-menu`, oss-client
-`packs/voice-menu.zip`; the example voice menu is not offered beside it). The first
+`deploy.json` records `page_lua`. It offers seven packs: the examples Time Trial, Hill, Big Ship,
+Lighting and Arena Clock (`TEST_ZONE_PACKS`), and the real Voice Menu and Bots packs
+(`foundation.voice-menu` and `foundation.bots`, oss-client `packs/`; `TEST_ZONE_CLIENT_PACKS`; the
+example voice menu is not offered beside the real one). Every offered pack is listed in the zone's
+`CAPS_ACK`, which must fit one 480-byte datagram: seven packs with ids like these take 444 bytes and an
+eighth never fits (the server would quietly leave the last ones out), so the deploy, dry run included,
+refuses more than fit. The first
 install also sets `--ship-visual "Javelin 28 example.big-ship:1"` and `--name Wormhole`; later
 deploys keep the zone's settings, passwords and data and only update the binary, page, gateway and
 offered packs (`[Packs] Optional`). When the Voice Menu pack is offered, the zone's `voice` module is
 switched on if missing (`voice` in `modules.conf`, and `foundation.voice-menu` added to a
 `[VoiceMenu] Packs` the zone set without it); the module reads the phrase table from the pack.
+
+**The shop, the hill and the bots** (oss-server's `items`, `hill` and `bots` modules) are switched on
+the same way, each only if the deployed oss-server bundles the module (its `zone/conf/modules.conf`,
+shipped with the deploy) and, for the hill and the bots, their pack is offered. Only what is missing is
+added; every other line stays:
+- **items** (the shop: `?shop`, `?buy`, `?sell`, `?money`): `items` in `modules.conf`; an `[Items]`
+  section that `#include`s `conf/items.conf`, oss-server's bundled sample catalogue (written only if the
+  zone has none), unless the zone has its own `[Items]`; and `items` added to `AttachModules` in the
+  public arenas' `arena.conf` (`arenas/(public)/` if the zone has one, else `arenas/(default)/`, which
+  `scf` includes too). An arena that attaches `buy` (which also answers `?buy`) is refused.
+- **hill**: `hill` in `modules.conf` and a `[Hill]` in `arenas/scf/arena.conf`: X 498, Y 388, Radius
+  10 (tiles), the open pod in the middle of `scf.lvl`'s great hall, oss-server's own suggested spot
+  (CaptureSecs 4, Target 120, PauseSecs 6). An scf arena with its own `[Hill]` is kept; one on another
+  map is refused. Time Trial's bundled course is for `scf` too, so both showcase packs play there.
+- **bots**: `bots` in `modules.conf` and `managebots` in `conf/groupdef.dir/smod` (smod and sysop add
+  and remove bots); oss-client's `oss-bot`, built in Docker from the same oss-client commit as the page
+  (target `~/.cache/oss-linux/client-target`), is installed as `/opt/oss-test-zone/bin/oss-bot`, where
+  the module looks by default.
+
+They are checked on a copy in the preflight; the files they change and `oss-bot` are backed up, and a
+rollback puts them back (and removes a catalogue the deploy added).
 
 **Open the zone (`--open`):** `deploy/deploy-test-zone.sh --by '<label>' --open` (dry run first)
 makes it a zone anyone can join: no zone password; any new name logs in, and the password it first
