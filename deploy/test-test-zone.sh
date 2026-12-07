@@ -633,6 +633,24 @@ expect refused "WOULD REFUSE: 8 packs offered: their CAPS_ACK is 484 bytes, over
 expect refused "8 packs offered: their CAPS_ACK is 484 bytes" "a deploy of eight packs is refused" -- "${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha big-ship time-trial hill c1 c2}" --by t11
 check "before anything was built or changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/bot-core" ]'
 
+echo "## an oss-server with pack_list: the whole list in PACK_LIST frames"
+mkzip c3 example.c3 1.0.0; mkzip c4 example.c4 1.0.0; mkzip c5 example.c5 1.0.0; mkzip c6 example.c6 1.0.0; readme
+push oss-client "four more examples" >/dev/null
+TWELVE="TEST_ZONE_PACKS=alpha big-ship time-trial hill c1 c2 c3 c4 c5 c6"
+expect refused "WOULD REFUSE: 12 packs offered: their CAPS_ACK is 692 bytes, .*(this oss-server has no pack_list)" "an oss-server without pack_list: twelve packs are refused" -- "${DTF[@]/#TEST_ZONE_PACKS=*/$TWELVE}" --by t11 --dry-run
+mkdir -p "$S/crates/oss-server/src/modules"
+printf 'fn caps_ack() {\n    let grant_pack_list = caps.caps.pack_list;\n}\n' > "$S/crates/oss-server/src/modules/extension.rs"
+push oss-server "extension grants pack_list" >/dev/null
+expect ok "PACK_LIST (oss-server grants pack_list): all 12 packs, in 2 frame(s) of at most 480 bytes (limit 64 packs)" "dry run: twelve packs with pack_list" -- "${DTF[@]/#TEST_ZONE_PACKS=*/$TWELVE}" --by t11 --dry-run
+check "it says what older clients get: the first eight, in the order the zone lists them" 'grep -q "older clients (no pack_list): the first 8 of 12 packs fit their CAPS_ACK (example.alpha example.big-ship foundation.bots example.c1 example.c2 example.c3 example.c4 example.c5); the rest are left out for them" <<<"$LAST_OUT"'
+check "no 480-byte refusal" '! grep -q "REFUSE" <<<"$LAST_OUT"'
+expect ok "older clients (no pack_list): all 6 packs fit their CAPS_ACK (380 of 480 bytes)" "six packs: older clients get them all" -- "${DTF[@]}" --by t11 --dry-run
+check "in one frame" 'grep -q "PACK_LIST (oss-server grants pack_list): all 6 packs, in 1 frame(s)" <<<"$LAST_OUT"'
+expect refused "12 packs offered, over the 10 this deploy allows" "a deploy over TEST_ZONE_PACK_LIST_MAX is refused" -- env TEST_ZONE_PACK_LIST_MAX=10 "${DTF[@]/#TEST_ZONE_PACKS=*/$TWELVE}" --by t11
+expect refused "WOULD REFUSE: TEST_ZONE_PACK_LIST_MAX='lots' is not a number" "a TEST_ZONE_PACK_LIST_MAX that is not a number" -- env TEST_ZONE_PACK_LIST_MAX=lots "${DTF[@]}" --by t11 --dry-run
+check "before anything was built or changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$FAKE/bot-core" ]'
+git -C "$S" rm -rq crates/oss-server; push oss-server "no pack_list again" >/dev/null
+
 echo "## refusals for the shop, the hill and the bots"
 printf 'chatnet\nchat\nitems\nvoice\n' > "$S/zone/conf/modules.conf"; push oss-server "no hill or bots module" >/dev/null
 expect refused "WOULD REFUSE: foundation.hill is offered, but oss-server .* has no hill module" "dry run: the hill pack on an oss-server without the module" -- "${DTF[@]}" --by t11 --dry-run
@@ -690,6 +708,24 @@ check "they stay as the zone set them" '! grep -q "#include conf/items.conf" "$Z
 check "while the modules, the attachment and managebots are added" 'grep -qx items "$ZC/modules.conf" && grep -qx bots "$ZC/modules.conf" && grep -qx "AttachModules = points_kill points_flag items" "$DEFA" && grep -qx managebots "$SMOD" && grep -q "^oss-bot " "$SRV/opt/bin/oss-bot" && ! grep -q old "$SRV/opt/bin/oss-bot"'
 expect ok "" "a deploy without the hill and bots packs" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t13
 check "keeps the shop on and leaves the hill and bots settings alone" 'grep -q "shop/hill/bots (items): already on (nothing changed)" <<<"$LAST_OUT" && grep -qx hill "$ZC/modules.conf" && grep -qx bots "$ZC/modules.conf" && grep -q "^oss-bot " "$SRV/opt/bin/oss-bot"'
+
+echo "## Zone Commands turns on command discovery (oss-server's cmdlist module; example.zone-commands)"
+mkzip zone-commands example.zone-commands 1.0.0; readme; push oss-client "zone-commands" >/dev/null
+DTZ=("${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha big-ship time-trial hill zone-commands}")
+expect refused "WOULD REFUSE: example.zone-commands is offered, but oss-server .* has no cmdlist module" "dry run: Zone Commands on an oss-server without cmdlist" -- "${DTZ[@]}" --by t13 --dry-run
+check "and the installer would refuse too" 'grep -q "WOULD REFUSE: example.zone-commands is staged, but this oss-server has no cmdlist module" <<<"$LAST_OUT"'
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+push oss-server "the bundled zone has cmdlist" >/dev/null
+expect ok "cmdlist: command discovery, in modules.conf (after extension and cmdman)" "dry run: it says it would turn cmdlist on" -- "${DTZ[@]}" --by t13 --dry-run
+check "among the server modules and the ones turned on" 'grep -q "server modules: items hill bots cmdlist" <<<"$LAST_OUT" && grep -q "zone conf: turned on where missing (every other line kept): items hill bots cmdlist" <<<"$LAST_OUT"'
+cp "$ZC/modules.conf" "$H/m.cmd-before"
+expect ok "shop/hill/bots (items hill bots cmdlist): added cmdlist in modules.conf" "the deploy turns cmdlist on" -- "${DTZ[@]}" --by t13
+check "cmdlist last in modules.conf, every line kept, the pack offered" '[ "$(grep -v "^\(;.*\)\?$" "$ZC/modules.conf" | tail -n 1)" = cmdlist ] && [ -z "$(diff "$H/m.cmd-before" "$ZC/modules.conf" | grep "^<")" ] && grep -q "example.zone-commands 1.0.0" "$ZC/global.conf"'
+cp "$ZC/modules.conf" "$H/m.cmd-on"
+expect ok "shop/hill/bots (items hill bots cmdlist): already on (nothing changed)" "deploying it again" -- "${DTZ[@]}" --by t13
+check "changes nothing" 'cmp -s "$ZC/modules.conf" "$H/m.cmd-on"'
+expect ok "" "a deploy without Zone Commands" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t13
+check "leaves cmdlist on" '! grep -q "cmdlist in modules.conf" <<<"$LAST_OUT" && grep -qx cmdlist "$ZC/modules.conf"'
 
 echo "## arenas: deploy/test-zone/arenas and TEST_ZONE_EXTRA_ARENAS"
 # a dummy arena only: never a real map. The extra folder is a git repo of its own, as a private one would be.
