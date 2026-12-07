@@ -61,7 +61,9 @@ Tests: `deploy/test-live-guard.sh`.
 ### The Hub: subspacefoundation.com's front page
 
 The Hub (repo subspace-foundation/website, `python3 build.py` → `dist/`) is the front page. Caddy serves
-`/`, `/index.html`, `/404.html`, `/packs/*`, `/create/*`, `/docs/*` and `/static/*` from `/var/www/hub`
+`/`, `/index.html`, `/404.html`, `/packs/*`, `/create/*`, `/docs/*`, `/static/*`, `/download/*` and the
+account pages (`/sign-up/*`, `/sign-in/*`, `/settings/*`, whose forms call the site service under `/api/`)
+from `/var/www/hub`
 with the Hub's own headers (`deploy/hub.caddy`, between `# BEGIN foundation-hub` / `# END foundation-hub`
 markers at the top of the `subspacefoundation.com` block), and a missing static page gets the Hub's 404
 page. Everything else stays on `/var/www/foundation` as before: `/fly.html`, `/play/`, `/arena/*`,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploys the SubSpace Foundation Hub (subspace-foundation/website) as subspacefoundation.com's front
-# page: /, /packs/, /create/, /docs/, /static/, /404.html and the account pages (/sign-up/, /sign-in/,
-# /settings/) come from /var/www/hub; everything else
+# page: /, /packs/, /create/, /docs/, /static/, /404.html, /download/ and the account pages (/sign-up/,
+# /sign-in/, /settings/) come from /var/www/hub; everything else
 # (/fly.html, /play/, /arena/, /account/, the editor and Foundry pages) stays on /var/www/foundation.
 # Run from your Mac. See deploy/README.md, "Deploying safely".
 #
@@ -94,7 +94,7 @@ It would:
  2. take the deploy lock; $([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if $RECORD exists" || echo "refuse unless the commit contains the live one in $RECORD, and files changed by hand")
  3. copy the stage to /root/hub-deploy-<utc ts>/ and run deploy/install-hub.sh there: back up the
     Caddyfile and $HUB_DIR, install the Hub, route /, /index.html, /404.html, /packs/*, /create/*,
-    /docs/*, /static/*, /sign-up/*, /sign-in/*, /settings/* to it in the subspacefoundation.com block
+    /docs/*, /static/*, /sign-up/*, /sign-in/*, /settings/*, /download/* to it in the subspacefoundation.com block
     (nothing else changes), reload Caddy,
     check the routes (and /fly.html, /arena/, /account/signup), rolling back by itself on failure
  4. write $RECORD
