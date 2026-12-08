@@ -246,6 +246,11 @@ subspacefoundation.com), so its sysop can type `?link <code>` from the site's My
 `global.conf`; `zonelink_link`, `zonelink_zone` and `cmd_unlink` for sysop; and `cmd_link` for every
 player (`groupdef.dir/default`), so players can bind their name with `?link` (oss-server's
 `docs/zone-link.md`). Every other line stays as it is.
+The page follows: `config.json` gets `"logins": "site"` and links to the site's sign-up (`https://$SITE_HOST/sign-up/?return=https://<host>/play/`)
+and forgotten-password page (`/sign-in/forgot/`); the sign-in window then says to make an account on the site or
+fly as a guest, and its **Fly as a guest** button logs in as `guest` with no password (if the zone refuses it,
+the page says guests aren't on yet). Caddy redirects the old sign-up paths on the zone's host, `/account/signup`
+and `/sign-up/`, to the same sign-up link.
 Before it changes anything, the installer refuses unless:
 
 - the site service's central biller holds UDP 1855 on this server (`SITE_BILLER_LISTEN`);

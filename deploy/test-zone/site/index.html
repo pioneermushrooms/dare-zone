@@ -103,17 +103,19 @@
 </dialog>
 
 <!-- Enter asks for the pilot name (and password: a new name keeps the one it first logs in with), then play.mjs
-     starts the game. The arena is the one picked in the list. -->
+     starts the game. The arena is the one picked in the list. On the central biller (config.json "logins": "site")
+     wormhole.mjs says to sign up on the site instead, and shows "Fly as a guest" (the name guest, no password). -->
 <dialog id="signin" aria-labelledby="signin-title">
   <form id="login" autocomplete="on">
     <h2 id="signin-title">Fly in <span id="signin-arena">public</span></h2>
     <label>Pilot name <input id="name" name="username" maxlength="20" autocomplete="username" required></label>
     <label>Password <input id="password" name="password" type="password" maxlength="32" autocomplete="current-password"></label>
     <input id="arena" type="hidden">
-    <p class="small">New here? Pick a name: the password you first use keeps it yours.</p>
+    <p class="small" id="signin-note">New here? Pick a name: the password you first use keeps it yours.</p>
     <p class="small" id="links"></p>
     <div class="row">
       <button type="submit" id="signin-go">Enter</button>
+      <button type="button" class="ghost" id="signin-guest" hidden>Fly as a guest</button>
       <button type="button" class="ghost" id="signin-cancel">Cancel</button>
     </div>
   </form>

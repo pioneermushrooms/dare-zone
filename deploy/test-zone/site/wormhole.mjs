@@ -5,6 +5,9 @@
 //   picked arena and its public chat, polled every 5 s, one round at a time. Without it the panels say so, nothing is
 //   made up, and it is asked again only once a minute.
 // - Enter opens the sign-in window; its form is play.mjs's #login, so submitting it starts the game in the picked arena.
+//   On the central biller (config.json "logins": "site") the window says to sign up on the site (play.mjs links it
+//   from links.register), or fly as a guest: "Fly as a guest" logs in as guest with no password. If the zone refuses
+//   that (the site's biller doesn't take guests yet), the page says guests aren't on yet.
 // - Chat joins the picked arena's chat from the page: api/chat/ws carries the zone's own chat protocol (LOGIN, GO,
 //   SEND:PUB; the zone checks the name and password as in the game). While joined the chat comes live from it; on
 //   leaving, the page goes back to reading api/chat.
@@ -13,6 +16,23 @@
 const POLL_MS = 5000;
 const OFF_MS = 60000;      // between tries while api/ does not answer
 const SORT_KEY = "wormhole.arenasort";
+const GUEST_KEY = "wormhole.guest";   // sessionStorage: "Fly as a guest" started the game (play.mjs reloads when it ends)
+export const GUEST_NAME = "guest";
+const OPEN_NOTE = "New here? Pick a name: the password you first use keeps it yours.";
+const SITE_NOTE = "Your Foundation pilot name and password. New here? Make an account on the site, or fly as a guest.";
+
+/** The sign-in window's line for config.json: what a new player does, and whether "Fly as a guest" is offered. */
+export function signinNote(config) {
+  return config?.logins === "site" ? { text: SITE_NOTE, guest: true } : { text: OPEN_NOTE, guest: false };
+}
+
+/** After a guest flight ended with `reason` (play.mjs's #status): the line to show instead when the zone refused the
+ *  guest login, or null when it ended some other way (left, or the connection was lost). */
+export function guestRefused(reason) {
+  const r = String(reason ?? "").trim();
+  if (!r || !/refused|login|password|account|unknown name|not allowed/i.test(r)) return null;
+  return `Guests aren't on yet: make an account on the site to fly. (${r})`;
+}
 
 /** The name players see: ASSS-style public arenas are numbers ("0" is "public", "1" is "public 1"). */
 export function arenaLabel(name) {
@@ -143,8 +163,26 @@ function page() {
   let busy = null;          // the round of requests in flight; a slow api/ never gets a second one beside it
   let again = false;        // an arena was picked during a round: refresh its panels when the round ends
 
-  // config.json: the address for desktop clients
+  // a guest flight that ended: if the zone refused the login, say guests aren't on yet in place of play.mjs's line
+  let guestTried = false;
+  try { guestTried = sessionStorage.getItem(GUEST_KEY) !== null; sessionStorage.removeItem(GUEST_KEY); } catch {}
+  if (guestTried) {
+    const status = $("status");
+    const watch = new MutationObserver(() => {
+      if (!status.classList.contains("error") || !status.textContent) return;
+      watch.disconnect();
+      const line = guestRefused(status.textContent);
+      if (line) status.textContent = line;
+    });
+    watch.observe(status, { childList: true, characterData: true, subtree: true, attributes: true });
+    setTimeout(() => watch.disconnect(), 30000);
+  }
+
+  // config.json: the address for desktop clients, and how new players get in (the sign-in window's line)
   getJson("config.json").then((c) => {
+    const note = signinNote(c);
+    $("signin-note").textContent = note.text;
+    $("signin-guest").hidden = !note.guest;
     $("zone-address").textContent = c?.zone ? String(c.zone) : "not set";
     if (!chosen && c?.arena != null && String(c.arena) !== "") { picked = arenaValue(c.arena); renderArenas(); showDest(); refreshArena(); }
   }).catch(() => {});
@@ -173,6 +211,12 @@ function page() {
     ($("name").value ? $("password") : $("name")).focus();
   });
   $("signin-cancel").addEventListener("click", () => dialog.close());
+  $("signin-guest").addEventListener("click", () => {
+    $("name").value = GUEST_NAME;
+    $("password").value = "";
+    try { sessionStorage.setItem(GUEST_KEY, "1"); } catch {}
+    $("login").requestSubmit();
+  });
   $("login").addEventListener("submit", () => { if (dialog.open) dialog.close(); }); // play.mjs handles the submit itself
 
   // ---- the arena list ------------------------------------------------------------------------------------
