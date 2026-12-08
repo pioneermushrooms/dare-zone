@@ -860,6 +860,7 @@ expect ok "logins: open" "first install with --open" -- \
   ZONE_PING_CMD='echo 0' DARE_PING_CMD='echo 3' GATEWAY_VENV_CMD='mkdir -p "$1/bin"' \
   bash "$REPO/deploy/remote-install-test-zone.sh" "$O/stage" --host wormhole.example.org --open
 check "prepare-zone got --open; the zone is open; the page says how to log in" 'grep -q -- " --open " "$FAKE/prepare-args" && grep -qx "RegisterUnknown = yes" "$O/varlib/zone/conf/passwd.conf" && grep -q "first time you use a name" "$O/www/play/config.json"'
+check "an open zone: no site links, no sign-up redirects" '! grep -q "\"logins\"" "$O/www/play/config.json" && ! grep -q "@signup" "$O/etc/Caddyfile"'
 rm -rf "$O/stage/kit/open-zone.sh"
 expect refused "--open, but the staged kit has no open-zone.sh" "installer --open with a kit too old for it" -- \
   env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" bash "$REPO/deploy/remote-install-test-zone.sh" "$O/stage" --host wormhole.example.org --open
@@ -942,13 +943,15 @@ check "sysop may link and unlink; its other lines kept" 'grep -qx zonelink_link 
 check "every player may ?link (cmd_link in default); its other lines kept" 'grep -qx cmd_link "$CZ/groupdef.dir/default" && [ -z "$(diff "$H/cb-before/default" "$CZ/groupdef.dir/default" | grep "^<")" ]'
 check "passwd.conf kept as it was (the way back)" 'cmp -s "$CZ/passwd.conf" "$H/cb-passwd"'
 check "the page tells players to log in with their site account" 'grep -q "Log in with your Foundation name and password. No account yet? Sign up at https://site.example.org/sign-up/" "$CBD/www/play/config.json" && grep -q "logins: the central biller" <<<"$CB_OUT"'
+check "config.json: logins site, and the links to the site's sign-up (back to /play/) and forgotten password" 'python3 -c "import json,sys; c=json.load(open(sys.argv[1])); assert c[\"logins\"]==\"site\"; assert c[\"links\"][\"register\"]==\"https://site.example.org/sign-up/?return=https://wormhole.example.org/play/\", c; assert c[\"links\"][\"forgot\"]==\"https://site.example.org/sign-in/forgot/\", c" "$CBD/www/play/config.json"'
+check "Caddy: /account/signup and /sign-up/ go to the site's sign-up, back to /play/" 'grep -qx "$(printf "\t")@signup path /account/signup /account/signup/ /sign-up /sign-up/\*" "$CBD/etc/Caddyfile" && grep -qxF "$(printf "\t")redir @signup https://site.example.org/sign-up/?return=https://wormhole.example.org/play/ 302" "$CBD/etc/Caddyfile"'
 B=$(cat "$CBD/root/backup-test-zone-latest")
 check "the backup holds the zone's files as they were" 'cmp -s "$B/global.conf" "$H/cb-before/global.conf" && cmp -s "$B/modules.conf" "$H/cb-before/modules.conf" && cmp -s "$B/zone/conf/groupdef.dir/sysop" "$H/cb-before/sysop" && cmp -s "$B/zone/conf/groupdef.dir/default" "$H/cb-before/default"'
 cbsnap cb-on
 expect ok "central biller: already on (nothing changed)" "the same switch again changes nothing" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
 check "nothing changed" 'cbsame cb-on'
 expect ok "logins: the central biller" "a later deploy without the flag keeps it on" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
-check "and still tells players how to log in" 'grep -q "Sign up at https://site.example.org/sign-up/" "$CBD/www/play/config.json" && cbsame cb-on'
+check "and still tells players how to log in" 'grep -q "Sign up at https://site.example.org/sign-up/" "$CBD/www/play/config.json" && cbsame cb-on && grep -q "@signup" "$CBD/etc/Caddyfile" && grep -q "\"logins\": \"site\"" "$CBD/www/play/config.json"'
 cp "$H/cb-before/global.conf" "$H/cb-before/modules.conf" "$CZ/"; cp "$H/cb-before/sysop" "$CZ/groupdef.dir/sysop"; cp "$H/cb-before/default" "$CZ/groupdef.dir/default"
 touch "$FAKE/break-oss-test-zone"
 expect refused "rolling back" "a switch whose zone does not come up" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org

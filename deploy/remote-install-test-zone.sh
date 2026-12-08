@@ -75,9 +75,11 @@
 #              comments (as oss-server's bundled global.conf has) gets the settings at its end.
 #     On a kept zone this is checked on a copy in the preflight like the webstatus and voice steps; the files
 #     are backed up and put back by a rollback (a file the step created is removed).
-#  3. the page (on an open zone its config.json blurb says how to log in), the gateway files (a new
-#     venv only when requirements.txt changed)
-#  4. Caddy: the marked block for --host (from the kit's Caddyfile) added or replaced; nothing else in
+#  3. the page (on an open zone its config.json blurb says how to log in; on the central biller the blurb, "logins":
+#     "site" and links.register / links.forgot to the site's sign-up, back to /play/, and forgotten-password pages),
+#     the gateway files (a new venv only when requirements.txt changed)
+#  4. Caddy: the marked block for --host (from the kit's Caddyfile; on the central biller /account/signup and /sign-up/
+#     redirect to the site's sign-up, back to /play/) added or replaced; nothing else in
 #     the Caddyfile changes (checked); validated before it is installed, then caddy reloaded; waits for
 #     Caddy's certificate for --host (the gateway serves WebTransport with it)
 #  5. the units (the gateway's with that certificate and https://<host> filled in), restarts both and
@@ -312,13 +314,30 @@ site_names() {
 }
 
 # ---- what it installs (also printed by --print-config, and so by the deploy's --dry-run) --
-# caddy_block: the kit's Caddyfile for --host, between the markers; / goes to /play/
+# signup_site: the Foundation site's host when the zone's logins are its central biller (--central-biller, or a zone
+# already on billing_ssc, whose [ZoneLink] Site names it); nothing otherwise
+signup_site() {
+  if [ -n "$CB_SITE" ]; then echo "$CB_SITE"
+  elif grep -qx 'billing_ssc' "$VARLIB/zone/conf/modules.conf" 2>/dev/null; then
+    sed -n 's#^Site = wss://\([^/]*\)/.*#\1#p' "$VARLIB/zone/conf/global.conf" 2>/dev/null | head -1
+  fi
+}
+# caddy_block: the kit's Caddyfile for --host, between the markers; / goes to /play/. On the central biller the old
+# sign-up paths (the Dare zone's /account/signup, and /sign-up/) go to the site's sign-up, which comes back to /play/.
 caddy_block() {
+  local site; site=$(signup_site)
   echo "$BEGIN"
-  awk -v host="$HOST" -v www="$WWW/play" '
+  awk -v host="$HOST" -v www="$WWW/play" -v site="$site" '
     /^[ \t]*#/ || /^[ \t]*$/ { next }
     { gsub(/test\.example\.org/, host); gsub(/\/var\/www\/oss-test-zone\/play/, www) }
-    !opened && $1 == host && $2 == "{" { print; print "\tredir / /play/ 302"; opened = 1; next }
+    !opened && $1 == host && $2 == "{" {
+      print; print "\tredir / /play/ 302"; opened = 1
+      if (site != "") {
+        print "\t@signup path /account/signup /account/signup/ /sign-up /sign-up/*"
+        print "\tredir @signup https://" site "/sign-up/?return=https://" host "/play/ 302"
+      }
+      next
+    }
     { print }' "$KIT/Caddyfile"
   echo "$END"
 }
@@ -1138,16 +1157,26 @@ echo "logins: $LOGINS"
 step "page ($WWW/play) and gateway files ($OPT/gateway)"
 BLURB=""
 [ "$LOGINS" != open ] || BLURB=$OPEN_BLURB
+SITE=""
 if [ "$LOGINS" = "central biller" ]; then
-  site=${CB_SITE:-$(sed -n 's#^Site = wss://\([^/]*\)/.*#\1#p' "$VARLIB/zone/conf/global.conf" | head -1)}
-  BLURB="Log in with your Foundation name and password. No account yet? Sign up at https://$site/sign-up/ and come back."
+  SITE=$(signup_site)
+  BLURB="Log in with your Foundation name and password. No account yet? Sign up at https://$SITE/sign-up/ and come back."
 fi
 if [ -n "$BLURB" ]; then
+  # on the central biller also: "logins": "site" (the page's sign-in window then says to sign up on the site, or fly
+  # as a guest), and the links to the site's sign-up (back to this page) and its forgotten-password page
   python3 -c 'import json, sys
-p, blurb = sys.argv[1:3]
+p, blurb, site, host = sys.argv[1:5]
 c = json.load(open(p)); c["blurb"] = blurb
-open(p, "w").write(json.dumps(c, indent=2) + "\n")' "$STAGE/play/config.json" "$BLURB"
+if site:
+    c["logins"] = "site"
+    links = c.get("links") if isinstance(c.get("links"), dict) else {}
+    links["register"] = f"https://{site}/sign-up/?return=https://{host}/play/"
+    links["forgot"] = f"https://{site}/sign-in/forgot/"
+    c["links"] = links
+open(p, "w").write(json.dumps(c, indent=2) + "\n")' "$STAGE/play/config.json" "$BLURB" "$SITE" "$HOST"
   echo "config.json blurb: $BLURB"
+  if [ -n "$SITE" ]; then echo "config.json: logins site; links register https://$SITE/sign-up/?return=https://$HOST/play/, forgot https://$SITE/sign-in/forgot/"; fi
 fi
 install -d -m 0755 "$WWW"
 rm -rf "$WWW/play.new" "$WWW/play.old"

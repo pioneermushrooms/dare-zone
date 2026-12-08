@@ -143,3 +143,30 @@ test("the chat socket is wss on https, and plain ws only on localhost", async ()
   for (const open of ["http://zone.example.org/play/api/chat/ws", "http://192.0.2.7/api/chat/ws", "http://localhost.example.org/x", "ftp://localhost/x"])
     assert.equal(chatSocketUrl(open), null, open);
 });
+
+test("the sign-in window: the open zone's rule, or on the central biller the site and a guest button", async () => {
+  const { signinNote } = await load();
+  assert.deepEqual(signinNote({ logins: "site" }).guest, true);
+  assert.match(signinNote({ logins: "site" }).text, /Make an account on the site, or fly as a guest/);
+  for (const c of [{}, { logins: "open" }, undefined, null]) {
+    assert.equal(signinNote(c).guest, false);
+    assert.match(signinNote(c).text, /the password you first use keeps it yours/);
+  }
+});
+
+test("a refused guest login reads as guests aren't on yet; other endings are left alone", async () => {
+  const { guestRefused, GUEST_NAME } = await load();
+  assert.equal(GUEST_NAME, "guest");
+  assert.equal(guestRefused("The zone refused the login: Bad password"),
+    "Guests aren't on yet: make an account on the site to fly. (The zone refused the login: Bad password)");
+  assert.match(guestRefused("No account named 'guest' on this zone."), /^Guests aren't on yet/);
+  assert.equal(guestRefused("The gateway disconnected."), null);
+  assert.equal(guestRefused(""), null);
+  assert.equal(guestRefused(undefined), null);
+});
+
+test("the sign-in window has the line wormhole.mjs sets and a hidden guest button", () => {
+  const html = fs.readFileSync(path.join(SITE, "index.html"), "utf8");
+  assert.match(html, /<p class="small" id="signin-note">New here\? Pick a name/);
+  assert.match(html, /<button type="button" class="ghost" id="signin-guest" hidden>Fly as a guest<\/button>/);
+});

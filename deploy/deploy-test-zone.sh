@@ -535,7 +535,9 @@ open_note=""
 [ "$OPEN" = 0 ] || open_note="    (--open: tries the kit's open-zone.sh on a copy of the zone's logins, then opens the zone)
 "
 [ "$CB" = 0 ] || open_note="    (--central-biller: logins through $SITE_HOST's biller and the zone linked to it; refused unless the
-     site service's biller is on, the zone's biller password is in place and every staff name is held on the site)
+     site service's biller is on, the zone's biller password is in place and every staff name is held on the site;
+     the page links the site's sign-up and forgotten-password pages and offers Fly as a guest, and Caddy sends
+     /account/signup and /sign-up/ to the site's sign-up, back to /play/)
 "
 build_desc="docker run --rm --platform linux/amd64 rust:1-bookworm cargo build --release --locked -p oss-server  (oss-server and oss-core mounted read-only; target ${TEST_ZONE_LINUX_TARGET:-$HOME/.cache/oss-linux/target})"
 bot_desc="no oss-bot ($BOTS_PACK is not offered)"
