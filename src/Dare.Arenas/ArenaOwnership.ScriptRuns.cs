@@ -59,6 +59,7 @@ public sealed partial class ArenaOwnership
     {
         _mainloopTimer.SetTimer(TickScripts, 250, 250, null);
         _mainloopTimer.SetTimer(KeepScriptCopies, 60_000, 3_600_000, null);
+        StartScriptObjects();
     }
 
     private void StopScripting()
@@ -66,6 +67,7 @@ public sealed partial class ArenaOwnership
         _mainloopTimer.ClearTimer(TickScripts, null);
         _mainloopTimer.ClearTimer(KeepScriptCopies, null);
         foreach (var arena in _scripts.Keys.ToList()) ScriptStop(arena, reapply: false, forget: true);
+        StopScriptObjects();
     }
 
     /// <summary>The safety net: once an hour, every script whose data has no copy from the last day gets one (kept 7 days). Off the main loop.</summary>
@@ -337,6 +339,7 @@ public sealed partial class ArenaOwnership
     private void ScriptStop(Arena arena, bool reapply, bool forget)
     {
         var had = _scriptArenas.TryRemove(arena, out _);
+        ForgetScriptObjects(arena);
         if (_scripts.TryGetValue(arena, out var run))
         {
             foreach (var s in run.Set.Scripts)
@@ -507,13 +510,22 @@ public sealed partial class ArenaOwnership
         _ = Task.Run(async () =>
         {
             IReadOnlyList<string> names = [];
+            IReadOnlyList<MapLabel> labels = [];
             try
             {
                 if (await map.GetMapFilenameAsync(arena, null) is { } path && File.Exists(path))
-                    names = MapLabels.Read(await File.ReadAllBytesAsync(path)).Select(l => l.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                {
+                    labels = MapLabels.Read(await File.ReadAllBytesAsync(path));
+                    names = labels.Select(l => l.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                }
             }
             catch (Exception ex) { Log(LogLevel.Warn, $"{{{arena.Name}}} Script: can't read the map's labels: {ex.Message}"); }
-            _mainloop.QueueMainWorkItem(s => { if (s.run.LabelLoads == s.load) s.run.Host.LabelNames = s.names; }, (run, load, names));
+            _mainloop.QueueMainWorkItem(s =>
+            {
+                if (s.run.LabelLoads != s.load) return;
+                s.run.Host.LabelNames = s.names;
+                s.run.Host.LabelPoints = s.labels;
+            }, (run, load, names, labels));
         });
     }
 
@@ -528,6 +540,9 @@ public sealed partial class ArenaOwnership
     {
         /// <summary>The map's label names (read off the main loop when the script loads).</summary>
         public IReadOnlyList<string> LabelNames { get; set; } = [];
+
+        /// <summary>The map's labels with their places (point labels and flag spots have one), read with the names.</summary>
+        public IReadOnlyList<MapLabel> LabelPoints { get; set; } = [];
 
         public void Announce(string text) => o.RulesAnnounce(arena, Latin1(text), force: true, bannerText: text);
 
@@ -595,6 +610,15 @@ public sealed partial class ArenaOwnership
         public int TeamScore(short team) => o._rules.TryGetValue(arena, out var s) ? s.Score.Scores.GetValueOrDefault(team) : 0;
 
         public IReadOnlyList<string> Labels() => LabelNames;
+
+        public IReadOnlyList<ScriptPoint> Points(string name) => ScriptPoint.Of(LabelPoints, name);
+
+        public void MoveObject(short id, int x, int y, double seconds) => o.ScriptMoveObject(arena, id, x, y, seconds);
+
+        public void Warp(int pilotId, int x, int y)
+        {
+            if (Find(pilotId) is { } p) o.ScriptWarp(p, x, y);
+        }
 
         public string? Setting(string section, string key) => arena.Cfg is { } cfg ? o._configManager.GetStr(cfg, section, key) : null;
 

@@ -134,6 +134,9 @@ public sealed class PooledScriptHost(IScriptHost inner, ScriptHudPool pool, stri
     public ScriptPilot? Pilot(int id) => inner.Pilot(id);
     public int TeamScore(short team) => inner.TeamScore(team);
     public IReadOnlyList<string> Labels() => inner.Labels();
+    public void MoveObject(short id, int x, int y, double seconds) => inner.MoveObject(id, x, y, seconds);
+    public void Warp(int pilotId, int x, int y) => inner.Warp(pilotId, x, y);
+    public IReadOnlyList<ScriptPoint> Points(string name) => inner.Points(name);
     public string? Setting(string section, string key) => inner.Setting(section, key);
 }
 

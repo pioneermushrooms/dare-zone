@@ -39,6 +39,8 @@ public sealed class ArenaScriptBudget
     internal PerSecond Messages { get; } = new();
     internal PerSecond Hud { get; } = new();
     internal PerSecond Pays { get; } = new();
+    internal PerSecond Moves { get; } = new();
+    internal PerSecond Warps { get; } = new();
 
     private readonly Queue<(DateTime At, int Points)> _paid = new();
 

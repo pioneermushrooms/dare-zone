@@ -12,6 +12,9 @@ internal sealed class FakeScriptHost : IScriptHost
     public Exception? Throw { get; set; }
     public int Score1 { get; set; }
     public List<string> LabelList { get; } = [];
+    public Dictionary<string, List<ScriptPoint>> PointLists { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Where each map object was last sent, and how long its glide is.</summary>
+    public Dictionary<short, (int X, int Y, double Seconds)> Objects { get; } = [];
     public Dictionary<(string, string), string> Settings { get; } = [];
     /// <summary>Like the real host, arena-wide text lines and timers are kept in two separate stores (resent to late joiners).</summary>
     public Dictionary<byte, string> Texts { get; } = [];
@@ -60,4 +63,12 @@ internal sealed class FakeScriptHost : IScriptHost
     public int TeamScore(short team) => Score1 + team;
     public IReadOnlyList<string> Labels() => LabelList.ToArray();
     public string? Setting(string section, string key) => Settings.GetValueOrDefault((section, key));
+    public void MoveObject(short id, int x, int y, double seconds) { Objects[id] = (x, y, seconds); Rec($"MoveObject {id} {x} {y} {seconds}"); }
+    public void Warp(int pilotId, int x, int y)
+    {
+        Rec($"Warp {pilotId} {x} {y}");
+        var i = Pilots.FindIndex(p => p.Id == pilotId);
+        if (i >= 0) Pilots[i] = Pilots[i] with { X = x, Y = y };
+    }
+    public IReadOnlyList<ScriptPoint> Points(string name) => PointLists.TryGetValue(name, out var l) ? l.ToArray() : [];
 }

@@ -159,6 +159,7 @@
     { file: "season-ladder", title: "Weekly season ladder", blurb: "Wins this season, top 10 on the HUD, reset weekly." },
     { file: "last-team-standing", title: "Last team standing bonus", blurb: "Team out = message; the last team standing wins a bonus." },
     { file: "capture-bonus", title: "Capture bonus that grows", blurb: "Each capture pays more until someone scores." },
+    { file: "escort", title: "Escort (a whole game mode)", blurb: "Push the beacon along the map's route; checkpoints move the spawns." },
   ];
   const EVENTS = [
     ["round.started", "round (seconds)"], ["round.ended", "no fields"], ["round.won", "team, score"], ["score.reached", "team, score"],
