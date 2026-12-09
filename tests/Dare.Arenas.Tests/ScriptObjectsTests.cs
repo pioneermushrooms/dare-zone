@@ -103,6 +103,42 @@ public class ScriptObjectsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.DoesNotContain(_host.Calls, c => c.StartsWith("Warp"));
     }
 
+    // ---- where a warp lands ---------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0)]    // open space
+    [InlineData(170)]  // flag
+    [InlineData(171)]  // safe zone
+    [InlineData(172)]  // goal
+    [InlineData(173)]  // fly-over
+    [InlineData(176)]  // fly-under
+    [InlineData(220)]  // wormhole
+    public void A_warp_onto_a_tile_you_can_fly_on_is_not_moved(byte tile)
+    {
+        var asked = false;
+        Assert.Equal(((short)40, (short)50), WarpSpot.Choose(40, 50, tile, () => { asked = true; return (1, 1); }));
+        Assert.False(asked);
+    }
+
+    [Theory]
+    [InlineData(1)]    // a wall
+    [InlineData(160)]
+    [InlineData(165)]  // a door
+    [InlineData(217)]  // an asteroid
+    [InlineData(250)]  // a brick
+    public void A_warp_into_a_wall_goes_to_the_nearest_empty_tile(byte tile)
+    {
+        Assert.True(WarpSpot.IsSolid(tile));
+        Assert.Equal(((short)41, (short)50), WarpSpot.Choose(40, 50, tile, () => (41, 50)));
+        Assert.Null(WarpSpot.Choose(40, 50, tile, () => null)); // nothing free near: no warp
+    }
+
+    [Fact]
+    public void Without_the_map_a_warp_goes_where_it_was_asked()
+    {
+        Assert.Equal(((short)40, (short)50), WarpSpot.Choose(40, 50, null, () => throw new InvalidOperationException("not asked")));
+    }
+
     // ---- glides -------------------------------------------------------------------------------------
 
     [Fact]

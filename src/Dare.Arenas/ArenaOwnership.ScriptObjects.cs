@@ -1,6 +1,7 @@
 using Dare.Arenas.Core.Scripting;
 using SS.Core;
 using SS.Core.ComponentInterfaces;
+using SS.Core.Map;
 using SS.Packets.Game;
 
 namespace Dare.Arenas;
@@ -74,12 +75,25 @@ public sealed partial class ArenaOwnership
         return true;
     }
 
-    /// <summary>warp(): pixels to the game's tiles, kept on the map, and out of walls: a wall tile becomes the nearest empty one.</summary>
+    /// <summary>warp(): pixels to the game's tiles, kept on the map; a solid wall there becomes the nearest empty tile (WarpSpot).</summary>
     private void ScriptWarp(Player p, int x, int y)
     {
         var tx = (short)Math.Clamp(x / 16, 0, 1023);
         var ty = (short)Math.Clamp(y / 16, 0, 1023);
-        if (p.Arena is { } arena && _rulesMap is { } map && !map.TryFindEmptyTileNear(arena, ref tx, ref ty)) return; // nowhere free: stay put
-        _game.WarpTo(p, tx, ty);
+        var arena = p.Arena;
+        var map = _rulesMap;
+        byte? tile = null;
+        if (arena is not null && map is not null)
+        {
+            try { tile = map.GetTile(arena, new TileCoordinates(tx, ty)); }
+            catch (Exception ex) { Log(LogLevel.Warn, $"Script: warp couldn't read the map ({ex.GetType().Name}); warping as asked."); }
+        }
+        var spot = WarpSpot.Choose(tx, ty, tile, () =>
+        {
+            short nx = tx, ny = ty;
+            try { return map!.TryFindEmptyTileNear(arena!, ref nx, ref ny) ? (nx, ny) : null; }
+            catch { return null; }
+        });
+        if (spot is { } to) _game.WarpTo(p, to.X, to.Y); // a wall with nothing free near: no warp
     }
 }

@@ -223,7 +223,7 @@ const GameModeTab = (() => {
   async function apply() {
     // Escort puts its beacon on the map, which loads only when the arena restarts (as a map publish does)
     if (st.data.game?.objective === "escort" && typeof Dlg !== "undefined"
-        && !await Dlg.confirm("Applying Escort restarts the arena; players in it are sent back in.", { title: `Apply ${st.name}`, ok: "Apply and restart" })) return;
+        && !await Dlg.confirm("Applying Escort restarts the arena: players in it are sent back in, the current round ends (and its match scores), and unsaved ?quickfix changes are lost.", { title: `Apply ${st.name}`, ok: "Apply and restart" })) return;
     await flush(); // the arena records the saved mode, so save first
     openDiff({ settings: computed(), gameModeId: st.id, after: applyExtras }, `Apply ${st.name}`, st.name, $("gmmsg"));
   }
