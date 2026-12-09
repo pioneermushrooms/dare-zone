@@ -1,8 +1,8 @@
 // Stock LVZ images for the game creator, made by tools/gamemode-art/make.mjs (do not edit by hand).
 // Files are served at /arena/gamemode-art/<file>: 8-bit BMP on pure black (LVZ draws black as transparent).
-// Each: file, w, h (the whole image), kind (digit, countdown, banner, icon), label, use (screen, map or both);
-// animations add frames (side by side), frameW and frameMs (one frame a second); digits add glyph and font (s/l);
-// icons add team (0 red, 1 blue, 2 yellow, 3 green).
+// Each: file, w, h (the whole image), kind (digit, countdown, banner, icon, object), label, use (screen, map or both);
+// animations add frames (side by side), frameW and frameMs; digits add glyph and font (s/l);
+// icons add team (0 red, 1 blue, 2 yellow, 3 green); objects (map objects) add credit.
 "use strict";
 (function (root, factory) {
   const api = factory();
@@ -383,6 +383,18 @@
       "label": "Green shield",
       "team": 3,
       "use": "both"
+    },
+    {
+      "file": "escort-beacon.bmp",
+      "w": 2880,
+      "h": 144,
+      "kind": "object",
+      "label": "Escort beacon",
+      "use": "map",
+      "frames": 20,
+      "frameW": 144,
+      "frameMs": 100,
+      "credit": "Generated with Tripo"
     }
   ];
   /** The image's URL. */

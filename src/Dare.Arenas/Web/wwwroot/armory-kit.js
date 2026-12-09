@@ -99,6 +99,8 @@ window.ArmoryKit = (() => {
     // A ship is several times a bomb's size in the game: drawn at 3x like the shots it would fill the
     // card and look bigger than it flies, so it stays at 2x (and 4x at most enlarged).
     if (kind === "ship") return { img, w: img.width / 10, h: img.height / 4, sy: 0, cols: 10, n: 40, maxScale: 2, zoomMax: 4 };
+    // A map object: square frames side by side (MapObjectFile), already drawn at the size it shows on the map.
+    if (kind === "object") { const n = Math.max(1, Math.floor(img.width / img.height)); return { img, w: img.height, h: img.height, sy: 0, cols: n, n, maxScale: 1, zoomMax: 2 }; }
     const [w, h, r] = CELLS[kind] ?? [img.width, img.height, 1];
     const cols = Math.max(1, Math.floor(img.width / w)), rows = Math.max(1, Math.floor(img.height / h));
     return { img, w, h, sy: 0, cols, n: r ? Math.min(r, cols) : cols * rows };

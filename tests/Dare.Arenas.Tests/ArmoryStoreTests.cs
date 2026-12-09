@@ -103,7 +103,7 @@ public sealed class ArmoryStoreTests : IDisposable
         Assert.False(_s.AddArmoryItem(_dare.Id, "tiles", "x", "uploaded", Png(304, 160), out _).Ok); // tilesets are kept elsewhere
         Assert.False(_s.AddArmoryItem(_dare.Id, "bombs", "x", "stolen", Png(160, 208), out _).Ok);
         Assert.False(_s.AddArmoryItem(_dare.Id, "bombs", "x", "uploaded", new byte[AccountStore.MaxArmoryImageBytes + 1], out _).Ok);
-        foreach (var k in AccountStore.ArmoryKinds.Where(k => k.Name != "banner")) // a banner is a 12×8 BMP (BannerTests)
+        foreach (var k in AccountStore.ArmoryKinds.Where(k => k.Name is not ("banner" or "object"))) // a banner is a 12×8 BMP (BannerTests); a map object any strip (GalleryObjectsTests)
             Assert.True(_s.AddArmoryItem(_dare.Id, k.Name, k.Label, "uploaded", Png((uint)k.Width, (uint)k.Height), out _).Ok, k.Name);
     }
 
