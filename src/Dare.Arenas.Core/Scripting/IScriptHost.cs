@@ -24,4 +24,24 @@ public interface IScriptHost
     int TeamScore(short team);
     IReadOnlyList<string> Labels();
     string? Setting(string section, string key);
+    /// <summary>Moves map object <paramref name="id"/> (the arena's LVZ) to pixel x, y for everyone here, gliding there over <paramref name="seconds"/> (0: at once).</summary>
+    void MoveObject(short id, int x, int y, double seconds);
+    /// <summary>Warps the pilot to pixel x, y (the host turns pixels into the game's tiles).</summary>
+    void Warp(int pilotId, int x, int y);
+    /// <summary>The map's point labels of kind <paramref name="name"/> (map editor: "route", "stage", "spawn"...) or with that name, by index then position.</summary>
+    IReadOnlyList<ScriptPoint> Points(string name);
+}
+
+/// <summary>A point label on the map, in pixels (a tile's middle), with its index and team when it has them.</summary>
+public sealed record ScriptPoint(int X, int Y, int? Index, short? Team)
+{
+    /// <summary>
+    /// points(): the labels of that kind or name that have a place (point labels and flag spots), each tile turned into the
+    /// pixel at its middle as pilots' positions are, by index then top to bottom, left to right.
+    /// </summary>
+    public static IReadOnlyList<ScriptPoint> Of(IEnumerable<MapLabel> labels, string kindOrName) => labels
+        .Where(l => l.X >= 0 && l.Y >= 0
+            && (string.Equals(l.Kind, kindOrName, StringComparison.OrdinalIgnoreCase) || string.Equals(l.Name, kindOrName, StringComparison.OrdinalIgnoreCase)))
+        .OrderBy(l => l.Index ?? int.MaxValue).ThenBy(l => l.Y).ThenBy(l => l.X)
+        .Select(l => new ScriptPoint(l.X * 16 + 8, l.Y * 16 + 8, l.Index, l.Team)).ToList();
 }

@@ -21,6 +21,7 @@
     { id: "ctf", name: "Capture the flag", blurb: "Take their flag back to your base." },
     { id: "holdbase", name: "Hold the base", blurb: "Keep an area clear of enemies." },
     { id: "lives", name: "Lives duel", blurb: "e.g. 4v4, 10 lives each. Last team flying wins." },
+    { id: "escort", name: "Escort", blurb: "Red pushes a beacon along a route; Blue holds it off until time runs out." },
   ];
   const GOAL_LAYOUTS = [
     { id: "LeftRight", name: "Left vs right" },
@@ -241,6 +242,7 @@
       case "ctf": parts.push(`Capture the flag: take the enemy flag to your base. A capture pays ${num(g.ctf.captureReward)} points to each pilot on the team${g.ctf.needOwnFlag ? ", and only counts while your own flag is home" : ""}.`); break;
       case "holdbase": parts.push(`Hold the base: a team alone in a base for ${dur(g.hold.seconds)} scores and gets ${num(g.hold.reward)} points each.`); break;
       case "lives": parts.push("Lives duel."); break;
+      case "escort": parts.push("Escort: Red pushes the beacon along the map's route while Blue holds it off; checkpoints move the spawns up (the Escort script runs it)."); break;
       default: parts.push("Just fight.");
     }
     const lives = livesOf(g);
@@ -268,6 +270,13 @@
     const bases = list.filter((l) => l.kind === "base"), spots = list.filter((l) => l.kind === "flagspot");
     if (g.objective === "holdbase")
       return bases.length ? { ok: true, lines: [`Your map has ${plural(bases.length, "base", "bases")}.`] } : { ok: false, lines: ["Hold the base needs a base."] };
+    if (g.objective === "escort") {
+      const route = list.filter((l) => l.kind === "route").length;
+      const need = [];
+      if (route < 2) need.push("at least 2 Escort route points");
+      for (const t of [0, 1]) if (!list.some((l) => l.kind === "stage" && l.team === t && (l.index ?? 0) === 0)) need.push(`a stage 0 Escort spawn for ${TEAM_NAMES[t]}`);
+      return need.length ? { ok: false, lines: [`Escort needs ${need.join(" and ")}.`] } : { ok: true, lines: [`Your map has ${plural(route, "route point", "route points")}.`] };
+    }
     if (g.objective !== "ctf") return { ok: true, lines: [] };
     const missing = [];
     for (let t = 0; t < ctfTeams(g); t++) {
@@ -287,6 +296,7 @@
       case "holdbase": return "A base.";
       case "turf": return "Flag tiles on the map.";
       case "powerball": return "Goal tiles on the map.";
+      case "escort": return "Escort route points and an Escort spawn for each team, then the Escort script (Script tab) and the Escort beacon (LVZ panel).";
       default: return "";
     }
   }

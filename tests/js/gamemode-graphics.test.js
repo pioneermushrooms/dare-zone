@@ -20,7 +20,7 @@ test("each objective lists the graphics it uses", () => {
 });
 
 test("every slot's objective is one the wizard knows, or Escort (its own PR)", () => {
-  const known = new Set([...R.OBJECTIVES.map((o) => o.id), "escort"]);
+  const known = new Set(R.OBJECTIVES.map((o) => o.id));
   for (const s of Gfx.SLOTS) for (const o of s.objectives) assert.ok(known.has(o), `${s.id}: ${o}`);
 });
 

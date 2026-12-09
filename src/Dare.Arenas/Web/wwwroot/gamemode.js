@@ -583,6 +583,10 @@ const GameModeTab = (() => {
       out.push(row("Carrier shows on radar", "Everyone sees the carrier as a red dot.", yesNo(g.flags.carrierOnRadar, (v) => setG((x) => { x.flags.carrierOnRadar = v; }), "Carrier on radar")));
       out.push(row("Carrier speed change", "Negative slows the carrier down.", numBox(g.flags.carrierSpeed, -5000, 5000, (v) => setG((x) => { x.flags.carrierSpeed = v; }), "Carrier speed")));
     }
+    if (o === "escort") {
+      out.push(el("p", { class: "gmq", text: "Escort" }));
+      out.push(el("p", { class: "dim small", text: "Red (team 1) pushes the beacon; Blue (team 2) defends. In the map editor, place Escort route points in order and an Escort spawn for each team and stage. Add the stock Escort beacon in the LVZ panel at the route's start, then load the Escort example in the Script tab: its first lines set the beacon's id, speeds, checkpoints and times." }));
+    }
     if (o === "holdbase") {
       out.push(el("p", { class: "gmq", text: "Hold the base" }));
       out.push(el("p", { class: "dim small", text: "A team with pilots in a base and no one else in it starts a countdown. Hold it to the end to score; anyone else coming in stops it. Bases are the Base labels in the map editor." }));

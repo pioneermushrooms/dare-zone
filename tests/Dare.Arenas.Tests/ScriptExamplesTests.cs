@@ -5,9 +5,11 @@ namespace Dare.Arenas.Tests;
 /// <summary>The example scripts the Script tab offers: each must load and its handlers run without a Lua error.</summary>
 public class ScriptExamplesTests
 {
-    public static IEnumerable<object[]> Files() =>
-        new[] { "streak-bonus.lua", "kill-credits.lua", "season-ladder.lua", "last-team-standing.lua", "capture-bonus.lua" }
-            .Select(f => new object[] { f });
+    private static readonly string[] Short = ["streak-bonus.lua", "kill-credits.lua", "season-ladder.lua", "last-team-standing.lua", "capture-bonus.lua"];
+    /// <summary>Whole game modes (more than a short example): same rules, but up to 200 lines.</summary>
+    private static readonly string[] Templates = ["escort.lua"];
+
+    public static IEnumerable<object[]> Files() => Short.Concat(Templates).Select(f => new object[] { f });
 
     private sealed class MemData : IScriptDataStore
     {
@@ -218,6 +220,7 @@ public class ScriptExamplesTests
         Assert.True(System.Text.Encoding.UTF8.GetByteCount(text) <= 8 * 1024);
         Assert.StartsWith("--", text);
         Assert.Contains("-- Change:", text);
-        Assert.True(text.Split('\n').Length <= 60, "under 60 lines");
+        var max = Templates.Contains(file) ? 200 : 60;
+        Assert.True(text.Split('\n').Length <= max, $"under {max} lines");
     }
 }

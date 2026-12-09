@@ -191,7 +191,7 @@ test("filterRef matches the name or the doc, any case", () => {
 test("statsText and the lists", () => {
   assert.equal(T.statsText({ msLastSecond: 0.44, memory: 1258291 }), "0.4 ms in the last second · 1.2 MB of 16 MB");
   assert.equal(T.statsText(null), "");
-  assert.deepEqual(T.EXAMPLES.map(e => e.file), ["streak-bonus", "kill-credits", "season-ladder", "last-team-standing", "capture-bonus"]);
+  assert.deepEqual(T.EXAMPLES.map(e => e.file), ["streak-bonus", "kill-credits", "season-ladder", "last-team-standing", "capture-bonus", "escort"]);
   assert.ok(T.EVENTS.some(e => e.name === "pilot.killed" && /killer, killed/.test(e.doc)));
 });
 

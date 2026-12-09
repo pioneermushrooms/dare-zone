@@ -245,6 +245,49 @@ public sealed partial class ArenaScript
             return DynValue.NewNumber(Host("TeamScore", () => _host.TeamScore(team), 0));
         });
 
+        g["points"] = Fn(a =>
+        {
+            if (a.Count < 1 || a[0].Type != DataType.String) throw new ScriptRuntimeException("points: expects a label name, like points(\"route\")");
+            var name = a[0].String;
+            var found = Host<IReadOnlyList<ScriptPoint>?>("Points", () => _host.Points(name), null) ?? [];
+            return List(st.Script, found.Select(p =>
+            {
+                var t = new Table(st.Script) { ["x"] = p.X, ["y"] = p.Y };
+                if (p.Index is { } i) t["index"] = i;
+                if (p.Team is { } team) t["team"] = (int)team;
+                return ReadOnly(st.Script, t);
+            }));
+        });
+
+        g["move_object"] = Act(st, a =>
+        {
+            if (a.Count < 3) throw new ScriptRuntimeException("move_object: expects an object id and a position, like move_object(100, 8192, 8192)");
+            var id = (short)Whole(a, 0, "move_object", "the object id", 0, short.MaxValue);
+            var x = (int)Whole(a, 1, "move_object", "x", 0, ScriptApi.MapPixels - 1);
+            var y = (int)Whole(a, 2, "move_object", "y", 0, ScriptApi.MapPixels - 1);
+            var seconds = 0.0;
+            if (a.Count > 3 && !a[3].IsNil())
+            {
+                if (a[3].Type != DataType.Number || double.IsNaN(a[3].Number) || a[3].Number < 0 || a[3].Number > ScriptApi.MaxGlideSeconds)
+                    throw new ScriptRuntimeException($"move_object: seconds must be from 0 to {ScriptApi.MaxGlideSeconds}");
+                seconds = a[3].Number;
+            }
+            if (Allow(_shared.Moves, ScriptApi.MaxMovesPerSecond,
+                    $"too many move_object() calls: only {ScriptApi.MaxMovesPerSecond} a second in this arena, the rest are dropped"))
+                Host("MoveObject", () => _host.MoveObject(id, x, y, seconds));
+        });
+
+        g["warp"] = Act(st, a =>
+        {
+            if (a.Count < 3) throw new ScriptRuntimeException("warp: expects a pilot and a position, like warp(p, 8192, 8192)");
+            var pilot = PilotArg(a, 0, "warp");
+            var x = (int)Whole(a, 1, "warp", "x", 0, ScriptApi.MapPixels - 1);
+            var y = (int)Whole(a, 2, "warp", "y", 0, ScriptApi.MapPixels - 1);
+            if (Here(pilot) && Allow(_shared.Warps, ScriptApi.MaxWarpsPerSecond,
+                    $"too many warps: only {ScriptApi.MaxWarpsPerSecond} a second in this arena, the rest are dropped"))
+                Host("Warp", () => _host.Warp(pilot, x, y));
+        });
+
         g["labels"] = Fn(_ =>
             List(st.Script, (Host<IReadOnlyList<string>?>("Labels", () => _host.Labels(), null) ?? []).Select(l => DynValue.NewString(l))));
 

@@ -75,6 +75,9 @@ public static partial class ScriptRequests
         public ScriptPilot? Pilot(int id) => null;
         public int TeamScore(short team) => 0;
         public IReadOnlyList<string> Labels() => [];
+        public void MoveObject(short id, int x, int y, double seconds) { }
+        public void Warp(int pilotId, int x, int y) { }
+        public IReadOnlyList<ScriptPoint> Points(string name) => [];
         public string? Setting(string section, string key) => null;
     }
 
