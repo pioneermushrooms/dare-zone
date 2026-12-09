@@ -106,10 +106,12 @@
 
 <!-- Enter asks for the pilot name (and password: a new name keeps the one it first logs in with), then play.mjs
      starts the game. The arena is the one picked in the list. On the central biller (config.json "logins": "site")
-     wormhole.mjs says to sign up on the site instead, and shows "Fly as a guest" (the name guest, no password). -->
+     wormhole.mjs leads with "Sign in with your Foundation account" (the site's game pass page, which comes back here
+     signed in), says to sign up on the site, and shows "Fly as a guest" (the name guest, no password). -->
 <dialog id="signin" aria-labelledby="signin-title">
   <form id="login" autocomplete="on">
     <h2 id="signin-title">Fly in <span id="signin-arena">public</span></h2>
+    <a class="sitebtn" id="signin-site" href="https://subspacefoundation.com/play/pass/" hidden>Sign in with your Foundation account</a>
     <label>Pilot name <input id="name" name="username" maxlength="20" autocomplete="username" required></label>
     <label>Password <input id="password" name="password" type="password" maxlength="32" autocomplete="current-password"></label>
     <input id="arena" type="hidden">

@@ -8,6 +8,13 @@
 //   On the central biller (config.json "logins": "site") the window says to sign up on the site (play.mjs links it
 //   from links.register), or fly as a guest: "Fly as a guest" logs in as guest with no password. If the zone refuses
 //   that (the site's biller doesn't take guests yet), the page says guests aren't on yet.
+// - Signing in with a Foundation account (config.json "logins": "site"): the sign-in window leads with "Sign in with
+//   your Foundation account", a link to the site's /play/pass/ page with this page as `return`. The site signs the player
+//   in if needed, gets a single-use game pass (60 s) for one of their pilot names, and comes back here with
+//   #name=…&pass=…&exp=… in the address. The page takes it out of the address and history at once, waits for the game
+//   to be ready, and logs in with it: one sign-in, on the site. A pass too close to running out by then is swapped for
+//   a fresh one (the site is still signed in, so that is a quick round trip); one that fails says so. "Make an account"
+//   goes through the same page, so a new pilot lands in the zone too. Name and password, and the guest, still work.
 // - Chat joins the picked arena's chat from the page: api/chat/ws carries the zone's own chat protocol (LOGIN, GO,
 //   SEND:PUB; the zone checks the name and password as in the game). While joined the chat comes live from it; on
 //   leaving, the page goes back to reading api/chat.
@@ -18,12 +25,82 @@ const OFF_MS = 60000;      // between tries while api/ does not answer
 const SORT_KEY = "wormhole.arenasort";
 const GUEST_KEY = "wormhole.guest";   // sessionStorage: "Fly as a guest" started the game (play.mjs reloads when it ends)
 export const GUEST_NAME = "guest";
+const PASS_KEY = "wormhole.pass";     // sessionStorage: a game pass started the game (play.mjs reloads when it ends)
+const BOUNCE_KEY = "wormhole.passbounce"; // sessionStorage: a fresh pass was already fetched once for this arrival
 const OPEN_NOTE = "New here? Pick a name: the password you first use keeps it yours.";
-const SITE_NOTE = "Your Foundation pilot name and password. New here? Make an account on the site, or fly as a guest.";
+const SITE_NOTE = "Or your pilot name and password. New here? Make an account on the site, or fly as a guest.";
+/** The Foundation site, when config.json's links do not say (they come from the deploy). */
+export const SITE_ORIGIN = "https://subspacefoundation.com";
+/** A pass with less than this left (seconds) when the game is ready is swapped for a fresh one. */
+export const PASS_MARGIN_S = 10;
 
 /** The sign-in window's line for config.json: what a new player does, and whether "Fly as a guest" is offered. */
 export function signinNote(config) {
   return config?.logins === "site" ? { text: SITE_NOTE, guest: true } : { text: OPEN_NOTE, guest: false };
+}
+
+/** The Foundation site's origin, from config.json's sign-up link (https only); SITE_ORIGIN otherwise. */
+export function siteOrigin(config) {
+  try {
+    const u = new URL(config?.links?.register ?? "");
+    if (u.protocol === "https:") return u.origin;
+  } catch {}
+  return SITE_ORIGIN;
+}
+
+/** This page's address to come back to: no fragment, the picked arena in ?arena= ("" = the main public one). */
+export function backUrl(href, arena) {
+  const u = new URL(href);
+  u.hash = "";
+  if (arena) u.searchParams.set("arena", arena); else u.searchParams.delete("arena");
+  return u.href;
+}
+
+/** The site's game pass page, sending the pass back to `back`. */
+export function passPage(site, back) {
+  const u = new URL("/play/pass/", site);
+  u.searchParams.set("return", back);
+  return u.href;
+}
+
+/** The site's sign-up page, which goes on to the game pass page and so back here, signed in. */
+export function signUpPage(site, back) {
+  const u = new URL("/sign-up/", site);
+  u.searchParams.set("return", passPage(site, back));
+  return u.href;
+}
+
+/** Whether an address fragment carries a game pass (it is cleared from the address either way). */
+export function hasPass(hash) {
+  return /(?:^#?|&)pass=/.test(String(hash ?? ""));
+}
+
+/** The game pass in an address fragment from the site (#name=…&pass=…&exp=…), checked: a pilot name (1 to 20
+ *  characters, no control characters or colon), a pass of 16 to 64 URL-safe characters, and its expiry (Unix s).
+ *  null when there is none or it does not read right. */
+export function readPass(hash) {
+  let q;
+  try { q = new URLSearchParams(String(hash ?? "").replace(/^#/, "")); } catch { return null; }
+  const name = (q.get("name") ?? "").trim();
+  const pass = q.get("pass") ?? "";
+  const exp = Number(q.get("exp"));
+  if (!name || name.length > 20 || /[\x00-\x1f\x7f:]/.test(name)) return null;
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(pass)) return null;
+  if (!Number.isFinite(exp) || exp <= 0) return null;
+  return { name, pass, exp };
+}
+
+/** Seconds a pass has left at `now` (ms). */
+export function passLeft(pass, now) {
+  return pass.exp - Math.floor(now / 1000);
+}
+
+/** After a game started with a pass ended with `reason`: the line to show instead when the zone refused the pass
+ *  (it ran out, or was used already), or null when the game ended some other way. */
+export function passRefused(reason) {
+  const r = String(reason ?? "").trim();
+  if (!r || !/refused|login|password|unknown name|not allowed/i.test(r)) return null;
+  return "Your Foundation sign-in ran out before the game started. Press Enter and sign in with Foundation again: it is quick while the site remembers you.";
 }
 
 /** After a guest flight ended with `reason` (play.mjs's #status): the line to show instead when the zone refused the
@@ -145,6 +222,12 @@ export function clock(at) {
 // ---- the page ------------------------------------------------------------------------------------------------
 function page() {
   const $ = (id) => document.getElementById(id);
+  // A game pass from the site (#name=…&pass=…&exp=…) leaves the address and the history entry at once, before
+  // anything else runs: never in a bookmark, a shared link, or Back. It is never logged. (A fragment is never sent
+  // to a server, nor in a Referer.)
+  const arrived = hasPass(location.hash) ? readPass(location.hash) : null;
+  if (hasPass(location.hash)) { try { history.replaceState(history.state, "", location.pathname + location.search); } catch {} }
+  let site = SITE_ORIGIN;
   const here = (p) => new URL(p, import.meta.url);
   const getJson = (p) => fetch(here(p), { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -178,11 +261,30 @@ function page() {
     setTimeout(() => watch.disconnect(), 30000);
   }
 
+  // a game started with a pass that ended: if the zone refused the pass (it ran out), say so in place of play.mjs's line
+  let passTried = false;
+  try { passTried = sessionStorage.getItem(PASS_KEY) !== null; sessionStorage.removeItem(PASS_KEY); } catch {}
+  if (passTried) {
+    const status = $("status");
+    const watch = new MutationObserver(() => {
+      if (!status.classList.contains("error") || !status.textContent) return;
+      watch.disconnect();
+      const line = passRefused(status.textContent);
+      if (line) status.textContent = line;
+    });
+    watch.observe(status, { childList: true, characterData: true, subtree: true, attributes: true });
+    setTimeout(() => watch.disconnect(), 30000);
+  }
+
   // config.json: the address for desktop clients, and how new players get in (the sign-in window's line)
   getJson("config.json").then((c) => {
     const note = signinNote(c);
+    site = siteOrigin(c);
     $("signin-note").textContent = note.text;
     $("signin-guest").hidden = !note.guest;
+    $("signin-site").hidden = !note.guest;
+    if (note.guest) signUpThroughPass();
+    if (arrived) flyWithPass(arrived);
     $("zone-address").textContent = c?.zone ? String(c.zone) : "not set";
     if (!chosen && c?.arena != null && String(c.arena) !== "") { picked = arenaValue(c.arena); renderArenas(); showDest(); refreshArena(); }
   }).catch(() => {});
@@ -207,9 +309,61 @@ function page() {
   const dialog = $("signin");
   start.addEventListener("click", () => {
     $("arena").value = picked;
+    $("signin-site").href = passPage(site, backUrl(location.href, picked));
     dialog.showModal();
-    ($("name").value ? $("password") : $("name")).focus();
+    (!$("signin-site").hidden ? $("signin-site") : $("name").value ? $("password") : $("name")).focus();
   });
+  // play.mjs makes the "Make an account" link from config.json; send it through the game pass page, so a new pilot
+  // comes back here signed in
+  function signUpThroughPass() {
+    const fix = () => {
+      for (const a of $("links").querySelectorAll("a")) {
+        if (a.textContent === "Make an account") a.href = signUpPage(site, backUrl(location.href, picked));
+      }
+    };
+    fix();
+    new MutationObserver(fix).observe($("links"), { childList: true });
+    $("links").addEventListener("click", fix, true); // the arena may have changed since
+  }
+  // Fly with a pass from the site: once the game has loaded (a pass lasts 60 s, and the download may take a while),
+  // log in with it. One too close to running out is swapped for a fresh one, once.
+  function flyWithPass(pass) {
+    $("name").value = pass.name;
+    $("status").textContent = `Signed in as ${pass.name}. Starting the game…`;
+    let sawLoading = false;
+    const label = $("start-label");
+    const ready = () => !start.disabled && (sawLoading ? !/^Loading/.test(label.textContent) : false);
+    const go = () => {
+      if (passLeft(pass, Date.now()) < PASS_MARGIN_S) {
+        let bounced = false;
+        try { bounced = sessionStorage.getItem(BOUNCE_KEY) !== null; } catch {}
+        if (!bounced) {
+          try { sessionStorage.setItem(BOUNCE_KEY, "1"); } catch {}
+          location.replace(passPage(site, backUrl(location.href, picked)));
+          return;
+        }
+        $("status").textContent = passRefused("login") ?? "";
+        return;
+      }
+      try { sessionStorage.removeItem(BOUNCE_KEY); sessionStorage.setItem(PASS_KEY, "1"); } catch {}
+      $("arena").value = picked;
+      $("password").value = pass.pass;
+      $("login").requestSubmit();
+    };
+    let done = false;
+    const check = () => {
+      if (done) return;
+      if (/^Loading/.test(label.textContent)) sawLoading = true;
+      if (ready()) { done = true; watch.disconnect(); go(); }
+    };
+    const watch = new MutationObserver(check);
+    watch.observe(label, { childList: true, characterData: true, subtree: true });
+    watch.observe(start, { attributes: true, attributeFilter: ["disabled"] });
+    // the game may be loaded from the cache before the first look, or never show progress: go once Enter is on
+    setTimeout(() => { if (!done && !start.disabled && !sawLoading) { done = true; watch.disconnect(); go(); } }, 3000);
+    setTimeout(() => { if (!done && !start.disabled) { done = true; watch.disconnect(); go(); } }, 45000);
+    check();
+  }
   $("signin-cancel").addEventListener("click", () => dialog.close());
   $("signin-guest").addEventListener("click", () => {
     $("name").value = GUEST_NAME;

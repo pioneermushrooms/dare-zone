@@ -188,3 +188,66 @@ test("phones: one column, a 16px chat input, a dialog that fits; touch: chat fir
   assert.match(html, /<p class="touchnote" id="touchnote">Flying needs a keyboard\. On a phone you can read and join the chat here\.<\/p>\s*<div class="controls">/);
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">/);
 });
+
+test("the Foundation site comes from config.json's sign-up link, https only", async () => {
+  const { siteOrigin, SITE_ORIGIN } = await load();
+  assert.equal(siteOrigin({ links: { register: "https://example.org/sign-up/?return=x" } }), "https://example.org");
+  assert.equal(siteOrigin({ links: { register: "http://example.org/sign-up/" } }), SITE_ORIGIN);
+  assert.equal(siteOrigin({ links: { register: "not a url" } }), SITE_ORIGIN);
+  assert.equal(siteOrigin({}), SITE_ORIGIN);
+  assert.equal(siteOrigin(null), SITE_ORIGIN);
+});
+
+test("the pass page and sign-up come back to this page, in the picked arena, with no fragment", async () => {
+  const { backUrl, passPage, signUpPage } = await load();
+  const here = "https://zone.example.org/play/?arena=duel#name=a&pass=b";
+  assert.equal(backUrl(here, "duel"), "https://zone.example.org/play/?arena=duel");
+  assert.equal(backUrl(here, ""), "https://zone.example.org/play/");
+  assert.equal(backUrl("https://zone.example.org/play/", "1"), "https://zone.example.org/play/?arena=1");
+  const back = "https://zone.example.org/play/?arena=duel";
+  const pass = passPage("https://example.org", back);
+  assert.equal(pass, "https://example.org/play/pass/?return=" + encodeURIComponent(back));
+  assert.equal(new URL(pass).searchParams.get("return"), back);
+  const up = new URL(signUpPage("https://example.org", back));
+  assert.equal(up.origin + up.pathname, "https://example.org/sign-up/");
+  assert.equal(up.searchParams.get("return"), pass);
+});
+
+test("a game pass is read from the fragment only when every part reads right", async () => {
+  const { readPass, hasPass } = await load();
+  const P = "Ab3_-Ab3_-Ab3_-Ab3_-Ab"; // 22 URL-safe characters, like the site's
+  assert.deepEqual(readPass(`#name=Nova%20Two&pass=${P}&exp=1800000060`), { name: "Nova Two", pass: P, exp: 1800000060 });
+  assert.deepEqual(readPass(`name=Nova&pass=${P}&exp=5`), { name: "Nova", pass: P, exp: 5 });
+  for (const bad of [
+    "", "#", `#name=Nova&exp=5`, `#pass=${P}&exp=5`, `#name=Nova&pass=${P}`, `#name=Nova&pass=${P}&exp=soon`,
+    `#name=Nova&pass=${P}&exp=-1`, `#name=Nova&pass=short&exp=5`, `#name=Nova&pass=${P}!&exp=5`,
+    `#name=${"x".repeat(21)}&pass=${P}&exp=5`, `#name=a%3Ab&pass=${P}&exp=5`, `#name=a%0Ab&pass=${P}&exp=5`,
+    `#name=%20&pass=${P}&exp=5`,
+  ]) assert.equal(readPass(bad), null, bad);
+  assert.equal(hasPass(`#name=Nova&pass=${P}&exp=5`), true);
+  assert.equal(hasPass(`#pass=x`), true, "cleared even when it does not read right");
+  assert.equal(hasPass("#arena=1"), false);
+  assert.equal(hasPass(""), false);
+});
+
+test("a pass's time left, and the swap margin", async () => {
+  const { passLeft, PASS_MARGIN_S } = await load();
+  assert.equal(passLeft({ exp: 1000 }, 940_000), 60);
+  assert.equal(passLeft({ exp: 1000 }, 1_000_500), 0);
+  assert.ok(PASS_MARGIN_S >= 5 && PASS_MARGIN_S < 60);
+});
+
+test("a refused pass says the sign-in ran out; other endings keep their own line", async () => {
+  const { passRefused } = await load();
+  assert.match(passRefused("Login refused: wrong password"), /ran out/);
+  assert.equal(passRefused("The connection to the zone was lost: Disconnected (Timeout)."), null);
+  assert.equal(passRefused(""), null);
+});
+
+test("the sign-in window leads with the Foundation sign-in, hidden until config.json asks for site logins", () => {
+  const html = fs.readFileSync(path.join(SITE, "index.html"), "utf8");
+  const site = html.indexOf('id="signin-site"');
+  assert.ok(site > 0, "the link is there");
+  assert.ok(site < html.indexOf('id="name"'), "above the pilot name");
+  assert.match(html, /<a class="sitebtn" id="signin-site" href="https:\/\/subspacefoundation\.com\/play\/pass\/" hidden>/);
+});

@@ -17,6 +17,12 @@
 .foot a:hover { color: var(--cyan); }
 dialog .small:empty { display: none; }
 dialog .small a { color: var(--cyan); }
+/* the Foundation sign-in leads the sign-in window: a full-width button-like link above the name and password */
+dialog .sitebtn { display: block; text-align: center; font: 700 1rem Inter, system-ui, sans-serif; padding: 12px 18px;
+  border-radius: 3px; color: #07131e; background: var(--cyan); border: 1px solid var(--cyan); text-decoration: none; }
+dialog .sitebtn:hover { background: var(--cyan-hi); }
+dialog .sitebtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+dialog .sitebtn[hidden] { display: none; }
 /* nothing in the list: a quiet line, not an arena */
 .arenalist li.group { cursor: default; }
 @media (max-width: 860px) {
