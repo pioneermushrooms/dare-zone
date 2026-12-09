@@ -23,6 +23,9 @@ dialog .sitebtn { display: block; text-align: center; font: 700 1rem Inter, syst
 dialog .sitebtn:hover { background: var(--cyan-hi); }
 dialog .sitebtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 dialog .sitebtn[hidden] { display: none; }
+/* a pass this tab did not ask for (a link from someone else) waits for this click */
+#status .passfly { margin-left: 8px; font: 700 .95rem Inter, system-ui, sans-serif; padding: 6px 14px; border-radius: 3px;
+  cursor: pointer; color: #07131e; background: var(--cyan); border: 1px solid var(--cyan); }
 /* nothing in the list: a quiet line, not an arena */
 .arenalist li.group { cursor: default; }
 @media (max-width: 860px) {

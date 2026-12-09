@@ -12,9 +12,12 @@
 //   your Foundation account", a link to the site's /sign-in/pass/ page with this page as `return`. The site signs the player
 //   in if needed, gets a single-use game pass (60 s) for one of their pilot names, and comes back here with
 //   #name=…&pass=…&exp=… in the address. The page takes it out of the address and history at once, waits for the game
-//   to be ready, and logs in with it: one sign-in, on the site. A pass too close to running out by then is swapped for
-//   a fresh one (the site is still signed in, so that is a quick round trip); one that fails says so. "Make an account"
-//   goes through the same page, so a new pilot lands in the zone too. Name and password, and the guest, still work.
+//   to be ready, and logs in with it: one sign-in, on the site. It flies on its own only when this tab set out for the
+//   site (TRIP_KEY, set on the way out); a pass that arrives any other way (a link someone sent, which would log the
+//   visitor in as someone else's pilot) waits for a click on "Fly as <name>". A pass too close to running out by then
+//   (timed from its arrival, not the server's clock) is swapped for a fresh one, once; one that fails says so. The pass
+//   goes to play.mjs in a hidden field, so the browser never offers to save it over the player's password. "Make an
+//   account" goes through the same page, so a new pilot lands in the zone too. Name and password, and the guest, work.
 // - Chat joins the picked arena's chat from the page: api/chat/ws carries the zone's own chat protocol (LOGIN, GO,
 //   SEND:PUB; the zone checks the name and password as in the game). While joined the chat comes live from it; on
 //   leaving, the page goes back to reading api/chat.
@@ -27,6 +30,12 @@ const GUEST_KEY = "wormhole.guest";   // sessionStorage: "Fly as a guest" starte
 export const GUEST_NAME = "guest";
 const PASS_KEY = "wormhole.pass";     // sessionStorage: a game pass started the game (play.mjs reloads when it ends)
 const BOUNCE_KEY = "wormhole.passbounce"; // sessionStorage: a fresh pass was already fetched once for this arrival
+const TRIP_KEY = "wormhole.passtrip";  // sessionStorage: when this tab left for the site's pass page (ms)
+/** How long a trip to the site may take and still fly on its own when it comes back (ms): signing in, or signing up. */
+export const TRIP_MS = 30 * 60 * 1000;
+/** A pass's life, counted from its arrival here (the site makes it just before sending it): 60 s, less a margin for
+ *  the redirect. Not from its `exp`, which is the server's clock and may differ from this computer's. */
+export const PASS_TTL_S = 55;
 const OPEN_NOTE = "New here? Pick a name: the password you first use keeps it yours.";
 const SITE_NOTE = "Or your pilot name and password. New here? Make an account on the site, or fly as a guest.";
 /** The Foundation site, when config.json's links do not say (they come from the deploy). */
@@ -90,9 +99,16 @@ export function readPass(hash) {
   return { name, pass, exp };
 }
 
-/** Seconds a pass has left at `now` (ms). */
-export function passLeft(pass, now) {
-  return pass.exp - Math.floor(now / 1000);
+/** Seconds a pass that arrived at `arrivedAt` (ms, this computer's clock) has left at `now` (ms). */
+export function passLeft(arrivedAt, now) {
+  return PASS_TTL_S - Math.floor((now - arrivedAt) / 1000);
+}
+
+/** Whether a pass arriving now should fly on its own: this tab set out for the site (`trip`, ms, from TRIP_KEY) within
+ *  TRIP_MS. Anything else (no trip: a link from someone else) waits for a click. */
+export function tripStarted(trip, now) {
+  const t = Number(trip);
+  return trip != null && trip !== "" && Number.isFinite(t) && t > 0 && now - t >= 0 && now - t < TRIP_MS;
 }
 
 /** After a game started with a pass ended with `reason`: the line to show instead when the zone refused the pass
@@ -226,7 +242,13 @@ function page() {
   // anything else runs: never in a bookmark, a shared link, or Back. It is never logged. (A fragment is never sent
   // to a server, nor in a Referer.)
   const arrived = hasPass(location.hash) ? readPass(location.hash) : null;
+  const arrivedAt = Date.now();
   if (hasPass(location.hash)) { try { history.replaceState(history.state, "", location.pathname + location.search); } catch {} }
+  // did this tab set out for the site? (used up either way)
+  let trip = null;
+  try { trip = sessionStorage.getItem(TRIP_KEY); sessionStorage.removeItem(TRIP_KEY); } catch {}
+  const ownTrip = tripStarted(trip, arrivedAt);
+  const setOut = () => { try { sessionStorage.setItem(TRIP_KEY, String(Date.now())); } catch {} };
   let site = SITE_ORIGIN;
   const here = (p) => new URL(p, import.meta.url);
   const getJson = (p) => fetch(here(p), { cache: "no-store" }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
@@ -271,6 +293,7 @@ function page() {
       watch.disconnect();
       const line = passRefused(status.textContent);
       if (line) status.textContent = line;
+      try { sessionStorage.removeItem(BOUNCE_KEY); } catch {}
     });
     watch.observe(status, { childList: true, characterData: true, subtree: true, attributes: true });
     setTimeout(() => watch.disconnect(), 30000);
@@ -284,6 +307,7 @@ function page() {
     $("signin-guest").hidden = !note.guest;
     $("signin-site").hidden = !note.guest;
     if (note.guest) signUpThroughPass();
+    $("signin-site").addEventListener("click", setOut);
     if (arrived) flyWithPass(arrived);
     $("zone-address").textContent = c?.zone ? String(c.zone) : "not set";
     if (!chosen && c?.arena != null && String(c.arena) !== "") { picked = arenaValue(c.arena); renderArenas(); showDest(); refreshArena(); }
@@ -318,6 +342,10 @@ function page() {
   function signUpThroughPass() {
     const fix = () => {
       for (const a of $("links").querySelectorAll("a")) {
+        if (a.textContent === "Make an account" && !a.dataset.pass) {
+          a.dataset.pass = "1";
+          a.addEventListener("click", setOut);
+        }
         if (a.textContent === "Make an account") a.href = signUpPage(site, backUrl(location.href, picked));
       }
     };
@@ -326,28 +354,63 @@ function page() {
     $("links").addEventListener("click", fix, true); // the arena may have changed since
   }
   // Fly with a pass from the site: once the game has loaded (a pass lasts 60 s, and the download may take a while),
-  // log in with it. One too close to running out is swapped for a fresh one, once.
+  // log in with it. One too close to running out is swapped for a fresh one, once. A pass this tab did not set out for
+  // waits for the player's click.
   function flyWithPass(pass) {
+    if (!ownTrip) {
+      const status = $("status");
+      status.textContent = `A Foundation sign-in arrived for the pilot ${pass.name}. Fly as ${pass.name} only if that is you. `;
+      const b = el("button", "passfly", `Fly as ${pass.name}`);
+      b.type = "button";
+      b.addEventListener("click", () => { b.remove(); status.textContent = ""; whenReady(pass); });
+      status.append(b);
+      return;
+    }
+    whenReady(pass);
+  }
+  function whenReady(pass) {
     $("name").value = pass.name;
     $("status").textContent = `Signed in as ${pass.name}. Starting the game…`;
     let sawLoading = false;
     const label = $("start-label");
     const ready = () => !start.disabled && (sawLoading ? !/^Loading/.test(label.textContent) : false);
     const go = () => {
-      if (passLeft(pass, Date.now()) < PASS_MARGIN_S) {
+      if (passLeft(arrivedAt, Date.now()) < PASS_MARGIN_S) {
         let bounced = false;
         try { bounced = sessionStorage.getItem(BOUNCE_KEY) !== null; } catch {}
         if (!bounced) {
           try { sessionStorage.setItem(BOUNCE_KEY, "1"); } catch {}
+          setOut();
           location.replace(passPage(site, backUrl(location.href, picked)));
           return;
         }
+        try { sessionStorage.removeItem(BOUNCE_KEY); } catch {}
         $("status").textContent = passRefused("login") ?? "";
         return;
       }
       try { sessionStorage.removeItem(BOUNCE_KEY); sessionStorage.setItem(PASS_KEY, "1"); } catch {}
       $("arena").value = picked;
-      $("password").value = pass.pass;
+      // The pass goes to play.mjs in a hidden field: with no password field in the form, the browser has nothing to
+      // offer to save, so the player's real saved password is never replaced by a dead pass. play.mjs reads it and
+      // empties it once the game has loaded; if loading fails instead, it is emptied here.
+      const pw = $("password");
+      const kept = { type: pw.type, auto: pw.getAttribute("autocomplete") };
+      const putBack = () => {
+        pw.value = "";
+        pw.type = kept.type;
+        if (kept.auto == null) pw.removeAttribute("autocomplete"); else pw.setAttribute("autocomplete", kept.auto);
+      };
+      pw.type = "hidden";
+      pw.setAttribute("autocomplete", "off");
+      pw.value = pass.pass;
+      const status = $("status");
+      const after = new MutationObserver(() => {
+        if (document.body.classList.contains("playing") && !pw.value) { after.disconnect(); putBack(); }
+        else if (status.classList.contains("error") && status.textContent) { after.disconnect(); putBack(); }
+      });
+      after.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      after.observe(status, { childList: true, characterData: true, subtree: true, attributes: true });
+      setTimeout(() => { after.disconnect(); putBack(); }, 120000);
       $("login").requestSubmit();
     };
     let done = false;

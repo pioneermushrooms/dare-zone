@@ -230,11 +230,30 @@ test("a game pass is read from the fragment only when every part reads right", a
   assert.equal(hasPass(""), false);
 });
 
-test("a pass's time left, and the swap margin", async () => {
-  const { passLeft, PASS_MARGIN_S } = await load();
-  assert.equal(passLeft({ exp: 1000 }, 940_000), 60);
-  assert.equal(passLeft({ exp: 1000 }, 1_000_500), 0);
-  assert.ok(PASS_MARGIN_S >= 5 && PASS_MARGIN_S < 60);
+test("a pass's time left is counted from its arrival on this computer's clock, never the server's exp", async () => {
+  const { passLeft, PASS_MARGIN_S, PASS_TTL_S } = await load();
+  assert.equal(PASS_TTL_S, 55);
+  assert.equal(passLeft(1_000_000, 1_000_000), 55);
+  assert.equal(passLeft(1_000_000, 1_045_900), 10);
+  assert.equal(passLeft(1_000_000, 1_060_000), -5);
+  assert.ok(PASS_MARGIN_S >= 5 && PASS_MARGIN_S < PASS_TTL_S);
+});
+
+test("a pass flies on its own only when this tab set out for the site, lately", async () => {
+  const { tripStarted, TRIP_MS } = await load();
+  const now = 10_000_000;
+  assert.equal(tripStarted(String(now - 5000), now), true);
+  assert.equal(tripStarted(String(now - TRIP_MS + 1), now), true);
+  for (const t of [null, undefined, "", "x", "0", "-5", String(now - TRIP_MS), String(now + 60_000)]) {
+    assert.equal(tripStarted(t, now), false, String(t));
+  }
+});
+
+test("the page hands the pass over in a hidden field and asks for a click when the tab did not set out", () => {
+  const js = fs.readFileSync(path.join(SITE, "wormhole.mjs"), "utf8");
+  assert.match(js, /pw\.type = "hidden";\n\s*pw\.setAttribute\("autocomplete", "off"\);\n\s*pw\.value = pass\.pass;/);
+  assert.match(js, /if \(!ownTrip\) \{/);
+  assert.ok(!/console\./.test(js), "nothing is logged");
 });
 
 test("a refused pass says the sign-in ran out; other endings keep their own line", async () => {
