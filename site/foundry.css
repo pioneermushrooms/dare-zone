@@ -69,6 +69,7 @@ dialog.zoombox { width: min(680px, calc(100vw - 24px)); }
 .zoomed.tileset { width: 608px; }
 /* banners: 12×8, shown 8 times their size on a card and 32 times zoomed */
 .sheet.banner { width: 96px; height: 64px; }
+.sheet.object { width: 116px; height: 116px; }
 .zoomed.banner { width: 384px; }
 
 /* the Banner Emporium's banners: slices of one atlas per 200 */

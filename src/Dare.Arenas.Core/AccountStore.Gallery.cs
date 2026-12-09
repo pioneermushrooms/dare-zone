@@ -73,7 +73,7 @@ public sealed partial class AccountStore
     /// AccountStore.GalleryBanners.cs...). Add yours here: this one line is the only shared edit.
     /// Declared before <see cref="GalleryKinds"/>, which lists them last.
     /// </summary>
-    public static readonly IReadOnlyList<GalleryFileKind> GalleryFileKinds = [.. MapGalleryKinds(), .. BannerGalleryKinds(), .. GameModeGalleryKinds()];
+    public static readonly IReadOnlyList<GalleryFileKind> GalleryFileKinds = [.. MapGalleryKinds(), .. BannerGalleryKinds(), .. GameModeGalleryKinds(), .. ObjectGalleryKinds()];
 
     /// <summary>Ships first, then the armory's weapons, then the rest in the game's order, then the file kinds. The gradient (a colour table) isn't shared.</summary>
     public static readonly IReadOnlyList<GalleryKind> GalleryKinds =
@@ -118,7 +118,9 @@ public sealed partial class AccountStore
         if (files.Count > 0)
         {
             error = "";
-            return [.. files, .. matches.Where(m => !files.Contains(m))];
+            // A map object is any strip, so it comes after the stock sheets a strip may also be (prizes, the text font...).
+            var objects = files.Where(f => f == MapObjectKind).ToList();
+            return [.. files.Except(objects), .. matches.Where(m => !files.Contains(m)), .. objects];
         }
         if (fileError.Length > 0) { error = fileError; return []; }
         return matches;
@@ -194,6 +196,8 @@ public sealed partial class AccountStore
             chosen = k.Name;
         }
         else if (matches.Count == 1) chosen = matches[0];
+        // a stock sheet's size that is also a strip stays that sheet unless map object is chosen
+        else if (matches.Count == 2 && matches[1] == MapObjectKind) chosen = matches[0];
         else return new(false, $"That size fits more than one kind: {string.Join(", ", matches.Select(LabelOf))}. Choose which it is.", 0, matches);
 
         // A game mode's snapshot names its maker, so only the share endpoint (which writes it) may add one.

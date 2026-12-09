@@ -1,4 +1,4 @@
-// Stock LVZ images for the game creator: timer digits, countdowns, banners and team icons.
+// Stock LVZ images for the game creator: timer digits, countdowns, banners, team icons and map objects.
 // Run: node tools/gamemode-art/make.mjs   (needs ImageMagick 7 `magick` and macOS's system fonts)
 // Writes src/Dare.Arenas/Web/wwwroot/gamemode-art/*.bmp and the index src/Dare.Arenas/Web/wwwroot/gamemode-art.js.
 // Images are drawn smooth (gradients, outlines, soft glows), not pixel art, on pure black: LVZ keys pure black out
@@ -116,15 +116,27 @@ for (const [i, [team, light, dark]] of TEAMS.entries()) {
   add(`shield-${team}.bmp`, 24, 24, { kind: "icon", label: `${team[0].toUpperCase()}${team.slice(1)} shield`, team: i, use: "both" });
 }
 
+// ---- 5. map objects: rendered pictures, kept here as PNG strips (square frames side by side) -------------
+// escort-beacon.png: the Escort beacon, generated with Tripo (a 3D model), rendered turning with oss-client's
+// tools/ship-kit (--frame 144 --tilt 25), every other of its 40 frames: 20 frames of 144 px.
+const OBJECTS = [["escort-beacon", "Escort beacon", 20, 144, 100, "Generated with Tripo"]];
+for (const [name, label, frames, side, frameMs, credit] of OBJECTS) {
+  const lifted = join(TMP, `${name}-lifted.png`);
+  // lift the darkest tones just above black first, so a dark hull isn't keyed out as see-through
+  magick(join(dirname(fileURLToPath(import.meta.url)), `${name}.png`), "-channel", "RGB", "+level", "4%,100%", "+channel", lifted);
+  save(lifted, `${name}.bmp`);
+  add(`${name}.bmp`, frames * side, side, { kind: "object", label, use: "map", frames, frameW: side, frameMs, credit });
+}
+
 rmSync(TMP, { recursive: true, force: true });
 const made = new Set(readdirSync(OUT));
 for (const it of items) if (!made.has(it.file)) throw new Error(`missing ${it.file}`);
 
 writeFileSync(INDEX, `// Stock LVZ images for the game creator, made by tools/gamemode-art/make.mjs (do not edit by hand).
 // Files are served at /arena/gamemode-art/<file>: 8-bit BMP on pure black (LVZ draws black as transparent).
-// Each: file, w, h (the whole image), kind (digit, countdown, banner, icon), label, use (screen, map or both);
-// animations add frames (side by side), frameW and frameMs (one frame a second); digits add glyph and font (s/l);
-// icons add team (0 red, 1 blue, 2 yellow, 3 green).
+// Each: file, w, h (the whole image), kind (digit, countdown, banner, icon, object), label, use (screen, map or both);
+// animations add frames (side by side), frameW and frameMs; digits add glyph and font (s/l);
+// icons add team (0 red, 1 blue, 2 yellow, 3 green); objects (map objects) add credit.
 "use strict";
 (function (root, factory) {
   const api = factory();

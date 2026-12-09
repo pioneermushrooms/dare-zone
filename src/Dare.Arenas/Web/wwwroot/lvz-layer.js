@@ -336,7 +336,9 @@
         const f = await fetchBytes(`${ACCT}/armory/sheet?id=${encodeURIComponent(id)}`);
         if (!f) { say("Couldn't load that Armory item.", false); return; }
         const ext = /bmp/.test(f.r.headers.get("Content-Type") || "") ? ".bmp" : ".png";
-        await afterAdd(await addImage(`${it.name || it.kind}${ext}`, f.bytes), `Added ${it.name || it.kind} from your Armory.`);
+        // a map object is a strip of frames: one image cut into them, so it animates
+        const frames = it.kind === "object" ? Lvz.stripFrames(f.bytes) : null;
+        await afterAdd(await addImage(`${it.name || it.kind}${ext}`, f.bytes, frames), `Added ${it.name || it.kind} from your Armory.`);
       } else {
         // every image of another .lvz, added to this one (the other file isn't changed)
         const f = kind === "arena" ? await fetchBytes(`${API}/lvz/arena?arena=${encodeURIComponent(mv.arena)}&name=${encodeURIComponent(id)}`) : await fetchBytes(`${API}/lvzlib/file?id=${encodeURIComponent(id)}`);
@@ -355,7 +357,7 @@
 
   // ---- stock images (gamemode-art.js, made for the game creator): click one to add it, then place it ----------
   const STOCK = window.GameModeArt ? GameModeArt.ITEMS : [];
-  const STOCK_KINDS = [["digit", "Digits"], ["countdown", "Countdowns"], ["banner", "Banners"], ["icon", "Team icons"]];
+  const STOCK_KINDS = [["digit", "Digits"], ["countdown", "Countdowns"], ["banner", "Banners"], ["icon", "Team icons"], ["object", "Map objects"]];
   // a countdown shows once: its display time covers every frame (else LVZ loops it back to the start)
   function showTime(image) {
     const im = lvz && lvz.images[image], it = im && STOCK.find((x) => x.kind === "countdown" && x.file.toLowerCase() === im.file.toLowerCase());
@@ -370,7 +372,7 @@
       const row = document.createElement("div"); row.className = "lzp-srow";
       for (const it of items) {
         const b = document.createElement("button"); b.type = "button";
-        b.title = `${it.label} (${it.use === "both" ? "screen or map" : it.use === "map" ? "map" : "screen"}${it.frames ? `, ${it.frames} frames` : ""})`;
+        b.title = `${it.label} (${it.use === "both" ? "screen or map" : it.use === "map" ? "map" : "screen"}${it.frames ? `, ${it.frames} frames` : ""})${it.credit ? `. ${it.credit}.` : ""}`;
         b.setAttribute("aria-label", `Add ${it.label}`);
         const im = document.createElement("img"); im.alt = ""; im.src = GameModeArt.url(it); im.loading = "lazy";
         if (it.frames) { im.style.objectFit = "cover"; im.style.objectPosition = "left"; im.style.aspectRatio = `${it.frameW} / ${it.h}`; }

@@ -58,6 +58,10 @@ public sealed partial class AccountStore
         new("banner", "Banner", BannerFile.Width, BannerFile.Height, false, false,
             "12×8 pixels in the game's 256 colours, shown beside your name in the game. A banner you set in Continuum itself wins over this one.", false, Group: "Banners"),
         .. OtherSheets.Select(OtherKind),
+        // Not worn: a picture an arena places on its map (MapObjectFile), any strip size; the LVZ layer adds it to an arena.
+        new(MapObjectKind, "Map object", 0, 0, false, false,
+            "A strip of square frames side by side, played left to right: placed on an arena's map from the Arena Editor's LVZ panel.",
+            false, Group: "Map objects"),
     ];
 
     public static ArmoryKind? FindArmoryKind(string? name) =>
@@ -156,6 +160,7 @@ public sealed partial class AccountStore
     public Result SetArmorySlot(long accountId, string? kind, int ship, long itemId)
     {
         if (FindArmoryKind(kind) is not { } k) return Fail("That isn't something the armory keeps.");
+        if (k.Name == MapObjectKind) return Fail("Map objects aren't worn: add one to an arena from the Arena Editor's LVZ panel.");
         if (ship is < 0 or > ShipSlots) return Fail("Choose every ship, or a ship from 1 to 8.");
         if (ship > 0 && !k.PerShip) return Fail($"{k.Label} looks the same for every ship.");
         var where = ship == 0 ? "every ship" : $"ship {ship}";
@@ -189,6 +194,7 @@ public sealed partial class AccountStore
     {
         if (image.Length > MaxArmoryImageBytes) { error = $"That sheet is over {MaxArmoryImageBytes / 1024} KB."; return false; }
         if (kind.Name == "banner") { error = BannerFile.Check(image) ?? ""; return error.Length == 0; }
+        if (kind.Name == MapObjectKind) { error = MapObjectFile.Check(image) ?? ""; return error.Length == 0; }
         if (!GameGraphics.TryCheckImage(image, out _, out var w, out var h, out error)) return false;
         if (w != kind.Width || h != kind.Height)
         {
