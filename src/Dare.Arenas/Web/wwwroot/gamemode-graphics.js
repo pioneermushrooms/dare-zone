@@ -72,5 +72,36 @@
       .map((s) => ({ slot: s.id, name: s.kind, url: url(s, picks[s.id]), from: picks[s.id].from }));
   }
 
-  return { SLOTS, find, slotsFor, cleanPick, normalise, url, describe, applyPlan };
+  // ---- Escort: applying the mode puts its beacon on the map and runs its script ------------------------------------------
+  /** What applying an Escort game mode adds to the arena: its own .lvz (the beacon) and its own script, beside the owner's. */
+  const ESCORT = { lvz: "escort.lvz", script: "escort", beaconId: 31000, template: "/arena/script-examples/escort.lua" };
+
+  /** Route point 1 (the lowest Order) of the map's labels, in pixels at its tile's middle; null without route points. */
+  function routeStart(labels) {
+    const route = (Array.isArray(labels) ? labels : []).filter((l) => l.kind === "route" && l.x >= 0 && l.y >= 0)
+      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+    return route.length ? { x: route[0].x * 16 + 8, y: route[0].y * 16 + 8 } : null;
+  }
+
+  /** The Escort template for this beacon: its object id, and half its frame so it sits centred on the route. */
+  function escortScript(template, half, id = ESCORT.beaconId) {
+    return String(template)
+      .replace(/^local BEACON = \d+/m, `local BEACON = ${id}`)
+      .replace(/^local HALF = \d+/m, `local HALF = ${Math.max(0, Math.round(half))}`);
+  }
+
+  /**
+   * The .lvz with the beacon: one image (a strip of `frames` square frames of `size` pixels, a tenth of a second each) and
+   * one map object showing it, centred on `at` (pixels). `Lvz` is lvz.js; `file` and `bytes` the LVZ-ready picture.
+   */
+  function escortLvz(Lvz, { file, bytes, frames, size, at, id = ESCORT.beaconId }) {
+    const lvz = Lvz.blank();
+    Lvz.putFile(lvz, file, bytes);
+    lvz.images.push({ file, cols: frames, rows: 1, time: frames * 10 });
+    const half = Math.round(size / 2);
+    lvz.objects.push(Lvz.newObject({ id, x: Math.max(0, at.x - half), y: Math.max(0, at.y - half), image: 0 }));
+    return lvz;
+  }
+
+  return { SLOTS, find, slotsFor, cleanPick, normalise, url, describe, applyPlan, ESCORT, routeStart, escortScript, escortLvz };
 });

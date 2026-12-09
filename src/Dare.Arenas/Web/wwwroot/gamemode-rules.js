@@ -296,7 +296,7 @@
       case "holdbase": return "A base.";
       case "turf": return "Flag tiles on the map.";
       case "powerball": return "Goal tiles on the map.";
-      case "escort": return "Escort route points and an Escort spawn for each team, then the Escort script (Script tab) and the Escort beacon (LVZ panel).";
+      case "escort": return "Escort route points and an Escort spawn for each team (map editor, Labels).";
       default: return "";
     }
   }

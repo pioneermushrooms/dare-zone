@@ -221,6 +221,9 @@ const GameModeTab = (() => {
   }
 
   async function apply() {
+    // Escort puts its beacon on the map, which loads only when the arena restarts (as a map publish does)
+    if (st.data.game?.objective === "escort" && typeof Dlg !== "undefined"
+        && !await Dlg.confirm("Applying Escort restarts the arena; players in it are sent back in.", { title: `Apply ${st.name}`, ok: "Apply and restart" })) return;
     await flush(); // the arena records the saved mode, so save first
     openDiff({ settings: computed(), gameModeId: st.id, after: applyExtras }, `Apply ${st.name}`, st.name, $("gmmsg"));
   }
@@ -305,8 +308,10 @@ const GameModeTab = (() => {
   }
 
   /** After the settings apply (app.js applyDiff): put each picked game graphic on the arena they went to. */
-  /** After the settings apply: lines ({ text, ok }) the settings message gets (app.js applyDiff). */
-  async function applyExtras(arena) { return applyGraphics(arena); }
+  /** After the settings apply: lines ({ text, ok }) the settings message gets (app.js applyDiff): graphics, and for Escort its beacon and script. */
+  async function applyExtras(arena) {
+    return [...await applyGraphics(arena), ...await applyEscort(arena)];
+  }
 
   async function applyGraphics(arena) {
     const plan = Gfx.applyPlan(st.data.graphics, st.data.game);
@@ -327,6 +332,37 @@ const GameModeTab = (() => {
     }
     return [done.length ? { text: `Graphics set: ${done.join(", ")}.`, ok: true } : null,
       skipped.length ? { text: `Not set: ${skipped.join("; ")}.`, ok: false } : null].filter(Boolean);
+  }
+
+  /**
+   * Escort: the picked beacon (Graphics step) goes on the map at route point 1 as escort.lvz, the Escort template is saved as
+   * the arena's "escort" script (beside its own game.lua) and switched on, and the arena is recycled so both load.
+   */
+  async function applyEscort(arena) {
+    if (st.data.game?.objective !== "escort") return [];
+    const E = Gfx.ESCORT, fail = (text) => [{ text: `Escort not set up: ${text}`, ok: false }];
+    const map = await readMap(arena).catch(() => null);
+    const at = Gfx.routeStart(map?.labels);
+    if (!at) return fail("the map has no Escort route points (map editor, Labels).");
+    const slot = Gfx.find("beacon"), pick = picks().beacon;
+    const got = await fetch(Gfx.url(slot, pick), { credentials: "same-origin" }).catch(() => null);
+    if (!got?.ok) return fail(pick.from === "mine" ? "the beacon isn't in your Armory any more." : "the beacon picture couldn't be loaded.");
+    let bytes = new Uint8Array(await got.arrayBuffer());
+    const strip = Lvz.stripFrames(bytes), size = Lvz.imageSize(bytes);
+    if (!strip || !size) return fail("the beacon isn't a strip of square frames.");
+    if (!(bytes[0] === 0x42 && bytes[1] === 0x4d)) bytes = await Lvz.keyedBmpOf("beacon.png", bytes); // LVZ-ready, like the stock one
+    const lvz = Gfx.escortLvz(Lvz, { file: "escort-beacon.bmp", bytes, frames: strip.cols, size: size.h, at });
+    const up = await post(`${API}/upload?kind=lvz&arena=${encodeURIComponent(arena)}&name=${E.lvz}`, await Lvz.write(lvz), "application/octet-stream");
+    if (!up.body?.ok) return fail(up.body?.message || "the beacon couldn't be uploaded.");
+    const t = await fetch(E.template, { credentials: "same-origin" }).catch(() => null);
+    if (!t?.ok) return fail("the Escort script couldn't be loaded.");
+    const source = Gfx.escortScript(await t.text(), size.h / 2);
+    const saved = await postJson("/arena/script", { arena, script: E.script, source });
+    if (!saved.body?.ok) return fail(saved.body?.message || "the Escort script couldn't be saved.");
+    const on = await postJson("/arena/script/state", { arena, script: E.script, on: true });
+    if (!on.body?.ok) return fail(on.body?.message || "the Escort script couldn't be switched on.");
+    const re = await postJson("/recycle", { arena });
+    return [{ text: `Escort set up: the beacon is at route point 1 and the "escort" script is on.${re.body?.ok ? " The arena was recycled to load them." : " Recycle the arena (?recyclearena) to load the beacon."}`, ok: true }];
   }
 
   const note = (text, ok) => msg($("gmmsg"), text || "", ok);
@@ -585,7 +621,7 @@ const GameModeTab = (() => {
     }
     if (o === "escort") {
       out.push(el("p", { class: "gmq", text: "Escort" }));
-      out.push(el("p", { class: "dim small", text: "Red (team 1) pushes the beacon; Blue (team 2) defends. In the map editor, place Escort route points in order and an Escort spawn for each team and stage. Add the stock Escort beacon in the LVZ panel at the route's start, then load the Escort example in the Script tab: its first lines set the beacon's id, speeds, checkpoints and times." }));
+      out.push(el("p", { class: "dim small", text: "Red (team 1) pushes the beacon; Blue (team 2) defends. In the map editor, place Escort route points in order and an Escort spawn for each team and stage. Pick the beacon's look in the Graphics step. Applying puts the beacon on the map, switches on the arena's \"escort\" script and recycles the arena; speeds, checkpoints and times are the first lines of that script (Script tab)." }));
     }
     if (o === "holdbase") {
       out.push(el("p", { class: "gmq", text: "Hold the base" }));
@@ -626,20 +662,25 @@ const GameModeTab = (() => {
   }
 
   // ---- map checks: flag tiles (170) for turf, goal tiles (172) for powerball ----------------------
+  /** The arena's map: its flag and goal tile counts and its Game labels (map editor, kept as eLVL regions); null when unread. */
+  async function readMap(arena) {
+    const r = await fetch(API + "/map?arena=" + encodeURIComponent(arena), { credentials: "same-origin" });
+    if (!r.ok) return null;
+    const parsed = Lvl.parse(new Uint8Array(await r.arrayBuffer()));
+    let flags = 0, goals = 0;
+    for (const t of parsed.grid) { if (t === 170) flags++; else if (t === 172) goals++; }
+    let labels = [];
+    try { if (typeof Elvl !== "undefined" && typeof GameLabels !== "undefined") labels = GameLabels.fromRegions(Elvl.regions(parsed.prefix)); } catch { labels = []; }
+    return { arena, flags, goals, labels };
+  }
+
   async function loadMap() {
     const arena = typeof current !== "undefined" && current?.arena;
     if (!arena || st.mapArena === arena || typeof Lvl === "undefined") return;
     st.mapArena = arena; st.map = null;
     try {
-      const r = await fetch(API + "/map?arena=" + encodeURIComponent(arena), { credentials: "same-origin" });
-      if (!r.ok) return;
-      const parsed = Lvl.parse(new Uint8Array(await r.arrayBuffer()));
-      let flags = 0, goals = 0;
-      for (const t of parsed.grid) { if (t === 170) flags++; else if (t === 172) goals++; }
-      // the map's Game labels (map editor), kept as eLVL regions
-      let labels = [];
-      try { if (typeof Elvl !== "undefined" && typeof GameLabels !== "undefined") labels = GameLabels.fromRegions(Elvl.regions(parsed.prefix)); } catch { labels = []; }
-      if (st.mapArena === arena) { st.map = { arena, flags, goals, labels }; renderBody(); }
+      const m = await readMap(arena);
+      if (m && st.mapArena === arena) { st.map = m; renderBody(); }
     } catch { /* no map check */ }
   }
 

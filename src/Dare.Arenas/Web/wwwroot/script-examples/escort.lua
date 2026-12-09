@@ -7,13 +7,15 @@
 -- The map needs (map editor, Labels):
 --   Escort route point   the route, Order 1, 2, 3... (at least 2)
 --   Escort spawn         where each team starts: Stage 0 first, Stage 1 after the first checkpoint...
--- and the beacon itself: in the LVZ panel add the stock "Escort beacon" (Map objects) at the route's
--- start and give it object id BEACON below. The Game mode tab's Graphics step picks its look.
+-- Applying an Escort game mode (Game mode tab) sets this up: it puts the beacon you picked in its Graphics
+-- step on the map as escort.lvz, saves this script as "escort" with BEACON and HALF filled in, and recycles
+-- the arena. To use it by hand, add a map object with id BEACON and set HALF to half its frame's size.
 --
 -- Change: the teams, the beacon's object id, speeds, the checkpoints (route numbers) and the times.
 
 local ATTACK, DEFEND = 0, 1
-local BEACON = 100            -- the map object's id in the arena's LVZ
+local BEACON = 31000          -- the beacon's map object id (escort.lvz)
+local HALF = 72               -- half the beacon's frame size in pixels, so it sits centred on the route
 local RADIUS = 160            -- pixels: how near a pilot must be to push or block
 local SPEED = 40              -- pixels a second with one attacker pushing
 local MORE_PUSHERS = 0.25     -- each extra attacker adds this much speed, up to 3 attackers
@@ -75,6 +77,11 @@ local function send_to_spawn(p)
   if sp then warp(p, sp.x, sp.y) end
 end
 
+-- the beacon's middle to x, y: map objects are placed by their top-left corner
+local function place(x, y, seconds)
+  move_object(BEACON, math.max(0, x - HALF), math.max(0, y - HALF), seconds)
+end
+
 local function show()
   local pct = math.floor(s.dist / length[#route] * 100)
   local line = 'Beacon ' .. pct .. '%  Checkpoint ' .. (s.stage) .. '/' .. #marks
@@ -89,7 +96,7 @@ local function start_round()
     return
   end
   s = { dist = 0, stage = 0, idle = 0, overtime = false }
-  move_object(BEACON, route[1].x, route[1].y)
+  place(route[1].x, route[1].y, 0)
   for _, p in ipairs(players()) do send_to_spawn(p) end
   timer('escort'):start(ROUND_SECONDS, 'Escort')
   announce('Escort: ' .. team_name(ATTACK) .. ', push the beacon to the end!')
@@ -101,6 +108,8 @@ local function finish(team, why)
   text('escort', nil)
   s = nil
   win(team, why)
+  -- the next round: the game starts one (round.started) when the arena has round times; else in 10 seconds
+  after(10, function() if not s then start_round() end end)
 end
 
 -- once a second: who is near the beacon, and where it goes
@@ -132,7 +141,7 @@ every(1, function()
 
   if s.dist >= length[#route] then
     s.dist = length[#route]
-    move_object(BEACON, route[#route].x, route[#route].y, 1)
+    place(route[#route].x, route[#route].y, 1)
     finish(ATTACK, team_name(ATTACK) .. ' delivered the beacon!')
     return
   end
@@ -143,7 +152,7 @@ every(1, function()
     announce('Checkpoint ' .. s.stage .. ' reached! The clock is reset and the spawns move up.')
   end
   local x, y = at(s.dist)
-  move_object(BEACON, x, y, 1)
+  place(x, y, 1)
   show()
 end)
 

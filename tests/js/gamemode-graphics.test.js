@@ -64,3 +64,28 @@ test("the page loads the module and the server serves it", () => {
   assert.match(fs.readFileSync(path.join(root, "Web/wwwroot/arena.html"), "utf8"), /<script src="\/arena\/gamemode-graphics\.js" defer><\/script>/);
   assert.match(fs.readFileSync(path.join(root, "Web/WebServer.cs"), "utf8"), /case "\/gamemode-graphics\.js"/);
 });
+
+test("escort: route point 1 in pixels, the template filled in for the beacon, and the .lvz that places it", async () => {
+  const Lvz = require("../../src/Dare.Arenas/Web/wwwroot/lvz.js");
+  assert.equal(Gfx.routeStart([]), null);
+  assert.equal(Gfx.routeStart([{ kind: "stage", x: 1, y: 1, index: 0 }]), null);
+  assert.deepEqual(Gfx.routeStart([{ kind: "route", index: 2, x: 90, y: 90 }, { kind: "route", index: 1, x: 62, y: 500 }]), { x: 1000, y: 8008 });
+
+  const template = fs.readFileSync(path.join(__dirname, "../../src/Dare.Arenas/Web/wwwroot/script-examples/escort.lua"), "utf8");
+  const filled = Gfx.escortScript(template, 48);
+  assert.match(filled, /^local BEACON = 31000 /m);
+  assert.match(filled, /^local HALF = 48 /m);
+  assert.equal(filled.split("\n").length, template.split("\n").length);
+
+  // the stock beacon is a BMP strip: its frames are read from the header like a PNG's
+  const bmp = fs.readFileSync(path.join(__dirname, "../../src/Dare.Arenas/Web/wwwroot/gamemode-art/escort-beacon.bmp"));
+  assert.deepEqual(Lvz.imageSize(bmp), { w: 2880, h: 144 });
+  assert.deepEqual(Lvz.stripFrames(bmp), { cols: 20, rows: 1, time: 200 });
+
+  const lvz = Gfx.escortLvz(Lvz, { file: "escort-beacon.bmp", bytes: new Uint8Array(bmp), frames: 20, size: 144, at: { x: 1000, y: 8008 } });
+  const back = await Lvz.read(await Lvz.write(lvz));
+  assert.deepEqual(back.images.map((i) => [i.file, i.cols, i.rows, i.time]), [["escort-beacon.bmp", 20, 1, 200]]);
+  assert.equal(back.objects.length, 1);
+  const o = back.objects[0];
+  assert.deepEqual([o.map, o.id, o.x, o.y, o.image], [true, 31000, 928, 7936, 0]); // centred on the route point
+});

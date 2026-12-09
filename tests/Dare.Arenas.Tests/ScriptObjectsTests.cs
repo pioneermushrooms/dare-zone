@@ -156,10 +156,17 @@ public class ScriptObjectsTests(Xunit.Abstractions.ITestOutputHelper output)
         for (var i = 0; i < 10; i++) _host.Pilots.Add(P(i + 11, 1));
     }
 
-    /// <summary>Puts every pilot of <paramref name="team"/> on the beacon (where the script last sent object 100), others far away.</summary>
+    private const short Beacon = 31000;
+    private const int Half = 72; // the template's HALF: the stock beacon's 144-pixel frame
+
+    /// <summary>The beacon's middle and glide: where the script last sent it, plus HALF (objects are placed by their corner).</summary>
+    private (int X, int Y, double Seconds) Middle() =>
+        _host.Objects.TryGetValue(Beacon, out var o) ? (o.X + Half, o.Y + Half, o.Seconds) : (1000, 1000, 0);
+
+    /// <summary>Puts every pilot of <paramref name="team"/> on the beacon, others far away.</summary>
     private void Crowd(short? team)
     {
-        var (bx, by, _) = _host.Objects.GetValueOrDefault((short)100, (1000, 1000, 0));
+        var (bx, by, _) = Middle();
         for (var i = 0; i < _host.Pilots.Count; i++)
         {
             var p = _host.Pilots[i];
@@ -177,7 +184,7 @@ public class ScriptObjectsTests(Xunit.Abstractions.ITestOutputHelper output)
     {
         EscortMap();
         Loaded(Escort());
-        Assert.Equal((1000, 1000, 0.0), _host.Objects[100]);
+        Assert.Equal((1000 - Half, 1000 - Half, 0.0), _host.Objects[Beacon]); // centred on route point 1, at once
         Assert.Equal(20, _host.Calls.Count(c => c.StartsWith("Warp")));
         Assert.Contains("Warp 1 800 1000", _host.Calls);
         Assert.Contains("Warp 11 1600 1000", _host.Calls);
@@ -190,16 +197,21 @@ public class ScriptObjectsTests(Xunit.Abstractions.ITestOutputHelper output)
         EscortMap();
         var s = Loaded(Escort());
         Seconds(s, 3, 0); // 10 attackers on it: 40 × 1.5 = 60 px a second
-        Assert.Equal((1180, 1000, 1.0), _host.Objects[100]);
+        Assert.Equal((1180, 1000, 1.0), Middle());
         Seconds(s, 3, null); // nobody near: it waits (rollback starts after 10 s)
-        Assert.Equal((1180, 1000, 1.0), _host.Objects[100]);
+        Assert.Equal((1180, 1000, 1.0), Middle());
         Seconds(s, 2, 1); // only defenders: it holds
-        Assert.Equal((1180, 1000, 1.0), _host.Objects[100]);
+        Assert.Equal((1180, 1000, 1.0), Middle());
         Seconds(s, 40, 0);
         Assert.Contains(_host.Calls, c => c.StartsWith("Announce Checkpoint 1 reached"));
         Assert.Contains(_host.Calls, c => c.StartsWith("Announce Checkpoint 2 reached"));
         Assert.Contains("Win 0 Attackers delivered the beacon!", _host.Calls);
         Assert.True(s.On, s.OffReason);
+        // no round times in this arena: the next round starts itself 10 seconds later, back at route point 1
+        Assert.Single(_host.Calls, c => c.StartsWith("Announce Escort:"));
+        Seconds(s, 11, null);
+        Assert.Equal(2, _host.Calls.Count(c => c.StartsWith("Announce Escort:")));
+        Assert.Equal((1000, 1000), (Middle().X, Middle().Y));
     }
 
     [Fact]
@@ -209,12 +221,12 @@ public class ScriptObjectsTests(Xunit.Abstractions.ITestOutputHelper output)
         var s = Loaded(Escort());
         Seconds(s, 10, 0); // 600 px: past checkpoint 1 (route point 2, 400 px along; checkpoint 2 is point 4, 1200 px)
         Assert.Contains(_host.Calls, c => c.StartsWith("Announce Checkpoint 1 reached"));
-        var at = _host.Objects[100];
+        var at = Middle();
         Seconds(s, 15, null); // 10 s idle, then 5 s back at 20 px a second, never behind checkpoint 1 (400 px)
-        var back = _host.Objects[100];
+        var back = Middle();
         Assert.NotEqual((at.X, at.Y), (back.X, back.Y));
         Seconds(s, 60, null);
-        Assert.Equal((1400, 1000), (_host.Objects[100].X, _host.Objects[100].Y)); // checkpoint 1: route point 2
+        Assert.Equal((1400, 1000), (Middle().X, Middle().Y)); // checkpoint 1: route point 2
     }
 
     [Fact]
