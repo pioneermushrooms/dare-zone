@@ -24,6 +24,42 @@ dialog .small a { color: var(--cyan); }
   .chat { order: 3; }
   .foot { order: 4; }
 }
+/* the touch note: shown only on a touch device (below), where the game can't be flown */
+.touchnote { display: none; }
+/* Phones (up to 600px wide): one column, nothing wider than the screen. The chat's lines get the full width, with the
+   players as a short wrapped list above them; the arena list and the lines scroll inside themselves. */
+@media (max-width: 600px) {
+  #entry { padding-left: 12px; padding-right: 12px; gap: 14px; }
+  .bar .brand .wormhole-logo { --wormhole-size: 40px; }
+  .chat { min-width: 0; max-width: 100%; }
+  .arenalist { max-height: 132px; }
+  .arenalist li[role=option] { padding-top: 9px; padding-bottom: 9px; }
+  .chat .chatbody { display: flex; flex-direction: column; }
+  .chat .players { border-right: 0; border-bottom: 1px solid var(--c-line); }
+  .chat .players h3 { padding: 6px 12px; }
+  .chat .players ul { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; max-height: 5.6em; padding: 4px 8px 6px; }
+  .chat .players li.freq { flex: 1 1 100%; padding: 4px 2px 0; }
+  .chat .players button.player { width: auto; padding: 2px 6px; }
+  .chat .lines { min-height: 160px; max-height: 52vh; max-height: 52dvh; padding: 8px 10px; font-size: .95rem; line-height: 1.45; }
+  .chat .lines .line { padding: 3px 0; }
+  .chat .say { padding: 8px; }
+  /* 16px or more, or iOS zooms the page in when the input is touched */
+  .chat .sayrow input { font-size: 16px; padding: 10px; }
+  .chat .sayrow button, .chat .join button { padding: 10px 16px; }
+  .chat .join { flex-wrap: wrap; }
+  dialog { width: calc(100% - 24px); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 18px; }
+  dialog h2 { font-size: 1.6rem; margin-bottom: 10px; }
+  dialog .row button { flex: 1 1 auto; }
+}
+/* A touch device (a phone or tablet without a mouse): the chat first, and plainly no flying here. The game needs a
+   keyboard; Enter is not offered. */
+@media (hover: none) and (pointer: coarse) {
+  #entry > .chat { order: 1; }
+  #entry > .launch { order: 2; }
+  #entry > .foot { order: 3; }
+  .launch .controls, .launch .newhere.desk { display: none; }
+  .touchnote { display: block; margin: 12px 0 0; color: var(--ink); font-size: .95rem; line-height: 1.5; }
+}
 /* licenses.html: one quiet column of text */
 #entry.notice-page { display: block; min-height: 100vh; background: var(--bg); }
 .notice { max-width: 640px; margin: 0 auto; padding: 24px 20px 48px; line-height: 1.6; }
