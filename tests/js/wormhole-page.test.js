@@ -253,6 +253,7 @@ test("the page hands the pass over in a hidden field and asks for a click when t
   const js = fs.readFileSync(path.join(SITE, "wormhole.mjs"), "utf8");
   assert.match(js, /pw\.type = "hidden";\n\s*pw\.setAttribute\("autocomplete", "off"\);\n\s*pw\.value = pass\.pass;/);
   assert.match(js, /if \(!ownTrip\) \{/);
+  assert.match(js, /a\.removeAttribute\("target"\);/, "Make an account opens in this tab, which carries the trip mark");
   assert.ok(!/console\./.test(js), "nothing is logged");
 });
 

@@ -345,6 +345,10 @@ function page() {
         if (a.textContent === "Make an account" && !a.dataset.pass) {
           a.dataset.pass = "1";
           a.addEventListener("click", setOut);
+          // in this tab, like the Foundation sign-in: the trip mark is this tab's, so a new pilot flies straight in
+          // (play.mjs opens its links in a new tab, which would have no mark and ask for a click instead)
+          a.removeAttribute("target");
+          a.removeAttribute("rel");
         }
         if (a.textContent === "Make an account") a.href = signUpPage(site, backUrl(location.href, picked));
       }
