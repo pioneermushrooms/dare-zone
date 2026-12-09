@@ -315,7 +315,12 @@ const GameModeTab = (() => {
     for (const step of plan) {
       const slot = Gfx.find(step.slot);
       const r = await fetch(step.url, { credentials: "same-origin" }).catch(() => null);
-      if (!r?.ok) { skipped.push(step.from === "mine" ? `${slot.label} (not in your Armory)` : slot.label); continue; }
+      if (!r?.ok) {
+        const why = !r ? "the site didn't answer" : r.status === 404 ? (step.from === "mine" ? "not in your Armory any more" : "taken down from the Foundry")
+          : `its picture couldn't be loaded, HTTP ${r.status}`;
+        skipped.push(`${slot.label} (${why})`);
+        continue;
+      }
       const { body } = await post(`${API}/graphics/set?arena=${encodeURIComponent(arena)}&name=${step.name}`, await r.blob(), "application/octet-stream");
       if (body?.ok) done.push(slot.label);
       else skipped.push(`${slot.label} (${String(body?.message || "refused").replace(/\.$/, "")})`); // e.g. only the owner sets graphics
