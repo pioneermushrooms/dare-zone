@@ -206,7 +206,7 @@ test("the pass page and sign-up come back to this page, in the picked arena, wit
   assert.equal(backUrl("https://zone.example.org/play/", "1"), "https://zone.example.org/play/?arena=1");
   const back = "https://zone.example.org/play/?arena=duel";
   const pass = passPage("https://example.org", back);
-  assert.equal(pass, "https://example.org/play/pass/?return=" + encodeURIComponent(back));
+  assert.equal(pass, "https://example.org/sign-in/pass/?return=" + encodeURIComponent(back));
   assert.equal(new URL(pass).searchParams.get("return"), back);
   const up = new URL(signUpPage("https://example.org", back));
   assert.equal(up.origin + up.pathname, "https://example.org/sign-up/");
@@ -249,5 +249,5 @@ test("the sign-in window leads with the Foundation sign-in, hidden until config.
   const site = html.indexOf('id="signin-site"');
   assert.ok(site > 0, "the link is there");
   assert.ok(site < html.indexOf('id="name"'), "above the pilot name");
-  assert.match(html, /<a class="sitebtn" id="signin-site" href="https:\/\/subspacefoundation\.com\/play\/pass\/" hidden>/);
+  assert.match(html, /<a class="sitebtn" id="signin-site" href="https:\/\/subspacefoundation\.com\/sign-in\/pass\/" hidden>/);
 });

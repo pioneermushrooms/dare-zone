@@ -9,7 +9,7 @@
 //   from links.register), or fly as a guest: "Fly as a guest" logs in as guest with no password. If the zone refuses
 //   that (the site's biller doesn't take guests yet), the page says guests aren't on yet.
 // - Signing in with a Foundation account (config.json "logins": "site"): the sign-in window leads with "Sign in with
-//   your Foundation account", a link to the site's /play/pass/ page with this page as `return`. The site signs the player
+//   your Foundation account", a link to the site's /sign-in/pass/ page with this page as `return`. The site signs the player
 //   in if needed, gets a single-use game pass (60 s) for one of their pilot names, and comes back here with
 //   #name=…&pass=…&exp=… in the address. The page takes it out of the address and history at once, waits for the game
 //   to be ready, and logs in with it: one sign-in, on the site. A pass too close to running out by then is swapped for
@@ -58,7 +58,7 @@ export function backUrl(href, arena) {
 
 /** The site's game pass page, sending the pass back to `back`. */
 export function passPage(site, back) {
-  const u = new URL("/play/pass/", site);
+  const u = new URL("/sign-in/pass/", site);
   u.searchParams.set("return", back);
   return u.href;
 }
