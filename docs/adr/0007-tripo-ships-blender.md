@@ -31,6 +31,12 @@ already has a Tripo provider and a Blender renderer. Each new model is a paid ca
     paid call.
 - **The key:** `TRIPO_API_KEY` lives only in the server's `/etc/dare-ships.env`, set by the product
   owner with `--set-tripo-key`.
+- **Trust:** the ship service listens on 127.0.0.1:8089 without authentication, and trusts every
+  process on the server. Only the zone is meant to call it, and the zone does the allowlist and the
+  per-account limits. A local process that skips the zone skips those, so the service's own one model
+  at a time and the daily cap are the backstop on spending.
+- **Containment:** the unit caps the service and its Blender renders at `MemoryMax=3G` and
+  `TasksMax=512`. Blender runs with `--disable-autoexec`, so a model file can't run scripts of its own.
 
 ## Consequences
 - The server holds a Blender install of about 350 MB. A render takes about 1-2 minutes of CPU at low

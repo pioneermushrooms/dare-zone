@@ -191,7 +191,8 @@ def render(glb: str, out_png: str, timeout: float = RENDER_SECONDS) -> bytes:
     exe = blender()
     if exe is None:
         raise RenderError("Blender is not installed")
-    cmd = [exe, "-b", "--factory-startup", "--python", SHIPKIT, "--",
+    # --disable-autoexec: a model file never runs its own scripts (only the kit runs, as --python)
+    cmd = [exe, "-b", "--factory-startup", "--disable-autoexec", "--python", SHIPKIT, "--",
            "--model", glb, "--out", out_png, "--no-gif"]
     if shutil.which("nice"):
         cmd = ["nice", "-n", "10", *cmd]

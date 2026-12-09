@@ -154,6 +154,9 @@ StateDirectory=dare-ships
 ExecStart=/opt/dare-ships/venv/bin/python /opt/dare-ships/service.py --host 127.0.0.1 --port 8089
 Restart=on-failure
 NoNewPrivileges=yes
+# Blender renders 3D ships in this unit: a runaway render cannot take the server with it.
+MemoryMax=3G
+TasksMax=512
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

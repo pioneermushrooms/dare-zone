@@ -361,7 +361,7 @@ sys.exit({code})
         with open(self.seen, encoding="utf-8") as f:
             seen = json.load(f)
         args = seen["args"]
-        self.assertEqual(args[:4], ["-b", "--factory-startup", "--python", tripo_ship.SHIPKIT])
+        self.assertEqual(args[:5], ["-b", "--factory-startup", "--disable-autoexec", "--python", tripo_ship.SHIPKIT])
         self.assertEqual(args[args.index("--model") + 1], os.path.join(self.dir, "model.glb"))
         self.assertIn("--no-gif", args)
         self.assertNotIn(tripo_ship.KEY_ENV, seen["env"])
@@ -391,6 +391,15 @@ class Vendored(unittest.TestCase):
             with open(os.path.join(folder, name), "rb") as f:
                 self.assertEqual(hashlib.sha256(f.read()).hexdigest(), want, name)
 
+    def test_the_licence_comes_with_them(self):
+        folder = os.path.join(HERE, "vendor", "ship_kit")
+        with open(os.path.join(folder, "COPYING"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("GNU GENERAL PUBLIC LICENSE", text)
+        self.assertIn("Version 2, June 1991", text)
+        with open(os.path.join(folder, "SOURCE.md"), encoding="utf-8") as f:
+            self.assertIn("GPL-2.0-or-later", f.read())
+
     def test_the_brief_is_the_kits_3d_brief(self):
         self.assertTrue(tripo_ship.prompts.brief_3d("a red interceptor").startswith("a red interceptor. "))
 
@@ -404,7 +413,7 @@ class RealBlender(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder, True)
         glb = os.path.join(folder, "fighter.glb")
         import subprocess
-        subprocess.run([tripo_ship.blender(), "-b", "--factory-startup", "--python", tripo_ship.SHIPKIT, "--",
+        subprocess.run([tripo_ship.blender(), "-b", "--factory-startup", "--disable-autoexec", "--python", tripo_ship.SHIPKIT, "--",
                         "--make-test-ship", glb, "--out", os.path.join(folder, "made.png"), "--no-gif"],
                        check=True, capture_output=True, timeout=300)
         sheet = tripo_ship.render(glb, os.path.join(folder, "ship-rotations.png"), timeout=300)

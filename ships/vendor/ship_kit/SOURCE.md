@@ -10,6 +10,19 @@ Tripo ships (`ships/tripo_ship.py`):
 - `shipkit.py` and `shipsheet.py` render the model into the ship sheet with
   Blender.
 
+## Licence
+
+Copyright (c) 2026 The Open SubSpace contributors.
+
+These files are licensed under the GNU General Public License, version 2 or
+(at your option) any later version (`SPDX-License-Identifier:
+GPL-2.0-or-later`), as is oss-client, where they come from. The licence's
+full text is in [`COPYING`](COPYING), copied from oss-client's `LICENSE`.
+The notice is kept here, not in the files, so they stay byte-for-byte the
+upstream ones (the hashes below cover the upstream bytes).
+
+## Updating them
+
 Don't edit them here. Change them in oss-client, then copy them again and
 update the commit above and the hashes below. `test_tripo_ship.py` checks
 these hashes.

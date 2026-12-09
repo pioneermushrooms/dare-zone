@@ -65,6 +65,7 @@ check "no PixelLab key is sent when none was asked for" bash -c "! grep -q PIXEL
 check "the key is in no ssh argument" bash -c "! grep -rq tr-secret '$T'/call-*.args"
 check "the key is not printed" bash -c "! grep -q tr-secret '$T/out'"
 check "the ship service gets a state folder" grep -q 'StateDirectory=dare-ships' "${last%.stdin}.args"
+check "the ship service's memory and tasks are capped" bash -c "grep -qx 'MemoryMax=3G' '${last%.stdin}.args' && grep -qx 'TasksMax=512' '${last%.stdin}.args'"
 check "tripo_ship.py and the kit are copied" bash -c "tar -tzf '$T/call-0.stdin' | grep -qx 'tripo_ship.py' && tar -tzf '$T/call-0.stdin' | grep -q '^vendor/ship_kit/shipkit.py$'"
 
 echo "pl-secret" | run --key-stdin > "$T/out" 2>&1

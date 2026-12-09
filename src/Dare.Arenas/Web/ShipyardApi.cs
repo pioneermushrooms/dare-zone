@@ -177,23 +177,16 @@ internal sealed partial class WebServer
         }
         else if (mode == "tripo")
         {
-            if (!_m.TripoAllowed(accountId)) return Bad("3D ships are a test open to a few pilots for now.", 403);
-            if (Str(body, "batch") is { Length: > 0 and <= 64 } job)
-            {
-                // The same model: still being made, or fetched or rendered again. Nothing new is paid for.
-                if (!_m.ShipRandomPerAccount.TryTake("ship:random:" + accountId)) return Bad(TooMany, 429);
-                request = new { mode = "prompt", engine = "tripo", batch = job };
-            }
-            else
-            {
-                var prompt = (Str(body, "prompt") ?? "").Trim();
-                if (prompt.Length == 0) return Bad("Describe the ship you want.");
-                if (prompt.Length > 500) return Bad("Keep the description under 501 characters.");
-                if (!_m.ShipTripoPerAccount.TryTake("ship:tripo:" + accountId))
-                    return Bad($"You've made {TripoShips.PerAccountPerHour} 3D ships this hour. Try Prompt, or come back later.", 429);
-                if (!_m.ShipPromptPerIp.TryTake("ship:prompt:ip:" + ClientIp(req))) return Bad(TooMany, 429);
-                request = new { mode = "prompt", engine = "tripo", prompt };
-            }
+            // TripoShips.Gate: the list, the description, and which limits a request takes.
+            var ip = ClientIp(req);
+            var gate = TripoShips.Gate(_m.TripoAllowed(accountId), Str(body, "prompt"), Str(body, "batch"),
+                takeTripo: () => _m.ShipTripoPerAccount.TryTake("ship:tripo:" + accountId),
+                takeIp: () => _m.ShipPromptPerIp.TryTake("ship:prompt:ip:" + ip),
+                takeAgain: () => _m.ShipRandomPerAccount.TryTake("ship:random:" + accountId));
+            if (!gate.Go) return Bad(gate.Message ?? TooMany, gate.Status);
+            request = gate.Batch is { } job
+                ? new { mode = "prompt", engine = "tripo", batch = job }
+                : (object)new { mode = "prompt", engine = "tripo", prompt = gate.Prompt };
         }
         else
         {
