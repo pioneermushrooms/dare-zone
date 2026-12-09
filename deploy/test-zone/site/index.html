@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="description" content="Wormhole runs SubSpace Foundation Server.">
 <title>Play Wormhole</title>
 <!-- Wormhole's browser page: the Foundation zone's front page (dare-zone site/index.html) for the
@@ -41,6 +41,8 @@
     <section class="dest" aria-labelledby="destname">
       <h2 class="destname" id="destname">public</h2>
       <p class="destmeta" id="destmeta">&nbsp;</p>
+      <!-- shown only on a touch device (wormhole.css): the game needs a keyboard; Enter stays (a tablet with one can fly) -->
+      <p class="touchnote" id="touchnote">Flying needs a keyboard. On a phone you can read and join the chat here.</p>
       <div class="controls">
         <button id="start" type="button" disabled><span class="play-icon" aria-hidden="true"></span><span id="start-label">Enter</span></button>
       </div>

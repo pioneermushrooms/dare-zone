@@ -368,6 +368,11 @@ function page() {
       if (s === sock) leave(ok ? "Chat closed." : "Talking from the page isn't available here.");
     });
   }
+  // on a phone the on-screen keyboard covers the bottom of the screen: keep the input and Send in view above it
+  const sayInput = $("chatinput");
+  const keepSayInView = () => { if (document.activeElement === sayInput) $("chatform").scrollIntoView({ block: "end" }); };
+  sayInput.addEventListener("focus", () => setTimeout(keepSayInView, 300));
+  globalThis.visualViewport?.addEventListener("resize", keepSayInView);
   const chatDialog = $("chatdialog");
   $("chatgo").addEventListener("click", () => {
     $("chatdialog-arena").textContent = current().label;
