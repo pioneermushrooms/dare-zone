@@ -380,9 +380,10 @@ advisory_ci
 GUARD_CI="oss-server $GUARD_CI; page and packs (oss-client $PACKS_COMMIT) $PACKS_CI"
 # the bundled zone files the installer may add to the kept zone: the sample shop catalogue, and the bundled
 # modules.conf, which says which modules this oss-server has (the installer turns on only those), and global.conf,
-# whose commented sections say which settings it knows ([ZoneLink] for --central-biller)
-mkdir -p "$STAGE/zone/conf"
-for f in conf/modules.conf conf/items.conf conf/global.conf; do
+# whose commented sections say which settings it knows ([ZoneLink] for --central-biller), and groupdef.dir/default,
+# whose capabilities for the shop's commands the installer adds to a kept zone that predates them
+mkdir -p "$STAGE/zone/conf/groupdef.dir"
+for f in conf/modules.conf conf/items.conf conf/global.conf conf/groupdef.dir/default; do
   git -C "$SERVER" show "$SERVER_COMMIT:zone/$f" > "$STAGE/zone/$f" 2>/dev/null || rm -f "$STAGE/zone/$f"
 done
 has_module() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/zone/conf/modules.conf"; }

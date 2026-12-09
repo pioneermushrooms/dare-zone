@@ -223,6 +223,18 @@ added; every other line stays:
 They are checked on a copy in the preflight; the files they change and `oss-bot` are backed up, and a
 rollback puts them back (and removes a catalogue the deploy added).
 
+**The shop in every arena:** `items` and `rewards` are attached in `(default)` (which `scf` and the race
+arena include), in `(public)` if the zone has one, and in every other arena.conf of the zone that sets its own
+`AttachModules` (which hides `(default)`'s). The shop's commands are arena commands and need `cmd_<name>`
+in the player's group; without either, the zone ignores `?money` without a word. A zone prepared before
+oss-server had the items module keeps a `groupdef.dir/default` without `cmd_shop`, `cmd_money` and the
+rest, so the deploy adds those the bundled `groupdef.dir/default` has (`cmd_use` too, once oss-server has
+it), only where missing. After the restart a probe player, `DeployCheck` (its password is kept in
+`deploy-check.pw` in the zone's folder, readable by root only), logs in with oss-bot and sends `?money` in the public
+arena and each installed arena. The output says `shop check (<arena>): ?money answered: ...`, or
+`SHOP CHECK FAILED` with the commands to look on the server. It rolls nothing back, and it proves nothing
+when the probe cannot log in (the central biller knows no `DeployCheck`).
+
 **The wallets:** a new oss-server may migrate the persist database (`data/oss.db` in the zone, or
 `[Persist] Database`), where `items` keeps money and experience, as it starts. So on a kept zone the
 deploy stops the zone, copies the database (with any `-wal` and `-shm`) to the backup's `db/`, and only

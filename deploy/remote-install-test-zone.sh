@@ -117,7 +117,7 @@
 #
 # Test seams (production defaults): DEPLOY_LOCK_CHECK, OPT, VARLIB, WWW, UNIT_DIR, CADDYFILE, CADDY_DATA,
 # BACKUP_ROOT, ZONE_PING_CMD, DARE_PING_CMD, GATEWAY_VENV_CMD, HEALTH_TRIES, HEALTH_SLEEP, CERT_WAIT,
-# ZONE_USER, PROC.
+# ZONE_USER, PROC, SHOP_CHECK_CMD (stands in for the oss-bot run of the shop check; $ARENA names the arena).
 set -Eeuo pipefail
 
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
@@ -536,6 +536,12 @@ if staged_pack "$SHOP_PACK" && ! { has_feature items && has_feature rewards; }; 
 fi
 # the zone files the step reads (relative to the zone), besides conf/global.conf and conf/modules.conf
 FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop conf/groupdef.dir/default conf/groupdef.dir/mod)
+# and every other arena.conf of the zone (items and rewards are attached in each that sets AttachModules itself)
+if [ -d "$VARLIB/zone/arenas" ]; then
+  while IFS= read -r f; do
+    case " ${FEATURE_FILES[*]} " in *" $f "*) ;; *) FEATURE_FILES+=("$f") ;; esac
+  done < <(cd "$VARLIB/zone" && find arenas -mindepth 2 -maxdepth 2 -name arena.conf | sort)
+fi
 # features_conf <zone dir> <out dir>: writes each zone file the step changes (or creates), at its path relative to
 # the zone, into <out dir>, and says what it added. Exit 3: refused; the reason is on stderr.
 features_conf() {
@@ -593,6 +599,58 @@ def module(name, why):
         done.append(f"{name} in modules.conf")
 def include(l):
     return re.match(r"^#include\s+conf/items\.conf\s*$", l.strip()) is not None
+def caps(rel, names, why):
+    g = load(rel)
+    missing = [n for n in names if not any(l.strip() == n for l in g)]
+    if missing:
+        append(g, [f"; {why} (remote-install-test-zone.sh)"] + missing)
+        done.append(f"{' '.join(missing)} in {rel}")
+    else:
+        kept.append(f"{' '.join(names)} in {rel}")
+ITEM_CAPS = ["cmd_buy", "cmd_sell", "cmd_shop", "cmd_money", "cmd_iteminfo", "cmd_shipitems", "cmd_use"]
+def own_attach(rel):
+    """The arena.conf's own AttachModules line (index, value), in its last [Modules] that sets one, or None."""
+    a = load(rel)
+    for s0, e0 in reversed(sections(a, "modules")):
+        i, v = key(a, s0, e0, "attachmodules")
+        if i is not None:
+            return i, v
+    return None
+def includes_default(rel):
+    return any(re.match(r'^#include\s+"?arenas/\(default\)/arena\.conf"?\s*$', l.strip()) for l in load(rel))
+def serving_arenas():
+    """Every arena.conf whose AttachModules the zone's arenas use: (default), which the others include; (public)
+    if the zone has one; and every other arena.conf that sets AttachModules itself, or includes no (default)."""
+    out = ["arenas/(default)/arena.conf"]
+    adir = os.path.join(src, "arenas")
+    for name in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
+        rel = f"arenas/{name}/arena.conf"
+        if name != "(default)" and os.path.isfile(os.path.join(src, rel)) and (own_attach(rel) or not includes_default(rel)):
+            out.append(rel)
+    return out
+def attach(rel, mod, why):
+    a = load(rel)
+    own = own_attach(rel)
+    if own is not None:
+        i, v = own
+        mods = (v or "").split()
+        if mod == "items" and "buy" in mods:
+            refuse(f"{rel} attaches buy, which also answers ?buy: take it out of AttachModules there first")
+        if mod in mods:
+            kept.append(f"{mod} attached in {rel}")
+            return
+        a[i] = f"AttachModules = {(v + ' ' + mod).strip()}"
+    else:
+        secs = sections(a, "modules")
+        if secs:
+            s0, e0 = secs[-1]
+            at = e0
+            while at > s0 + 1 and a[at - 1].strip() == "":
+                at -= 1
+            a[at:at] = [f"AttachModules = {mod}"]
+        else:
+            append(a, ["[ Modules ]", f";; remote-install-test-zone.sh: {why}", f"AttachModules = {mod}"])
+    done.append(f"{mod} in {rel} AttachModules")
 if "items" in steps:
     module("items", "the shop: money, items per ship hull, ?shop ?buy ?sell ([Items] in global.conf; attached in the public arenas)")
     g = load("conf/global.conf")
@@ -605,29 +663,15 @@ if "items" in steps:
         with open(os.path.join(bundled, "conf/items.conf"), encoding="latin-1", newline="") as f:
             files["conf/items.conf"] = f.read().split("\n")
         done.append("conf/items.conf (the sample catalogue)")
-    rel = "arenas/(public)/arena.conf" if os.path.isfile(os.path.join(src, "arenas/(public)/arena.conf")) else "arenas/(default)/arena.conf"
-    a = load(rel)
-    secs = sections(a, "modules")
-    if secs:
-        s0, e0 = secs[-1]
-        i, v = key(a, s0, e0, "attachmodules")
-        mods = (v or "").split()
-        if "buy" in mods:
-            refuse(f"{rel} attaches buy, which also answers ?buy: take it out of AttachModules there first")
-        if "items" in mods:
-            kept.append(f"items attached in {rel}")
-        else:
-            if i is None:
-                at = e0
-                while at > s0 + 1 and a[at - 1].strip() == "":
-                    at -= 1
-                a[at:at] = ["AttachModules = items"]
-            else:
-                a[i] = f"AttachModules = {(v + ' items').strip()}"
-            done.append(f"items in {rel} AttachModules")
-    else:
-        append(a, ["[ Modules ]", ";; remote-install-test-zone.sh: the shop runs in the public arenas", "AttachModules = items"])
-        done.append(f"items in {rel} AttachModules")
+    for rel in serving_arenas():
+        attach(rel, "items", "the shop runs in every arena")
+    # the shop's commands answer only a group with their capability (cmdman ignores the rest, silently): a zone
+    # prepared before the items module came keeps a groupdef.dir/default without them, so add those the bundled
+    # one has (cmd_use too, once the bundled zone has it)
+    bdef = os.path.join(bundled, "conf/groupdef.dir/default")
+    have = {l.strip() for l in open(bdef, encoding="latin-1")} if os.path.isfile(bdef) else set()
+    if any(c in have for c in ITEM_CAPS):
+        caps("conf/groupdef.dir/default", [c for c in ITEM_CAPS if c in have], "the items module's shop: ?buy ?sell ?shop ?money ?iteminfo ?shipitems (and ?use)")
 if "hill" in steps:
     module("hill", "the hill game mode ([Hill] in arenas/scf/arena.conf; foundation.hill draws it)")
     rel = "arenas/scf/arena.conf"
@@ -656,14 +700,6 @@ if "bots" in steps:
         done.append(f"managebots in {rel}")
 if "cmdlist" in steps:
     module("cmdlist", "command discovery for clients that offer `commands` (example.zone-commands lists them); after extension and cmdman")
-def caps(rel, names, why):
-    g = load(rel)
-    missing = [n for n in names if not any(l.strip() == n for l in g)]
-    if missing:
-        append(g, [f"; {why} (remote-install-test-zone.sh)"] + missing)
-        done.append(f"{' '.join(missing)} in {rel}")
-    else:
-        kept.append(f"{' '.join(names)} in {rel}")
 def settings(name, block):
     g = load("conf/global.conf")
     secs = sections(g, name.lower())
@@ -705,26 +741,11 @@ REWARDS = [("KillMoney", "50"), ("KillExp", "5"), ("FlagPickupMoney", "20"), ("F
            ("GoalMoney", "100"), ("GoalTeamMoney", "25"), ("OnlineMoney", "10"), ("OnlineInterval", "60")]
 if "rewards" in steps:
     module("rewards", "money and experience for kills, flags, goals and time online, into the items wallet ([Rewards] where items is attached); after items")
+    for r in serving_arenas():
+        attach(r, "rewards", "rewards pays where the shop runs")
+    # the amounts go in (default), which the other arenas include (or (public), if the zone has one of its own)
     rel = "arenas/(public)/arena.conf" if os.path.isfile(os.path.join(src, "arenas/(public)/arena.conf")) else "arenas/(default)/arena.conf"
     a = load(rel)
-    secs = sections(a, "modules")
-    if secs:
-        s0, e0 = secs[-1]
-        i, v = key(a, s0, e0, "attachmodules")
-        if "rewards" in (v or "").split():
-            kept.append(f"rewards attached in {rel}")
-        else:
-            if i is None:
-                at = e0
-                while at > s0 + 1 and a[at - 1].strip() == "":
-                    at -= 1
-                a[at:at] = ["AttachModules = rewards"]
-            else:
-                a[i] = f"AttachModules = {(v + ' rewards').strip()}"
-            done.append(f"rewards in {rel} AttachModules")
-    else:
-        append(a, ["[ Modules ]", ";; remote-install-test-zone.sh: rewards pays where the shop runs", "AttachModules = rewards"])
-        done.append(f"rewards in {rel} AttachModules")
     block = [";; remote-install-test-zone.sh: what playing pays into the items wallet (money, experience). MinPlayers is the",
              ";; module's default; every reward needs that many players in ships."] + [f"{k} = {v}" for k, v in REWARDS]
     rs = sections(a, "rewards")
@@ -1374,6 +1395,45 @@ elif [ "$LOGINS" = open ]; then
   echo "logins: open (a new name logs in with any password and keeps it; listed names keep their own)"
 elif [ "$FIRST" = 1 ]; then
   echo "the zone password: journalctl -u $UNIT | grep password=  (players log in with any name and it)"
+fi
+
+# ---- the shop answers: a probe player sends ?money in each arena and needs a reply -------------
+# The items commands are arena commands (only where items is attached) and need cmd_money in the player's
+# group; with either missing the zone ignores ?money without a word. So a reply proves both. Not fatal: the
+# zone is up either way; the result is printed, with what to look at.
+SHOP_CHECK="not run"
+if has_feature items; then
+  probe=DeployCheck pwfile=$VARLIB/deploy-check.pw
+  if [ ! -s "$pwfile" ]; then (umask 077; od -An -tx1 -N12 /dev/urandom | tr -d ' \n' > "$pwfile"); fi
+  shop_run() {
+    if [ -n "${SHOP_CHECK_CMD:-}" ]; then ARENA="$1" bash -c "$SHOP_CHECK_CMD"; return 0; fi
+    [ -x "$OPT/bin/oss-bot" ] || { echo "no $OPT/bin/oss-bot"; return 0; }
+    local args=(--server "127.0.0.1:$GAME_PORT" --name "$probe" --new-user --no-extensions --chat '?money' --duration 10)
+    if [ -n "$1" ]; then args+=(--arena "$1"); fi
+    OSS_BOT_PASSWORD=$(cat "$pwfile") timeout 60 "$OPT/bin/oss-bot" "${args[@]}" 2>&1 || true
+  }
+  SHOP_CHECK=passed
+  for a in "" ${STAGED_ARENAS[@]+"${STAGED_ARENAS[@]}"}; do
+    out=$(shop_run "$a")
+    said=$(grep -oE "You have [0-9]+[^\"]*|The shop is not available to you right now\." <<<"$out" | head -1 || true)
+    if [ -n "$said" ]; then
+      echo "shop check (${a:-public arena}): ?money answered: $said"
+    else
+      SHOP_CHECK=failed
+      echo "!!!! shop check (${a:-public arena}): no answer to ?money from $probe. Its last lines:" >&2
+      tail -5 <<<"$out" | sed 's/^/       /' >&2
+    fi
+  done
+  if [ "$SHOP_CHECK" = failed ]; then
+    cat >&2 <<EOF
+!!!! SHOP CHECK FAILED (the zone is up; nothing rolled back). If $probe logged in and entered the arena, the
+     arena lacks items in AttachModules or the group lacks cmd_money. Look on this server:
+       grep -H AttachModules $VARLIB/zone/arenas/*/arena.conf
+       grep -H -E 'cmd_(money|shop|buy)' $VARLIB/zone/conf/groupdef.dir/default
+       grep -v '^;' $VARLIB/zone/conf/groupdef.conf
+     If it could not log in (the central biller knows no $probe), the check proves nothing: try ?money as a player.
+EOF
+  fi
 fi
 
 # ---- staging cleanup: keep the 3 newest test-zone-deploy-* beside this stage --------------
