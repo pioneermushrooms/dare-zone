@@ -73,6 +73,15 @@
 #              cmd_nameeffect for everyone; the grant commands for smod as above.
 #              A [Skins] or [NameEffects] with a setting of the zone's own is kept as it is; one with only
 #              comments (as oss-server's bundled global.conf has) gets the settings at its end.
+#       rewards: wherever items is turned on and the oss-server bundles rewards (money and experience for playing,
+#              into the items wallet): `rewards` in modules.conf (after items); `rewards` added to AttachModules in
+#              the same arena.conf as items; a [Rewards] there: KillMoney 50, KillExp 5, FlagPickupMoney 20,
+#              FlagWinMoney 500, FlagWinExp 50, GoalMoney 100, GoalTeamMoney 25, OnlineMoney 10 every
+#              OnlineInterval 60 seconds (MinPlayers left at the module's default), unless that arena.conf has a
+#              [Rewards] with a setting of its own. Staff wallet commands: cmd_showmoney and privcmd_showmoney for
+#              mod; cmd_give, cmd_giveexp, cmd_setmoney and their privcmd_ forms for smod (and sysop), each only if
+#              missing. They also need the staff member in staff.conf's [(global)], which this script never writes.
+#              Staging example.shop (the Shop pack) from an oss-server without items and rewards is refused.
 #     On a kept zone this is checked on a copy in the preflight like the webstatus and voice steps; the files
 #     are backed up and put back by a rollback (a file the step created is removed).
 #  3. the page (on an open zone its config.json blurb says how to log in; on the central biller the blurb, "logins":
@@ -82,7 +91,11 @@
 #     redirect to the site's sign-up, back to /play/) added or replaced; nothing else in
 #     the Caddyfile changes (checked); validated before it is installed, then caddy reloaded; waits for
 #     Caddy's certificate for --host (the gateway serves WebTransport with it)
-#  5. the units (the gateway's with that certificate and https://<host> filled in), restarts both and
+#  5. the units (the gateway's with that certificate and https://<host> filled in). On a kept zone, the zone is
+#     stopped first and its persist database (the wallets, scores and grants: [Persist] Database in global.conf,
+#     default data/oss.db in the zone, with any -wal and -shm beside it) copied to <backup>/db/, so the copy is
+#     whole and is taken before the new server starts (a new server may migrate it in place); a rollback stops
+#     the zone and puts it back. Then it restarts both and
 #     requires: both active, the zone answering pings on 5401, the gateway on UDP 4543, the page and
 #     config.json served; and the Dare zone still the same process, answering as before.
 #     Otherwise (or on any error from step 2 on) it rolls everything back.
@@ -104,7 +117,7 @@
 #
 # Test seams (production defaults): DEPLOY_LOCK_CHECK, OPT, VARLIB, WWW, UNIT_DIR, CADDYFILE, CADDY_DATA,
 # BACKUP_ROOT, ZONE_PING_CMD, DARE_PING_CMD, GATEWAY_VENV_CMD, HEALTH_TRIES, HEALTH_SLEEP, CERT_WAIT,
-# ZONE_USER, PROC.
+# ZONE_USER, PROC, SHOP_CHECK_CMD (stands in for the oss-bot run of the shop check; $ARENA names the arena).
 set -Eeuo pipefail
 
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
@@ -484,7 +497,7 @@ PY
 # The shop, the hill and the bots (oss-server's items, hill and bots modules): see 2. in the header. FEATURES says
 # which; FEATURE_ERR why one that is asked for (its pack is staged) can't be (refused, except by --print-config).
 HILL_PACK=foundation.hill BOTS_PACK=foundation.bots CMDLIST_PACK=example.zone-commands
-SKINS_PACK=example.skins NAMEFX_PACK=foundation.name-fx
+SKINS_PACK=example.skins NAMEFX_PACK=foundation.name-fx SHOP_PACK=example.shop
 staged_pack() {
   local zip
   for zip in "$STAGE/packs/"*.zip; do
@@ -517,8 +530,18 @@ if staged_pack "$NAMEFX_PACK"; then
   else FEATURE_ERR="$NAMEFX_PACK is staged, but this oss-server has no nameeffects module (with grants)"; fi
 fi
 has_feature() { case " ${FEATURES[*]:-} " in *" $1 "*) return 0 ;; esac; return 1; }
+if has_feature items && bundled_has rewards; then FEATURES+=(rewards); fi
+if staged_pack "$SHOP_PACK" && ! { has_feature items && has_feature rewards; }; then
+  FEATURE_ERR="$SHOP_PACK is staged, but this oss-server has no items and rewards modules (zone/conf/modules.conf)"
+fi
 # the zone files the step reads (relative to the zone), besides conf/global.conf and conf/modules.conf
-FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop conf/groupdef.dir/default)
+FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop conf/groupdef.dir/default conf/groupdef.dir/mod)
+# and every other arena.conf of the zone (items and rewards are attached in each that sets AttachModules itself)
+if [ -d "$VARLIB/zone/arenas" ]; then
+  while IFS= read -r f; do
+    case " ${FEATURE_FILES[*]} " in *" $f "*) ;; *) FEATURE_FILES+=("$f") ;; esac
+  done < <(cd "$VARLIB/zone" && find arenas -mindepth 2 -maxdepth 2 -name arena.conf | sort)
+fi
 # features_conf <zone dir> <out dir>: writes each zone file the step changes (or creates), at its path relative to
 # the zone, into <out dir>, and says what it added. Exit 3: refused; the reason is on stderr.
 features_conf() {
@@ -576,6 +599,77 @@ def module(name, why):
         done.append(f"{name} in modules.conf")
 def include(l):
     return re.match(r"^#include\s+conf/items\.conf\s*$", l.strip()) is not None
+def caps(rel, names, why):
+    g = load(rel)
+    # a line commented out (`; cmd_give`) is the zone's choice to leave that capability off: it is not added again
+    off = [n for n in names if not any(l.strip() == n for l in g) and any(re.match(rf"^[;#]+\s*{re.escape(n)}\s*$", l.strip()) for l in g)]
+    missing = [n for n in names if not any(l.strip() == n for l in g) and n not in off]
+    if missing:
+        append(g, [f"; {why} (remote-install-test-zone.sh)"] + missing)
+        done.append(f"{' '.join(missing)} in {rel}")
+    elif len(off) < len(names):
+        kept.append(f"{' '.join(n for n in names if n not in off)} in {rel}")
+    if off:
+        kept.append(f"{' '.join(off)} commented out in {rel} (left off)")
+ITEM_CAPS = ["cmd_buy", "cmd_sell", "cmd_shop", "cmd_money", "cmd_iteminfo", "cmd_shipitems", "cmd_use"]
+def own_attach(rel):
+    """The arena.conf's own AttachModules line (index, value), in its last [Modules] that sets one, or None."""
+    a = load(rel)
+    for s0, e0 in reversed(sections(a, "modules")):
+        i, v = key(a, s0, e0, "attachmodules")
+        if i is not None:
+            return i, v
+    return None
+def includes_default(rel):
+    return any(re.match(r'^#include\s+"?arenas/\(default\)/arena\.conf"?\s*$', l.strip()) for l in load(rel))
+def serving_arenas():
+    """Every arena.conf whose AttachModules the zone's arenas use: (default), which the others include; (public)
+    if the zone has one; and every other arena.conf that sets AttachModules itself, or includes no (default)."""
+    out = ["arenas/(default)/arena.conf"]
+    adir = os.path.join(src, "arenas")
+    for name in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
+        rel = f"arenas/{name}/arena.conf"
+        if name != "(default)" and os.path.isfile(os.path.join(src, rel)) and (own_attach(rel) or not includes_default(rel)):
+            out.append(rel)
+    return out
+def reward_arenas():
+    """The arena.confs [Rewards] goes in: (default); (public) if the zone has one; every other that includes no (default)."""
+    out = ["arenas/(default)/arena.conf"]
+    adir = os.path.join(src, "arenas")
+    for name in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
+        rel = f"arenas/{name}/arena.conf"
+        if name != "(default)" and os.path.isfile(os.path.join(src, rel)) and (name == "(public)" or not includes_default(rel)):
+            out.append(rel)
+    return out
+# the arena the buy refusal has always covered: (public) if the zone has one, else (default)
+PRIMARY = "arenas/(public)/arena.conf" if os.path.isfile(os.path.join(src, "arenas/(public)/arena.conf")) else "arenas/(default)/arena.conf"
+def attach(rel, mod, why):
+    a = load(rel)
+    own = own_attach(rel)
+    if own is not None:
+        i, v = own
+        mods = (v or "").split()
+        if mod == "items" and "buy" in mods:
+            if rel == PRIMARY:
+                refuse(f"{rel} attaches buy, which also answers ?buy: take it out of AttachModules there first")
+            # another arena of the zone's own that runs buy (points for prizes) keeps it, without the shop
+            kept.append(f"no items in {rel}, which attaches buy (both answer ?buy)")
+            return
+        if mod in mods:
+            kept.append(f"{mod} attached in {rel}")
+            return
+        a[i] = f"AttachModules = {(v + ' ' + mod).strip()}"
+    else:
+        secs = sections(a, "modules")
+        if secs:
+            s0, e0 = secs[-1]
+            at = e0
+            while at > s0 + 1 and a[at - 1].strip() == "":
+                at -= 1
+            a[at:at] = [f"AttachModules = {mod}"]
+        else:
+            append(a, ["[ Modules ]", f";; remote-install-test-zone.sh: {why}", f"AttachModules = {mod}"])
+    done.append(f"{mod} in {rel} AttachModules")
 if "items" in steps:
     module("items", "the shop: money, items per ship hull, ?shop ?buy ?sell ([Items] in global.conf; attached in the public arenas)")
     g = load("conf/global.conf")
@@ -588,29 +682,15 @@ if "items" in steps:
         with open(os.path.join(bundled, "conf/items.conf"), encoding="latin-1", newline="") as f:
             files["conf/items.conf"] = f.read().split("\n")
         done.append("conf/items.conf (the sample catalogue)")
-    rel = "arenas/(public)/arena.conf" if os.path.isfile(os.path.join(src, "arenas/(public)/arena.conf")) else "arenas/(default)/arena.conf"
-    a = load(rel)
-    secs = sections(a, "modules")
-    if secs:
-        s0, e0 = secs[-1]
-        i, v = key(a, s0, e0, "attachmodules")
-        mods = (v or "").split()
-        if "buy" in mods:
-            refuse(f"{rel} attaches buy, which also answers ?buy: take it out of AttachModules there first")
-        if "items" in mods:
-            kept.append(f"items attached in {rel}")
-        else:
-            if i is None:
-                at = e0
-                while at > s0 + 1 and a[at - 1].strip() == "":
-                    at -= 1
-                a[at:at] = ["AttachModules = items"]
-            else:
-                a[i] = f"AttachModules = {(v + ' items').strip()}"
-            done.append(f"items in {rel} AttachModules")
-    else:
-        append(a, ["[ Modules ]", ";; remote-install-test-zone.sh: the shop runs in the public arenas", "AttachModules = items"])
-        done.append(f"items in {rel} AttachModules")
+    for rel in serving_arenas():
+        attach(rel, "items", "the shop runs in every arena")
+    # the shop's commands answer only a group with their capability (cmdman ignores the rest, silently): a zone
+    # prepared before the items module came keeps a groupdef.dir/default without them, so add those the bundled
+    # one has (cmd_use too, once the bundled zone has it)
+    bdef = os.path.join(bundled, "conf/groupdef.dir/default")
+    have = {l.strip() for l in open(bdef, encoding="latin-1")} if os.path.isfile(bdef) else set()
+    if any(c in have for c in ITEM_CAPS):
+        caps("conf/groupdef.dir/default", [c for c in ITEM_CAPS if c in have], "the items module's shop: ?buy ?sell ?shop ?money ?iteminfo ?shipitems (and ?use)")
 if "hill" in steps:
     module("hill", "the hill game mode ([Hill] in arenas/scf/arena.conf; foundation.hill draws it)")
     rel = "arenas/scf/arena.conf"
@@ -639,14 +719,6 @@ if "bots" in steps:
         done.append(f"managebots in {rel}")
 if "cmdlist" in steps:
     module("cmdlist", "command discovery for clients that offer `commands` (example.zone-commands lists them); after extension and cmdman")
-def caps(rel, names, why):
-    g = load(rel)
-    missing = [n for n in names if not any(l.strip() == n for l in g)]
-    if missing:
-        append(g, [f"; {why} (remote-install-test-zone.sh)"] + missing)
-        done.append(f"{' '.join(missing)} in {rel}")
-    else:
-        kept.append(f"{' '.join(names)} in {rel}")
 def settings(name, block):
     g = load("conf/global.conf")
     secs = sections(g, name.lower())
@@ -684,6 +756,33 @@ if "nameeffects" in steps:
     caps("conf/groupdef.dir/default", ["cmd_nameeffect"], "the nameeffects module: list, wear and take off name effects")
 if "skins" in steps or "nameeffects" in steps:
     caps("conf/groupdef.dir/smod", ["cmd_grant", "cmd_revoke", "cmd_grants"], "give and take back ship skins and name effects, and list a player's (the grants module)")
+REWARDS = [("KillMoney", "50"), ("KillExp", "5"), ("FlagPickupMoney", "20"), ("FlagWinMoney", "500"), ("FlagWinExp", "50"),
+           ("GoalMoney", "100"), ("GoalTeamMoney", "25"), ("OnlineMoney", "10"), ("OnlineInterval", "60")]
+if "rewards" in steps:
+    module("rewards", "money and experience for kills, flags, goals and time online, into the items wallet ([Rewards] where items is attached); after items")
+    for r in serving_arenas():
+        attach(r, "rewards", "rewards pays where the shop runs")
+    # the module reads the amounts per arena (0 if unset): they go in (default), which the other arenas include, in
+    # (public) if the zone has one, and in every arena.conf that includes no (default)
+    block = [";; remote-install-test-zone.sh: what playing pays into the items wallet (money, experience). MinPlayers is the",
+             ";; module's default; every reward needs that many players in ships."] + [f"{k} = {v}" for k, v in REWARDS]
+    for rel in reward_arenas():
+        a = load(rel)
+        rs = sections(a, "rewards")
+        if any(lines_set(a, s0, e0) for s0, e0 in rs):
+            kept.append(f"the arena's own [Rewards] in {rel}")
+        elif rs:
+            s0, e0 = rs[-1]
+            at = e0
+            while at > s0 + 1 and a[at - 1].strip() == "":
+                at -= 1
+            a[at:at] = block
+            done.append(f"[Rewards] settings in {rel}")
+        else:
+            append(a, ["[ Rewards ]"] + block)
+            done.append(f"[Rewards] in {rel}")
+    caps("conf/groupdef.dir/mod", ["cmd_showmoney", "privcmd_showmoney"], "rewards: see a player's money, experience and ledger")
+    caps("conf/groupdef.dir/smod", ["cmd_give", "privcmd_give", "cmd_giveexp", "privcmd_giveexp", "cmd_setmoney", "privcmd_setmoney"], "rewards: change a player's wallet")
 for rel, lines in files.items():
     if lines is None:
         continue
@@ -697,6 +796,28 @@ said = "added " + ", ".join(done) if done else "already on (nothing changed)"
 print(f"shop/hill/bots ({' '.join(steps)}): {said}" + (f"; kept {', '.join(kept)}" if kept else ""))
 PY
 }
+# persist_db: the zone's persist database ([Persist] Database in global.conf, relative to the zone; default
+# data/oss.db), where the items module keeps the wallets
+persist_db() {
+  python3 - "$VARLIB/zone" <<'PY'
+import os, re, sys
+zone = sys.argv[1]; db = "data/oss.db"; sec = None
+try:
+    for line in open(os.path.join(zone, "conf/global.conf"), encoding="latin-1"):
+        t = line.strip()
+        m = re.match(r"^\[\s*([^\]]*?)\s*\]", t)
+        if m:
+            sec = m.group(1).lower(); continue
+        if sec == "persist" and t and t[0] not in ";#":
+            k, _, v = t.partition("=")
+            if k.strip().lower() == "database" and v.split(";")[0].strip():
+                db = v.split(";")[0].strip()
+except OSError:
+    pass
+print(os.path.join(zone, db))
+PY
+}
+DB_SAVED=0   # 1 once step 5 has copied the persist database into $BACKUP/db (the zone stopped)
 # apply_zone_out <out dir>: every file features_conf wrote replaces (or becomes) the zone's own
 apply_zone_out() {
   local rel
@@ -743,10 +864,20 @@ if [ "$PRINT" = 1 ]; then
     if has_feature cmdlist; then echo "     cmdlist: command discovery, in modules.conf (after extension and cmdman); example.zone-commands lists the commands"; fi
     if has_feature skins; then echo "     skins: grants, shipvisual and skins in modules.conf; [Skins] Pack example.skins, Free 1 2 (Ember, Glacier: everyone), Staff 3 (Gold); cmd_skin for everyone, the grant commands for smod"; fi
     if has_feature nameeffects; then echo "     nameeffects: grants and nameeffects in modules.conf; [NameEffects] Pack foundation.name-fx, Free 1 2 3 (Flames, Sparkles, Smoke: everyone), Staff 4 5 6 (Electric, Frost, Orbit); cmd_nameeffect for everyone, the grant commands for smod"; fi
+    if has_feature rewards; then
+      echo "     rewards: in modules.conf (after items); attached where items is; [Rewards] in that arena.conf: KillMoney 50, KillExp 5,"
+      echo "              FlagPickupMoney 20, FlagWinMoney 500, FlagWinExp 50, GoalMoney 100, GoalTeamMoney 25, OnlineMoney 10,"
+      echo "              OnlineInterval 60 (MinPlayers: the module's default); showmoney for mod, give, giveexp, setmoney for smod."
+      echo "              The wallet commands also need staff.conf [(global)], which this script never writes."
+    fi
   else
     echo "---- zone conf: this oss-server bundles none of items, hill, bots, cmdlist, skins, nameeffects; their settings are left alone"
   fi
   if [ -n "$FEATURE_ERR" ]; then echo "---- WOULD REFUSE: $FEATURE_ERR"; fi
+  if [ -f "$VARLIB/zone/conf/global.conf" ]; then
+    echo "---- persist database (wallets): $(persist_db); before the new server starts, the zone is stopped and it is"
+    echo "     copied to <backup>/db/ (a new server may migrate it in place); a rollback puts it back"
+  fi
   if [ -n "$CB_SITE" ]; then
     echo "---- logins: the central biller (127.0.0.1:$BILLER_PORT, the site service); the zone links to wss://$CB_SITE/link/v1"
     echo "     billing_ssc in place of auth_file and zonelink in modules.conf; [Billing] IP, Port, Password (from"
@@ -820,6 +951,7 @@ STARTED=$(date '+%Y-%m-%d %H:%M:%S')
 ARENAS_INSTALLING=0   # set once step 2 starts copying arenas: a rollback then puts them back
 
 restore_commands() {
+  local db; db=$(persist_db)
   cat >&2 <<EOF
   Backup: $BACKUP
   Restore by hand (on this server), then: systemctl daemon-reload && systemctl restart $UNIT $GW_UNIT
@@ -834,6 +966,7 @@ restore_commands() {
     [ -d $BACKUP/zone ] && cp -a $BACKUP/zone/. $VARLIB/zone/   # the arena, catalogue and group files
     [ -s $BACKUP/zone-absent ] && (cd $VARLIB/zone && xargs -d '\\n' rm -f < $BACKUP/zone-absent)   # files the install added
     [ -f $BACKUP/oss-bot ] && install -m 0755 $BACKUP/oss-bot $OPT/bin/oss-bot
+    [ -d $BACKUP/db ] && systemctl stop $UNIT && rm -f $db-wal $db-shm && cp -a $BACKUP/db/. ${db%/*}/   # the persist database (wallets), copied with the zone stopped
     arenas it installed (${STAGED_ARENAS[*]:-none}): for each, rm -rf $VARLIB/zone/arenas/<name>, then
       [ -d $BACKUP/arenas/<name> ] && cp -a $BACKUP/arenas/<name> $VARLIB/zone/arenas/
   This install does not touch the Dare zone; check it anyway: systemctl status $DARE_UNIT
@@ -870,6 +1003,12 @@ rollback() {
       if [ -d "$BACKUP/arenas/$a" ]; then cp -a "$BACKUP/arenas/$a" "$VARLIB/zone/arenas/"; fi
     done
     echo "restored the zone's arenas as they were: ${STAGED_ARENAS[*]}" >&2
+  fi
+  if [ "$DB_SAVED" = 1 ]; then
+    # the database as it was before the new server started (which may have migrated it): put back with the zone stopped
+    systemctl stop "$UNIT"
+    db=$(persist_db); rm -f "$db-wal" "$db-shm"; cp -a "$BACKUP/db/." "$(dirname "$db")/"
+    echo "restored the persist database $db (the wallets) from $BACKUP/db" >&2
   fi
   if [ "$HAD_UNITS" = 1 ]; then
     cp -a "$BACKUP/units/." "$UNIT_DIR/"
@@ -1231,6 +1370,19 @@ gateway_unit "$CERT" > "$UNIT_DIR/$GW_UNIT.service"
 chmod 644 "$UNIT_DIR/$UNIT.service" "$UNIT_DIR/$GW_UNIT.service"
 systemctl daemon-reload
 systemctl enable "$UNIT" "$GW_UNIT" >/dev/null 2>&1
+# the persist database (the wallets): copied with the zone stopped, before the new server starts, which may migrate it
+if [ "$FIRST" = 0 ]; then
+  db=$(persist_db)
+  if [ -f "$db" ]; then
+    systemctl stop "$UNIT"
+    mkdir -p "$BACKUP/db"
+    for f in "$db" "$db-wal" "$db-shm"; do if [ -f "$f" ]; then cp -a "$f" "$BACKUP/db/"; fi; done
+    DB_SAVED=1
+    echo "persist database (wallets): $db, copied to $BACKUP/db/ with the zone stopped, before the new server starts"
+  else
+    echo "persist database (wallets): none yet at $db"
+  fi
+fi
 systemctl restart "$UNIT"
 systemctl restart "$GW_UNIT"
 trap - ERR
@@ -1263,6 +1415,104 @@ elif [ "$LOGINS" = open ]; then
   echo "logins: open (a new name logs in with any password and keeps it; listed names keep their own)"
 elif [ "$FIRST" = 1 ]; then
   echo "the zone password: journalctl -u $UNIT | grep password=  (players log in with any name and it)"
+fi
+
+# ---- the shop answers -------------------------------------------------------------------------
+# The items commands are arena commands (only where items is attached) and need cmd_<name> in the player's group;
+# with either missing the zone ignores ?money without a word. Checked two ways, neither fatal (the zone is up):
+# the installed config (every arena's effective AttachModules, the default group's capabilities), always; and, on an
+# open zone only, a probe player sending ?money in each arena (on any other zone a new name can't log in).
+shop_config() {
+  python3 - "$VARLIB/zone" "$STAGE/zone" ${FEATURES[@]+"${FEATURES[@]}"} <<'PY'
+import os, re, sys
+zone, bundled = sys.argv[1:3]; steps = sys.argv[3:]
+want = ["items"] + (["rewards"] if "rewards" in steps else [])
+def read(rel):
+    try:
+        return open(os.path.join(zone, rel), encoding="latin-1").read().split("\n")
+    except OSError:
+        return None
+def own_attach(lines):
+    sec, val = None, None
+    for l in lines:
+        t = l.strip()
+        m = re.match(r"^\[\s*([^\]]*?)\s*\]", t)
+        if m:
+            sec = m.group(1).strip().lower(); continue
+        if sec == "modules" and t and t[0] not in ";#":
+            k, _, v = t.partition("=")
+            if k.strip().lower() == "attachmodules":
+                val = v.split(";")[0].split()
+    return val
+inc = lambda lines: any(re.match(r'^#include\s+"?arenas/\(default\)/arena\.conf"?\s*$', l.strip()) for l in lines)
+default = own_attach(read("arenas/(default)/arena.conf") or []) or []
+bad, ok = [], []
+adir = os.path.join(zone, "arenas")
+for name in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
+    lines = read(f"arenas/{name}/arena.conf")
+    if lines is None:
+        continue
+    mods = own_attach(lines)
+    if mods is None:
+        mods = default if (name == "(default)" or inc(lines)) else []
+    if "buy" in mods and name not in ("(default)", "(public)"):
+        ok.append(f"{name} (runs buy instead)"); continue
+    lack = [m for m in want if m not in mods]
+    (bad if lack else ok).append(f"{name} (no {' '.join(lack)})" if lack else name)
+have = {l.strip() for l in (read("conf/groupdef.dir/default") or [])}
+try:
+    bundled_caps = {l.strip() for l in open(os.path.join(bundled, "conf/groupdef.dir/default"), encoding="latin-1")}
+except OSError:
+    bundled_caps = set()
+need = [c for c in ["cmd_buy", "cmd_sell", "cmd_shop", "cmd_money", "cmd_iteminfo", "cmd_shipitems", "cmd_use"] if c in bundled_caps or c == "cmd_money"]
+off = [c for c in need if c not in have and any(re.match(rf"^[;#]+\s*{c}\s*$", l) for l in have)]
+miss = [c for c in need if c not in have and c not in off]
+print(f"shop config: {' and '.join(want)} attached in {', '.join(ok) or 'no arena'}")
+print(f"shop config: groupdef.dir/default has {' '.join(c for c in need if c in have) or 'none of the shop commands'}"
+      + (f"; commented out there: {' '.join(off)}" if off else ""))
+if bad or miss:
+    print("!!!! SHOP CONFIG INCOMPLETE:" + (f" {', '.join(bad)}" if bad else "") + (f"; groupdef.dir/default lacks {' '.join(miss)}" if miss else ""))
+    sys.exit(1)
+PY
+}
+SHOP_CHECK="not run"
+if has_feature items; then
+  if shop_config; then SHOP_CHECK=config; else SHOP_CHECK=failed; fi
+  if [ "$LOGINS" != open ]; then
+    echo "shop check (?money as a player): not run: logins are the $LOGINS, so a new name can't log in; the config check above stands"
+  else
+    # the probe's account (passwd.conf) and its empty wallet stay in the zone: the same DeployCheck is reused by
+    # every deploy, with the password kept in $VARLIB/deploy-check.pw (root only)
+    probe=DeployCheck pwfile=$VARLIB/deploy-check.pw
+    if [ ! -s "$pwfile" ]; then (umask 077; od -An -tx1 -N12 /dev/urandom | tr -d ' \n' > "$pwfile"); fi
+    shop_run() {
+      if [ -n "${SHOP_CHECK_CMD:-}" ]; then ARENA="$1" bash -c "$SHOP_CHECK_CMD"; return 0; fi
+      [ -x "$OPT/bin/oss-bot" ] || { echo "no $OPT/bin/oss-bot"; return 0; }
+      local args=(--server "127.0.0.1:$GAME_PORT" --name "$probe" --new-user --no-extensions --chat '?money' --duration 10)
+      if [ -n "$1" ]; then args+=(--arena "$1"); fi
+      OSS_BOT_PASSWORD=$(cat "$pwfile") timeout 60 "$OPT/bin/oss-bot" "${args[@]}" 2>&1 || true
+    }
+    for a in "" ${STAGED_ARENAS[@]+"${STAGED_ARENAS[@]}"}; do
+      out=$(shop_run "$a")
+      said=$(grep -oE "You have [0-9]+[^\"]*|The shop is not available to you right now\." <<<"$out" | head -1 || true)
+      if [ -n "$said" ]; then
+        echo "shop check (${a:-public arena}): ?money answered: $said"
+      else
+        SHOP_CHECK=failed
+        echo "!!!! shop check (${a:-public arena}): no answer to ?money from $probe. Its last lines:" >&2
+        tail -5 <<<"$out" | sed 's/^/       /' >&2
+      fi
+    done
+    echo "shop check: the probe's account $probe (passwd.conf) and its empty wallet stay in the zone, reused by the next deploy"
+  fi
+  if [ "$SHOP_CHECK" = failed ]; then
+    cat >&2 <<EOF
+!!!! SHOP CHECK FAILED (the zone is up; nothing rolled back). Look on this server:
+       grep -H AttachModules $VARLIB/zone/arenas/*/arena.conf
+       grep -H -E 'cmd_(money|shop|buy)' $VARLIB/zone/conf/groupdef.dir/default
+       grep -v '^;' $VARLIB/zone/conf/groupdef.conf
+EOF
+  fi
 fi
 
 # ---- staging cleanup: keep the 3 newest test-zone-deploy-* beside this stage --------------

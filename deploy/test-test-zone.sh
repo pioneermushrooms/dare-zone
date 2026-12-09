@@ -49,8 +49,11 @@ case "$1" in
     for u in "${@:2}"; do
       if [ -e "$FAKE/break-$u" ]; then echo failed > "$FAKE/state-$u"; else echo active > "$FAKE/state-$u"; fi
       [ "$u" = oss-test-zone ] && [ -e "$FAKE/dare-restarts" ] && echo 5555 > "$FAKE/dare-pid"
+      # a new server that migrates the persist database in place as it starts
+      if [ "$u" = oss-test-zone ] && [ -e "$FAKE/migrate-db" ] && [ -f "${VARLIB:-}/zone/data/oss.db" ]; then echo migrated >> "$VARLIB/zone/data/oss.db"; rm -f "$VARLIB/zone/data/oss.db-wal" "$FAKE/migrate-db"; fi
     done ;;
   disable) for u in "${@:2}"; do [ "$u" = --now ] || echo inactive > "$FAKE/state-$u"; done ;;
+  stop) for u in "${@:2}"; do echo inactive > "$FAKE/state-$u"; done ;;
   reload) [ "${2:-}" = caddy ] && [ ! -e "$FAKE/no-cert" ] && {
       d=$CADDY_DATA/.local/share/caddy/certificates/acme/$(cat "$FAKE/host")
       mkdir -p "$d"; echo crt > "$d/$(cat "$FAKE/host").crt"; echo key > "$d/$(cat "$FAKE/host").key"; } ;;
@@ -113,6 +116,7 @@ export PATH="$H/stubs:\$PATH" TMPDIR="$H/srvtmp" DEPLOY_LOCK_FILE="$SRV/lock/dep
   CADDY_DATA="$SRV/caddy" BACKUP_ROOT="$SRV/root" PROC="$SRV/proc" HEALTH_TRIES=2 HEALTH_SLEEP=0 CERT_WAIT=4 \
   ZONE_PING_CMD='[ "\$(cat \$FAKE/state-oss-test-zone 2>/dev/null)" = active ] && echo 0 || echo unknown' \
   DARE_PING_CMD='echo 3' \
+  SHOP_CHECK_CMD='if [ -e "\$FAKE/shop-silent" ]; then echo "[DeployCheck] entered the arena"; else echo "[DeployCheck] chat(arena) > You have 0."; fi' \
   GATEWAY_VENV_CMD='mkdir -p "\$1/bin" && printf "#!/bin/sh\n" > "\$1/bin/python" && chmod +x "\$1/bin/python"'
 mkdir -p "\$TMPDIR"
 exec bash -c "\$1"
@@ -187,6 +191,7 @@ mkdir -p "$zone/arenas/(default)" "$zone/arenas/scf" "$zone/conf/groupdef.dir"
 printf '[ General ]\nMap = smallmap.lvl\n\n[ Modules ]\nAttachModules = points_kill\n' > "$zone/arenas/(default)/arena.conf"
 printf '#include arenas/(default)/arena.conf\n\n[ General ]\nMap = scf.lvl\n' > "$zone/arenas/scf/arena.conf"
 printf '; conf/groups/smod\ncmd_aa\n' > "$zone/conf/groupdef.dir/smod"
+printf '; conf/groups/mod\n' > "$zone/conf/groupdef.dir/mod"
 case " $* " in *" --open "*) bash "$(dirname "$0")/open-zone.sh" "$zone" ;; esac
 EOF
 cat > "$K/open-zone.sh" <<'EOF'
@@ -608,6 +613,7 @@ mkdir -p "$SRV/varlib/zone/arenas/(default)" "$SRV/varlib/zone/arenas/scf" "$ZC/
 printf '[ General ]\nMap = smallmap.lvl\n\n[ Modules ]\n; this key holds the names of the modules\nAttachModules = points_kill points_flag\n;; oss-server: add `items` to run the shop\n\n[ Packs ]\n' > "$SRV/varlib/zone/arenas/(default)/arena.conf"
 printf '#include arenas/(default)/arena.conf\n\n[ General ]\n\nMap = scf.lvl\nLevelFiles = scf-demo.lvz\n' > "$SRV/varlib/zone/arenas/scf/arena.conf"
 printf '; conf/groups/smod\n\nseesysoplogarena\ncmd_aa\n' > "$ZC/groupdef.dir/smod"
+printf '; conf/groups/mod\nseemodchat\n' > "$ZC/groupdef.dir/mod"
 DEFA="$SRV/varlib/zone/arenas/(default)/arena.conf" SCFA=$SRV/varlib/zone/arenas/scf/arena.conf SMOD=$ZC/groupdef.dir/smod
 snap_feat() { mkdir -p "$H/$1"; for f in global.conf modules.conf; do cp "$ZC/$f" "$H/$1/$f"; done; cp "$DEFA" "$H/$1/default.conf"; cp "$SCFA" "$H/$1/scf.conf"; cp "$SMOD" "$H/$1/smod"; }
 same_feat() { for f in global.conf modules.conf; do cmp -s "$ZC/$f" "$H/$1/$f" || return 1; done; cmp -s "$DEFA" "$H/$1/default.conf" && cmp -s "$SCFA" "$H/$1/scf.conf" && cmp -s "$SMOD" "$H/$1/smod"; }
@@ -770,6 +776,76 @@ check "keeps it as the zone set it, and adds the skins" '[ "$(grep -c "NameEffec
 expect ok "" "a deploy without the skins and name effects packs" -- "${DTF[@]}" --by t15
 check "leaves them on and their settings alone" '! grep -q "skins in modules.conf" <<<"$LAST_OUT" && grep -qx skins "$ZC/modules.conf" && grep -qx "Free = 6" "$ZC/global.conf" && grep -qx cmd_skin "$GDEF"'
 
+echo "## the Shop pack and rewards (example.shop; oss-server's items and rewards modules)"
+DTP=("${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha shop}")
+expect refused "WOULD REFUSE: no examples/shop.zip in .*: this oss-client has no Shop pack (example.shop) yet" "dry run: shop offered from an oss-client without examples/shop.zip" -- "${DTP[@]}" --by t16 --dry-run
+mkzip shop example.shop 1.0.0; readme; push oss-client "the Shop pack" >/dev/null
+expect refused "WOULD REFUSE: example.shop is offered, but oss-server .* has no rewards module" "dry run: the Shop pack on an oss-server without rewards" -- "${DTP[@]}" --by t16 --dry-run
+check "and the installer would refuse it too" 'grep -q "WOULD REFUSE: example.shop is staged, but this oss-server has no items and rewards modules" <<<"$LAST_OUT"'
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; skins\n; nameeffects\nitems\nrewards\n; webstatus\n' > "$S/zone/conf/modules.conf"
+mkdir -p "$S/zone/conf/groupdef.dir"; printf '; conf/groups/default\ncmd_help\ncmd_buy\ncmd_sell\ncmd_shop\ncmd_money\ncmd_iteminfo\ncmd_shipitems\ncmd_use\n' > "$S/zone/conf/groupdef.dir/default"
+push oss-server "the bundled zone has rewards, and the shop's capabilities" >/dev/null
+expect ok "rewards: in modules.conf (after items); attached where items is; \[Rewards\] in that arena.conf: KillMoney 50, KillExp 5," "dry run: the rewards settings" -- "${DTP[@]}" --by t16 --dry-run
+check "the shop pack offered, rewards among the modules, the wallet database named" 'grep -q "^pack shop: " <<<"$LAST_OUT" && grep -q "server modules: items rewards hill bots cmdlist" <<<"$LAST_OUT" && grep -q "FlagPickupMoney 20, FlagWinMoney 500, FlagWinExp 50, GoalMoney 100, GoalTeamMoney 25, OnlineMoney 10," <<<"$LAST_OUT" && grep -q "the zone stopped and its wallet database (data/oss.db in the zone, or \[Persist\] Database) copied to <backup>/db/" <<<"$LAST_OUT"'
+# the kept zone: wallets in data/oss.db (with a -wal), a mod group, and staff lines added by hand
+GMOD=$ZC/groupdef.dir/mod DB=$SRV/varlib/zone/data/oss.db
+printf '\n; added by hand\ncmd_give\n' >> "$SMOD"
+printf '[(global)]\nBoss = sysop\nHelper = smod ; by hand\n' > "$ZC/staff.conf"
+mkdir -p "$SRV/varlib/zone/data"; printf 'wallets v1\n' > "$DB"; printf 'wal v1\n' > "$DB-wal"
+# an arena of the zone's own that sets its own AttachModules (so (default)'s does not reach it), and a
+# groupdef.dir/default from before the items module (cmd_buy only, as the ASSS sample)
+XA="$SRV/varlib/zone/arenas/duel/arena.conf"; mkdir -p "${XA%/*}"
+printf '#include arenas/(default)/arena.conf\n\n[ Modules ]\nAttachModules = points_kill\n' > "$XA"
+printf '; conf/groups/default\ncmd_help\ncmd_buy\ncmd_skin\n; by hand\ncmd_where\n' > "$GDEF"
+rw_snap() { mkdir -p "$H/$1"; cp "$ZC/modules.conf" "$GMOD" "$SMOD" "$ZC/staff.conf" "$DEFA" "$H/$1/"; cp "$XA" "$H/$1/duel.conf"; cp "$GDEF" "$H/$1/default"; }
+rw_same() { cmp -s "$ZC/modules.conf" "$H/$1/modules.conf" && cmp -s "$GMOD" "$H/$1/mod" && cmp -s "$SMOD" "$H/$1/smod" && cmp -s "$ZC/staff.conf" "$H/$1/staff.conf" && cmp -s "$DEFA" "$H/$1/arena.conf" && cmp -s "$XA" "$H/$1/duel.conf" && cmp -s "$GDEF" "$H/$1/default"; }
+rw_snap rw-before
+: > "$FAKE/calls"
+expect ok "shop/hill/bots (items bots rewards): added items in arenas/duel/arena.conf AttachModules, cmd_sell cmd_shop cmd_money cmd_iteminfo cmd_shipitems cmd_use in conf/groupdef.dir/default, rewards in modules.conf, rewards in arenas/(default)/arena.conf AttachModules, rewards in arenas/duel/arena.conf AttachModules, \[Rewards\] in arenas/(default)/arena.conf, cmd_showmoney privcmd_showmoney in conf/groupdef.dir/mod, privcmd_give cmd_giveexp privcmd_giveexp cmd_setmoney privcmd_setmoney in conf/groupdef.dir/smod" "the deploy turns rewards on" -- "${DTP[@]}" --by t16
+check "rewards after items in modules.conf; every line kept" '[ "$(grep -nx rewards "$ZC/modules.conf" | cut -d: -f1)" -gt "$(grep -nx items "$ZC/modules.conf" | cut -d: -f1)" ] && kept_lines rw-before modules.conf "$ZC/modules.conf"'
+check "attached beside items, with Wormhole's amounts; MinPlayers left alone" 'grep -q "^AttachModules = .*items rewards$" "$DEFA" && sed -n "/^\[ Rewards \]/,\$p" "$DEFA" > "$H/rw.sec" && [ "$(grep -cxE "KillMoney = 50|KillExp = 5|FlagPickupMoney = 20|FlagWinMoney = 500|FlagWinExp = 50|GoalMoney = 100|GoalTeamMoney = 25|OnlineMoney = 10|OnlineInterval = 60" "$H/rw.sec")" = 9 ] && ! grep -q "^MinPlayers" "$H/rw.sec" && [ -z "$(diff "$H/rw-before/arena.conf" "$DEFA" | grep "^<" | grep -v "^< AttachModules = ")" ]'
+check "showmoney for mod, the rest for smod; the hand-added cmd_give and every other line kept" 'grep -qx cmd_showmoney "$GMOD" && grep -qx privcmd_showmoney "$GMOD" && kept_lines rw-before mod "$GMOD" && [ "$(grep -cx cmd_give "$SMOD")" = 1 ] && grep -qx privcmd_setmoney "$SMOD" && kept_lines rw-before smod "$SMOD"'
+check "the arena with its own AttachModules gets items and rewards too" 'grep -qx "AttachModules = points_kill items rewards" "$XA" && grep -q "items in arenas/duel/arena.conf AttachModules" <<<"$LAST_OUT"'
+check "the shop's capabilities (cmd_use too, as the bundled zone has it) added to an old groupdef.dir/default, every line kept" '[ "$(grep -cxE "cmd_sell|cmd_shop|cmd_money|cmd_iteminfo|cmd_shipitems|cmd_use" "$GDEF")" = 6 ] && [ "$(grep -cx cmd_buy "$GDEF")" = 1 ] && kept_lines rw-before default "$GDEF"'
+check "the shop check: ?money answered in the public arena" 'grep -q "shop check (public arena): ?money answered: You have 0." <<<"$LAST_OUT"'
+check "staff.conf and its hand-added [(global)] entry untouched" 'cmp -s "$ZC/staff.conf" "$H/rw-before/staff.conf"'
+B=$(cat "$SRV/root/backup-test-zone-latest")
+check "the wallet database copied whole into the backup, with the zone stopped before the new server started" 'grep -q "persist database (wallets): $DB, copied to $B/db/ with the zone stopped" <<<"$LAST_OUT" && [ "$(cat "$B/db/oss.db")" = "wallets v1" ] && [ "$(cat "$B/db/oss.db-wal")" = "wal v1" ] && [ "$(grep -n "systemctl stop oss-test-zone$" "$FAKE/calls" | head -1 | cut -d: -f1)" -lt "$(grep -n "systemctl restart oss-test-zone$" "$FAKE/calls" | head -1 | cut -d: -f1)" ]'
+rw_snap rw-on
+touch "$FAKE/shop-silent"
+expect ok "shop/hill/bots (items bots rewards): already on (nothing changed)" "deploying it again" -- "${DTP[@]}" --by t16
+rm "$FAKE/shop-silent"
+check "changes nothing" 'rw_same rw-on'
+check "a silent ?money is reported loudly, with what to look at, and rolls nothing back" 'grep -q "SHOP CHECK FAILED (the zone is up; nothing rolled back)" <<<"$LAST_OUT" && grep -q "no answer to ?money from DeployCheck" <<<"$LAST_OUT" && grep -q "grep -H AttachModules" <<<"$LAST_OUT"'
+# a failed deploy whose new server migrated the database: everything back, the database as it was
+for f in modules.conf staff.conf; do cp "$H/rw-before/$f" "$ZC/$f"; done; cp "$H/rw-before/mod" "$GMOD"; cp "$H/rw-before/smod" "$SMOD"; cp "$H/rw-before/arena.conf" "$DEFA"; cp "$H/rw-before/duel.conf" "$XA"; cp "$H/rw-before/default" "$GDEF"
+touch "$FAKE/break-oss-test-zone" "$FAKE/migrate-db"
+expect refused "rolling back" "a failed deploy after the new server migrated the wallets" -- "${DTP[@]}" --by t17
+rm -f "$FAKE/break-oss-test-zone" "$FAKE/migrate-db"
+check "the database put back as it was, and the settings" '[ "$(cat "$DB")" = "wallets v1" ] && [ "$(cat "$DB-wal")" = "wal v1" ] && rw_same rw-before && grep -q "restored the persist database $DB" <<<"$LAST_OUT"'
+printf '\n[ Rewards ]\nKillMoney = 1\n' >> "$DEFA"
+expect ok "kept .*the arena's own \[Rewards\] in arenas/(default)/arena.conf" "an arena with its own [Rewards]" -- "${DTP[@]}" --by t17
+check "keeps it as it was" 'grep -qx "KillMoney = 1" "$DEFA" && ! grep -qx "KillMoney = 50" "$DEFA" && [ "$(grep -c "Rewards \]" "$DEFA")" = 1 ]'
+check "the deploy checks the installed config: every arena has items and rewards, the group the shop's commands" 'grep -q "^shop config: items and rewards attached in (default), duel, scf" <<<"$LAST_OUT" && grep -q "^shop config: groupdef.dir/default has cmd_buy cmd_sell cmd_shop cmd_money cmd_iteminfo cmd_shipitems cmd_use$" <<<"$LAST_OUT" && ! grep -q "SHOP CONFIG INCOMPLETE" <<<"$LAST_OUT"'
+# a zone that isn't open: a new name can't log in, so no probe; the config check still runs
+cp "$ZC/passwd.conf" "$H/pw.open"; grep -vx "RegisterUnknown = yes" "$H/pw.open" > "$ZC/passwd.conf" || true
+expect ok "shop check (?money as a player): not run: logins are the zone password, so a new name can't log in" "a zone that isn't open" -- "${DTP[@]}" --by t18
+cp "$H/pw.open" "$ZC/passwd.conf"
+check "no probe ran; the config check did" '! grep -q "shop check (public arena)" <<<"$LAST_OUT" && grep -q "^shop config: items and rewards attached in" <<<"$LAST_OUT" && ! grep -q "SHOP CHECK FAILED" <<<"$LAST_OUT"'
+# a zone with a (public) arena, and an arena that includes no (default): the amounts go in each of them too
+PUB="$SRV/varlib/zone/arenas/(public)/arena.conf" SOLO="$SRV/varlib/zone/arenas/solo/arena.conf"
+mkdir -p "${PUB%/*}" "${SOLO%/*}"
+printf '#include arenas/(default)/arena.conf\n\n[ Misc ]\nX = 1\n' > "$PUB"
+printf '[ General ]\nMap = solo.lvl\n' > "$SOLO"
+expect ok "\[Rewards\] in arenas/(public)/arena.conf, \[Rewards\] in arenas/solo/arena.conf" "a zone with (public), and an arena without (default)" -- "${DTP[@]}" --by t19
+check "Wormhole's amounts in (public) and in solo; (default)'s own [Rewards] kept" '[ "$(grep -cxE "KillMoney = 50|KillExp = 5|FlagPickupMoney = 20|FlagWinMoney = 500|FlagWinExp = 50|GoalMoney = 100|GoalTeamMoney = 25|OnlineMoney = 10|OnlineInterval = 60" "$PUB")" = 9 ] && [ "$(grep -cxE "KillMoney = 50|KillExp = 5|FlagPickupMoney = 20|FlagWinMoney = 500|FlagWinExp = 50|GoalMoney = 100|GoalTeamMoney = 25|OnlineMoney = 10|OnlineInterval = 60" "$SOLO")" = 9 ] && grep -qx "KillMoney = 1" "$DEFA"'
+check "solo gets items and rewards attached; (public) keeps (default)'s modules (no AttachModules of its own)" 'grep -qx "AttachModules = items rewards" "$SOLO" && ! grep -q AttachModules "$PUB" && grep -q "^shop config: items and rewards attached in (default), (public), duel, scf, solo" <<<"$LAST_OUT"'
+# a capability staff commented out stays off
+perl -pi -e 's/^cmd_give$/; cmd_give/' "$SMOD"
+expect ok "cmd_give commented out in conf/groupdef.dir/smod (left off)" "smod with cmd_give commented out" -- "${DTP[@]}" --by t20
+check "it is not added again" '! grep -qx cmd_give "$SMOD" && [ "$(grep -cx "; cmd_give" "$SMOD")" = 1 ]'
+rm -rf "${PUB%/*}" "${SOLO%/*}"
+
 echo "## arenas: deploy/test-zone/arenas and TEST_ZONE_EXTRA_ARENAS"
 # a dummy arena only: never a real map. The extra folder is a git repo of its own, as a private one would be.
 LUA=("${NOHOME[@]}" WASI_SDK_PATH="$HP/wasi34")
@@ -875,9 +951,9 @@ RIF=(env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$FI/opt" VARLIB="$FI/var
 cp -R "$FI/stage" "$FI/nobot"; rm "$FI/nobot/bin/oss-bot"
 expect refused "foundation.bots is staged, but .*/bin/oss-bot (the bot program) is missing" "a stage with the bots pack and no oss-bot is refused" -- "${RIF[@]}" "$FI/nobot" --host wormhole.example.org
 check "before anything was installed" '[ ! -e "$FI/opt/bin/oss-server" ] && [ ! -e "$FI/varlib/zone" ]'
-expect ok "shop/hill/bots (items hill bots): added items in modules.conf" "a first install with the shop, the hill and the bots" -- "${RIF[@]}" "$FI/stage" --host wormhole.example.org
+expect ok "shop/hill/bots (items hill bots rewards): added items in modules.conf" "a first install with the shop, the hill and the bots" -- "${RIF[@]}" "$FI/stage" --host wormhole.example.org
 FZ=$FI/varlib/zone
-check "they are on in the new zone, and oss-bot is beside oss-server" 'grep -qx items "$FZ/conf/modules.conf" && grep -qx hill "$FZ/conf/modules.conf" && grep -qx bots "$FZ/conf/modules.conf" && grep -qx "AttachModules = points_kill items" "$FZ/arenas/(default)/arena.conf" && grep -qx "X = 498" "$FZ/arenas/scf/arena.conf" && grep -qx managebots "$FZ/conf/groupdef.dir/smod" && cmp -s "$FZ/conf/items.conf" "$S/zone/conf/items.conf" && [ "$(cat "$FI/opt/bin/oss-bot")" = bot ]'
+check "they are on in the new zone, and oss-bot is beside oss-server" 'grep -qx items "$FZ/conf/modules.conf" && grep -qx hill "$FZ/conf/modules.conf" && grep -qx bots "$FZ/conf/modules.conf" && grep -qx "AttachModules = points_kill items rewards" "$FZ/arenas/(default)/arena.conf" && grep -qx "X = 498" "$FZ/arenas/scf/arena.conf" && grep -qx managebots "$FZ/conf/groupdef.dir/smod" && cmp -s "$FZ/conf/items.conf" "$S/zone/conf/items.conf" && [ "$(cat "$FI/opt/bin/oss-bot")" = bot ]'
 expect ok "zone conf: turned on where missing (every other line kept): items hill bots" "--print-config says what it would turn on" -- "${RIF[@]}" "$FI/stage" --host wormhole.example.org --print-config
 echo "## --central-biller: the site's biller and the zone link"
 expect refused "--central-biller needs an oss-server with billing_ssc and zonelink" "deploy: --central-biller with an oss-server without the modules" -- env HOME="$HP/nohome" WASI_SDK_PATH="$HP/wasi34" "${DT[@]}" --by t20 --central-biller --dry-run

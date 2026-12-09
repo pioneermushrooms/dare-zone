@@ -39,8 +39,10 @@
 #                    it must be clean and the pushed tip of main, like oss-server and oss-client
 #
 #   TEST_ZONE_PACKS  the example packs offered (folders of oss-client examples/; default
-#                    "time-trial hill big-ship lighting arena-clock chimes kill-streak zone-commands skins name-fx";
-#                    twelve packs with the shipped ones, so older clients get the first that fit one CAPS_ACK, reported)
+#                    "time-trial hill big-ship lighting arena-clock chimes kill-streak zone-commands skins name-fx shop";
+#                    thirteen packs with the shipped ones, so older clients get the first that fit one CAPS_ACK, reported.
+#                    shop is example.shop, the shop window for the items module: an oss-client without examples/shop.zip
+#                    is refused, and so is an oss-server without the items and rewards modules)
 #   TEST_ZONE_CLIENT_PACKS  the packs oss-client ships, offered too (zips in oss-client packs/; default
 #                    "voice-menu bots": the real Voice Menu pack foundation.voice-menu, and the Bots pack
 #                    foundation.bots; the example voice-menu is not offered beside the real one, so
@@ -66,7 +68,8 @@
 # the example voice-menu and the shipped one offered together; with an oss-server without pack_list, more packs than
 # one CAPS_ACK datagram holds (the server would quietly leave the last ones out), and with one, more than
 # TEST_ZONE_PACK_LIST_MAX packs or a pack id too long for a PACK_LIST frame; foundation.hill or foundation.bots offered by an oss-server without
-# that module; example.skins or foundation.name-fx offered by an oss-server without the skins or nameeffects module (or grants); a deploy that drops
+# that module; example.skins or foundation.name-fx offered by an oss-server without the skins or nameeffects module (or grants);
+# shop offered from an oss-client without examples/shop.zip, or example.shop by an oss-server without items and rewards; a deploy that drops
 # live commits (server, client or look) or overwrites files changed by hand; a page whose build.json does not
 # name the clean client commit; a deploy while another one runs (the same server lock as the Dare deploys).
 # Builds oss-server for Linux x86-64 in Docker (rust:1-bookworm), and with foundation.bots offered also oss-client's
@@ -97,7 +100,7 @@ TZ_BLURB="Wormhole runs SubSpace Foundation Server."
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
 DRY=0 FIRST=0 OPEN=0 CB=0
 SITE_HOST=${SITE_HOST:-subspacefoundation.com}
-PACKS=${TEST_ZONE_PACKS:-time-trial hill big-ship lighting arena-clock chimes kill-streak zone-commands skins name-fx}
+PACKS=${TEST_ZONE_PACKS:-time-trial hill big-ship lighting arena-clock chimes kill-streak zone-commands skins name-fx shop}
 CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu bots}
 # CAPS_ACK (oss-core crates/oss-proto/src/ext.rs) lists every pack the zone offers, and the server sends it before
 # any larger datagram is granted, so it must fit DEFAULT_FRAME_LIMIT (480 bytes, the 8-byte header included). Its
@@ -123,6 +126,7 @@ BOT_BUILD_CMD=${TEST_ZONE_BOT_BUILD_CMD:-}   # test seam: replaces the oss-bot D
 BOTS_PACK=foundation.bots
 CMDLIST_PACK=example.zone-commands   # needs oss-server's cmdlist module (command discovery)
 SKINS_PACK=example.skins NAMEFX_PACK=foundation.name-fx   # need the skins / nameeffects modules, and grants
+SHOP_PACK=example.shop   # the shop window: needs the items module, and goes live with rewards (money to spend)
 WEB_TARGET=${TEST_ZONE_WEB_TARGET:-$HOME/.cache/oss-web/target}   # cargo target of the page's wasm build
 WASI_DEFAULT=$HOME/.local/wasi-sdk-34.0-arm64-macos   # the WASI SDK used when WASI_SDK_PATH is unset
 WASI_VERSION=34   # the major version oss-client's web/build.sh asks for
@@ -238,6 +242,9 @@ fi
 offered=()
 for p in $PACKS; do
   zip=$CLIENT/examples/$p.zip
+  if [ "$p" = shop ] && [ ! -f "$zip" ]; then
+    guard_die "no examples/shop.zip in $CLIENT: this oss-client has no Shop pack ($SHOP_PACK) yet. Deploy an oss-client that has it, or leave shop out of TEST_ZONE_PACKS"; continue
+  fi
   [ -f "$zip" ] || { guard_die "no examples/$p.zip in $CLIENT"; continue; }
   want=$(sed -n "s#^| \[[^]]*\]($p) | \`[a-z0-9.-]*\` | [0-9.]* | \`\([0-9a-f]\{64\}\)\` |\$#\1#p" "$CLIENT/examples/README.md")
   have=$(sha256 "$zip")
@@ -373,13 +380,14 @@ advisory_ci
 GUARD_CI="oss-server $GUARD_CI; page and packs (oss-client $PACKS_COMMIT) $PACKS_CI"
 # the bundled zone files the installer may add to the kept zone: the sample shop catalogue, and the bundled
 # modules.conf, which says which modules this oss-server has (the installer turns on only those), and global.conf,
-# whose commented sections say which settings it knows ([ZoneLink] for --central-biller)
-mkdir -p "$STAGE/zone/conf"
-for f in conf/modules.conf conf/items.conf conf/global.conf; do
+# whose commented sections say which settings it knows ([ZoneLink] for --central-biller), and groupdef.dir/default,
+# whose capabilities for the shop's commands the installer adds to a kept zone that predates them
+mkdir -p "$STAGE/zone/conf/groupdef.dir"
+for f in conf/modules.conf conf/items.conf conf/global.conf conf/groupdef.dir/default; do
   git -C "$SERVER" show "$SERVER_COMMIT:zone/$f" > "$STAGE/zone/$f" 2>/dev/null || rm -f "$STAGE/zone/$f"
 done
 has_module() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/zone/conf/modules.conf"; }
-for m in "hill foundation.hill" "bots $BOTS_PACK" "cmdlist $CMDLIST_PACK"; do
+for m in "hill foundation.hill" "bots $BOTS_PACK" "cmdlist $CMDLIST_PACK" "items $SHOP_PACK" "rewards $SHOP_PACK"; do
   read -r mod pid <<<"$m"
   if offers "$pid" && ! has_module "$mod"; then
     guard_die "$pid is offered, but oss-server $SERVER_COMMIT has no $mod module (zone/conf/modules.conf): deploy an oss-server that has it"
@@ -398,7 +406,7 @@ done
 if has_module items && [ ! -f "$STAGE/zone/conf/items.conf" ]; then
   guard_die "oss-server $SERVER_COMMIT has the items module but no zone/conf/items.conf (the sample catalogue)"
 fi
-echo "server modules: $(for m in items hill bots cmdlist; do has_module "$m" && printf '%s ' "$m"; done; for m in grants skins nameeffects; do knows_module "$m" && printf '%s ' "$m"; done)(the installer turns on those the zone lacks)"
+echo "server modules: $(for m in items rewards hill bots cmdlist; do has_module "$m" && printf '%s ' "$m"; done; for m in grants skins nameeffects; do knows_module "$m" && printf '%s ' "$m"; done)(the installer turns on those the zone lacks)"
 # the bot program: oss-client's oss-bot, from the same commit as the page and the packs
 if [ "$BOTS" = 1 ]; then
   if [ -f "$CLIENT/crates/oss-bot/Cargo.toml" ]; then
@@ -570,7 +578,9 @@ It would:
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
     (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus and voice settings checked on a copy;
      backup to /root/backup-test-zone-<ts>; zone ([Packs] Optional = the packs above; webstatus switched on when the kit serves /play/api/;
-     the voice module on for foundation.voice-menu; the shop, the hill, the bots, command discovery (cmdlist), ship skins and name effects on as below;
+     the voice module on for foundation.voice-menu; the shop, the hill, the bots, command discovery (cmdlist), ship skins and name effects, and rewards on as below;
+     the zone stopped and its wallet database (data/oss.db in the zone, or [Persist] Database) copied to <backup>/db/
+     before the new server starts, which may migrate it; the install prints both paths;
      the arenas above: ${ARENAS[*]:-none}),
      page, gateway, Caddy block, units; health checks; rolls back by itself on failure)
 ${open_note}    (the page's config.json blurb becomes how to log in if the zone is open, by --open or before)
