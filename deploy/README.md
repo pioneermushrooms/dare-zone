@@ -206,9 +206,27 @@ added; every other line stays:
   `cmd_nameeffect` go in `groupdef.dir/default`; `cmd_grant`, `cmd_revoke`, `cmd_grants` in `smod`. A
   `[Skins]` or `[NameEffects]` with a setting of the zone's own is kept; one with only comments gets the
   settings at its end. Offering either pack from an oss-server without the module is refused.
+- **rewards** (money and experience for playing, paid into the shop's wallet), wherever `items` is
+  turned on and the oss-server bundles `rewards`: `rewards` in `modules.conf` after `items`, attached in
+  the same `arena.conf` as `items` (`(public)` if the zone has one, else `(default)`, which `scf` and the
+  race arena include too), and a `[Rewards]` there: kill 50 money and 5 exp, flag pickup 20 money, flag
+  win 500 money and 50 exp, goal 100 money, goal team 25 money, and 10 money every 60 seconds online
+  (`KillMoney`, `KillExp`, `FlagPickupMoney`, `FlagWinMoney`, `FlagWinExp`, `GoalMoney`, `GoalTeamMoney`,
+  `OnlineMoney`, `OnlineInterval`; `MinPlayers` stays at the module's default). An arena.conf with a
+  `[Rewards]` setting of its own is kept. The staff wallet commands (`?give`, `?giveexp`, `?setmoney`,
+  `?showmoney`): `cmd_showmoney` and `privcmd_showmoney` for mod, the rest (and their `privcmd_` forms)
+  for smod, only where missing. They also need the staff member in `staff.conf`'s `[(global)]`, which
+  the deploy never writes. The **Shop pack** (`shop`, `example.shop`, in the default `TEST_ZONE_PACKS`)
+  needs both modules: an oss-client without `examples/shop.zip`, or an oss-server without `items` and
+  `rewards`, is refused.
 
 They are checked on a copy in the preflight; the files they change and `oss-bot` are backed up, and a
 rollback puts them back (and removes a catalogue the deploy added).
+
+**The wallets:** a new oss-server may migrate the persist database (`data/oss.db` in the zone, or
+`[Persist] Database`), where `items` keeps money and experience, as it starts. So on a kept zone the
+deploy stops the zone, copies the database (with any `-wal` and `-shm`) to the backup's `db/`, and only
+then starts the new server; the output says where. A rollback stops the zone and puts it back.
 
 **Arenas:** each `deploy/test-zone/arenas/<name>/` here, and each `<name>/` in the folder that
 `TEST_ZONE_EXTRA_ARENAS` names (another folder of arenas, if one is wanted), is installed as the

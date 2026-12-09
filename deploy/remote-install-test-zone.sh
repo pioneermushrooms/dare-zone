@@ -73,6 +73,15 @@
 #              cmd_nameeffect for everyone; the grant commands for smod as above.
 #              A [Skins] or [NameEffects] with a setting of the zone's own is kept as it is; one with only
 #              comments (as oss-server's bundled global.conf has) gets the settings at its end.
+#       rewards: wherever items is turned on and the oss-server bundles rewards (money and experience for playing,
+#              into the items wallet): `rewards` in modules.conf (after items); `rewards` added to AttachModules in
+#              the same arena.conf as items; a [Rewards] there: KillMoney 50, KillExp 5, FlagPickupMoney 20,
+#              FlagWinMoney 500, FlagWinExp 50, GoalMoney 100, GoalTeamMoney 25, OnlineMoney 10 every
+#              OnlineInterval 60 seconds (MinPlayers left at the module's default), unless that arena.conf has a
+#              [Rewards] with a setting of its own. Staff wallet commands: cmd_showmoney and privcmd_showmoney for
+#              mod; cmd_give, cmd_giveexp, cmd_setmoney and their privcmd_ forms for smod (and sysop), each only if
+#              missing. They also need the staff member in staff.conf's [(global)], which this script never writes.
+#              Staging example.shop (the Shop pack) from an oss-server without items and rewards is refused.
 #     On a kept zone this is checked on a copy in the preflight like the webstatus and voice steps; the files
 #     are backed up and put back by a rollback (a file the step created is removed).
 #  3. the page (on an open zone its config.json blurb says how to log in; on the central biller the blurb, "logins":
@@ -82,7 +91,11 @@
 #     redirect to the site's sign-up, back to /play/) added or replaced; nothing else in
 #     the Caddyfile changes (checked); validated before it is installed, then caddy reloaded; waits for
 #     Caddy's certificate for --host (the gateway serves WebTransport with it)
-#  5. the units (the gateway's with that certificate and https://<host> filled in), restarts both and
+#  5. the units (the gateway's with that certificate and https://<host> filled in). On a kept zone, the zone is
+#     stopped first and its persist database (the wallets, scores and grants: [Persist] Database in global.conf,
+#     default data/oss.db in the zone, with any -wal and -shm beside it) copied to <backup>/db/, so the copy is
+#     whole and is taken before the new server starts (a new server may migrate it in place); a rollback stops
+#     the zone and puts it back. Then it restarts both and
 #     requires: both active, the zone answering pings on 5401, the gateway on UDP 4543, the page and
 #     config.json served; and the Dare zone still the same process, answering as before.
 #     Otherwise (or on any error from step 2 on) it rolls everything back.
@@ -484,7 +497,7 @@ PY
 # The shop, the hill and the bots (oss-server's items, hill and bots modules): see 2. in the header. FEATURES says
 # which; FEATURE_ERR why one that is asked for (its pack is staged) can't be (refused, except by --print-config).
 HILL_PACK=foundation.hill BOTS_PACK=foundation.bots CMDLIST_PACK=example.zone-commands
-SKINS_PACK=example.skins NAMEFX_PACK=foundation.name-fx
+SKINS_PACK=example.skins NAMEFX_PACK=foundation.name-fx SHOP_PACK=example.shop
 staged_pack() {
   local zip
   for zip in "$STAGE/packs/"*.zip; do
@@ -517,8 +530,12 @@ if staged_pack "$NAMEFX_PACK"; then
   else FEATURE_ERR="$NAMEFX_PACK is staged, but this oss-server has no nameeffects module (with grants)"; fi
 fi
 has_feature() { case " ${FEATURES[*]:-} " in *" $1 "*) return 0 ;; esac; return 1; }
+if has_feature items && bundled_has rewards; then FEATURES+=(rewards); fi
+if staged_pack "$SHOP_PACK" && ! { has_feature items && has_feature rewards; }; then
+  FEATURE_ERR="$SHOP_PACK is staged, but this oss-server has no items and rewards modules (zone/conf/modules.conf)"
+fi
 # the zone files the step reads (relative to the zone), besides conf/global.conf and conf/modules.conf
-FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop conf/groupdef.dir/default)
+FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop conf/groupdef.dir/default conf/groupdef.dir/mod)
 # features_conf <zone dir> <out dir>: writes each zone file the step changes (or creates), at its path relative to
 # the zone, into <out dir>, and says what it added. Exit 3: refused; the reason is on stderr.
 features_conf() {
@@ -684,6 +701,47 @@ if "nameeffects" in steps:
     caps("conf/groupdef.dir/default", ["cmd_nameeffect"], "the nameeffects module: list, wear and take off name effects")
 if "skins" in steps or "nameeffects" in steps:
     caps("conf/groupdef.dir/smod", ["cmd_grant", "cmd_revoke", "cmd_grants"], "give and take back ship skins and name effects, and list a player's (the grants module)")
+REWARDS = [("KillMoney", "50"), ("KillExp", "5"), ("FlagPickupMoney", "20"), ("FlagWinMoney", "500"), ("FlagWinExp", "50"),
+           ("GoalMoney", "100"), ("GoalTeamMoney", "25"), ("OnlineMoney", "10"), ("OnlineInterval", "60")]
+if "rewards" in steps:
+    module("rewards", "money and experience for kills, flags, goals and time online, into the items wallet ([Rewards] where items is attached); after items")
+    rel = "arenas/(public)/arena.conf" if os.path.isfile(os.path.join(src, "arenas/(public)/arena.conf")) else "arenas/(default)/arena.conf"
+    a = load(rel)
+    secs = sections(a, "modules")
+    if secs:
+        s0, e0 = secs[-1]
+        i, v = key(a, s0, e0, "attachmodules")
+        if "rewards" in (v or "").split():
+            kept.append(f"rewards attached in {rel}")
+        else:
+            if i is None:
+                at = e0
+                while at > s0 + 1 and a[at - 1].strip() == "":
+                    at -= 1
+                a[at:at] = ["AttachModules = rewards"]
+            else:
+                a[i] = f"AttachModules = {(v + ' rewards').strip()}"
+            done.append(f"rewards in {rel} AttachModules")
+    else:
+        append(a, ["[ Modules ]", ";; remote-install-test-zone.sh: rewards pays where the shop runs", "AttachModules = rewards"])
+        done.append(f"rewards in {rel} AttachModules")
+    block = [";; remote-install-test-zone.sh: what playing pays into the items wallet (money, experience). MinPlayers is the",
+             ";; module's default; every reward needs that many players in ships."] + [f"{k} = {v}" for k, v in REWARDS]
+    rs = sections(a, "rewards")
+    if any(lines_set(a, s0, e0) for s0, e0 in rs):
+        kept.append(f"the arena's own [Rewards] in {rel}")
+    elif rs:
+        s0, e0 = rs[-1]
+        at = e0
+        while at > s0 + 1 and a[at - 1].strip() == "":
+            at -= 1
+        a[at:at] = block
+        done.append(f"[Rewards] settings in {rel}")
+    else:
+        append(a, ["[ Rewards ]"] + block)
+        done.append(f"[Rewards] in {rel}")
+    caps("conf/groupdef.dir/mod", ["cmd_showmoney", "privcmd_showmoney"], "rewards: see a player's money, experience and ledger")
+    caps("conf/groupdef.dir/smod", ["cmd_give", "privcmd_give", "cmd_giveexp", "privcmd_giveexp", "cmd_setmoney", "privcmd_setmoney"], "rewards: change a player's wallet")
 for rel, lines in files.items():
     if lines is None:
         continue
@@ -697,6 +755,28 @@ said = "added " + ", ".join(done) if done else "already on (nothing changed)"
 print(f"shop/hill/bots ({' '.join(steps)}): {said}" + (f"; kept {', '.join(kept)}" if kept else ""))
 PY
 }
+# persist_db: the zone's persist database ([Persist] Database in global.conf, relative to the zone; default
+# data/oss.db), where the items module keeps the wallets
+persist_db() {
+  python3 - "$VARLIB/zone" <<'PY'
+import os, re, sys
+zone = sys.argv[1]; db = "data/oss.db"; sec = None
+try:
+    for line in open(os.path.join(zone, "conf/global.conf"), encoding="latin-1"):
+        t = line.strip()
+        m = re.match(r"^\[\s*([^\]]*?)\s*\]", t)
+        if m:
+            sec = m.group(1).lower(); continue
+        if sec == "persist" and t and t[0] not in ";#":
+            k, _, v = t.partition("=")
+            if k.strip().lower() == "database" and v.split(";")[0].strip():
+                db = v.split(";")[0].strip()
+except OSError:
+    pass
+print(os.path.join(zone, db))
+PY
+}
+DB_SAVED=0   # 1 once step 5 has copied the persist database into $BACKUP/db (the zone stopped)
 # apply_zone_out <out dir>: every file features_conf wrote replaces (or becomes) the zone's own
 apply_zone_out() {
   local rel
@@ -743,10 +823,20 @@ if [ "$PRINT" = 1 ]; then
     if has_feature cmdlist; then echo "     cmdlist: command discovery, in modules.conf (after extension and cmdman); example.zone-commands lists the commands"; fi
     if has_feature skins; then echo "     skins: grants, shipvisual and skins in modules.conf; [Skins] Pack example.skins, Free 1 2 (Ember, Glacier: everyone), Staff 3 (Gold); cmd_skin for everyone, the grant commands for smod"; fi
     if has_feature nameeffects; then echo "     nameeffects: grants and nameeffects in modules.conf; [NameEffects] Pack foundation.name-fx, Free 1 2 3 (Flames, Sparkles, Smoke: everyone), Staff 4 5 6 (Electric, Frost, Orbit); cmd_nameeffect for everyone, the grant commands for smod"; fi
+    if has_feature rewards; then
+      echo "     rewards: in modules.conf (after items); attached where items is; [Rewards] in that arena.conf: KillMoney 50, KillExp 5,"
+      echo "              FlagPickupMoney 20, FlagWinMoney 500, FlagWinExp 50, GoalMoney 100, GoalTeamMoney 25, OnlineMoney 10,"
+      echo "              OnlineInterval 60 (MinPlayers: the module's default); showmoney for mod, give, giveexp, setmoney for smod."
+      echo "              The wallet commands also need staff.conf [(global)], which this script never writes."
+    fi
   else
     echo "---- zone conf: this oss-server bundles none of items, hill, bots, cmdlist, skins, nameeffects; their settings are left alone"
   fi
   if [ -n "$FEATURE_ERR" ]; then echo "---- WOULD REFUSE: $FEATURE_ERR"; fi
+  if [ -f "$VARLIB/zone/conf/global.conf" ]; then
+    echo "---- persist database (wallets): $(persist_db); before the new server starts, the zone is stopped and it is"
+    echo "     copied to <backup>/db/ (a new server may migrate it in place); a rollback puts it back"
+  fi
   if [ -n "$CB_SITE" ]; then
     echo "---- logins: the central biller (127.0.0.1:$BILLER_PORT, the site service); the zone links to wss://$CB_SITE/link/v1"
     echo "     billing_ssc in place of auth_file and zonelink in modules.conf; [Billing] IP, Port, Password (from"
@@ -820,6 +910,7 @@ STARTED=$(date '+%Y-%m-%d %H:%M:%S')
 ARENAS_INSTALLING=0   # set once step 2 starts copying arenas: a rollback then puts them back
 
 restore_commands() {
+  local db; db=$(persist_db)
   cat >&2 <<EOF
   Backup: $BACKUP
   Restore by hand (on this server), then: systemctl daemon-reload && systemctl restart $UNIT $GW_UNIT
@@ -834,6 +925,7 @@ restore_commands() {
     [ -d $BACKUP/zone ] && cp -a $BACKUP/zone/. $VARLIB/zone/   # the arena, catalogue and group files
     [ -s $BACKUP/zone-absent ] && (cd $VARLIB/zone && xargs -d '\\n' rm -f < $BACKUP/zone-absent)   # files the install added
     [ -f $BACKUP/oss-bot ] && install -m 0755 $BACKUP/oss-bot $OPT/bin/oss-bot
+    [ -d $BACKUP/db ] && systemctl stop $UNIT && rm -f $db-wal $db-shm && cp -a $BACKUP/db/. ${db%/*}/   # the persist database (wallets), copied with the zone stopped
     arenas it installed (${STAGED_ARENAS[*]:-none}): for each, rm -rf $VARLIB/zone/arenas/<name>, then
       [ -d $BACKUP/arenas/<name> ] && cp -a $BACKUP/arenas/<name> $VARLIB/zone/arenas/
   This install does not touch the Dare zone; check it anyway: systemctl status $DARE_UNIT
@@ -870,6 +962,12 @@ rollback() {
       if [ -d "$BACKUP/arenas/$a" ]; then cp -a "$BACKUP/arenas/$a" "$VARLIB/zone/arenas/"; fi
     done
     echo "restored the zone's arenas as they were: ${STAGED_ARENAS[*]}" >&2
+  fi
+  if [ "$DB_SAVED" = 1 ]; then
+    # the database as it was before the new server started (which may have migrated it): put back with the zone stopped
+    systemctl stop "$UNIT"
+    db=$(persist_db); rm -f "$db-wal" "$db-shm"; cp -a "$BACKUP/db/." "$(dirname "$db")/"
+    echo "restored the persist database $db (the wallets) from $BACKUP/db" >&2
   fi
   if [ "$HAD_UNITS" = 1 ]; then
     cp -a "$BACKUP/units/." "$UNIT_DIR/"
@@ -1013,7 +1111,7 @@ if [ -n "$CB_SITE" ]; then
   else
     echo "central biller: staff.conf names nobody"
   fi
-  if [ "$FIRST" = 0 ]; then
+  if [ -f "$VARLIB/zone/conf/global.conf" ]; then
     CB_TRY=$(mktemp -d)
     for f in conf/global.conf conf/modules.conf conf/groupdef.dir/sysop conf/groupdef.dir/default; do
       if [ -f "$VARLIB/zone/$f" ]; then mkdir -p "$(dirname "$CB_TRY/zone/$f")"; cp -a "$VARLIB/zone/$f" "$CB_TRY/zone/$f"; fi
@@ -1231,6 +1329,19 @@ gateway_unit "$CERT" > "$UNIT_DIR/$GW_UNIT.service"
 chmod 644 "$UNIT_DIR/$UNIT.service" "$UNIT_DIR/$GW_UNIT.service"
 systemctl daemon-reload
 systemctl enable "$UNIT" "$GW_UNIT" >/dev/null 2>&1
+# the persist database (the wallets): copied with the zone stopped, before the new server starts, which may migrate it
+if [ "$FIRST" = 0 ]; then
+  db=$(persist_db)
+  if [ -f "$db" ]; then
+    systemctl stop "$UNIT"
+    mkdir -p "$BACKUP/db"
+    for f in "$db" "$db-wal" "$db-shm"; do if [ -f "$f" ]; then cp -a "$f" "$BACKUP/db/"; fi; done
+    DB_SAVED=1
+    echo "persist database (wallets): $db, copied to $BACKUP/db/ with the zone stopped, before the new server starts"
+  else
+    echo "persist database (wallets): none yet at $db"
+  fi
+fi
 systemctl restart "$UNIT"
 systemctl restart "$GW_UNIT"
 trap - ERR
