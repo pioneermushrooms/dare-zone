@@ -307,6 +307,19 @@ deploys. The page then tells players to log in with their Foundation account. No
 `global.conf`; a deploy without it keeps the old password there, and the zone stays shut out of the
 biller (no logins) until a `--central-biller` deploy.
 
+**The zone lists (`--unlisted` to opt out):** every deploy lists the zone on the public SubSpace
+directory servers, so it shows in Continuum's zone list and other clients' (approved for Wormhole,
+2026-12-09). In the zone: oss-server's `directory` module in `modules.conf` (the bundled
+`; directory` line uncommented where it is); in `global.conf`'s `[Directory]`, `Server1`-`4` the
+four directories the Dare site's zone list reads (`sscentral.trenchwars.org`,
+`sscentral.sscuservers.net`, `directory.poid.be`, `subspace.gamespec.org`) unless the zone names a
+server of its own, `Name` the zone's `--name`, and `Description` a plain line with the page's
+address (`Name` and `Description` only where missing or still oss-server's placeholder). No
+directory password is written: oss-server's default is used. The directories ping the zone on UDP
+5401, which the zone already answers. `--unlisted` comments the `directory` line out, so the zone
+drops off the lists within minutes (`[Directory]` is kept); the next deploy without it lists the
+zone again.
+
 **Players:** browser `https://<host>/play/` (desktop Chrome, Edge or Firefox); desktop clients
 `<host>:5400`. On an open zone, players pick a name and a password and play. Otherwise everyone logs in
 with the zone password: `journalctl -u oss-test-zone | grep password=` on the server (the install

@@ -4,7 +4,7 @@
 # folder there and calls this script. Safe to re-run.
 #
 #   remote-install-test-zone.sh <stageDir> --host <name> [--name <zone name>] [--ship-visual "<spec>"]... [--open]
-#       [--central-biller <site host>]
+#       [--central-biller <site host>] [--directory on|off]
 #   remote-install-test-zone.sh <stageDir> --host <name> --print-config
 #       prints the Caddy block and the units it would install, and changes nothing (any machine)
 #
@@ -84,6 +84,14 @@
 #              Staging example.shop (the Shop pack) from an oss-server without items and rewards is refused.
 #     On a kept zone this is checked on a copy in the preflight like the webstatus and voice steps; the files
 #     are backed up and put back by a rollback (a file the step created is removed).
+#     --directory on: the zone is listed on the public SubSpace directory servers (the zone lists in Continuum
+#     and other clients): oss-server's `directory` module in modules.conf (the bundled "; directory" line
+#     uncommented where it is, else added at the end); in global.conf's [Directory], Server1-4 = the four public
+#     directories the Dare site's zone list reads (only if the zone names no server of its own), Name = --name
+#     and Description = a plain line with --host's page (each only if missing or still oss-server's bundled
+#     placeholder). The directory password stays unset (oss-server's default). --directory off: the `directory`
+#     line is commented out, so the zone drops off the lists ([Directory] kept). Without --directory nothing of
+#     this changes. Checked on a copy in the preflight like the voice step.
 #  3. the page (on an open zone its config.json blurb says how to log in; on the central biller the blurb, "logins":
 #     "site" and links.register / links.forgot to the site's sign-up, back to /play/, and forgotten-password pages),
 #     the gateway files (a new venv only when requirements.txt changed)
@@ -123,7 +131,7 @@ set -Eeuo pipefail
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 [ $# -ge 1 ] || usage
 STAGE=$(cd "$1" && pwd); shift
-HOST="" NAME="Wormhole" PRINT=0 OPEN=0 CB_SITE=""
+HOST="" NAME="Wormhole" PRINT=0 OPEN=0 CB_SITE="" DIRECTORY=""
 VISUALS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -133,6 +141,7 @@ while [ $# -gt 0 ]; do
     --print-config) PRINT=1; shift ;;
     --open) OPEN=1; shift ;;
     --central-biller) [ $# -ge 2 ] || usage; CB_SITE=$2; shift 2 ;;
+    --directory) [ $# -ge 2 ] || usage; DIRECTORY=$2; shift 2 ;;
     *) echo "unknown option $1" >&2; usage ;;
   esac
 done
@@ -142,6 +151,7 @@ step() { echo; echo "== $*"; }
 [[ $HOST =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "--host '$HOST' is not a plain host name"
 [ -z "$CB_SITE" ] || [[ $CB_SITE =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || die "--central-biller '$CB_SITE' is not a plain host name"
 [ "$OPEN" = 0 ] || [ -z "$CB_SITE" ] || die "--open and --central-biller: a zone on the central biller is not open (its logins are the site's)"
+case "$DIRECTORY" in ""|on|off) ;; *) die "--directory '$DIRECTORY': on or off" ;; esac
 
 # Only a guarded deploy may install (it holds the deploy lock: deploy/live-guard.sh).
 DEPLOY_LOCK_FILE=${DEPLOY_LOCK_FILE:-/var/lock/foundation-deploy.lock}
@@ -492,6 +502,107 @@ with open(os.path.join(out, "global.conf"), "w", encoding="latin-1", newline="")
 with open(os.path.join(out, "modules.conf"), "w", encoding="latin-1", newline="") as f:
     f.write(m)
 print("voice: " + ("added " + ", ".join(done) if done else "already on (nothing changed)"))
+PY
+}
+# The zone directory (oss-server's `directory` module): --directory on lists the zone, off unlists it; see the header.
+# The directories the Dare site's zone list reads (src/Dare.Arenas/ZoneList.cs), on the zones' registration port.
+DIRECTORY_SERVERS="sscentral.trenchwars.org sscentral.sscuservers.net directory.poid.be subspace.gamespec.org"
+DIRECTORY_DESCRIPTION="An open zone running SubSpace Foundation Server. Play in a browser at https://$HOST/play/"
+# directory_conf <zone conf dir> <out dir> <on|off>: writes global.conf and modules.conf with the zone listed (on) or
+# unlisted (off) into <out dir> (each other line kept as it was) and says what it changed. Exit 3: refused (no
+# modules.conf or global.conf, a name or description too long for the directories); the reason is on stderr.
+directory_conf() {
+  python3 - "$1" "$2" "$3" "$NAME" "$DIRECTORY_DESCRIPTION" "$DIRECTORY_SERVERS" <<'PY'
+import os, re, sys
+src, out, mode, name, desc, servers = sys.argv[1:7]
+servers = servers.split()
+# oss-server's bundled [Directory] placeholders, replaced; any other value is the zone's own and kept
+BUNDLED = {"name": "Open SubSpace test zone",
+           "description": "An oss-server zone running its bundled default configuration."}
+def refuse(msg):
+    print(msg, file=sys.stderr); sys.exit(3)
+def read(name_):
+    path = os.path.join(src, name_)
+    if not os.path.isfile(path):
+        refuse(f"the zone has no conf/{name_}")
+    with open(path, encoding="latin-1", newline="") as f:
+        return f.read()
+# the directories keep 32 bytes of the name (with its NUL) and 386 of the description
+if not 0 < len(name.encode("latin-1", "replace")) <= 31:
+    refuse(f"--name '{name}' does not fit a directory listing (1-31 bytes)")
+if len(desc.encode("latin-1", "replace")) > 385:
+    refuse("the zone's description does not fit a directory listing (at most 385 bytes)")
+g = read("global.conf").split("\n")
+m = read("modules.conf").split("\n")
+done = []
+MOD = re.compile(r"^\s*directory\s*$")
+OFF = re.compile(r"^\s*;+\s*directory\s*(;.*)?$")
+TAG = ";; remote-install-test-zone.sh --directory"
+if mode == "on":
+    if not any(MOD.match(l) for l in m):
+        at = next((i for i, l in enumerate(m) if OFF.match(l)), None)
+        if at is not None:
+            m[at] = "directory"
+        else:
+            while m and m[-1] == "":
+                m.pop()
+            m += ["", f"{TAG} on: the zone on the public zone lists ([Directory] in global.conf)", "directory", ""]
+        done.append("directory in modules.conf")
+    start = end = None
+    sec = None
+    found = {}
+    for i, line in enumerate(g):
+        t = line.strip()
+        mm = re.match(r"^\[\s*([^\]]*?)\s*\]", t)
+        if mm:
+            if sec == "directory" and end is None:
+                end = i
+            sec = mm.group(1).strip().lower()
+            if sec == "directory" and start is None:
+                start = i
+            continue
+        if sec == "directory" and start is not None and end is None and t and t[0] not in ";#":
+            k, _, v = t.partition("=")
+            found.setdefault(k.strip().lower(), (i, v.strip()))
+    if start is not None and end is None:
+        end = len(g)
+    want = {"name": name, "description": desc}
+    add = []
+    for key, value in want.items():
+        have = found.get(key)
+        if have is None:
+            add.append(f"{key.title()} = {value}")
+            done.append(f"[Directory] {key.title()}")
+        elif have[1] == BUNDLED[key] and value != have[1]:
+            g[have[0]] = f"{key.title()} = {value}"
+            done.append(f"[Directory] {key.title()} (was oss-server's placeholder)")
+    if not any(re.fullmatch(r"server[1-9]", k) for k in found):
+        add += [f"Server{n} = {h}" for n, h in enumerate(servers, 1)]
+        done.append("[Directory] Server1-%d" % len(servers))
+    if add:
+        if start is None:
+            while g and g[-1] == "":
+                g.pop()
+            g += ["", "[ Directory ]", f"{TAG} on: the public zone lists"] + add + [""]
+        else:
+            at = end
+            while at > start + 1 and g[at - 1].strip() == "":
+                at -= 1
+            g[at:at] = [f"{TAG} on: the public zone lists"] + add
+elif mode == "off":
+    for i, l in enumerate(m):
+        if MOD.match(l):
+            m[i] = f"; directory  {TAG} off: not on the zone lists"
+            done.append("directory commented out in modules.conf")
+else:
+    refuse(f"--directory {mode}: on or off")
+os.makedirs(out, exist_ok=True)
+with open(os.path.join(out, "global.conf"), "w", encoding="latin-1", newline="") as f:
+    f.write("\n".join(g))
+with open(os.path.join(out, "modules.conf"), "w", encoding="latin-1", newline="") as f:
+    f.write("\n".join(m))
+what = "listed" if mode == "on" else "unlisted"
+print(f"directory ({what}): " + (", ".join(done) if done else "already so (nothing changed)"))
 PY
 }
 # The shop, the hill and the bots (oss-server's items, hill and bots modules): see 2. in the header. FEATURES says
@@ -856,6 +967,12 @@ if [ "$PRINT" = 1 ]; then
   else
     echo "---- zone conf: no $VOICE_PACK staged; the voice settings are left alone"
   fi
+  case "$DIRECTORY" in
+    on) echo "---- zone conf: listed on the zone directories: \`directory\` in modules.conf; [Directory] Server1-4 = $DIRECTORY_SERVERS"
+        echo "     (unless the zone names its own), Name = $NAME, Description = $DIRECTORY_DESCRIPTION (where missing or oss-server's placeholder)" ;;
+    off) echo "---- zone conf: unlisted: \`directory\` commented out in modules.conf ([Directory] kept)" ;;
+    *) echo "---- zone conf: no --directory; the zone's directory settings are left alone" ;;
+  esac
   if [ ${#FEATURES[@]} -gt 0 ]; then
     echo "---- zone conf: turned on where missing (every other line kept): ${FEATURES[*]}"
     if has_feature items; then echo "     items: the shop, in modules.conf; [Items] with the bundled sample catalogue (conf/items.conf); attached in the public arenas"; fi
@@ -1114,6 +1231,18 @@ if [ "$VOICE" = 1 ] && [ "$FIRST" = 0 ]; then
   echo "$(cat "$VOICE_TRY/said") (checked on a copy; applied in step 2)"
   rm -rf "$VOICE_TRY"
 fi
+if [ "$DIRECTORY" = on ] && ! bundled_knows directory; then
+  die "--directory on, but this oss-server has no directory module (zone/conf/modules.conf); nothing was changed"
+fi
+if [ -n "$DIRECTORY" ] && [ "$FIRST" = 0 ]; then
+  DIR_TRY=$(mktemp -d)
+  mkdir -p "$DIR_TRY/conf"
+  for f in global.conf modules.conf; do if [ -f "$VARLIB/zone/conf/$f" ]; then cp -a "$VARLIB/zone/conf/$f" "$DIR_TRY/conf/"; fi; done
+  rc=0; directory_conf "$DIR_TRY/conf" "$DIR_TRY/out" "$DIRECTORY" > "$DIR_TRY/said" || rc=$?
+  [ "$rc" = 0 ] || { rm -rf "$DIR_TRY"; die "directory: refused (see above); nothing was changed"; }
+  echo "$(cat "$DIR_TRY/said") (checked on a copy; applied in step 2)"
+  rm -rf "$DIR_TRY"
+fi
 [ -z "$FEATURE_ERR" ] || die "$FEATURE_ERR; nothing was changed"
 if has_feature bots && [ ! -x "$STAGE/bin/oss-bot" ]; then
   die "$BOTS_PACK is staged, but $STAGE/bin/oss-bot (the bot program) is missing or not executable; nothing was changed"
@@ -1263,6 +1392,15 @@ if [ "$VOICE" = 1 ]; then
     cmp -s "$voice_out/$f" "$VARLIB/zone/conf/$f" || cat "$voice_out/$f" > "$VARLIB/zone/conf/$f"
   done
   rm -rf "$voice_out"
+fi
+if [ -n "$DIRECTORY" ]; then
+  # the same edit the preflight checked on a copy (on a first install, on the zone prepare-zone.sh just wrote)
+  dir_out=$(mktemp -d)
+  directory_conf "$VARLIB/zone/conf" "$dir_out" "$DIRECTORY"
+  for f in global.conf modules.conf; do
+    cmp -s "$dir_out/$f" "$VARLIB/zone/conf/$f" || cat "$dir_out/$f" > "$VARLIB/zone/conf/$f"
+  done
+  rm -rf "$dir_out"
 fi
 if [ ${#FEATURES[@]} -gt 0 ]; then
   # the same edit the preflight checked on a copy (on a first install, on the zone prepare-zone.sh just wrote)
