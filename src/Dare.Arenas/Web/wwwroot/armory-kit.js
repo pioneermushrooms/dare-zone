@@ -1515,6 +1515,28 @@ window.ArmoryKit = (() => {
    * { signal, done() }: pass `signal` to fetch; Cancel aborts it (the fetch rejects with AbortError)
    * and closes the popup. Cancel stops waiting; a drawing already paid for isn't refunded.
    */
+  // ---- ship generators: Random and Prompt (PixelLab), and 3D (Tripo, a test) for the accounts the zone
+  // allows when the ship service can make them (the shipyard list's `tripo`) ----
+  function shipGenerators(yard) {
+    return [
+      { value: "random", text: "Random", title: "Made for you" },
+      { value: "prompt", text: "Prompt", title: "Describe it and it's painted for you" },
+      ...(yard?.tripo === true
+        ? [{ value: "tripo", text: "3D (Tripo, test)", title: "Describe it: it's modelled in 3D, then drawn (2–4 min; each new one is paid)" }]
+        : []),
+    ];
+  }
+  /**
+   * What a Tripo answer (`ok`: the HTTP status was 2xx) asks for next: { sheet, batch } when it's made;
+   * { wait: token } while it's still being made (ask again with the token, free); else { error, retry },
+   * `retry` the token when asking again is free and may work (the model is kept), or null.
+   */
+  function tripoNext(ok, body) {
+    if (ok && body?.ok !== false && typeof body?.sheet === "string") return { sheet: body.sheet, batch: body.batch ?? null };
+    if (ok && body?.ok !== false && body?.pending === true && typeof body.batch === "string") return { wait: body.batch };
+    return { error: body?.message || "The 3D ship didn't come out.", retry: !ok && typeof body?.batch === "string" ? body.batch : null };
+  }
+
   function busy(title, hint = "") {
     const ctl = new AbortController(), started = Date.now();
     const time = el("span", { class: "akbusytime" });
@@ -2008,5 +2030,5 @@ dialog.akdraftask::backdrop { background:#000a; }
     box.hidden = false;
   }
 
-  return { busy, aborted, guardDraft, guideChoice, guidedBy, publishKept, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
+  return { shipGenerators, tripoNext, busy, aborted, guardDraft, guideChoice, guidedBy, publishKept, frontChoice, rebaseShip, TYPES, CELLS, CELLMAPS, hasTypes, hasCells, editCells, editTypes, picked, lookChoice, takesLook, types, sprite, zoom, card, detail, detailKey, closeDetail, preview, promptBox, downloadButton, watch, flies: (kind) => FLIES.has(kind), keyBlack, load, turnChoice };
 })();

@@ -43,6 +43,8 @@ jobs:
         run: bash deploy/test-live-guard.sh
       - name: Zone config tests (apply-local)
         run: bash deploy/test-apply-local.sh
+      - name: Ship service deploy tests (keys, 3D ship list; fake ssh)
+        run: bash deploy/test-deploy-ships.sh
       - name: Test zone deploy tests
         run: bash deploy/test-test-zone.sh
       - name: Hub deploy tests (Ubuntu's Caddy, the version the server runs)

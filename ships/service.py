@@ -24,7 +24,14 @@ read from this process's environment (PIXEL_LAB_API_KEY), so it never leaves the
                     {"kind", "mode": "prompt", "prompt": "...", "template": ...}   drawn from a description
                     {"kind", "mode": "prompt", "batch": "<token>", "template": ...}  Try again: unlike those shown
       -> 200 {"ok": true, "sheet": <base64, the template's size and layout>, "batch"?, "ready"?}
-    GET  /health    -> 200 {"ok": true, "prompt": <whether a PixelLab key is set>}
+    Tripo (a test option, tripo_ship.py): a 3D model rendered into the sheet by Blender
+    POST /generate  {"mode": "prompt", "engine": "tripo", "prompt": "..."}   a new model (paid)
+                    {"mode": "prompt", "engine": "tripo", "batch": "<token>"} that one: still being made,
+                                                                             made, or made again (free)
+      -> 200 {"ok": true, "sheet", "batch", "engine": "tripo"} or {"ok": true, "pending": true, "batch"}
+      -> 4xx/5xx {"ok": false, "message", "batch"?: <asking again with it is free and may work>}
+    GET  /health    -> 200 {"ok": true, "prompt": <whether a PixelLab key is set>,
+                            "tripo": <whether Tripo ships can be made: a key and Blender>}
 
 Run: python3 service.py [--port 8089]
 """
@@ -42,6 +49,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import graphics
 import palettes
+import tripo_ship
 from foundation_ships import designer, shipgen
 
 MAX_BODY = 3 * 1024 * 1024  # a sheet, a reference and an uploaded picture, base64
@@ -60,9 +68,10 @@ _next_paid = 0.0
 
 
 class Refused(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, batch: str | None = None):
         super().__init__(message)
         self.status = status
+        self.batch = batch  # asking again with it is free and may work (Tripo)
 
 
 def _b64(data: bytes | None) -> str | None:
@@ -169,12 +178,51 @@ def _snap_ship(files: dict, palette) -> dict:
     return out
 
 
+_tripo = tripo_ship.Maker()
+
+
+def _prompt_text(body: dict) -> str:
+    """The description, checked; empty when none was sent."""
+    prompt = body.get("prompt")
+    prompt = prompt.strip() if isinstance(prompt, str) else ""
+    if len(prompt) > MAX_PROMPT:
+        raise Refused(400, f"Keep the description under {MAX_PROMPT + 1} characters.")
+    if any(ord(ch) < 32 and ch not in "\t\n" for ch in prompt):
+        raise Refused(400, "Use plain text in the description.")
+    return prompt
+
+
+def _tripo_ship(body: dict) -> dict:
+    """A Tripo ship (tripo_ship.py): a new paid model for a prompt, or the one under "batch"."""
+    try:
+        batch = body.get("batch")
+        if isinstance(batch, str) and batch:
+            job = _tripo.again(batch)
+        else:
+            prompt = _prompt_text(body)
+            if not prompt:
+                raise Refused(400, "Describe the ship you want.")
+            job = _tripo.start(prompt)
+        reply = _tripo.answer(job)
+    except tripo_ship.Refused as exc:
+        raise Refused(exc.status, str(exc), exc.token) from exc
+    if "sheet" in reply:
+        reply = {**reply, "sheet": _b64(reply["sheet"])}
+    return reply
+
+
 def generate(body: dict) -> dict:
     """One ship, as the files the browser needs. Raises Refused with a message for the pilot.
 
     "batch" (from an earlier answer) continues that run of tries: a ship unlike the ones shown.
     """
     global _next_paid
+    if body.get("engine") == "tripo":
+        if body.get("mode") != "prompt":
+            raise Refused(400, "3D ships are drawn from a description.")
+        return _tripo_ship(body)
+    if body.get("engine") not in (None, "pixellab"):
+        raise Refused(400, "Unknown ship generator.")
     mode = body.get("mode")
     if mode not in ("random", "prompt"):
         raise Refused(400, "Choose Random or Prompt.")
@@ -196,16 +244,11 @@ def generate(body: dict) -> dict:
         tries = designer.Tries(pool=_pool)
         return _next(tries, _keep(tries))
 
-    prompt = body.get("prompt")
-    prompt = prompt.strip() if isinstance(prompt, str) else ""
+    prompt = _prompt_text(body)
     creative = body.get("creative") is True
     if creative and not prompt:
         raise Refused(400, "Describe the subject to draw.")
     prompt = prompt or DEFAULT_PROMPT
-    if len(prompt) > MAX_PROMPT:
-        raise Refused(400, f"Keep the description under {MAX_PROMPT + 1} characters.")
-    if any(ord(ch) < 32 and ch not in "\t\n" for ch in prompt):
-        raise Refused(400, "Use plain text in the description.")
     if not _has_key():
         raise Refused(503, "Prompted ships are not set up on this server yet. Try Random.")
     guide = _guide(body, "ship")
@@ -469,7 +512,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
-            self._reply(200, {"ok": True, "prompt": bool(os.environ.get("PIXEL_LAB_API_KEY", "").strip())})
+            self._reply(200, {"ok": True, "prompt": bool(os.environ.get("PIXEL_LAB_API_KEY", "").strip()),
+                              "tripo": tripo_ship.ready()})
         else:
             self._reply(404, {"ok": False, "message": "Not found."})
 
@@ -499,10 +543,13 @@ class Handler(BaseHTTPRequestHandler):
             status = 200
         except Refused as exc:
             payload, status = {"ok": False, "message": str(exc)}, exc.status
+            if exc.batch:
+                payload["batch"] = exc.batch
         except Exception:
             log.exception("ship %s failed", self.path)
             payload, status = {"ok": False, "message": "Ship generation failed. Try again."}, 500
-        log.info("%s %s -> %d in %.1fs", self.path, body.get("mode", ""), status, time.monotonic() - started)
+        mode = body.get("mode", "") if body.get("engine") != "tripo" else "tripo"
+        log.info("%s %s -> %d in %.1fs", self.path, mode, status, time.monotonic() - started)
         self._reply(status, payload)
 
     def log_message(self, *args) -> None:  # requests are logged above, without bodies

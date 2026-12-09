@@ -13,6 +13,30 @@ public sealed partial class ArenaOwnership
     internal readonly RateLimiter ShipPromptPerAccount = new(10, TimeSpan.FromHours(1), Clock);
     internal readonly RateLimiter ShipRandomPerAccount = new(120, TimeSpan.FromHours(1), Clock);
     internal readonly RateLimiter ShipPromptPerIp = new(24, TimeSpan.FromHours(1), Clock);
+    // Tripo (3D) ships are a test: only the accounts in conf/dare-tripo.conf [Tripo] Accounts, a few
+    // new (paid) models an hour each; the ship service makes one at a time, under a daily cap.
+    internal readonly RateLimiter ShipTripoPerAccount = new(TripoShips.PerAccountPerHour, TimeSpan.FromHours(1), Clock);
+
+    private sealed record TripoList(DateTime Stamp, IReadOnlySet<long> Ids);
+    private TripoList _tripoList = new(DateTime.MinValue, new HashSet<long>());
+
+    /// <summary>Whether this account may ask for Tripo ships. The list is read again when the file changes.</summary>
+    internal bool TripoAllowed(long accountId)
+    {
+        try
+        {
+            var path = TripoShips.ListPath;
+            var stamp = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+            var list = _tripoList;
+            if (stamp != list.Stamp)
+                _tripoList = list = new(stamp, stamp == DateTime.MinValue ? new HashSet<long>() : TripoShips.AllowedIn(File.ReadAllText(path)));
+            return list.Ids.Contains(accountId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -28,6 +52,26 @@ internal sealed partial class WebServer
     // PixelLab's queue takes 1.5-4.5 minutes for a fresh batch (the ship service gives up at 7).
     private static readonly HttpClient ShipService = new() { Timeout = TimeSpan.FromSeconds(450) };
 
+    // Whether the ship service can make Tripo ships (a key and Blender), asked at most once a minute.
+    private static readonly HttpClient ShipHealth = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private static (DateTimeOffset At, bool Ready) _tripoHealth = (DateTimeOffset.MinValue, false);
+
+    private static async Task<bool> TripoReadyAsync()
+    {
+        var known = _tripoHealth;
+        if (DateTimeOffset.UtcNow - known.At < TimeSpan.FromMinutes(1)) return known.Ready;
+        var ready = false;
+        try
+        {
+            using var res = await ShipHealth.GetAsync(ShipServiceUrl + "/health").ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
+            ready = res.IsSuccessStatusCode && doc.RootElement.TryGetProperty("tripo", out var t) && t.ValueKind == JsonValueKind.True;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { }
+        _tripoHealth = (DateTimeOffset.UtcNow, ready);
+        return ready;
+    }
+
     /// <summary>The ship service's base URL: DARE_SHIPS_URL, else the loopback default.</summary>
     private static readonly string ShipServiceUrl =
         (Environment.GetEnvironmentVariable("DARE_SHIPS_URL") is { Length: > 0 } u ? u : "http://127.0.0.1:8089").TrimEnd('/');
@@ -36,7 +80,7 @@ internal sealed partial class WebServer
     {
         var method = req.HttpMethod;
         if (api == "/shipyard")
-            return method == "GET" ? ShipyardList(req) : MethodNotAllowed();
+            return method == "GET" ? await ShipyardListAsync(req).ConfigureAwait(false) : MethodNotAllowed();
         if (api == "/shipyard/sheet")
             return method == "GET" ? ShipyardSheet(req) : MethodNotAllowed();
         if (method != "POST") return MethodNotAllowed();
@@ -56,9 +100,11 @@ internal sealed partial class WebServer
         };
     }
 
-    private Reply ShipyardList(HttpListenerRequest req)
+    private async Task<Reply> ShipyardListAsync(HttpListenerRequest req)
     {
         if (CurrentAccount(req) is not { } cur) return NotSignedInReply();
+        // Generate offers Tripo (3D) ships only to the accounts allowed, and only when the service can make them.
+        var tripo = _m.TripoAllowed(cur.Account.Id) && await TripoReadyAsync().ConfigureAwait(false);
         var (ships, slots) = _m.Accounts.Shipyard(cur.Account.Id);
         var places = _m.Accounts.SetPlaces(cur.Account.Id, ships: true);
         return JsonReply(200, new
@@ -72,6 +118,7 @@ internal sealed partial class WebServer
             }),
             slots,
             max = AccountStore.MaxShipyardShips,
+            tripo,
         });
     }
 
@@ -127,6 +174,19 @@ internal sealed partial class WebServer
             {
                 ["mode"] = "prompt", ["prompt"] = prompt, ["creative"] = Str(body, "creative") == "true", ["variation"] = Str(body, "variation") == "true",
             });
+        }
+        else if (mode == "tripo")
+        {
+            // TripoShips.Gate: the list, the description, and which limits a request takes.
+            var ip = ClientIp(req);
+            var gate = TripoShips.Gate(_m.TripoAllowed(accountId), Str(body, "prompt"), Str(body, "batch"),
+                takeTripo: () => _m.ShipTripoPerAccount.TryTake("ship:tripo:" + accountId),
+                takeIp: () => _m.ShipPromptPerIp.TryTake("ship:prompt:ip:" + ip),
+                takeAgain: () => _m.ShipRandomPerAccount.TryTake("ship:random:" + accountId));
+            if (!gate.Go) return Bad(gate.Message ?? TooMany, gate.Status);
+            request = gate.Batch is { } job
+                ? new { mode = "prompt", engine = "tripo", batch = job }
+                : (object)new { mode = "prompt", engine = "tripo", prompt = gate.Prompt };
         }
         else
         {
