@@ -32,11 +32,11 @@ set -euo pipefail
 HOST=${DEPLOY_HOST:-root@5.161.238.245}
 SSH=${SSH:-ssh}
 ZONE_CONF=${ZONE_CONF:-/opt/subspace/zone/conf}
-# Blender for 3D ships: the official Linux build, pinned. Take the SHA-256 from the release's
-# blender-<version>.sha256 at https://download.blender.org/release/ (the linux-x64 line); until it is
-# filled in, --with-blender refuses to install anything.
+# Blender for 3D ships: the official Linux build, pinned. The SHA-256 is the linux-x64 line of the
+# release's published blender-<version>.sha256 (https://download.blender.org/release/); change both
+# together. Without a pin, --with-blender refuses to install anything.
 BLENDER_VERSION=5.3.0
-BLENDER_SHA256=""
+BLENDER_SHA256="dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05"  # blender-5.3.0-linux-x64.tar.xz
 cd "$(dirname "$0")/.."
 # shellcheck source=deploy/ships-env.sh
 . deploy/ships-env.sh
