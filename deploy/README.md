@@ -208,12 +208,13 @@ added; every other line stays:
   settings at its end. Offering either pack from an oss-server without the module is refused.
 - **rewards** (money and experience for playing, paid into the shop's wallet), wherever `items` is
   turned on and the oss-server bundles `rewards`: `rewards` in `modules.conf` after `items`, attached in
-  the same `arena.conf` as `items` (`(public)` if the zone has one, else `(default)`, which `scf` and the
-  race arena include too), and a `[Rewards]` there: kill 50 money and 5 exp, flag pickup 20 money, flag
+  every arena as below, and a `[Rewards]` in `(default)` (which `scf` and the race arena include), in
+  `(public)` if the zone has one, and in every arena.conf that includes no `(default)` (the module reads
+  the amounts per arena, 0 where unset): kill 50 money and 5 exp, flag pickup 20 money, flag
   win 500 money and 50 exp, goal 100 money, goal team 25 money, and 10 money every 60 seconds online
   (`KillMoney`, `KillExp`, `FlagPickupMoney`, `FlagWinMoney`, `FlagWinExp`, `GoalMoney`, `GoalTeamMoney`,
   `OnlineMoney`, `OnlineInterval`; `MinPlayers` stays at the module's default). An arena.conf with a
-  `[Rewards]` setting of its own is kept. The staff wallet commands (`?give`, `?giveexp`, `?setmoney`,
+  `[Rewards]` setting of its own is kept, and so is a capability line staff commented out (`; cmd_give`). The staff wallet commands (`?give`, `?giveexp`, `?setmoney`,
   `?showmoney`): `cmd_showmoney` and `privcmd_showmoney` for mod, the rest (and their `privcmd_` forms)
   for smod, only where missing. They also need the staff member in `staff.conf`'s `[(global)]`, which
   the deploy never writes. The **Shop pack** (`shop`, `example.shop`, in the default `TEST_ZONE_PACKS`)
@@ -225,15 +226,21 @@ rollback puts them back (and removes a catalogue the deploy added).
 
 **The shop in every arena:** `items` and `rewards` are attached in `(default)` (which `scf` and the race
 arena include), in `(public)` if the zone has one, and in every other arena.conf of the zone that sets its own
-`AttachModules` (which hides `(default)`'s). The shop's commands are arena commands and need `cmd_<name>`
+`AttachModules` (which hides `(default)`'s). An arena of the zone's own that attaches `buy` (points for
+prizes, which also answers `?buy`) keeps it and gets no shop; `buy` in `(public)`, or `(default)` without
+one, is refused as before. The shop's commands are arena commands and need `cmd_<name>`
 in the player's group; without either, the zone ignores `?money` without a word. A zone prepared before
 oss-server had the items module keeps a `groupdef.dir/default` without `cmd_shop`, `cmd_money` and the
 rest, so the deploy adds those the bundled `groupdef.dir/default` has (`cmd_use` too, once oss-server has
-it), only where missing. After the restart a probe player, `DeployCheck` (its password is kept in
-`deploy-check.pw` in the zone's folder, readable by root only), logs in with oss-bot and sends `?money` in the public
-arena and each installed arena. The output says `shop check (<arena>): ?money answered: ...`, or
-`SHOP CHECK FAILED` with the commands to look on the server. It rolls nothing back, and it proves nothing
-when the probe cannot log in (the central biller knows no `DeployCheck`).
+it), only where missing. After the restart the deploy checks the installed config: every arena's
+effective `AttachModules` has `items` and `rewards`, and `groupdef.dir/default` has the shop's commands
+(`shop config: ...`, or `SHOP CONFIG INCOMPLETE` naming what is missing). On an open zone only, a probe
+player, `DeployCheck`, also logs in with oss-bot and sends `?money` in the public arena and each installed
+arena (`shop check (<arena>): ?money answered: ...`). Its account and empty wallet stay in the zone and are
+reused by the next deploy; its password is in `deploy-check.pw` in the zone's folder, readable by root only.
+On a zone with other logins (the central biller, a zone password) a new name can't log in, so the probe is
+not run, and the output says so. A failure prints `SHOP CHECK FAILED` with the commands to look on the
+server, and rolls nothing back.
 
 **The wallets:** a new oss-server may migrate the persist database (`data/oss.db` in the zone, or
 `[Persist] Database`), where `items` keeps money and experience, as it starts. So on a kept zone the

@@ -826,6 +826,25 @@ check "the database put back as it was, and the settings" '[ "$(cat "$DB")" = "w
 printf '\n[ Rewards ]\nKillMoney = 1\n' >> "$DEFA"
 expect ok "kept .*the arena's own \[Rewards\] in arenas/(default)/arena.conf" "an arena with its own [Rewards]" -- "${DTP[@]}" --by t17
 check "keeps it as it was" 'grep -qx "KillMoney = 1" "$DEFA" && ! grep -qx "KillMoney = 50" "$DEFA" && [ "$(grep -c "Rewards \]" "$DEFA")" = 1 ]'
+check "the deploy checks the installed config: every arena has items and rewards, the group the shop's commands" 'grep -q "^shop config: items and rewards attached in (default), duel, scf" <<<"$LAST_OUT" && grep -q "^shop config: groupdef.dir/default has cmd_buy cmd_sell cmd_shop cmd_money cmd_iteminfo cmd_shipitems cmd_use$" <<<"$LAST_OUT" && ! grep -q "SHOP CONFIG INCOMPLETE" <<<"$LAST_OUT"'
+# a zone that isn't open: a new name can't log in, so no probe; the config check still runs
+cp "$ZC/passwd.conf" "$H/pw.open"; grep -vx "RegisterUnknown = yes" "$H/pw.open" > "$ZC/passwd.conf" || true
+expect ok "shop check (?money as a player): not run: logins are the zone password, so a new name can't log in" "a zone that isn't open" -- "${DTP[@]}" --by t18
+cp "$H/pw.open" "$ZC/passwd.conf"
+check "no probe ran; the config check did" '! grep -q "shop check (public arena)" <<<"$LAST_OUT" && grep -q "^shop config: items and rewards attached in" <<<"$LAST_OUT" && ! grep -q "SHOP CHECK FAILED" <<<"$LAST_OUT"'
+# a zone with a (public) arena, and an arena that includes no (default): the amounts go in each of them too
+PUB="$SRV/varlib/zone/arenas/(public)/arena.conf" SOLO="$SRV/varlib/zone/arenas/solo/arena.conf"
+mkdir -p "${PUB%/*}" "${SOLO%/*}"
+printf '#include arenas/(default)/arena.conf\n\n[ Misc ]\nX = 1\n' > "$PUB"
+printf '[ General ]\nMap = solo.lvl\n' > "$SOLO"
+expect ok "\[Rewards\] in arenas/(public)/arena.conf, \[Rewards\] in arenas/solo/arena.conf" "a zone with (public), and an arena without (default)" -- "${DTP[@]}" --by t19
+check "Wormhole's amounts in (public) and in solo; (default)'s own [Rewards] kept" '[ "$(grep -cxE "KillMoney = 50|KillExp = 5|FlagPickupMoney = 20|FlagWinMoney = 500|FlagWinExp = 50|GoalMoney = 100|GoalTeamMoney = 25|OnlineMoney = 10|OnlineInterval = 60" "$PUB")" = 9 ] && [ "$(grep -cxE "KillMoney = 50|KillExp = 5|FlagPickupMoney = 20|FlagWinMoney = 500|FlagWinExp = 50|GoalMoney = 100|GoalTeamMoney = 25|OnlineMoney = 10|OnlineInterval = 60" "$SOLO")" = 9 ] && grep -qx "KillMoney = 1" "$DEFA"'
+check "solo gets items and rewards attached; (public) keeps (default)'s modules (no AttachModules of its own)" 'grep -qx "AttachModules = items rewards" "$SOLO" && ! grep -q AttachModules "$PUB" && grep -q "^shop config: items and rewards attached in (default), (public), duel, scf, solo" <<<"$LAST_OUT"'
+# a capability staff commented out stays off
+perl -pi -e 's/^cmd_give$/; cmd_give/' "$SMOD"
+expect ok "cmd_give commented out in conf/groupdef.dir/smod (left off)" "smod with cmd_give commented out" -- "${DTP[@]}" --by t20
+check "it is not added again" '! grep -qx cmd_give "$SMOD" && [ "$(grep -cx "; cmd_give" "$SMOD")" = 1 ]'
+rm -rf "${PUB%/*}" "${SOLO%/*}"
 
 echo "## arenas: deploy/test-zone/arenas and TEST_ZONE_EXTRA_ARENAS"
 # a dummy arena only: never a real map. The extra folder is a git repo of its own, as a private one would be.

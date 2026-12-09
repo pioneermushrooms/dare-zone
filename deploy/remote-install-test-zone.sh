@@ -601,12 +601,16 @@ def include(l):
     return re.match(r"^#include\s+conf/items\.conf\s*$", l.strip()) is not None
 def caps(rel, names, why):
     g = load(rel)
-    missing = [n for n in names if not any(l.strip() == n for l in g)]
+    # a line commented out (`; cmd_give`) is the zone's choice to leave that capability off: it is not added again
+    off = [n for n in names if not any(l.strip() == n for l in g) and any(re.match(rf"^[;#]+\s*{re.escape(n)}\s*$", l.strip()) for l in g)]
+    missing = [n for n in names if not any(l.strip() == n for l in g) and n not in off]
     if missing:
         append(g, [f"; {why} (remote-install-test-zone.sh)"] + missing)
         done.append(f"{' '.join(missing)} in {rel}")
-    else:
-        kept.append(f"{' '.join(names)} in {rel}")
+    elif len(off) < len(names):
+        kept.append(f"{' '.join(n for n in names if n not in off)} in {rel}")
+    if off:
+        kept.append(f"{' '.join(off)} commented out in {rel} (left off)")
 ITEM_CAPS = ["cmd_buy", "cmd_sell", "cmd_shop", "cmd_money", "cmd_iteminfo", "cmd_shipitems", "cmd_use"]
 def own_attach(rel):
     """The arena.conf's own AttachModules line (index, value), in its last [Modules] that sets one, or None."""
@@ -628,6 +632,17 @@ def serving_arenas():
         if name != "(default)" and os.path.isfile(os.path.join(src, rel)) and (own_attach(rel) or not includes_default(rel)):
             out.append(rel)
     return out
+def reward_arenas():
+    """The arena.confs [Rewards] goes in: (default); (public) if the zone has one; every other that includes no (default)."""
+    out = ["arenas/(default)/arena.conf"]
+    adir = os.path.join(src, "arenas")
+    for name in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
+        rel = f"arenas/{name}/arena.conf"
+        if name != "(default)" and os.path.isfile(os.path.join(src, rel)) and (name == "(public)" or not includes_default(rel)):
+            out.append(rel)
+    return out
+# the arena the buy refusal has always covered: (public) if the zone has one, else (default)
+PRIMARY = "arenas/(public)/arena.conf" if os.path.isfile(os.path.join(src, "arenas/(public)/arena.conf")) else "arenas/(default)/arena.conf"
 def attach(rel, mod, why):
     a = load(rel)
     own = own_attach(rel)
@@ -635,7 +650,11 @@ def attach(rel, mod, why):
         i, v = own
         mods = (v or "").split()
         if mod == "items" and "buy" in mods:
-            refuse(f"{rel} attaches buy, which also answers ?buy: take it out of AttachModules there first")
+            if rel == PRIMARY:
+                refuse(f"{rel} attaches buy, which also answers ?buy: take it out of AttachModules there first")
+            # another arena of the zone's own that runs buy (points for prizes) keeps it, without the shop
+            kept.append(f"no items in {rel}, which attaches buy (both answer ?buy)")
+            return
         if mod in mods:
             kept.append(f"{mod} attached in {rel}")
             return
@@ -743,24 +762,25 @@ if "rewards" in steps:
     module("rewards", "money and experience for kills, flags, goals and time online, into the items wallet ([Rewards] where items is attached); after items")
     for r in serving_arenas():
         attach(r, "rewards", "rewards pays where the shop runs")
-    # the amounts go in (default), which the other arenas include (or (public), if the zone has one of its own)
-    rel = "arenas/(public)/arena.conf" if os.path.isfile(os.path.join(src, "arenas/(public)/arena.conf")) else "arenas/(default)/arena.conf"
-    a = load(rel)
+    # the module reads the amounts per arena (0 if unset): they go in (default), which the other arenas include, in
+    # (public) if the zone has one, and in every arena.conf that includes no (default)
     block = [";; remote-install-test-zone.sh: what playing pays into the items wallet (money, experience). MinPlayers is the",
              ";; module's default; every reward needs that many players in ships."] + [f"{k} = {v}" for k, v in REWARDS]
-    rs = sections(a, "rewards")
-    if any(lines_set(a, s0, e0) for s0, e0 in rs):
-        kept.append(f"the arena's own [Rewards] in {rel}")
-    elif rs:
-        s0, e0 = rs[-1]
-        at = e0
-        while at > s0 + 1 and a[at - 1].strip() == "":
-            at -= 1
-        a[at:at] = block
-        done.append(f"[Rewards] settings in {rel}")
-    else:
-        append(a, ["[ Rewards ]"] + block)
-        done.append(f"[Rewards] in {rel}")
+    for rel in reward_arenas():
+        a = load(rel)
+        rs = sections(a, "rewards")
+        if any(lines_set(a, s0, e0) for s0, e0 in rs):
+            kept.append(f"the arena's own [Rewards] in {rel}")
+        elif rs:
+            s0, e0 = rs[-1]
+            at = e0
+            while at > s0 + 1 and a[at - 1].strip() == "":
+                at -= 1
+            a[at:at] = block
+            done.append(f"[Rewards] settings in {rel}")
+        else:
+            append(a, ["[ Rewards ]"] + block)
+            done.append(f"[Rewards] in {rel}")
     caps("conf/groupdef.dir/mod", ["cmd_showmoney", "privcmd_showmoney"], "rewards: see a player's money, experience and ledger")
     caps("conf/groupdef.dir/smod", ["cmd_give", "privcmd_give", "cmd_giveexp", "privcmd_giveexp", "cmd_setmoney", "privcmd_setmoney"], "rewards: change a player's wallet")
 for rel, lines in files.items():
@@ -1132,7 +1152,7 @@ if [ -n "$CB_SITE" ]; then
   else
     echo "central biller: staff.conf names nobody"
   fi
-  if [ -f "$VARLIB/zone/conf/global.conf" ]; then
+  if [ "$FIRST" = 0 ]; then
     CB_TRY=$(mktemp -d)
     for f in conf/global.conf conf/modules.conf conf/groupdef.dir/sysop conf/groupdef.dir/default; do
       if [ -f "$VARLIB/zone/$f" ]; then mkdir -p "$(dirname "$CB_TRY/zone/$f")"; cp -a "$VARLIB/zone/$f" "$CB_TRY/zone/$f"; fi
@@ -1397,41 +1417,100 @@ elif [ "$FIRST" = 1 ]; then
   echo "the zone password: journalctl -u $UNIT | grep password=  (players log in with any name and it)"
 fi
 
-# ---- the shop answers: a probe player sends ?money in each arena and needs a reply -------------
-# The items commands are arena commands (only where items is attached) and need cmd_money in the player's
-# group; with either missing the zone ignores ?money without a word. So a reply proves both. Not fatal: the
-# zone is up either way; the result is printed, with what to look at.
+# ---- the shop answers -------------------------------------------------------------------------
+# The items commands are arena commands (only where items is attached) and need cmd_<name> in the player's group;
+# with either missing the zone ignores ?money without a word. Checked two ways, neither fatal (the zone is up):
+# the installed config (every arena's effective AttachModules, the default group's capabilities), always; and, on an
+# open zone only, a probe player sending ?money in each arena (on any other zone a new name can't log in).
+shop_config() {
+  python3 - "$VARLIB/zone" "$STAGE/zone" ${FEATURES[@]+"${FEATURES[@]}"} <<'PY'
+import os, re, sys
+zone, bundled = sys.argv[1:3]; steps = sys.argv[3:]
+want = ["items"] + (["rewards"] if "rewards" in steps else [])
+def read(rel):
+    try:
+        return open(os.path.join(zone, rel), encoding="latin-1").read().split("\n")
+    except OSError:
+        return None
+def own_attach(lines):
+    sec, val = None, None
+    for l in lines:
+        t = l.strip()
+        m = re.match(r"^\[\s*([^\]]*?)\s*\]", t)
+        if m:
+            sec = m.group(1).strip().lower(); continue
+        if sec == "modules" and t and t[0] not in ";#":
+            k, _, v = t.partition("=")
+            if k.strip().lower() == "attachmodules":
+                val = v.split(";")[0].split()
+    return val
+inc = lambda lines: any(re.match(r'^#include\s+"?arenas/\(default\)/arena\.conf"?\s*$', l.strip()) for l in lines)
+default = own_attach(read("arenas/(default)/arena.conf") or []) or []
+bad, ok = [], []
+adir = os.path.join(zone, "arenas")
+for name in sorted(os.listdir(adir)) if os.path.isdir(adir) else []:
+    lines = read(f"arenas/{name}/arena.conf")
+    if lines is None:
+        continue
+    mods = own_attach(lines)
+    if mods is None:
+        mods = default if (name == "(default)" or inc(lines)) else []
+    if "buy" in mods and name not in ("(default)", "(public)"):
+        ok.append(f"{name} (runs buy instead)"); continue
+    lack = [m for m in want if m not in mods]
+    (bad if lack else ok).append(f"{name} (no {' '.join(lack)})" if lack else name)
+have = {l.strip() for l in (read("conf/groupdef.dir/default") or [])}
+try:
+    bundled_caps = {l.strip() for l in open(os.path.join(bundled, "conf/groupdef.dir/default"), encoding="latin-1")}
+except OSError:
+    bundled_caps = set()
+need = [c for c in ["cmd_buy", "cmd_sell", "cmd_shop", "cmd_money", "cmd_iteminfo", "cmd_shipitems", "cmd_use"] if c in bundled_caps or c == "cmd_money"]
+off = [c for c in need if c not in have and any(re.match(rf"^[;#]+\s*{c}\s*$", l) for l in have)]
+miss = [c for c in need if c not in have and c not in off]
+print(f"shop config: {' and '.join(want)} attached in {', '.join(ok) or 'no arena'}")
+print(f"shop config: groupdef.dir/default has {' '.join(c for c in need if c in have) or 'none of the shop commands'}"
+      + (f"; commented out there: {' '.join(off)}" if off else ""))
+if bad or miss:
+    print("!!!! SHOP CONFIG INCOMPLETE:" + (f" {', '.join(bad)}" if bad else "") + (f"; groupdef.dir/default lacks {' '.join(miss)}" if miss else ""))
+    sys.exit(1)
+PY
+}
 SHOP_CHECK="not run"
 if has_feature items; then
-  probe=DeployCheck pwfile=$VARLIB/deploy-check.pw
-  if [ ! -s "$pwfile" ]; then (umask 077; od -An -tx1 -N12 /dev/urandom | tr -d ' \n' > "$pwfile"); fi
-  shop_run() {
-    if [ -n "${SHOP_CHECK_CMD:-}" ]; then ARENA="$1" bash -c "$SHOP_CHECK_CMD"; return 0; fi
-    [ -x "$OPT/bin/oss-bot" ] || { echo "no $OPT/bin/oss-bot"; return 0; }
-    local args=(--server "127.0.0.1:$GAME_PORT" --name "$probe" --new-user --no-extensions --chat '?money' --duration 10)
-    if [ -n "$1" ]; then args+=(--arena "$1"); fi
-    OSS_BOT_PASSWORD=$(cat "$pwfile") timeout 60 "$OPT/bin/oss-bot" "${args[@]}" 2>&1 || true
-  }
-  SHOP_CHECK=passed
-  for a in "" ${STAGED_ARENAS[@]+"${STAGED_ARENAS[@]}"}; do
-    out=$(shop_run "$a")
-    said=$(grep -oE "You have [0-9]+[^\"]*|The shop is not available to you right now\." <<<"$out" | head -1 || true)
-    if [ -n "$said" ]; then
-      echo "shop check (${a:-public arena}): ?money answered: $said"
-    else
-      SHOP_CHECK=failed
-      echo "!!!! shop check (${a:-public arena}): no answer to ?money from $probe. Its last lines:" >&2
-      tail -5 <<<"$out" | sed 's/^/       /' >&2
-    fi
-  done
+  if shop_config; then SHOP_CHECK=config; else SHOP_CHECK=failed; fi
+  if [ "$LOGINS" != open ]; then
+    echo "shop check (?money as a player): not run: logins are the $LOGINS, so a new name can't log in; the config check above stands"
+  else
+    # the probe's account (passwd.conf) and its empty wallet stay in the zone: the same DeployCheck is reused by
+    # every deploy, with the password kept in $VARLIB/deploy-check.pw (root only)
+    probe=DeployCheck pwfile=$VARLIB/deploy-check.pw
+    if [ ! -s "$pwfile" ]; then (umask 077; od -An -tx1 -N12 /dev/urandom | tr -d ' \n' > "$pwfile"); fi
+    shop_run() {
+      if [ -n "${SHOP_CHECK_CMD:-}" ]; then ARENA="$1" bash -c "$SHOP_CHECK_CMD"; return 0; fi
+      [ -x "$OPT/bin/oss-bot" ] || { echo "no $OPT/bin/oss-bot"; return 0; }
+      local args=(--server "127.0.0.1:$GAME_PORT" --name "$probe" --new-user --no-extensions --chat '?money' --duration 10)
+      if [ -n "$1" ]; then args+=(--arena "$1"); fi
+      OSS_BOT_PASSWORD=$(cat "$pwfile") timeout 60 "$OPT/bin/oss-bot" "${args[@]}" 2>&1 || true
+    }
+    for a in "" ${STAGED_ARENAS[@]+"${STAGED_ARENAS[@]}"}; do
+      out=$(shop_run "$a")
+      said=$(grep -oE "You have [0-9]+[^\"]*|The shop is not available to you right now\." <<<"$out" | head -1 || true)
+      if [ -n "$said" ]; then
+        echo "shop check (${a:-public arena}): ?money answered: $said"
+      else
+        SHOP_CHECK=failed
+        echo "!!!! shop check (${a:-public arena}): no answer to ?money from $probe. Its last lines:" >&2
+        tail -5 <<<"$out" | sed 's/^/       /' >&2
+      fi
+    done
+    echo "shop check: the probe's account $probe (passwd.conf) and its empty wallet stay in the zone, reused by the next deploy"
+  fi
   if [ "$SHOP_CHECK" = failed ]; then
     cat >&2 <<EOF
-!!!! SHOP CHECK FAILED (the zone is up; nothing rolled back). If $probe logged in and entered the arena, the
-     arena lacks items in AttachModules or the group lacks cmd_money. Look on this server:
+!!!! SHOP CHECK FAILED (the zone is up; nothing rolled back). Look on this server:
        grep -H AttachModules $VARLIB/zone/arenas/*/arena.conf
        grep -H -E 'cmd_(money|shop|buy)' $VARLIB/zone/conf/groupdef.dir/default
        grep -v '^;' $VARLIB/zone/conf/groupdef.conf
-     If it could not log in (the central biller knows no $probe), the check proves nothing: try ?money as a player.
 EOF
   fi
 fi
