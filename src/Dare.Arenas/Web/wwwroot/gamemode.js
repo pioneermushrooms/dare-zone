@@ -222,7 +222,7 @@ const GameModeTab = (() => {
 
   async function apply() {
     await flush(); // the arena records the saved mode, so save first
-    openDiff({ settings: computed(), gameModeId: st.id, after: applyGraphics }, `Apply ${st.name}`, st.name, $("gmmsg"));
+    openDiff({ settings: computed(), gameModeId: st.id, after: applyExtras }, `Apply ${st.name}`, st.name, $("gmmsg"));
   }
 
   // ---- graphics: each slot the objective uses, picked from Stock, Mine (the Armory) or the Foundry ---------
@@ -305,18 +305,23 @@ const GameModeTab = (() => {
   }
 
   /** After the settings apply (app.js applyDiff): put each picked game graphic on the arena they went to. */
+  /** After the settings apply: lines ({ text, ok }) the settings message gets (app.js applyDiff). */
+  async function applyExtras(arena) { return applyGraphics(arena); }
+
   async function applyGraphics(arena) {
     const plan = Gfx.applyPlan(st.data.graphics, st.data.game);
-    if (!plan.length) return;
+    if (!plan.length) return [];
     const done = [], skipped = [];
     for (const step of plan) {
       const slot = Gfx.find(step.slot);
       const r = await fetch(step.url, { credentials: "same-origin" }).catch(() => null);
       if (!r?.ok) { skipped.push(step.from === "mine" ? `${slot.label} (not in your Armory)` : slot.label); continue; }
       const { body } = await post(`${API}/graphics/set?arena=${encodeURIComponent(arena)}&name=${step.name}`, await r.blob(), "application/octet-stream");
-      (body?.ok ? done : skipped).push(slot.label);
+      if (body?.ok) done.push(slot.label);
+      else skipped.push(`${slot.label} (${String(body?.message || "refused").replace(/\.$/, "")})`); // e.g. only the owner sets graphics
     }
-    note([done.length ? `Graphics set: ${done.join(", ")}.` : "", skipped.length ? `Not set: ${skipped.join(", ")}.` : ""].filter(Boolean).join(" "), !skipped.length);
+    return [done.length ? { text: `Graphics set: ${done.join(", ")}.`, ok: true } : null,
+      skipped.length ? { text: `Not set: ${skipped.join("; ")}.`, ok: false } : null].filter(Boolean);
   }
 
   const note = (text, ok) => msg($("gmmsg"), text || "", ok);
