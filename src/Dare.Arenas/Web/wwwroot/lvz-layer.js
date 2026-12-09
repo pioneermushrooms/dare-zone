@@ -336,9 +336,11 @@
         const f = await fetchBytes(`${ACCT}/armory/sheet?id=${encodeURIComponent(id)}`);
         if (!f) { say("Couldn't load that Armory item.", false); return; }
         const ext = /bmp/.test(f.r.headers.get("Content-Type") || "") ? ".bmp" : ".png";
-        // a map object is a strip of frames: one image cut into them, so it animates
+        // a map object is a strip of frames: one image cut into them, so it animates; and made LVZ-ready like the stock
+        // art (see-through to black, dark tones lifted), else Continuum keys a dark hull out
         const frames = it.kind === "object" ? Lvz.stripFrames(f.bytes) : null;
-        await afterAdd(await addImage(`${it.name || it.kind}${ext}`, f.bytes, frames), `Added ${it.name || it.kind} from your Armory.`);
+        const bytes = frames ? await Lvz.keyedBmpOf(`x${ext}`, f.bytes) : f.bytes;
+        await afterAdd(await addImage(`${it.name || it.kind}${frames ? ".bmp" : ext}`, bytes, frames), `Added ${it.name || it.kind} from your Armory.`);
       } else {
         // every image of another .lvz, added to this one (the other file isn't changed)
         const f = kind === "arena" ? await fetchBytes(`${API}/lvz/arena?arena=${encodeURIComponent(mv.arena)}&name=${encodeURIComponent(id)}`) : await fetchBytes(`${API}/lvzlib/file?id=${encodeURIComponent(id)}`);
@@ -357,7 +359,8 @@
 
   // ---- stock images (gamemode-art.js, made for the game creator): click one to add it, then place it ----------
   const STOCK = window.GameModeArt ? GameModeArt.ITEMS : [];
-  const STOCK_KINDS = [["digit", "Digits"], ["countdown", "Countdowns"], ["banner", "Banners"], ["icon", "Team icons"], ["object", "Map objects"]];
+  // map objects (the Escort beacon) aren't offered here: they are game-mode graphics, placed and moved by their mode
+  const STOCK_KINDS = [["digit", "Digits"], ["countdown", "Countdowns"], ["banner", "Banners"], ["icon", "Team icons"]];
   // a countdown shows once: its display time covers every frame (else LVZ loops it back to the start)
   function showTime(image) {
     const im = lvz && lvz.images[image], it = im && STOCK.find((x) => x.kind === "countdown" && x.file.toLowerCase() === im.file.toLowerCase());

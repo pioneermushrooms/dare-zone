@@ -427,9 +427,34 @@
     return { cols: w / h, rows: 1, time: w / h * 10 };
   }
 
+  /**
+   * A picture made ready for an .lvz, the way the stock art is (tools/gamemode-art/make.mjs): LVZ draws pure black as
+   * see-through, so a see-through pixel (alpha under half) becomes pure black, and every other pixel is laid on black and
+   * its tones lifted 4% (+level 4%,100%), so a dark hull is never keyed out. rgba (w*h*4, top row first) -> 24-bit BMP bytes.
+   */
+  function keyedBmp(rgba, w, h) {
+    const stride = (w * 3 + 3) & ~3, off = 54, out = new Uint8Array(off + stride * h), dv = new DataView(out.buffer);
+    out[0] = 0x42; out[1] = 0x4d; dv.setUint32(2, out.length, true); dv.setUint32(10, off, true);
+    dv.setUint32(14, 40, true); dv.setInt32(18, w, true); dv.setInt32(22, h, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true);
+    dv.setUint32(34, stride * h, true);
+    const lift = (v, a) => Math.round(10.2 + (v * a / 255) * 0.96); // over black, then 4%..100%
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4, a = rgba[i + 3], o = off + (h - 1 - y) * stride + x * 3; // BMP rows go bottom-up
+      if (a < 128) continue; // stays 0, 0, 0: see-through
+      out[o] = lift(rgba[i + 2], a); out[o + 1] = lift(rgba[i + 1], a); out[o + 2] = lift(rgba[i], a);
+    }
+    return out;
+  }
+
+  /** Browser only: image bytes -> keyedBmp of them. */
+  async function keyedBmpOf(name, bytes) {
+    const c = await imageCanvas(name, bytes);
+    return keyedBmp(c.getContext("2d").getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+  }
+
   /** A safe file name for inside an .lvz: letters, digits, . _ - ; at most 64. */
   const safeName = (n) => (String(n).replace(/^.*[\\/]/, "").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(-64) || "image.png");
 
   return { LAYERS, MODES, REFS, MAP_PIXELS, read, write, fileData, parseObjects, objectBytes, blank, putFile, removeImage, newObject, nextId, isReserved, RESERVED_IDS,
-    fromIni, toIni, decodeBmp, imageCanvas, pictures, drawFrame, frameAt, anchor, isImageName, safeName, sections, stripFrames };
+    fromIni, toIni, decodeBmp, imageCanvas, pictures, drawFrame, frameAt, anchor, isImageName, safeName, sections, stripFrames, keyedBmp, keyedBmpOf };
 });

@@ -47,7 +47,7 @@ public sealed class GalleryObjectsTests : IDisposable
     }
 
     [Theory]
-    [InlineData(2304, 144, 16)] // the Escort beacon: 16 frames of 144
+    [InlineData(2880, 144, 20)] // the stock Escort beacon: 20 frames of 144
     [InlineData(144, 144, 1)]
     [InlineData(640, 16, 40)]
     [InlineData(4096, 256, 16)]
@@ -116,6 +116,25 @@ public sealed class GalleryObjectsTests : IDisposable
         Assert.Equal("object", kinds[^1]);
         Assert.False(_s.AddGalleryItem(_dare.Id, null, 0, "Coin", null, null, "uploaded", Png(160, 16, 3)).Ok);
         Assert.True(_s.AddGalleryItem(_dare.Id, "object", 0, "Coin", null, null, "uploaded", Png(160, 16, 3)).Ok);
+    }
+
+    [Theory]
+    [InlineData(160, 16)]  // prizes, shield, super, warp point
+    [InlineData(112, 16)]  // the bullet hit
+    [InlineData(384, 192)]
+    public void A_stock_size_over_the_sheet_limit_is_a_map_object_only_when_chosen(int w, int h)
+    {
+        // over 256 KB the stock sheet refuses it, but it's still under the map object's 512 KB
+        var big = Png((uint)w, (uint)h, 5, pad: AccountStore.MaxGalleryImageBytes + 1024);
+        Assert.Equal(["object"], AccountStore.DetectGalleryKinds(big, out _, out _, out _));
+        var auto = _s.AddGalleryItem(_dare.Id, null, 0, "Big", null, null, "uploaded", big);
+        Assert.False(auto.Ok);
+        Assert.Contains("choose Map object", auto.Message);
+        Assert.Equal(["object"], auto.Choices);
+        Assert.Empty(_s.Gallery(_dare.Id).Items);
+        var chosen = _s.AddGalleryItem(_dare.Id, "object", 0, "Big", null, null, "uploaded", big);
+        Assert.True(chosen.Ok, chosen.Message);
+        Assert.Equal("object", _s.Gallery(_dare.Id).Items.Single().Kind);
     }
 
     [Fact]

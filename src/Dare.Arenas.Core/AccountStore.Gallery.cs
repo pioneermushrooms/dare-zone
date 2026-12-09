@@ -185,7 +185,7 @@ public sealed partial class AccountStore
         string source, byte[] image, byte[]? thumb = null)
     {
         if (!GallerySources.Contains(source)) return new(false, "Unknown source.", 0, []);
-        var matches = DetectGalleryKinds(image, out _, out _, out var why);
+        var matches = DetectGalleryKinds(image, out var width, out var height, out var why);
         if (matches.Count == 0) return new(false, why, 0, []);
         string chosen;
         if (!string.IsNullOrWhiteSpace(kind))
@@ -195,6 +195,9 @@ public sealed partial class AccountStore
                 return new(false, $"That picture can't be {Article(k.Label)}: its size fits {string.Join(", ", matches.Select(LabelOf))}.", 0, matches);
             chosen = k.Name;
         }
+        // a stock sheet's size that only fits as a map object (it's over the sheet's size limit) is a map object only when chosen
+        else if (matches is [MapObjectKind] && GalleryKinds.FirstOrDefault(k => k.Width == width && k.Height == height && FindGalleryFileKind(k.Name) is null) is { } stock)
+            return new(false, $"That picture is {Article(stock.Label)}'s size but over {MaxGalleryImageBytes / 1024} KB. Make it smaller, or choose Map object to share it as one.", 0, matches);
         else if (matches.Count == 1) chosen = matches[0];
         // a stock sheet's size that is also a strip stays that sheet unless map object is chosen
         else if (matches.Count == 2 && matches[1] == MapObjectKind) chosen = matches[0];
