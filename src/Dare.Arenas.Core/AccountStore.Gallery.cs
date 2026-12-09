@@ -73,7 +73,7 @@ public sealed partial class AccountStore
     /// AccountStore.GalleryBanners.cs...). Add yours here: this one line is the only shared edit.
     /// Declared before <see cref="GalleryKinds"/>, which lists them last.
     /// </summary>
-    public static readonly IReadOnlyList<GalleryFileKind> GalleryFileKinds = [.. MapGalleryKinds(), .. BannerGalleryKinds(), .. GameModeGalleryKinds()];
+    public static readonly IReadOnlyList<GalleryFileKind> GalleryFileKinds = [.. MapGalleryKinds(), .. BannerGalleryKinds(), .. GameModeGalleryKinds(), .. ObjectGalleryKinds()];
 
     /// <summary>Ships first, then the armory's weapons, then the rest in the game's order, then the file kinds. The gradient (a colour table) isn't shared.</summary>
     public static readonly IReadOnlyList<GalleryKind> GalleryKinds =
@@ -118,7 +118,9 @@ public sealed partial class AccountStore
         if (files.Count > 0)
         {
             error = "";
-            return [.. files, .. matches.Where(m => !files.Contains(m))];
+            // A map object is any strip, so it comes after the stock sheets a strip may also be (prizes, the text font...).
+            var objects = files.Where(f => f == MapObjectKind).ToList();
+            return [.. files.Except(objects), .. matches.Where(m => !files.Contains(m)), .. objects];
         }
         if (fileError.Length > 0) { error = fileError; return []; }
         return matches;
@@ -183,7 +185,7 @@ public sealed partial class AccountStore
         string source, byte[] image, byte[]? thumb = null)
     {
         if (!GallerySources.Contains(source)) return new(false, "Unknown source.", 0, []);
-        var matches = DetectGalleryKinds(image, out _, out _, out var why);
+        var matches = DetectGalleryKinds(image, out var width, out var height, out var why);
         if (matches.Count == 0) return new(false, why, 0, []);
         string chosen;
         if (!string.IsNullOrWhiteSpace(kind))
@@ -193,7 +195,12 @@ public sealed partial class AccountStore
                 return new(false, $"That picture can't be {Article(k.Label)}: its size fits {string.Join(", ", matches.Select(LabelOf))}.", 0, matches);
             chosen = k.Name;
         }
+        // a stock sheet's size that only fits as a map object (it's over the sheet's size limit) is a map object only when chosen
+        else if (matches is [MapObjectKind] && GalleryKinds.FirstOrDefault(k => k.Width == width && k.Height == height && FindGalleryFileKind(k.Name) is null) is { } stock)
+            return new(false, $"That picture is {Article(stock.Label)}'s size but over {MaxGalleryImageBytes / 1024} KB. Make it smaller, or choose Map object to share it as one.", 0, matches);
         else if (matches.Count == 1) chosen = matches[0];
+        // a stock sheet's size that is also a strip stays that sheet unless map object is chosen
+        else if (matches.Count == 2 && matches[1] == MapObjectKind) chosen = matches[0];
         else return new(false, $"That size fits more than one kind: {string.Join(", ", matches.Select(LabelOf))}. Choose which it is.", 0, matches);
 
         // A game mode's snapshot names its maker, so only the share endpoint (which writes it) may add one.

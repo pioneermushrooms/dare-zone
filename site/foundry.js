@@ -114,7 +114,25 @@ const KIND_RENDER = {
   },
   gamemode: (it) => gameModeArt(it),
   banner: (it) => zoomable(el("img", { class: "sheet banner", src: it.image, alt: `Banner: ${it.name}`, loading: "lazy", width: "96", height: "64" }), it),
+  object: (it) => objectArt(it),
 };
+
+/** A map object is a strip of square frames: its first frame, as it shows on the map (shrunk to fit the card). */
+function objectArt(it) {
+  const c = el("canvas", { class: "sheet object", role: "img", "aria-label": `Map object: ${it.name}`, width: "132", height: "132" });
+  const img = new Image();
+  img.addEventListener("load", () => firstFrame(c, img));
+  img.addEventListener("error", () => c.setAttribute("aria-label", `${it.name} (couldn't be drawn)`));
+  img.src = it.file ?? it.image;
+  return zoomable(c, it);
+}
+
+/** Draws the first square frame of strip `img` centred in canvas `c`, shrunk to fit, never enlarged. */
+function firstFrame(c, img) {
+  const side = img.height, s = Math.min(1, c.width / side, c.height / side), g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, side, side, (c.width - side * s) / 2, (c.height - side * s) / 2, side * s, side * s);
+}
 
 /** A game mode has no picture: its summary and what the map needs, read from the shared file. */
 function gameModeArt(it) {
@@ -616,6 +634,7 @@ function previewAs(canvas, src, kind) {
   if (own || KIND_RENDER[kind]) {
     const img = new Image();
     img.addEventListener("load", () => {
+      if (kind === "object" && !own) { firstFrame(canvas, img); return; }
       const g = canvas.getContext("2d"), s = Math.min(canvas.width / img.width, canvas.height / img.height);
       g.imageSmoothingEnabled = false;
       g.clearRect(0, 0, canvas.width, canvas.height);

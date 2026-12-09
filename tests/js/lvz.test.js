@@ -192,3 +192,21 @@ test("ids 2000-2999 are kept for game modes: new objects never get one", () => {
   lvz.objects.push(Lvz.newObject({ id: 32767 }));
   assert.equal(Lvz.nextId(lvz), 1); // full at the top: the lowest free id outside the range
 });
+
+test("keyedBmp makes a picture LVZ-ready like the stock art: see-through to pure black, dark tones lifted off black", () => {
+  // 3 x 2: see-through, a black hull pixel, white / half see-through, mid grey, red
+  const px = [[0, 0, 0, 0], [0, 0, 0, 255], [255, 255, 255, 255], [200, 200, 200, 100], [128, 128, 128, 255], [255, 0, 0, 255]];
+  const rgba = new Uint8ClampedArray(px.flat());
+  const bmp = Lvz.keyedBmp(rgba, 3, 2);
+  assert.equal(bmp.length, 54 + 12 * 2); // 9 bytes a row padded to 12
+  const back = Lvz.decodeBmp(bmp);
+  assert.equal(back.width, 3); assert.equal(back.height, 2);
+  const at = (i) => Array.from(back.rgba.slice(i * 4, i * 4 + 4));
+  assert.deepEqual(at(0), [0, 0, 0, 0]);          // see-through stays see-through
+  assert.deepEqual(at(1), [10, 10, 10, 255]);     // a black hull is lifted, so LVZ draws it
+  assert.deepEqual(at(2), [255, 255, 255, 255]);
+  assert.deepEqual(at(3), [0, 0, 0, 0]);          // under half: see-through
+  assert.deepEqual(at(4), [133, 133, 133, 255]);
+  assert.deepEqual(at(5), [255, 10, 10, 255]);
+  for (let i = 0; i < 6; i++) if (at(i)[3]) assert.ok(at(i)[0] | at(i)[1] | at(i)[2], `pixel ${i} must not be pure black`);
+});

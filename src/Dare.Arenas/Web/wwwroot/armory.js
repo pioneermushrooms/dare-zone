@@ -18,7 +18,7 @@
   const SHIPS = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"];
   const SECTIONS = [
     { key: "sets", label: "Sets" }, { key: "ships", label: "Ships" }, { key: "Weapons", label: "Weapons" }, { key: "Items", label: "Items" },
-    { key: "Effects", label: "Effects" }, { key: "Map", label: "Map art" }, { key: "Screen", label: "Screen" },
+    { key: "Effects", label: "Effects" }, { key: "Map", label: "Map art" }, { key: "Map objects", label: "Map objects" }, { key: "Screen", label: "Screen" },
     { key: "HUD", label: "HUD" }, { key: "Banners", label: "Banners" }, { key: "tilesets", label: "Tilesets" }, { key: "gamemodes", label: "Game modes" },
   ];
   const $ = (id) => document.getElementById(id);
@@ -239,7 +239,8 @@
   function itemButtons(it) {
     if (Icons?.isPatch(it)) return patchButtons(it);
     const url = `${ACCT}/armory/sheet?id=${it.id}`;
-    const wearing = (armory.slots?.[it.kind]?.[0] || 0) === it.id;
+    // a map object isn't worn: an arena places it (the Arena Editor's LVZ panel)
+    const wearing = it.kind === "object" || (armory.slots?.[it.kind]?.[0] || 0) === it.id;
     const buttons = [];
     if (!wearing) { const w = el("button", { type: "button", class: "small", text: "Wear" }); w.addEventListener("click", () => void wearItem(it, it.id)); buttons.push(w); }
     if (Kit.flies(it.kind)) buttons.push(flyBtn({ title: it.name, kind: it.kind, sheetUrl: url }));
@@ -410,8 +411,10 @@
     } else {
       for (const k of kindsIn(section)) {
         const mine = (armory?.items ?? []).filter((i) => i.kind === k.name).map(itemCard);
-        const cards = k.name === "banner" ? mine : [defaultCard(k), ...mine];
-        out.push(group(k.name, k.label, cards.length ? cards : [empty("Banners you upload or keep from the Foundry land here.")], Kit.hasTypes(k.name)));
+        const cards = k.name === "banner" || k.name === "object" ? mine : [defaultCard(k), ...mine];
+        const none = k.name === "object" ? "Map objects you keep from the Foundry land here. Put one on an arena's map from the Arena Editor's LVZ panel."
+          : "Banners you upload or keep from the Foundry land here.";
+        out.push(group(k.name, k.label, cards.length ? cards : [empty(none)], Kit.hasTypes(k.name)));
       }
     }
     $("groups").replaceChildren(...out);

@@ -84,7 +84,9 @@ public sealed class GalleryStoreTests : IDisposable
             var found = AccountStore.DetectGalleryKinds(file, out var w, out var h, out var error);
             Assert.True(found.Count > 0, $"{kind.Name}: {error}");
             Assert.Equal((kind.Width, kind.Height), (w, h));
-            Assert.Equal(shared.TryGetValue(kind.Name, out var expect) ? expect : [kind.Name], found);
+            // a stock sheet shaped like a strip of square frames could also be a map object: offered last (GalleryObjectsTests)
+            Assert.Equal(shared.TryGetValue(kind.Name, out var expect) ? expect : [kind.Name], found.Where(k => k != "object"));
+            if (found.Contains("object")) Assert.Equal("object", found[^1]);
         }
         // Every graphic the game lets arenas replace is shareable, except the colour table and ships (one "ship" kind).
         Assert.Equal(GameGraphics.Slots.Where(s => GameGraphics.ShipIndex(s.Name) == 0 && s.Name != "gradient").Select(s => s.Name).Order(),
