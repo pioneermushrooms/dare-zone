@@ -48,17 +48,38 @@ public sealed partial class ArenaOwnership
             lvz.SetPosition(arena, id, (short)now.X, (short)now.Y, ScreenOffset.Normal, ScreenOffset.Normal);
     }
 
+    /// <summary>
+    /// Every 100 ms: each arena's gliding objects that moved, as ONE change packet to the arena (ILvzObjects.Set batches them),
+    /// so 16 gliding objects cost a player the same 10 packets a second as one; nothing is sent while none moved.
+    /// </summary>
     private bool TickScriptObjects()
     {
         if (_scriptGlides.Count == 0 || _scriptLvz is not { } lvz) return true;
         var now = DateTime.UtcNow;
+        var changes = new List<LvzObjectChange>(ObjectGlides.MaxGliding);
         foreach (var (arena, glides) in _scriptGlides)
+        {
+            changes.Clear();
             foreach (var (id, x, y) in glides.Due(now))
-                lvz.SetPosition(arena, id, (short)x, (short)y, ScreenOffset.Normal, ScreenOffset.Normal);
+            {
+                if (!lvz.TryGetCurrentInfo(arena, id, out _, out var data) || !data.IsMapObject) continue;
+                data.MapX = (short)x;
+                data.MapY = (short)y;
+                var change = new LvzObjectChange { Data = data };
+                change.Change.Position = true;
+                changes.Add(change);
+            }
+            if (changes.Count > 0) lvz.Set(arena, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(changes));
+        }
         return true;
     }
 
-    /// <summary>warp(): pixels to the game's tiles, kept on the map.</summary>
-    private void ScriptWarp(Player p, int x, int y) =>
-        _game.WarpTo(p, (short)Math.Clamp(x / 16, 0, 1023), (short)Math.Clamp(y / 16, 0, 1023));
+    /// <summary>warp(): pixels to the game's tiles, kept on the map, and out of walls: a wall tile becomes the nearest empty one.</summary>
+    private void ScriptWarp(Player p, int x, int y)
+    {
+        var tx = (short)Math.Clamp(x / 16, 0, 1023);
+        var ty = (short)Math.Clamp(y / 16, 0, 1023);
+        if (p.Arena is { } arena && _rulesMap is { } map && !map.TryFindEmptyTileNear(arena, ref tx, ref ty)) return; // nowhere free: stay put
+        _game.WarpTo(p, tx, ty);
+    }
 }

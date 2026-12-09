@@ -1,8 +1,7 @@
 -- Escort: the attackers push a beacon along a route; the defenders hold it off until time runs out.
--- The beacon moves while attackers are near it and no defender is. It stops when both sides are near,
--- and after a while with no attacker near it rolls back, never past the last checkpoint. Each checkpoint
--- resets the clock to CHECKPOINT_SECONDS and moves both sides' spawns forward. Reach the end to win; when time runs out with an
--- attacker on the beacon it goes to overtime until they leave it.
+-- It moves while attackers are near and no defender is, holds when both are, and after a while with no
+-- attacker near rolls back (never past the last checkpoint). A checkpoint resets the clock and moves the
+-- spawns up. Reach the end to win; time out with an attacker on it is overtime until they leave.
 --
 -- The map needs (map editor, Labels):
 --   Escort route point   the route, Order 1, 2, 3... (at least 2)
@@ -77,6 +76,16 @@ local function send_to_spawn(p)
   if sp then warp(p, sp.x, sp.y) end
 end
 
+-- the pilot with this id, as they are after `delay` seconds, to their side's spawn (if they are still here)
+local function spawn_later(id, delay)
+  after(delay, function()
+    if not s then return end
+    for _, p in ipairs(players()) do
+      if p.id == id then send_to_spawn(p) return end
+    end
+  end)
+end
+
 -- the beacon's middle to x, y: map objects are placed by their top-left corner
 local function place(x, y, seconds)
   move_object(BEACON, math.max(0, x - HALF), math.max(0, y - HALF), seconds)
@@ -97,7 +106,10 @@ local function start_round()
   end
   s = { dist = 0, stage = 0, idle = 0, overtime = false }
   place(route[1].x, route[1].y, 0)
-  for _, p in ipairs(players()) do send_to_spawn(p) end
+  -- 30 warps a second: the arena allows 40 (more are dropped), so big rounds start over a few seconds
+  for i, p in ipairs(players()) do
+    if i <= 30 then send_to_spawn(p) else spawn_later(p.id, math.floor((i - 1) / 30)) end
+  end
   timer('escort'):start(ROUND_SECONDS, 'Escort')
   announce('Escort: ' .. team_name(ATTACK) .. ', push the beacon to the end!')
   show()
@@ -176,14 +188,12 @@ end)
 -- a pilot who dies comes back at their side's spawn for this stage, once the game has put them back in
 on('pilot.killed', function(e)
   if not s or not e.killed then return end
-  local id = e.killed.id
-  local delay = (tonumber(setting('Kill', 'EnterDelay')) or 500) / 100 + 0.5
-  after(delay, function()
-    for _, p in ipairs(players()) do
-      if p.id == id then send_to_spawn(p) return end
-    end
-  end)
+  spawn_later(e.killed.id, (tonumber(setting('Kill', 'EnterDelay')) or 500) / 100 + 0.5)
 end)
+
+-- a pilot who comes in, or changes ship or team, mid-round: to their side's spawn for this stage
+on('pilot.entered', function(e) if s and e.pilot then spawn_later(e.pilot.id, 1) end end)
+on('pilot.ship', function(e) if s and e.pilot then spawn_later(e.pilot.id, 1) end end)
 
 -- loaded mid-round (or with no rounds): start now
 start_round()

@@ -103,5 +103,20 @@
     return lvz;
   }
 
-  return { SLOTS, find, slotsFor, cleanPick, normalise, url, describe, applyPlan, ESCORT, routeStart, escortScript, escortLvz };
+  /**
+   * What applying Escort uploads, from the map's labels, the beacon picked (its file bytes: the stock BMP, or an Armory or
+   * Foundry PNG) and the template: { lvz (bytes of escort.lvz), source (the "escort" script) }, or { error } (a sentence).
+   * `toBmp(bytes)` makes a PNG LVZ-ready (lvz.js keyedBmpOf in the browser).
+   */
+  async function escortSetup(Lvz, { labels, bytes, template, toBmp }) {
+    const at = routeStart(labels);
+    if (!at) return { error: "the map has no Escort route points (map editor, Labels)." };
+    const strip = Lvz.stripFrames(bytes), size = Lvz.imageSize(bytes);
+    if (!strip || !size) return { error: "the beacon isn't a strip of square frames." };
+    const bmp = bytes[0] === 0x42 && bytes[1] === 0x4d ? bytes : await toBmp(bytes);
+    const lvz = escortLvz(Lvz, { file: "escort-beacon.bmp", bytes: bmp, frames: strip.cols, size: size.h, at });
+    return { lvz: await Lvz.write(lvz), source: escortScript(template, size.h / 2) };
+  }
+
+  return { SLOTS, find, slotsFor, cleanPick, normalise, url, describe, applyPlan, ESCORT, routeStart, escortScript, escortLvz, escortSetup };
 });

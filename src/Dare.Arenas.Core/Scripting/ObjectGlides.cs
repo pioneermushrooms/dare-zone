@@ -25,13 +25,15 @@ public sealed class ObjectGlides
     /// <summary>
     /// A move. <paramref name="from"/> is where the object is when no script moved it yet (the map file's place), else null.
     /// Returns the position to send now when the move is at once (0 seconds, no known start, or too many gliding); null
-    /// when it glides (<see cref="Due"/> sends it).
+    /// when it glides (<see cref="Due"/> sends it) or when the object is already there (nothing to send: a script ticking an
+    /// idle object costs no packets).
     /// </summary>
     public (int X, int Y)? Move(short id, int x, int y, double seconds, DateTime now, (int X, int Y)? from = null)
     {
         var start = Current(id, now) ?? from;
         _gliding.Remove(id);
-        if (seconds <= 0 || start is null || start == (x, y) || _gliding.Count >= MaxGliding)
+        if (start == (x, y)) { _at[id] = (x, y); return null; }
+        if (seconds <= 0 || start is null || _gliding.Count >= MaxGliding)
         {
             _at[id] = (x, y);
             return (x, y);

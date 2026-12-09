@@ -132,6 +132,18 @@ public class ScriptObjectsTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     [Fact]
+    public void A_move_to_where_the_object_already_is_sends_nothing()
+    {
+        var g = new ObjectGlides();
+        Assert.Equal((10, 10), g.Move(2, 10, 10, 0, _now));          // first: sent
+        Assert.Null(g.Move(2, 10, 10, 0, _now.AddSeconds(1)));        // at once, same place: nothing
+        Assert.Null(g.Move(2, 10, 10, 1, _now.AddSeconds(2)));        // a glide to where it is: nothing
+        Assert.Empty(g.Due(_now.AddSeconds(3)));
+        Assert.Null(g.Move(3, 40, 40, 1, _now, from: (40, 40)));      // the map file's place already: nothing
+        Assert.Empty(g.Due(_now.AddSeconds(1)));
+    }
+
+    [Fact]
     public void At_most_16_objects_glide_at_once()
     {
         var g = new ObjectGlides();
@@ -269,6 +281,35 @@ public class ScriptObjectsTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.DoesNotContain(_host.Calls, c => c.StartsWith("Warp"));
         _now = _now.AddSeconds(1); s.Tick();
         Assert.Contains("Warp 1 800 1000", _host.Calls);
+    }
+
+    [Fact]
+    public void A_pilot_who_comes_in_or_changes_ship_mid_round_goes_to_this_stages_spawn()
+    {
+        EscortMap();
+        var s = Loaded(Escort());
+        Seconds(s, 8, 0); // past checkpoint 1: stage 1 spawns
+        Assert.Contains(_host.Calls, c => c.StartsWith("Announce Checkpoint 1 reached"));
+        var late = P(40, 1);
+        _host.Pilots.Add(late);
+        _host.Calls.Clear();
+        s.Raise(GameEvent.Of("pilot.entered", ("pilot", late)));
+        s.Raise(GameEvent.Of("pilot.ship", ("pilot", _host.Pilots[0]), ("ship", 2), ("old_ship", 1), ("team", (short)0), ("old_team", (short)0)));
+        _now = _now.AddSeconds(1); s.Tick();
+        Assert.Contains("Warp 40 2000 1400", _host.Calls); // Blue, stage 1
+        Assert.Contains("Warp 1 1300 1300", _host.Calls);  // Red, stage 1
+    }
+
+    [Fact]
+    public void A_big_round_starts_its_warps_30_a_second_so_none_are_dropped()
+    {
+        EscortMap();
+        for (var i = 0; i < 50; i++) _host.Pilots.Add(P(100 + i, (short)(i % 2))); // 70 pilots in all
+        var s = Loaded(Escort());
+        Assert.Equal(30, _host.Calls.Count(c => c.StartsWith("Warp")));
+        for (var i = 0; i < 3; i++) { _now = _now.AddSeconds(1); s.Tick(); }
+        Assert.Equal(70, _host.Calls.Count(c => c.StartsWith("Warp")));
+        Assert.DoesNotContain(s.Log, l => l.Contains("too many warps"));
     }
 
     [Fact]

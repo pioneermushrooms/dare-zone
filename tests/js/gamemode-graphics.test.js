@@ -89,3 +89,29 @@ test("escort: route point 1 in pixels, the template filled in for the beacon, an
   const o = back.objects[0];
   assert.deepEqual([o.map, o.id, o.x, o.y, o.image], [true, 31000, 928, 7936, 0]); // centred on the route point
 });
+
+test("applying Escort with a Mine or Foundry pick: the .lvz shows that picture, made LVZ-ready, at the script's beacon id", async () => {
+  const Lvz = require("../../src/Dare.Arenas/Web/wwwroot/lvz.js");
+  // a picked PNG strip: 3 frames of 64 (its header is all escortSetup reads; toBmp stands in for the browser's decoder)
+  const png = new Uint8Array(64); png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  new DataView(png.buffer).setUint32(16, 192); new DataView(png.buffer).setUint32(20, 64);
+  let converted = null;
+  const toBmp = async (bytes) => {
+    assert.equal(bytes, png);
+    const rgba = new Uint8ClampedArray(192 * 64 * 4).fill(255); // white, opaque
+    return (converted = Lvz.keyedBmp(rgba, 192, 64));
+  };
+  const template = fs.readFileSync(path.join(__dirname, "../../src/Dare.Arenas/Web/wwwroot/script-examples/escort.lua"), "utf8");
+  const labels = [{ kind: "route", index: 1, x: 100, y: 200 }, { kind: "route", index: 2, x: 140, y: 200 }];
+
+  assert.deepEqual(await Gfx.escortSetup(Lvz, { labels: [], bytes: png, template, toBmp }), { error: "the map has no Escort route points (map editor, Labels)." });
+  const setup = await Gfx.escortSetup(Lvz, { labels, bytes: png, template, toBmp });
+  const id = +/^local BEACON = (\d+)/m.exec(setup.source)[1];
+  assert.match(setup.source, /^local HALF = 32 /m);
+
+  const lvz = await Lvz.read(setup.lvz);
+  assert.deepEqual(lvz.images.map((i) => [i.file, i.cols]), [["escort-beacon.bmp", 3]]);
+  const file = lvz.files.find((f) => f.name === "escort-beacon.bmp");
+  assert.deepEqual(await Lvz.fileData(file), converted); // the picked picture, converted
+  assert.deepEqual(lvz.objects.map((o) => [o.id, o.map, o.x, o.y, o.image]), [[id, true, 100 * 16 + 8 - 32, 200 * 16 + 8 - 32, 0]]);
+});

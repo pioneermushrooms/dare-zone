@@ -307,12 +307,12 @@ const GameModeTab = (() => {
     void show(Gfx.cleanPick(st.data.graphics?.[slot.id]).from);
   }
 
-  /** After the settings apply (app.js applyDiff): put each picked game graphic on the arena they went to. */
   /** After the settings apply: lines ({ text, ok }) the settings message gets (app.js applyDiff): graphics, and for Escort its beacon and script. */
   async function applyExtras(arena) {
     return [...await applyGraphics(arena), ...await applyEscort(arena)];
   }
 
+  /** Each picked game graphic, put on the arena the mode went to. */
   async function applyGraphics(arena) {
     const plan = Gfx.applyPlan(st.data.graphics, st.data.game);
     if (!plan.length) return [];
@@ -342,21 +342,17 @@ const GameModeTab = (() => {
     if (st.data.game?.objective !== "escort") return [];
     const E = Gfx.ESCORT, fail = (text) => [{ text: `Escort not set up: ${text}`, ok: false }];
     const map = await readMap(arena).catch(() => null);
-    const at = Gfx.routeStart(map?.labels);
-    if (!at) return fail("the map has no Escort route points (map editor, Labels).");
     const slot = Gfx.find("beacon"), pick = picks().beacon;
     const got = await fetch(Gfx.url(slot, pick), { credentials: "same-origin" }).catch(() => null);
     if (!got?.ok) return fail(pick.from === "mine" ? "the beacon isn't in your Armory any more." : "the beacon picture couldn't be loaded.");
-    let bytes = new Uint8Array(await got.arrayBuffer());
-    const strip = Lvz.stripFrames(bytes), size = Lvz.imageSize(bytes);
-    if (!strip || !size) return fail("the beacon isn't a strip of square frames.");
-    if (!(bytes[0] === 0x42 && bytes[1] === 0x4d)) bytes = await Lvz.keyedBmpOf("beacon.png", bytes); // LVZ-ready, like the stock one
-    const lvz = Gfx.escortLvz(Lvz, { file: "escort-beacon.bmp", bytes, frames: strip.cols, size: size.h, at });
-    const up = await post(`${API}/upload?kind=lvz&arena=${encodeURIComponent(arena)}&name=${E.lvz}`, await Lvz.write(lvz), "application/octet-stream");
-    if (!up.body?.ok) return fail(up.body?.message || "the beacon couldn't be uploaded.");
     const t = await fetch(E.template, { credentials: "same-origin" }).catch(() => null);
     if (!t?.ok) return fail("the Escort script couldn't be loaded.");
-    const source = Gfx.escortScript(await t.text(), size.h / 2);
+    const setup = await Gfx.escortSetup(Lvz, { labels: map?.labels, bytes: new Uint8Array(await got.arrayBuffer()), template: await t.text(),
+      toBmp: (b) => Lvz.keyedBmpOf("beacon.png", b) }); // LVZ-ready, like the stock one
+    if (setup.error) return fail(setup.error);
+    const up = await post(`${API}/upload?kind=lvz&arena=${encodeURIComponent(arena)}&name=${E.lvz}`, setup.lvz, "application/octet-stream");
+    if (!up.body?.ok) return fail(up.body?.message || "the beacon couldn't be uploaded.");
+    const source = setup.source;
     const saved = await postJson("/arena/script", { arena, script: E.script, source });
     if (!saved.body?.ok) return fail(saved.body?.message || "the Escort script couldn't be saved.");
     const on = await postJson("/arena/script/state", { arena, script: E.script, on: true });
