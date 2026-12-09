@@ -6,7 +6,7 @@
 #   deploy/deploy-test-zone.sh --by '<session or branch label>' [--dry-run] [--first-deploy]
 #       [--host <name>] [--name <zone name>] [--ship-visual "<spec>"]... [--no-ship-visual]
 #       [--server <oss-server checkout>] [--client <oss-client checkout>] [--open] [--central-biller]
-#       [--force-rollback]
+#       [--unlisted] [--force-rollback]
 #
 #   --by              who deploys; published in /play/DEPLOYED.json on --host (required)
 #   --dry-run         runs the local checks and prints exactly what the deploy would build, ship and
@@ -33,6 +33,9 @@
 #                     biller must be on, the zone's biller password in place (foundation-ops trust-zone-biller.sh),
 #                     and every staff.conf name a confirmed site account's pilot name; the installer refuses otherwise.
 #                     It stays on for later deploys. Not with --open.
+#   --unlisted        take the zone off the public zone lists (its `directory` module commented out). Without it the
+#                     zone is listed on the SubSpace directory servers, as --name, with a plain description and the
+#                     page's address (remote-install-test-zone.sh --directory on says what exactly)
 #   --force-rollback  deploy even if the live test zone has commits this one lacks (lists them first)
 #
 #   TEST_ZONE_LOOK_DIR  the dare-zone checkout the page's look comes from (default: the one this script is in);
@@ -98,7 +101,7 @@ TZ_NAME=Wormhole
 # the page's line about the zone (the kit's config.json has the template's; an open zone says how to log in instead)
 TZ_BLURB="Wormhole runs SubSpace Foundation Server."
 VISUALS=("Javelin 28 example.big-ship:1"); visuals_given=0
-DRY=0 FIRST=0 OPEN=0 CB=0
+DRY=0 FIRST=0 OPEN=0 CB=0 LISTED=1
 SITE_HOST=${SITE_HOST:-subspacefoundation.com}
 PACKS=${TEST_ZONE_PACKS:-time-trial hill big-ship lighting arena-clock chimes kill-streak zone-commands skins name-fx shop}
 CLIENT_PACKS=${TEST_ZONE_CLIENT_PACKS-voice-menu bots}
@@ -151,6 +154,7 @@ while [ $# -gt 0 ]; do
     --first-deploy) FIRST=1; shift ;;
     --open) OPEN=1; shift ;;
     --central-biller) CB=1; shift ;;
+    --unlisted) LISTED=0; shift ;;
     --host) [ $# -ge 2 ] || usage; TZ_HOST=$2; shift 2 ;;
     --name) [ $# -ge 2 ] || usage; TZ_NAME=$2; shift 2 ;;
     --ship-visual) [ $# -ge 2 ] || usage; [ "$visuals_given" = 1 ] || VISUALS=(); visuals_given=1; VISUALS+=("$2"); shift 2 ;;
@@ -539,6 +543,7 @@ remote_args=(--host "$TZ_HOST" --name "$TZ_NAME")
 for v in ${VISUALS[@]+"${VISUALS[@]}"}; do remote_args+=(--ship-visual "$v"); done
 if [ "$OPEN" = 1 ]; then remote_args+=(--open); fi
 if [ "$CB" = 1 ]; then remote_args+=(--central-biller "$SITE_HOST"); fi
+if [ "$LISTED" = 1 ]; then remote_args+=(--directory on); else remote_args+=(--directory off); fi
 open_note=""
 [ "$OPEN" = 0 ] || open_note="    (--open: tries the kit's open-zone.sh on a copy of the zone's logins, then opens the zone)
 "
@@ -578,6 +583,7 @@ It would:
  6. run there: bash deploy/remote-install-test-zone.sh <that folder> $(printf '%q ' "${remote_args[@]}")
     (preflight: DNS, ports, Caddyfile, Dare zone noted, the zone's webstatus and voice settings checked on a copy;
      backup to /root/backup-test-zone-<ts>; zone ([Packs] Optional = the packs above; webstatus switched on when the kit serves /play/api/;
+     $([ "$LISTED" = 1 ] && echo "listed on the SubSpace directory servers (the directory module, [Directory]);" || echo "unlisted (the directory module commented out);")
      the voice module on for foundation.voice-menu; the shop, the hill, the bots, command discovery (cmdlist), ship skins and name effects, and rewards on as below;
      the zone stopped and its wallet database (data/oss.db in the zone, or [Persist] Database) copied to <backup>/db/
      before the new server starts, which may migrate it; the install prints both paths;

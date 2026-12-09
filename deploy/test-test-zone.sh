@@ -153,6 +153,9 @@ mkdir -p "$H/src"
 mkrepo oss-core; echo core > "$H/src/oss-core/f"; CORE1=$(push oss-core core)
 mkrepo oss-server; S=$H/src/oss-server; K=$S/deploy/test-zone
 mkdir -p "$K/gateway" "$K/play" "$S/crates" "$S/zone"
+# oss-server's bundled modules.conf knows the directory module (commented out, as oss-server ships it): every
+# deploy lists the zone unless --unlisted
+mkdir -p "$S/zone/conf"; printf '; directory\n' > "$S/zone/conf/modules.conf"
 printf '%s\n# comment line\n' "$CORE1" > "$S/oss-core.rev"
 echo 1 > "$S/crates/v"
 cat > "$K/Caddyfile" <<'EOF'
@@ -438,6 +441,39 @@ rm "$FAKE/break-oss-test-zone"
 expect ok "webstatus: added \[WebStatus\] Listen = 127.0.0.1:5480, webstatus in modules.conf" "an operator's ChatBridge = 0 is kept" -- "${DT[@]}" --by t7
 check "ChatBridge stays 0" 'grep -qx "ChatBridge = 0" "$ZC/global.conf" && ! grep -qx "ChatBridge = 1" "$ZC/global.conf"'
 
+echo "## directory: the zone is on the public zone lists unless --unlisted"
+dsec() { sed -n "/^\[ Directory \]/,/^\[/p" "$ZC/global.conf"; }
+check "the deploys so far listed it: directory in modules.conf" 'grep -qx directory "$ZC/modules.conf"'
+check "[Directory]: the four public directories, the zone's name, a plain description with the page" 'dsec | grep -qx "Server1 = sscentral.trenchwars.org" && dsec | grep -qx "Server2 = sscentral.sscuservers.net" && dsec | grep -qx "Server3 = directory.poid.be" && dsec | grep -qx "Server4 = subspace.gamespec.org" && dsec | grep -qx "Name = Wormhole" && dsec | grep -qx "Description = An open zone running SubSpace Foundation Server. Play in a browser at https://wormhole.example.org/play/"'
+check "no directory password is written (oss-server's default)" '! grep -qi "^Password" <(dsec)'
+expect ok "listed on the SubSpace directory servers" "the dry run says the zone will be listed" -- "${DT[@]}" --by t7 --dry-run
+check "and prints the [Directory] it sets" 'grep -q "Server1-4 = sscentral.trenchwars.org sscentral.sscuservers.net directory.poid.be subspace.gamespec.org" <<<"$LAST_OUT"'
+cp "$ZC/global.conf" "$H/g.dir-on"; cp "$ZC/modules.conf" "$H/m.dir-on"
+expect ok "directory (listed): already so (nothing changed)" "deploying again changes nothing" -- "${DT[@]}" --by t7
+check "both files as they were" 'cmp -s "$ZC/global.conf" "$H/g.dir-on" && cmp -s "$ZC/modules.conf" "$H/m.dir-on"'
+expect ok "directory (unlisted): directory commented out in modules.conf" "--unlisted takes it off the lists" -- "${DT[@]}" --by t7 --unlisted
+check "the module line commented out, [Directory] kept" '! grep -qx directory "$ZC/modules.conf" && grep -q "^; directory  ;; remote-install-test-zone.sh --directory off" "$ZC/modules.conf" && cmp -s "$ZC/global.conf" "$H/g.dir-on"'
+expect ok "directory (unlisted): already so (nothing changed)" "--unlisted again changes nothing" -- "${DT[@]}" --by t7 --unlisted
+expect ok "directory (listed): directory in modules.conf" "listing it again uncomments the line where it is" -- "${DT[@]}" --by t7
+check "back to the listed files" 'cmp -s "$ZC/modules.conf" "$H/m.dir-on" && cmp -s "$ZC/global.conf" "$H/g.dir-on"'
+# a zone's own directories and name are kept; oss-server's bundled placeholders are replaced
+sed -i.bak "/^\[ Directory \]/,\$d" "$ZC/global.conf"; rm -f "$ZC/global.conf.bak"
+printf '\n[ Directory ]\nName = My Own Zone\nDescription = An oss-server zone running its bundled default configuration.\n; Server1 = sscentral.sscuservers.net\nServer5 = dir.example.org\n' >> "$ZC/global.conf"
+expect ok "directory (listed): \[Directory\] Description (was oss-server's placeholder)" "an operator's Name and server are kept, the placeholder description replaced" -- "${DT[@]}" --by t7
+check "Name and Server5 kept; no ServerN added; the description is Wormhole's" 'dsec | grep -qx "Name = My Own Zone" && dsec | grep -qx "Server5 = dir.example.org" && ! dsec | grep -q "^Server1 =" && dsec | grep -q "^Description = An open zone running SubSpace Foundation Server"'
+sed -i.bak "/^\[ Directory \]/,\$d" "$ZC/global.conf"; rm -f "$ZC/global.conf.bak"
+printf '\n[ Directory ]\nName = Open SubSpace test zone\n' >> "$ZC/global.conf"
+expect ok "\[Directory\] Name (was oss-server's placeholder)" "the bundled placeholder name becomes --name" -- "${DT[@]}" --by t7
+check "Name = Wormhole, the servers added" 'dsec | grep -qx "Name = Wormhole" && dsec | grep -qx "Server1 = sscentral.trenchwars.org"'
+# an oss-server without the directory module can't list the zone
+cp "$S/zone/conf/modules.conf" "$H/bundled-modules"; printf 'chatnet\nchat\n' > "$S/zone/conf/modules.conf"; push oss-server "no directory module" >/dev/null
+cp "$ZC/global.conf" "$H/g.dir-last"; cp "$ZC/modules.conf" "$H/m.dir-last"
+expect refused "this oss-server has no directory module" "listing needs oss-server's directory module" -- "${DT[@]}" --by t7
+check "refused before anything changed" 'cmp -s "$ZC/global.conf" "$H/g.dir-last" && cmp -s "$ZC/modules.conf" "$H/m.dir-last"'
+# (the oss-server the later sections expect live: the same files as SRV5, so it takes its name)
+cp "$H/bundled-modules" "$S/zone/conf/modules.conf"; SRV5=$(push oss-server "the directory module back")
+expect ok "" "with it back the deploy goes ahead" -- "${DT[@]}" --by t7
+
 echo "## the look ships only from a clean, pushed dare-zone main"
 before=$(srv_snapshot)
 echo "/* local edit */" >> "$L/deploy/test-zone/site/wormhole.css"
@@ -597,7 +633,7 @@ check "the build got the WASI SDK; build.json and deploy.json say Lua" '[ "$(cat
 echo "## the shop, the hill and the bots (oss-server's items, hill and bots modules; foundation.hill and foundation.bots)"
 # oss-server bundles the modules (zone/conf/modules.conf) and the sample catalogue (zone/conf/items.conf)
 mkdir -p "$S/zone/conf"
-printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\nvoice\nhill\nbots\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\nvoice\nhill\nbots\nitems\n; webstatus\n; directory\n' > "$S/zone/conf/modules.conf"
 printf ';; the sample catalogue\n[ Items ]\nCategory1 = Power\n\n[ Item1 ]\nName = Capacitor Bank\nBuy = 400\nSell = 200\nShips = all\nMax = 4\nProps = energy:150\n' > "$S/zone/conf/items.conf"
 SRV_F=$(push oss-server "the bundled zone has items, hill and bots")
 # oss-client: Time Trial and Hill (examples/), the Bots pack (packs/bots), and the bot program's crate
@@ -658,10 +694,10 @@ check "before anything was built or changed" '[ "$(srv_snapshot)" = "$before" ] 
 git -C "$S" rm -rq crates/oss-server; push oss-server "no pack_list again" >/dev/null
 
 echo "## refusals for the shop, the hill and the bots"
-printf 'chatnet\nchat\nitems\nvoice\n' > "$S/zone/conf/modules.conf"; push oss-server "no hill or bots module" >/dev/null
+printf 'chatnet\nchat\nitems\nvoice\n; directory\n' > "$S/zone/conf/modules.conf"; push oss-server "no hill or bots module" >/dev/null
 expect refused "WOULD REFUSE: foundation.hill is offered, but oss-server .* has no hill module" "dry run: the hill pack on an oss-server without the module" -- "${DTF[@]}" --by t11 --dry-run
 check "and the bots pack too" 'grep -q "WOULD REFUSE: foundation.bots is offered, but oss-server .* has no bots module" <<<"$LAST_OUT" && grep -q "WOULD REFUSE: foundation.bots is staged, but this oss-server has no bots module" <<<"$LAST_OUT"'
-printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\nvoice\nhill\nbots\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"; push oss-server "the modules back" >/dev/null
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\nvoice\nhill\nbots\nitems\n; webstatus\n; directory\n' > "$S/zone/conf/modules.conf"; push oss-server "the modules back" >/dev/null
 git -C "$C" rm -rq crates/oss-bot; push oss-client "no oss-bot" >/dev/null
 expect refused "WOULD REFUSE: foundation.bots is offered, but oss-client .* has no crates/oss-bot" "dry run: the bots pack from an oss-client without oss-bot" -- "${DTF[@]}" --by t11 --dry-run
 mkdir -p "$C/crates/oss-bot"; printf '[package]\nname = "oss-bot"\n' > "$C/crates/oss-bot/Cargo.toml"; push oss-client "oss-bot back" >/dev/null
@@ -720,7 +756,7 @@ mkzip zone-commands example.zone-commands 1.0.0; readme; push oss-client "zone-c
 DTZ=("${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha big-ship time-trial hill zone-commands}")
 expect refused "WOULD REFUSE: example.zone-commands is offered, but oss-server .* has no cmdlist module" "dry run: Zone Commands on an oss-server without cmdlist" -- "${DTZ[@]}" --by t13 --dry-run
 check "and the installer would refuse too" 'grep -q "WOULD REFUSE: example.zone-commands is staged, but this oss-server has no cmdlist module" <<<"$LAST_OUT"'
-printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nitems\n; webstatus\n; directory\n' > "$S/zone/conf/modules.conf"
 push oss-server "the bundled zone has cmdlist" >/dev/null
 expect ok "cmdlist: command discovery, in modules.conf (after extension and cmdman)" "dry run: it says it would turn cmdlist on" -- "${DTZ[@]}" --by t13 --dry-run
 check "among the server modules and the ones turned on" 'grep -q "server modules: items hill bots cmdlist" <<<"$LAST_OUT" && grep -q "zone conf: turned on where missing (every other line kept): items hill bots cmdlist" <<<"$LAST_OUT"'
@@ -739,11 +775,11 @@ DTS=("${DTF[@]/#TEST_ZONE_PACKS=*/TEST_ZONE_PACKS=alpha skins name-fx}")
 expect refused "WOULD REFUSE: example.skins is offered, but oss-server .* has no skins module" "dry run: the skins pack on an oss-server without the skins module" -- "${DTS[@]}" --by t14 --dry-run
 check "the name effects pack too, and the installer would refuse" 'grep -q "WOULD REFUSE: foundation.name-fx is offered, but oss-server .* has no nameeffects module" <<<"$LAST_OUT" && grep -q "WOULD REFUSE: foundation.name-fx is staged, but this oss-server has no nameeffects module (with grants)" <<<"$LAST_OUT"'
 # as oss-server bundles them: grants, skins and nameeffects commented out, shipvisual on
-printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; nameeffects\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; nameeffects\nitems\n; webstatus\n; directory\n' > "$S/zone/conf/modules.conf"
 push oss-server "the bundled zone has grants and nameeffects, no skins" >/dev/null
 expect refused "WOULD REFUSE: example.skins is offered, but oss-server .* has no skins module (zone/conf/modules.conf), which skins needs" "dry run: still no skins module" -- "${DTS[@]}" --by t14 --dry-run
 check "but name effects would do" '! grep -q "foundation.name-fx is offered" <<<"$LAST_OUT"'
-printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; skins\n; nameeffects\nitems\n; webstatus\n' > "$S/zone/conf/modules.conf"
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; skins\n; nameeffects\nitems\n; webstatus\n; directory\n' > "$S/zone/conf/modules.conf"
 push oss-server "the bundled zone has grants, skins and nameeffects" >/dev/null
 expect ok "skins: grants, shipvisual and skins in modules.conf; \[Skins\] Pack example.skins, Free 1 2 (Ember, Glacier: everyone), Staff 3 (Gold)" "dry run: it says it would turn skins and name effects on" -- "${DTS[@]}" --by t14 --dry-run
 check "with who may wear what, among the modules turned on" 'grep -q "server modules: items hill bots cmdlist grants skins nameeffects" <<<"$LAST_OUT" && grep -q "zone conf: turned on where missing (every other line kept): items bots skins nameeffects" <<<"$LAST_OUT" && grep -q "Free 1 2 3 (Flames, Sparkles, Smoke: everyone), Staff 4 5 6 (Electric, Frost, Orbit)" <<<"$LAST_OUT"'
@@ -782,7 +818,7 @@ expect refused "WOULD REFUSE: no examples/shop.zip in .*: this oss-client has no
 mkzip shop example.shop 1.0.0; readme; push oss-client "the Shop pack" >/dev/null
 expect refused "WOULD REFUSE: example.shop is offered, but oss-server .* has no rewards module" "dry run: the Shop pack on an oss-server without rewards" -- "${DTP[@]}" --by t16 --dry-run
 check "and the installer would refuse it too" 'grep -q "WOULD REFUSE: example.shop is staged, but this oss-server has no items and rewards modules" <<<"$LAST_OUT"'
-printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; skins\n; nameeffects\nitems\nrewards\n; webstatus\n' > "$S/zone/conf/modules.conf"
+printf 'chatnet\nchat\nscoring:persist\nauth_file\nextension\ncmdman\nvoice\nhill\nbots\ncmdlist\nshipvisual\n; grants\n; skins\n; nameeffects\nitems\nrewards\n; webstatus\n; directory\n' > "$S/zone/conf/modules.conf"
 mkdir -p "$S/zone/conf/groupdef.dir"; printf '; conf/groups/default\ncmd_help\ncmd_buy\ncmd_sell\ncmd_shop\ncmd_money\ncmd_iteminfo\ncmd_shipitems\ncmd_use\n' > "$S/zone/conf/groupdef.dir/default"
 push oss-server "the bundled zone has rewards, and the shop's capabilities" >/dev/null
 expect ok "rewards: in modules.conf (after items); attached where items is; \[Rewards\] in that arena.conf: KillMoney 50, KillExp 5," "dry run: the rewards settings" -- "${DTP[@]}" --by t16 --dry-run
