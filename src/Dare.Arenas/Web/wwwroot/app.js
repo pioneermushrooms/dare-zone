@@ -1625,7 +1625,15 @@ async function applyDiff(e) {
   const { body } = await postJson("/settings/apply", { arena, settings, ...mode });
   if (!body.ok) { msg($("diffmsg"), webMessage(body.message), false); diffCount(); return; }
   $("diffdlg").close();
-  msg(diff.out || $("setsmsg"), webMessage(body.message), true);
+  const out = diff.out || $("setsmsg"), applied = webMessage(body.message);
+  msg(out, applied, true);
+  if (diff.source?.after) {
+    // e.g. a game mode's graphics, set once its settings are in: its lines are added to the settings message, and a
+    // failure there never stops the settings view from showing what was applied
+    let extra;
+    try { extra = await diff.source.after(arena); } catch { extra = [{ text: "The rest couldn't be set: the site didn't answer.", ok: false }]; }
+    if (extra?.length) msg(out, [applied, ...extra.map((l) => l.text)].join(" "), extra.every((l) => l.ok));
+  }
   if (arena === current.arena) {
     for (const r of body.rows || []) if (r.status === "change") { const st = findSetting(r.section, r.key); if (st) st.value = r.value; }
     renderSettings(lastSettings);

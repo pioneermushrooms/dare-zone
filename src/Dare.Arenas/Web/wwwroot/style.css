@@ -937,6 +937,18 @@ ul.notelist { list-style:none; margin:0; padding:0; }
 .gmsection { border-top:1px solid var(--line); padding-top:6px; margin-top:12px; }
 .gmq { font-weight:600; font-size:1.05rem; margin:4px 0 10px; }
 .gmcards { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:10px; }
+/* Graphics: a slot a row (picture, name and pick, buttons); the picker lists pictures as buttons. A map object
+   is a strip of square frames: its first frame shows (object-fit to the left). */
+.gmgfx { display:grid; grid-template-columns:64px 1fr auto; gap:12px; align-items:center; padding:10px 0; border-top:1px solid var(--line, #2a3140); }
+.gmgfx p { margin:2px 0 0; }
+.gmgfxacts { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+.gmgfxart { width:64px; height:64px; object-fit:contain; image-rendering:pixelated; background:#000; border-radius:4px; }
+.gmgfxart.strip { object-fit:cover; object-position:left; }
+.gmgfxdlg { width:min(640px, 92vw); }
+.gmgfxgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(96px, 1fr)); gap:8px; margin:12px 0; max-height:50vh; overflow:auto; }
+.gamemode button.gmgfxpick { display:flex; flex-direction:column; align-items:center; gap:4px; padding:6px; background:var(--panel2); color:var(--text); }
+.gmgfxpick .gmgfxart { width:80px; height:80px; }
+.gmgfxpick span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .gamemode button.gmcard { display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left; background:var(--panel2); color:var(--text);
   border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:inherit; text-transform:none; letter-spacing:normal; box-shadow:none; position:relative; }
 .gamemode button.gmcard.on { border-color:var(--hot); }
