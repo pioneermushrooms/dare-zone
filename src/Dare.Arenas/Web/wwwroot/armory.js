@@ -92,7 +92,8 @@
   }
 
   function genItems(k) {
-    const g = k === "ship" ? ["random", "prompt"] : kindOf(k)?.generate ?? [];
+    if (k === "ship") return Kit.shipGenerators(yard);
+    const g = kindOf(k)?.generate ?? [];
     return [
       ...(g.includes("random") ? [{ value: "random", text: "Random", title: "Made for you" }] : []),
       ...(g.includes("prompt") ? [{ value: "prompt", text: "Prompt", title: "Describe it and it's painted for you" }] : []),
@@ -113,7 +114,7 @@
         kind = k;
         if (mode === "cells") { const id = armory?.slots?.[k]?.[0]; openCells(k, label, id ? `${ACCT}/armory/sheet?id=${id}` : `${ACCT}/graphics/image?slot=${k}&stock=1`); }
         else if (mode === "random") void generate("random");
-        else openPrompt(k === "ship" ? "ship" : label.toLowerCase());
+        else openPrompt(k === "ship" ? (mode === "tripo" ? "3D ship" : "ship") : label.toLowerCase(), mode === "tripo" ? "tripo" : "prompt");
       });
       acts.append(gen);
     }
@@ -505,11 +506,20 @@
   const prompts = Kit.promptBox($("prompt"));
   let lookOf = () => ({}); // how the prompt is used (Start clean or the game's look), for sheets that offer it
   let guideOf = async () => ({}); // the picture to restyle and the palette (Kit.guideChoice)
-  function openPrompt(what) {
-    pending = null;
-    // Make: anything, a new one, or Restyle (which opens the picture picker); Palette below
-    guideOf = Kit.guideChoice($("guidebox"), kind);
-    lookOf = Kit.lookChoice($("lookbox"), kind, guideOf);
+  // Who draws a prompt: "prompt" (PixelLab) or "tripo" (a 3D model, drawn by the ship service; ships only).
+  let engine = "prompt";
+  let retryTripo = null; // after a Tripo failure that asking again may fix: that (free) ask
+  function openPrompt(what, eng = "prompt") {
+    pending = null; engine = eng; retryTripo = null;
+    if (engine === "tripo") {
+      // A 3D model is drawn from the words alone: no restyle, look or palette.
+      for (const box of [$("guidebox"), $("lookbox")]) { box.replaceChildren(); box.hidden = true; }
+      guideOf = async () => ({}); lookOf = () => ({});
+    } else {
+      // Make: anything, a new one, or Restyle (which opens the picture picker); Palette below
+      guideOf = Kit.guideChoice($("guidebox"), kind);
+      lookOf = Kit.lookChoice($("lookbox"), kind, guideOf);
+    }
     $("reviewtitle").textContent = `New ${what}: describe it`;
     $("promptlabel").textContent = `Describe your ${what}`;
     $("drawbtn").textContent = "Draw it";
@@ -526,13 +536,13 @@
   }
   /** The new-picture window showing the picture, to keep or not; null closes it. */
   async function showReview(next) {
-    pending = next;
+    pending = next; retryTripo = null;
     if (!next) { if ($("gendlg").open) $("gendlg").close(); return; }
     // A prompted picture keeps its prompt in view, to change and draw again.
     const prompted = next.source === "generated";
     $("promptform").hidden = !prompted; $("review").hidden = false; $("keep").hidden = false; $("publish").hidden = next.kind === "tileset";
     $("fly").hidden = !Kit.flies(next.kind);
-    if (prompted) { $("prompt").value = next.prompt; $("promptlabel").textContent = "Change the description to draw it again"; $("drawbtn").textContent = "Draw again"; }
+    if (prompted) { $("prompt").value = next.prompt; $("promptlabel").textContent = "Change the description to draw it again"; $("drawbtn").textContent = engine === "tripo" ? "Draw again (paid)" : "Draw again"; }
     $("discard").textContent = "Discard"; genNote(next.note || "");
     if (!$("gendlg").open) $("gendlg").showModal();
     await paintReview(next.bytes, next.kind, next.name);
@@ -543,9 +553,50 @@
     showFront(next);
     $("again").hidden = !next.again;
     // A prompt's other takes come from the same drawing run (most are drawn already); Random makes a new one.
-    $("again").textContent = prompted ? "Another take" : "Try again";
-    $("again").title = prompted ? "Another version of the same description" : "";
+    $("again").textContent = engine === "tripo" && prompted ? "Another model (paid)" : prompted ? "Another take" : "Try again";
+    $("again").title = engine === "tripo" && prompted ? "A new 3D model of the same description: each one is paid for"
+      : prompted ? "Another version of the same description" : "";
     $("keep").focus();
+  }
+
+  /** The answer to a POST, even a refusal: { ok, body } (Tripo's refusals carry a token to ask again with). */
+  async function postAnswer(url, data, signal) {
+    const r = await fetch(url, { method: "POST", credentials: "same-origin", headers: HDR, body: JSON.stringify(data), signal });
+    return { ok: r.ok, body: await r.json().catch(() => ({})) };
+  }
+
+  /**
+   * A Tripo (3D) ship: a new model for `prompt` (paid), or with `job` the one already asked for (free).
+   * While it's being made the zone answers "pending" and it's asked again for you.
+   */
+  async function generateTripo(prompt, job = null) {
+    if (busy) return;
+    busy = true; say(""); retryTripo = null; $("again").hidden = true;
+    const pop = Kit.busy("Making your 3D ship…", "usually 2–4 min");
+    try {
+      for (;;) {
+        const res = await postAnswer(ACCT + "/shipyard/generate", job ? { mode: "tripo", batch: job } : { mode: "tripo", prompt }, pop.signal);
+        const next = Kit.tripoNext(res.ok, res.body);
+        if (next.wait) { job = next.wait; continue; }
+        if (next.error) {
+          genNote(next.error, false);
+          if (next.retry) {
+            const token = next.retry;
+            retryTripo = () => generateTripo(prompt, token);
+            $("again").hidden = false; $("again").textContent = "Try again (free)"; $("again").title = "The same model again: nothing new is paid for";
+          }
+          if (!$("gendlg").open) say(next.error, false);
+          return;
+        }
+        await showReview({ bytes: fromB64(next.sheet), kind: "ship", title: "New 3D ship", source: "generated", prompt,
+          name: "New 3D ship", again: () => { kind = "ship"; engine = "tripo"; return generateTripo(prompt); } });
+        say("");
+        return;
+      }
+    } catch (e) {
+      const text = Kit.aborted(e) ? "Cancelled." : e.message;
+      if ($("gendlg").open) genNote(text, Kit.aborted(e)); else say(text, Kit.aborted(e));
+    } finally { pop.done(); busy = false; }
   }
 
   async function generate(mode, prompt = "", batch = null) {
@@ -609,7 +660,8 @@
     const text = $("prompt").value.trim();
     if (!text) { genNote("Describe what to draw.", false); return; }
     prompts.remember(text);
-    void generate("prompt", text);
+    if (engine === "tripo") void generateTripo(text);
+    else void generate("prompt", text);
   });
   /** The review's picture turned another way (the Turn toggles). */
   /**
@@ -641,7 +693,7 @@
     try { await Kit.watch({ title: $("reviewname").value.trim() || p.name, kind: p.kind, sheet: Kit.keyBlack(await createImageBitmap(new Blob([p.bytes]))), boomUrl }); }
     catch { genNote("That picture can't be flown.", false); }
   });
-  $("again").addEventListener("click", () => { const a = pending?.again; void a?.(); });
+  $("again").addEventListener("click", () => { const a = retryTripo ?? pending?.again; retryTripo = null; void a?.(); });
   $("discard").addEventListener("click", () => { const had = !!pending; void showReview(null); if (had) say("Discarded. Nothing was kept."); });
   $("gendlg").addEventListener("close", () => { pending = null; });
   // A drawn or edited picture not yet kept: closing the window (Esc, Cancel, leaving the page) asks first.

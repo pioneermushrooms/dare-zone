@@ -10,6 +10,7 @@ from PIL import Image
 
 import service
 import shipgen
+import test_tripo_ship
 
 
 def frames(sheet_b64: str) -> list[Image.Image]:
@@ -214,3 +215,97 @@ class PictureParts(unittest.TestCase):
                          {"prompt": "x", "width": "8", "height": 8, "layer": "frame"}):
                 with self.assertRaises(service.Refused):
                     service.picture(body)
+
+
+class TripoRoute(unittest.TestCase):
+    """engine "tripo" goes to tripo_ship (a fake model maker and renderer here: nothing is paid for)."""
+
+    def setUp(self):
+        import json
+        import shutil
+        import tempfile
+
+        import tripo_ship
+
+        self.tripo_ship, self.json = tripo_ship, json
+        self.dir = tempfile.mkdtemp(prefix="tripo-route-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.sheet = test_tripo_ship.SHEET
+        self.render_fails = 0
+        self.creates = 0
+        route = self
+
+        class FakeTripo:
+            def generate(self, brief, glb, log=print):
+                route.creates += 1
+                log("tripo: task fake-1 started")
+                with open(glb, "wb") as f:
+                    f.write(test_tripo_ship.GLB)
+
+            def resume(self, task, glb, log=print):
+                with open(glb, "wb") as f:
+                    f.write(test_tripo_ship.GLB)
+
+        def render(glb, out):
+            if self.render_fails:
+                self.render_fails -= 1
+                raise tripo_ship.RenderError("fake")
+            return self.sheet
+
+        maker = tripo_ship.Maker(ledger=tripo_ship.Ledger(os.path.join(self.dir, "ledger.json")),
+                                 provider=FakeTripo(), render_fn=render)
+        for p in (mock.patch.object(service, "_tripo", maker),
+                  mock.patch.dict(os.environ, {tripo_ship.KEY_ENV: "k"}),
+                  mock.patch.object(tripo_ship, "blender", lambda: "/fake/blender")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_tripo_ship_comes_back_as_a_sheet(self):
+        reply = service.generate({"mode": "prompt", "engine": "tripo", "prompt": "a red interceptor"})
+        self.assertEqual(base64.b64decode(reply["sheet"]), self.sheet)
+        self.assertEqual(reply["engine"], "tripo")
+        self.assertTrue(reply["batch"])
+        self.assertEqual(self.creates, 1)
+
+    def test_bad_tripo_requests_are_refused_before_anything_is_paid_for(self):
+        for body in ({"mode": "random", "engine": "tripo"}, {"mode": "prompt", "engine": "tripo", "prompt": " "},
+                     {"mode": "prompt", "engine": "tripo", "prompt": "x" * 501},
+                     {"mode": "prompt", "engine": "other", "prompt": "a ship"}):
+            with self.assertRaises(service.Refused) as r:
+                service.generate(body)
+            self.assertEqual(r.exception.status, 400, body)
+        self.assertEqual(self.creates, 0)
+
+    def test_over_http_a_failed_render_carries_its_free_retry_and_health_says_tripo(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), service.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+
+        def post(body):
+            req = urllib.request.Request(url + "/generate", data=self.json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return r.status, self.json.load(r)
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code, self.json.load(e)
+
+        with urllib.request.urlopen(url + "/health", timeout=10) as r:
+            self.assertIs(self.json.load(r)["tripo"], True)
+        self.render_fails = 1
+        status, body = post({"mode": "prompt", "engine": "tripo", "prompt": "a ship"})
+        self.assertEqual(status, 502)
+        self.assertFalse(body["ok"])
+        self.assertTrue(body["batch"])
+        status, body = post({"mode": "prompt", "engine": "tripo", "batch": body["batch"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(base64.b64decode(body["sheet"]), self.sheet)
+        self.assertEqual(self.creates, 1)
