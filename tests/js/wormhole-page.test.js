@@ -171,7 +171,7 @@ test("the sign-in window has the line wormhole.mjs sets and a hidden guest butto
   assert.match(html, /<button type="button" class="ghost" id="signin-guest" hidden>Fly as a guest<\/button>/);
 });
 
-test("phones: one column, a 16px chat input, a dialog that fits; touch: chat first and a plain no-flying note", () => {
+test("phones: one column, a 16px chat input, a dialog that fits; touch: chat first, a keyboard note, Enter kept", () => {
   const css = fs.readFileSync(path.join(SITE, "wormhole.css"), "utf8");
   const html = fs.readFileSync(path.join(SITE, "index.html"), "utf8");
   const block = (q) => { const i = css.indexOf(`@media ${q} {`); assert.ok(i >= 0, `no @media ${q}`); return css.slice(i, css.indexOf("\n}\n", i)); };
@@ -181,9 +181,10 @@ test("phones: one column, a 16px chat input, a dialog that fits; touch: chat fir
   assert.match(phone, /dialog \{ width: calc\(100% - 24px\); max-height: calc\(100vh - 24px\); max-height: calc\(100dvh - 24px\); overflow-y: auto;/);
   const touch = block("(hover: none) and (pointer: coarse)");
   assert.match(touch, /#entry > \.chat \{ order: 1; \}/);
-  assert.match(touch, /\.launch \.controls, \.launch \.newhere\.desk \{ display: none; \}/);
+  assert.match(touch, /\.launch \.newhere\.desk \{ display: none; \}/);
+  assert.doesNotMatch(touch, /\.controls/);                            // Enter stays on touch devices
   assert.match(touch, /\.touchnote \{ display: block;/);
   assert.match(css, /^\.touchnote \{ display: none; \}$/m);              // hidden everywhere else
-  assert.match(html, /<p class="touchnote" id="touchnote">Flying needs a desktop browser/);
+  assert.match(html, /<p class="touchnote" id="touchnote">Flying needs a keyboard\. On a phone you can read and join the chat here\.<\/p>\s*<div class="controls">/);
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">/);
 });

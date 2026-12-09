@@ -24,7 +24,7 @@ dialog .small a { color: var(--cyan); }
   .chat { order: 3; }
   .foot { order: 4; }
 }
-/* the touch note: shown only on a touch device (below), where the game can't be flown */
+/* the touch note: shown only on a touch device (below); the game needs a keyboard */
 .touchnote { display: none; }
 /* Phones (up to 600px wide): one column, nothing wider than the screen. The chat's lines get the full width, with the
    players as a short wrapped list above them; the arena list and the lines scroll inside themselves. */
@@ -51,14 +51,14 @@ dialog .small a { color: var(--cyan); }
   dialog h2 { font-size: 1.6rem; margin-bottom: 10px; }
   dialog .row button { flex: 1 1 auto; }
 }
-/* A touch device (a phone or tablet without a mouse): the chat first, and plainly no flying here. The game needs a
-   keyboard; Enter is not offered. */
+/* A touch device (a phone or tablet without a mouse): the chat first, and a plain note that flying needs a keyboard.
+   Enter stays, below the note: a tablet with a keyboard can fly, and so can a phone that has one. */
 @media (hover: none) and (pointer: coarse) {
   #entry > .chat { order: 1; }
   #entry > .launch { order: 2; }
   #entry > .foot { order: 3; }
-  .launch .controls, .launch .newhere.desk { display: none; }
-  .touchnote { display: block; margin: 12px 0 0; color: var(--ink); font-size: .95rem; line-height: 1.5; }
+  .launch .newhere.desk { display: none; }
+  .touchnote { display: block; margin: 12px 0 14px; color: var(--ink); font-size: .95rem; line-height: 1.5; }
 }
 /* licenses.html: one quiet column of text */
 #entry.notice-page { display: block; min-height: 100vh; background: var(--bg); }

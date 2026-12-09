@@ -41,11 +41,11 @@
     <section class="dest" aria-labelledby="destname">
       <h2 class="destname" id="destname">public</h2>
       <p class="destmeta" id="destmeta">&nbsp;</p>
+      <!-- shown only on a touch device (wormhole.css): the game needs a keyboard; Enter stays (a tablet with one can fly) -->
+      <p class="touchnote" id="touchnote">Flying needs a keyboard. On a phone you can read and join the chat here.</p>
       <div class="controls">
         <button id="start" type="button" disabled><span class="play-icon" aria-hidden="true"></span><span id="start-label">Enter</span></button>
       </div>
-      <!-- shown only on a touch device (wormhole.css): the game needs a keyboard -->
-      <p class="touchnote" id="touchnote">Flying needs a desktop browser: open this page on a computer with a keyboard. Here you can read the chat and join it.</p>
     </section>
     <p role="status" id="status"></p>
     <p id="zone-blurb" hidden></p><!-- play.mjs fills it from config.json; not shown -->
