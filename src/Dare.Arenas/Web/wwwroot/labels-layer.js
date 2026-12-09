@@ -22,6 +22,8 @@
     { id: "area", name: "Area with rules", hint: "No weapons, no antiwarp or no flag drops inside. Works now.", shape: "rect" },
     { id: "base", name: "Base", hint: "A team's base, for capture-the-flag and hold-the-base (rules, Phase 4).", shape: "rect" },
     { id: "flagspot", name: "Flag spot", hint: "Where one flag lives in capture-the-flag (rules, Phase 4).", shape: "tile" },
+    { id: "route", name: "Escort route point", hint: "The beacon's path in Escort, point 1 to the end in order. Scripts read it with points(\"route\").", shape: "point" },
+    { id: "stage", name: "Escort spawn", hint: "Where a team starts at a stage of Escort: stage 0 first, then one for each checkpoint. Scripts read it with points(\"stage\").", shape: "point" },
   ];
   const kindOf = (id) => KINDS.find((k) => k.id === id);
   const RULES = [["noWeapons", "No weapons"], ["noAntiwarp", "No antiwarp"], ["noFlagDrops", "No flag drops"]];
@@ -98,7 +100,8 @@
     return out;
   }
 
-  const colorOf = (l) => l.kind === "spawn" || l.kind === "base" ? TEAM_COLORS[l.team ?? 0] : l.kind === "flagspawn" ? "#facc15"
+  const colorOf = (l) => l.kind === "spawn" || l.kind === "base" || l.kind === "stage" ? TEAM_COLORS[l.team ?? 0]
+    : l.kind === "route" ? "#f0abfc" : l.kind === "flagspawn" ? "#facc15"
     : l.kind === "ballspawn" ? "#c4b5fd" : l.kind === "area" ? "#4ade80" : l.kind === "flagspot" ? "#ffcf7a" : "#94a3b8";
 
   // ---- the panel (browser only) -------------------------------------------------------------------
@@ -173,6 +176,11 @@
       if (kind === "ballspawn") return { kind, index: n(kind), name: `Ball ${n(kind) + 1}`, x, y, r: 2 };
       if (kind === "base") { const t = Math.min(3, n(kind)); return { kind, team: t, name: `${TEAMS[t]} base`, x, y, w: 1, h: 1, noFlagDrops: false, noWeapons: false, noAntiwarp: false }; }
       if (kind === "flagspot") return { kind, index: n(kind), name: `Flag ${n(kind) + 1}`, x, y };
+      if (kind === "route") return { kind, index: n(kind) + 1, name: `Route ${n(kind) + 1}`, x, y, r: 0 };
+      if (kind === "stage") {
+        const t = labels.filter((l) => l.kind === "stage" && (l.index ?? 0) === 0).length % 2;
+        return { kind, team: t, index: 0, name: `${TEAMS[t]} stage 0`, x, y, r: 3 };
+      }
       return { kind: "area", name: `Area ${n("area") + 1}`, x, y, w: 1, h: 1, noWeapons: true, noAntiwarp: false, noFlagDrops: false };
     }
 
@@ -203,7 +211,7 @@
       const name = el("input", { value: l.name, maxlength: "40", "aria-label": "Label name" });
       name.addEventListener("change", () => { l.name = name.value.trim() || l.name; save(); });
       const rows = [el("label", { class: "lbrow" }, el("span", { text: "Name" }), name)];
-      if (l.kind === "spawn" || l.kind === "base") {
+      if (l.kind === "spawn" || l.kind === "base" || l.kind === "stage") {
         const team = el("select", { "aria-label": "Team" });
         TEAMS.forEach((t, i) => team.append(el("option", { value: String(i), text: `${t} (team ${i + 1})` })));
         team.value = String(l.team ?? 0);
@@ -215,6 +223,8 @@
         n.addEventListener("change", () => { l[key] = Math.max(min, Math.min(max, Math.round(+n.value) || 0)); n.value = l[key]; save(); mv.redraw(); });
         return el("label", { class: "lbrow" }, el("span", { text: label }), n);
       };
+      if (l.kind === "route") rows.push(num("Order", "index", 1, 99));
+      if (l.kind === "stage") rows.push(num("Stage", "index", 0, 20));
       const shape = l.kind === "foreign" ? "foreign" : kindOf(l.kind).shape;
       if (shape === "point") rows.push(num("Radius", "r", 0, 200), el("p", { class: "hint", text: `At ${l.x}, ${l.y} (tiles).` }));
       if (shape === "tile") rows.push(el("p", { class: "hint", text: `At ${l.x}, ${l.y} (tiles).` }));

@@ -416,13 +416,20 @@
   }
   const isImageName = (n) => /\.(bmp|bm2|png|gif|jpe?g)$/i.test(n);
   /**
-   * A map object's LVZ image (AccountStore's MapObjectFile): a PNG strip of square frames side by side, cut into
+   * A map object's LVZ image (AccountStore's MapObjectFile, or the stock BMP): a strip of square frames side by side, cut into
    * that many columns and played a tenth of a second a frame ({ cols, rows, time } in 1/100 s); null for any other picture.
    */
-  function stripFrames(bytes) {
+  /** A PNG's or BMP's size from its header: { w, h }, or null. */
+  function imageSize(bytes) {
     const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-    if (b.length < 24 || b[0] !== 0x89 || b[1] !== 0x50 || b[2] !== 0x4e || b[3] !== 0x47) return null;
-    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength), w = dv.getUint32(16), h = dv.getUint32(20);
+    const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { w: dv.getUint32(16), h: dv.getUint32(20) };
+    if (b.length >= 26 && b[0] === 0x42 && b[1] === 0x4d) return { w: dv.getInt32(18, true), h: Math.abs(dv.getInt32(22, true)) };
+    return null;
+  }
+  function stripFrames(bytes) {
+    const size = imageSize(bytes); if (!size) return null;
+    const { w, h } = size;
     if (h < 16 || h > 256 || w > 4096 || w % h !== 0 || w / h > 40) return null;
     return { cols: w / h, rows: 1, time: w / h * 10 };
   }
@@ -456,5 +463,5 @@
   const safeName = (n) => (String(n).replace(/^.*[\\/]/, "").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "").slice(-64) || "image.png");
 
   return { LAYERS, MODES, REFS, MAP_PIXELS, read, write, fileData, parseObjects, objectBytes, blank, putFile, removeImage, newObject, nextId, isReserved, RESERVED_IDS,
-    fromIni, toIni, decodeBmp, imageCanvas, pictures, drawFrame, frameAt, anchor, isImageName, safeName, sections, stripFrames, keyedBmp, keyedBmpOf };
+    fromIni, toIni, decodeBmp, imageCanvas, pictures, drawFrame, frameAt, anchor, isImageName, safeName, sections, stripFrames, imageSize, keyedBmp, keyedBmpOf };
 });

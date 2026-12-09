@@ -19,6 +19,8 @@ const all = [
   { kind: "base", name: "Red base", team: 0, x: 80, y: 450, w: 40, h: 60, noFlagDrops: true },
   { kind: "flagspot", name: "Flag 1", index: 0, x: 95, y: 480 },
   { kind: "area", name: "Lobby", x: 480, y: 100, w: 64, h: 20, noWeapons: true, noAntiwarp: true },
+  { kind: "route", name: "Route 1", index: 1, x: 300, y: 300, r: 0 },
+  { kind: "stage", name: "Blue stage 1", team: 1, index: 1, x: 320, y: 340, r: 3 },
 ];
 
 test("labels_regions_round_trip", () => {

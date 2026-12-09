@@ -8,6 +8,8 @@ public static class ScriptApi
     public const int MinTimerSeconds = 1, MaxTimerSeconds = 86_400;
     /// <summary>Per arena: HUD updates (text, timer start/stop/restart) a second; pay() calls a second; pay() points in any minute.</summary>
     public const int MaxHudPerSecond = 20, MaxPayPerSecond = 10, MaxPayPerMinute = 100_000;
+    /// <summary>Per arena: move_object() and warp() calls a second; the most pixels a map has across; the longest glide.</summary>
+    public const int MaxMovesPerSecond = 20, MaxWarpsPerSecond = 40, MapPixels = 16384, MaxGlideSeconds = 10;
     public const uint DefaultBannerColour = 0xFFFFFFFF;
 
     public static IReadOnlyList<(string Name, string Doc)> Reference { get; } =
@@ -30,6 +32,9 @@ public static class ScriptApi
         ("pilot_named", "pilot_named(name): the pilot view with that name (any capitals), or nil"),
         ("team_score", "team_score(team): a team's score"),
         ("labels", "labels(): a list of the map's label names"),
+        ("points", "points(kind_or_name): the map's point labels of that kind (like \"route\" or \"stage\") or name, by index: { x, y, index, team } each, in pixels"),
+        ("move_object", "move_object(id, x, y, seconds): move the arena's map object (LVZ) to pixel x, y, gliding there over seconds (0 or none: at once)"),
+        ("warp", "warp(pilot, x, y): warp the pilot to pixel x, y"),
         ("top", "top(key, n): the n (1 to 50) pilots with the highest saved number data.key, as a list of {name=, value=}"),
         ("for_each_pilot_data", "for_each_pilot_data(fn): once an hour, call fn(data, name) for every pilot with saved data, then save them (for a season reset); if it stops partway (error or out of budget) the pilots done so far stay changed"),
         ("setting", "setting(section, key): the arena setting's value as text, or nil"),

@@ -269,3 +269,14 @@ test("the summary says how a reward pays", () => {
   assert.match(R.summary(game("king", { scoring: { kingReward: 800 } })), /800 points/);
   assert.match(R.summary(game("powerball", { scoring: { goalReward: 1000, goalScale: "players" } })), /more pilots/i);
 });
+
+test("escort: the map needs route points and a stage 0 spawn for each team; the summary and needs say so", () => {
+  assert.deepEqual(R.labelCheck(game("escort"), []), { ok: false,
+    lines: ["Escort needs at least 2 Escort route points and a stage 0 Escort spawn for Red and a stage 0 Escort spawn for Blue."] });
+  const labels = [{ kind: "route", index: 1 }, { kind: "route", index: 2 }, { kind: "route", index: 3 },
+    { kind: "stage", team: 0, index: 0 }, { kind: "stage", team: 1, index: 0 }, { kind: "stage", team: 1, index: 1 }];
+  assert.deepEqual(R.labelCheck(game("escort"), labels), { ok: true, lines: ["Your map has 3 route points."] });
+  assert.match(R.summary(game("escort")), /Escort: Red pushes the beacon/);
+  assert.match(R.needs(game("escort")), /Escort route points/);
+  assert.equal(R.withDefaults({ objective: "escort" }).objective, "escort");
+});

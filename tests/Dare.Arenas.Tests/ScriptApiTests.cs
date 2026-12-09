@@ -490,6 +490,9 @@ public class ScriptApiTests
         public ScriptPilot? Pilot(int id) => throw new InvalidOperationException();
         public int TeamScore(short team) => throw new InvalidOperationException();
         public IReadOnlyList<string> Labels() => throw new InvalidOperationException();
+        public void MoveObject(short id, int x, int y, double seconds) => throw new InvalidOperationException();
+        public void Warp(int pilotId, int x, int y) => throw new InvalidOperationException();
+        public IReadOnlyList<ScriptPoint> Points(string name) => throw new InvalidOperationException();
         public string? Setting(string section, string key) => throw new InvalidOperationException();
     }
 
