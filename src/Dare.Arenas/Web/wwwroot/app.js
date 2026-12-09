@@ -1626,6 +1626,7 @@ async function applyDiff(e) {
   if (!body.ok) { msg($("diffmsg"), webMessage(body.message), false); diffCount(); return; }
   $("diffdlg").close();
   msg(diff.out || $("setsmsg"), webMessage(body.message), true);
+  if (diff.source?.after) await diff.source.after(arena); // e.g. a game mode's graphics, set once its settings are in
   if (arena === current.arena) {
     for (const r of body.rows || []) if (r.status === "change") { const st = findSetting(r.section, r.key); if (st) st.value = r.value; }
     renderSettings(lastSettings);

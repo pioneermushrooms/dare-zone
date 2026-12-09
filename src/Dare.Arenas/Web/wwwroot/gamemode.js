@@ -1,7 +1,7 @@
 // The Game mode tab of /arena/me: the account's game modes, the wizard (first time? yes / no / expert) and
 // its panels: Objective, Teams, Scoring, Time, Flags / ball, Ships, Review.
 // Uses app.js (el, $, getJson, postJson, msg, current, lastSettings, openDiff), lvl.js (Lvl.parse),
-// gamemode-ships.js and gamemode-rules.js.
+// gamemode-ships.js, gamemode-rules.js and gamemode-graphics.js.
 // Specs: docs/superpowers/specs/2026-11-27-game-mode-phase1-ships-design.md, 2026-11-28-game-mode-phase2-wizard-design.md.
 "use strict";
 
@@ -9,8 +9,9 @@ const GameModeTab = (() => {
   const G = GameModeShips;
   const R = GameModeRules;
   const T = GameModeTemplates;
+  const Gfx = GameModeGraphics;
   const PANELS = [["objective", "Objective"], ["teams", "Teams"], ["scoring", "Scoring"], ["time", "Time"],
-    ["flags", "Flags / ball"], ["ships", "Ships"], ["review", "Review"], ["timers", "Timers"]];
+    ["flags", "Flags / ball"], ["ships", "Ships"], ["graphics", "Graphics"], ["review", "Review"], ["timers", "Timers"]];
   const PACE_LABELS = { slow: "Slow & deliberate", steady: "Steady", standard: "Standard", fast: "Fast", mayhem: "Crazy mayhem" };
   const ITEM_LABELS = { none: "None", few: "Few", standard: "Standard", lots: "Lots", loads: "Loads" };
   const UPGRADE_LABELS = { off: "Off", slow: "Slow", standard: "Standard", fast: "Fast" };
@@ -83,6 +84,7 @@ const GameModeTab = (() => {
     st.data.game = d.game ? R.withDefaults(d.game) : null;
     // Phase 1 game modes have no wizard answer: they keep opening as tabs.
     st.data.wizard = { experience: "expert", ...(d.wizard || {}) };
+    st.data.graphics = Gfx.normalise(d.graphics, st.data.game);
     st.open = null; st.step = 0; st.tab = "objective";
   }
 
@@ -220,7 +222,101 @@ const GameModeTab = (() => {
 
   async function apply() {
     await flush(); // the arena records the saved mode, so save first
-    openDiff({ settings: computed(), gameModeId: st.id }, `Apply ${st.name}`, st.name, $("gmmsg"));
+    openDiff({ settings: computed(), gameModeId: st.id, after: applyGraphics }, `Apply ${st.name}`, st.name, $("gmmsg"));
+  }
+
+  // ---- graphics: each slot the objective uses, picked from Stock, Mine (the Armory) or the Foundry ---------
+  const picks = () => Gfx.normalise(st.data.graphics, st.data.game);
+  /** The picture a pick shows: its own, the slot's stock object, or the game's own graphic. */
+  const pickUrl = (slot, pick) => Gfx.url(slot, pick) ?? `${ACCT}/graphics/image?slot=${slot.kind}&stock=1`;
+
+  function graphicsPanel(box) {
+    const now = picks();
+    box.append(el("p", { class: "dim small", text: "The graphics this game uses. Keep the game's own, or pick one from your Armory or the Foundry: applying the game mode puts them on the arena." }));
+    for (const slot of Gfx.slotsFor(st.data.game)) {
+      const change = el("button", { type: "button", class: "small", text: "Change…" });
+      change.addEventListener("click", () => void pickGraphic(slot));
+      const reset = now[slot.id].from === "stock" ? null : el("button", { type: "button", class: "small ghost", text: slot.stock ? "Use the stock one" : "Use the game's own" });
+      reset?.addEventListener("click", () => setPick(slot, { from: "stock" }));
+      box.append(el("div", { class: "gmgfx" },
+        el("img", { class: "gmgfxart" + (slot.type === "object" ? " strip" : ""), src: pickUrl(slot, now[slot.id]), alt: "", loading: "lazy" }),
+        el("div", null, el("b", { text: slot.label }), el("span", { class: "dim small", text: ` ${slot.hint}` }),
+          el("p", { class: "small", text: Gfx.describe(slot, now[slot.id]) })),
+        el("div", { class: "gmgfxacts" }, change, reset)));
+    }
+  }
+
+  function setPick(slot, pick) {
+    st.data.graphics = { ...picks(), [slot.id]: Gfx.cleanPick(pick) };
+    changed();
+  }
+
+  /** Lists for a slot's picker: { pick, name, url } each. */
+  async function pickList(slot, from) {
+    if (from === "stock") {
+      const stock = slot.type === "object"
+        ? GameModeArt.ITEMS.filter((i) => i.kind === "object").map((i) => ({ name: i.label, url: GameModeArt.url(i), credit: i.credit }))
+        : [{ name: "The game's own", url: pickUrl(slot, { from: "stock" }) }];
+      return stock.map((x) => ({ ...x, pick: { from: "stock" } }));
+    }
+    if (from === "mine") {
+      const { status, body } = await getJson(ACCT + "/armory");
+      if (status === 401) throw new Error("Sign in to use your Armory.");
+      return (body?.items ?? []).filter((i) => i.kind === slot.kind && !i.cells)
+        .map((i) => ({ name: i.name, url: Gfx.url(slot, { from: "mine", id: i.id }), pick: { from: "mine", id: i.id, name: i.name } }));
+    }
+    const { body } = await getJson(`${ACCT}/gallery?kind=${encodeURIComponent(slot.kind)}&limit=60`);
+    return (body?.items ?? []).map((i) => ({ name: i.name, by: i.by, url: Gfx.url(slot, { from: "foundry", id: i.id }),
+      pick: { from: "foundry", id: i.id, name: i.name } }));
+  }
+
+  function pickGraphic(slot) {
+    const dlg = el("dialog", { class: "gamemode gmgfxdlg", "aria-labelledby": "gmgfxtitle" });
+    const grid = el("div", { class: "gmgfxgrid", role: "list" });
+    const tabs = el("div", { class: "gmtabs", role: "tablist" });
+    const show = async (from) => {
+      for (const t of tabs.children) { const on = t.dataset.from === from; t.classList.toggle("on", on); t.setAttribute("aria-selected", String(on)); }
+      grid.replaceChildren(el("p", { class: "dim small", text: "Loading…" }));
+      try {
+        const list = await pickList(slot, from);
+        grid.replaceChildren(...(list.length ? list.map((x) => {
+          const b = el("button", { type: "button", class: "gmgfxpick", role: "listitem", title: [x.name, x.by && `by ${x.by}`, x.credit].filter(Boolean).join(", ") },
+            el("img", { class: "gmgfxart" + (slot.type === "object" ? " strip" : ""), src: x.url, alt: "", loading: "lazy" }), el("span", { class: "small", text: x.name }));
+          b.addEventListener("click", () => { setPick(slot, x.pick); dlg.close(); });
+          return b;
+        }) : [el("p", { class: "dim small", text: from === "mine"
+          ? `No ${slot.label.toLowerCase()} in your Armory yet. Make one there, or keep one from the Foundry.`
+          : `No ${slot.label.toLowerCase()} shared in the Foundry yet.` })]));
+      } catch (e) { grid.replaceChildren(el("p", { class: "small", text: e.message })); }
+    };
+    for (const [from, label] of [["stock", "Stock"], ["mine", "Mine"], ["foundry", "Foundry"]]) {
+      const t = el("button", { type: "button", role: "tab", text: label });
+      t.dataset.from = from;
+      t.addEventListener("click", () => void show(from));
+      tabs.append(t);
+    }
+    const cancel = el("button", { type: "button", text: "Cancel" });
+    cancel.addEventListener("click", () => dlg.close());
+    dlg.append(el("h3", { id: "gmgfxtitle", text: `Pick the ${slot.label.toLowerCase()}` }), tabs, grid, el("div", { class: "gmnav" }, el("span"), cancel));
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    void show(Gfx.cleanPick(st.data.graphics?.[slot.id]).from);
+  }
+
+  /** After the settings apply (app.js applyDiff): put each picked game graphic on the arena they went to. */
+  async function applyGraphics(arena) {
+    const plan = Gfx.applyPlan(st.data.graphics, st.data.game);
+    if (!plan.length) return;
+    const done = [], skipped = [];
+    for (const step of plan) {
+      const slot = Gfx.find(step.slot);
+      const r = await fetch(step.url, { credentials: "same-origin" }).catch(() => null);
+      if (!r?.ok) { skipped.push(step.from === "mine" ? `${slot.label} (not in your Armory)` : slot.label); continue; }
+      const { body } = await post(`${API}/graphics/set?arena=${encodeURIComponent(arena)}&name=${step.name}`, await r.blob(), "application/octet-stream");
+      (body?.ok ? done : skipped).push(slot.label);
+    }
+    note([done.length ? `Graphics set: ${done.join(", ")}.` : "", skipped.length ? `Not set: ${skipped.join(", ")}.` : ""].filter(Boolean).join(" "), !skipped.length);
   }
 
   const note = (text, ok) => msg($("gmmsg"), text || "", ok);
@@ -259,7 +355,8 @@ const GameModeTab = (() => {
   /** The steps for this game: Flags / ball only when the objective uses flags or a ball. */
   const RULE_GAMES = ["ctf", "holdbase"];
   const steps = () => ["objective", "teams", "scoring", "time",
-    ...(R.usesFlags(game()) || R.usesBall(game()) || RULE_GAMES.includes(game().objective) ? ["flags"] : []), "ships", "review"];
+    ...(R.usesFlags(game()) || R.usesBall(game()) || RULE_GAMES.includes(game().objective) ? ["flags"] : []), "ships",
+    ...(Gfx.slotsFor(game()).length ? ["graphics"] : []), "review"];
 
   function renderBody() {
     const host = $("gmbody");
@@ -297,7 +394,7 @@ const GameModeTab = (() => {
       if (!list.includes(st.tab) && st.tab !== "timers") st.tab = "objective";
       const tabs = el("div", { class: "gmtabs", role: "tablist" });
       for (const [id, label] of PANELS) {
-        if (id === "flags" && !list.includes("flags")) continue;
+        if ((id === "flags" || id === "graphics") && !list.includes(id)) continue;
         const t = el("button", { type: "button", role: "tab", class: id === st.tab ? "on" : "", "aria-selected": String(id === st.tab), text: label });
         t.addEventListener("click", () => { st.tab = id; renderBody(); });
         tabs.append(t);
@@ -341,6 +438,7 @@ const GameModeTab = (() => {
     const box = el("div", { class: "gmpanel" });
     if (id === "ships") { box.append(el("div", { id: "gmships" })); return box; }
     if (id === "timers") { timersPanel(box); return box; }
+    if (id === "graphics") { graphicsPanel(box); return box; }
     const parts = { objective: objectivePanel, teams: teamsPanel, scoring: scoringPanel, time: timePanel, flags: flagsPanel, review: reviewPanel }[id]?.() || [];
     box.append(...parts.filter(Boolean), ...(id === "review" ? [] : [changes(id)].filter(Boolean)));
     return box;
