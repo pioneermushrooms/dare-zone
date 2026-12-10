@@ -378,6 +378,25 @@ Before it changes anything, the installer refuses unless:
 are restored from a backup. A failed deploy does that by itself. Once on, it stays on for later
 deploys. The page then tells players to log in with their Foundation account. Not with `--open`.
 
+**Owned arenas and site features:** every deploy of a zone linked to the site (`--central-biller`, or
+`zonelink` already in its `modules.conf`), with an oss-server that has the `arenaown` module, turns
+on owned arenas ("Start an arena" on the Hub) and feature installs from the site (oss-server's
+`docs/arenaown.md` and `docs/zone-link.md`), by the maintainer's policy of 2026-12-09. Only what is
+missing is added; a key the zone already sets keeps its value, and the dry run shows each change:
+
+- `arenaown` in `modules.conf`, right after `zonelink`;
+- `[ZoneLink] Scopes` gains `read`, `features` and `arenas` (any other scope is kept);
+- `[Arenas]`: `Mode = auto`, `PerPlayer = 1`, `PerDay = 5`, `Templates = default`,
+  `ArchiveAfterDays = 30`, `OwnerWrites = settings, map, files, pack, bots`, `OwnerSettings` (each
+  ship's speeds, energy and starting bounty, every prize weight and `Door:DoorMode`, each with a
+  min and max), and `Sources = https://$SITE_HOST` (where owners' files are fetched from);
+- `[Features]`: `OwnerMay = listed` and `OwnerList = foundation.ctf, foundation.hold-base,
+  foundation.escort` (the site catalogue's features), and `Keys` (the Foundation key) if missing;
+- `zonelink_arenas` and `zonelink_features` for sysop;
+- `groupdef.dir/arenaowner` (with `managebots`) and `arena-templates/default/` from the oss-server
+  kit, if the zone lacks them. The zone's `groupdef.conf` must have an `[arenaowner]` group, or the
+  deploy is refused before it changes anything.
+
 **After a new biller password** (`trust-zone-biller.sh wormhole --rotate`): deploy with
 `--central-biller` again right away. Only that step writes the password from the env file into
 `global.conf`; a deploy without it keeps the old password there, and the zone stays shut out of the

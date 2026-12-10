@@ -121,6 +121,13 @@
 #     passwd.conf is kept as it is, so the zone's own logins come back if billing_ssc is swapped back for
 #     auth_file (restore conf/modules.conf and conf/global.conf from a backup). Later deploys keep it on.
 #
+# Owned arenas and site features (owned_conf), on a zone linked to the site (--central-biller, or zonelink already in
+#     its modules.conf) when this oss-server has arenaown: arenaown in modules.conf after zonelink; [ZoneLink] Scopes
+#     gains read, features, arenas; [Arenas] (Mode, PerPlayer, PerDay, Templates, ArchiveAfterDays, OwnerWrites,
+#     OwnerSettings, Sources) and [Features] (OwnerMay, OwnerList, Keys), each only where missing;
+#     zonelink_arenas and zonelink_features for sysop; groupdef.dir/arenaowner and arena-templates/default/ from the
+#     kit if missing. Refused (before any change) if groupdef.conf has no [arenaowner]. Checked on a copy first.
+#
 # Never deletes the zone directory. Keeps the 3 newest staging folders (test-zone-deploy-*).
 #
 # Test seams (production defaults): DEPLOY_LOCK_CHECK, OPT, VARLIB, WWW, UNIT_DIR, CADDYFILE, CADDY_DATA,
@@ -235,7 +242,7 @@ if "zonelink" not in active:
     done.append("zonelink in modules.conf")
 # global.conf: set keys in [Billing] and [ZoneLink] (other keys there kept)
 g = read("conf/global.conf").split("\n")
-def set_keys(section, want, secret=()):
+def set_keys(section, want, only_missing=()):
     global g
     start = end = None
     sec = None
@@ -270,14 +277,15 @@ def set_keys(section, want, secret=()):
             g[at:at] = [line]
             end += 1
             changed.append(key)
-        elif g[hit].strip() != line:
+        elif g[hit].strip() != line and key not in only_missing:
             g[hit] = line
             changed.append(key)
     return changed
 c = set_keys("billing", [("IP", "127.0.0.1"), ("Port", port), ("Password", pw), ("ServerName", name)])
 if c:
     done.append("[Billing] " + ", ".join(c))
-c = set_keys("zonelink", [("Site", site), ("Scopes", "read")])
+# Scopes only when it is missing: the owned-arenas step (owned_conf) widens it, and that is kept
+c = set_keys("zonelink", [("Site", site), ("Scopes", "read")], only_missing=("Scopes",))
 if c:
     done.append("[ZoneLink] " + ", ".join(c))
 # the groups (oss-server docs/zone-link.md): sysop may link the zone, link any arena and unlink a player; every
@@ -301,6 +309,170 @@ for rel, lines in groups:
 print("central biller: " + ("; ".join(done) if done else "already on (nothing changed)"))
 PY
 }
+# owned_conf <zone dir> <out dir>: owned arenas and site features on a linked zone (oss-server docs/arenaown.md and
+# docs/zone-link.md), by the maintainer's policy of 2026-12-09. Writes each zone file it changes (or creates), at its
+# path relative to the zone, into <out dir>, and says what it did. Only what is missing is added: a key the zone
+# already sets keeps its value (Scopes gains the scopes it lacks, keeping the rest). Exit 3: refused; the reason is
+# on stderr.
+owned_conf() {
+  python3 - "$1" "$2" "$STAGE/zone" "$SITE_ORIGIN" <<'PY'
+import os, re, shutil, sys
+src, out, bundled, origin = sys.argv[1:5]
+def refuse(msg):
+    print(msg, file=sys.stderr); sys.exit(3)
+files, done = {}, []
+def load(rel, need=True):
+    if rel not in files:
+        path = os.path.join(src, rel)
+        if not os.path.isfile(path):
+            if need:
+                refuse(f"the zone has no {rel}")
+            files[rel] = None
+        else:
+            with open(path, encoding="latin-1", newline="") as f:
+                files[rel] = f.read().split("\n")
+    return files[rel]
+changed = set()
+def active(lines):
+    return [l.strip() for l in lines if l.strip() and l.strip()[0] not in ";#"]
+# modules.conf: arenaown right after zonelink (the link it serves); a zone that is not linked is refused
+m = load("conf/modules.conf")
+if "zonelink" not in active(m):
+    refuse("owned arenas: conf/modules.conf has no zonelink (the zone is not linked to the site)")
+if "arenaown" not in active(m):
+    at = max(i for i, l in enumerate(m) if l.strip() == "zonelink")
+    m[at + 1:at + 1] = [";; remote-install-test-zone.sh: owned arenas, asked for on the site (docs/arenaown.md)", "arenaown"]
+    changed.add("conf/modules.conf")
+    done.append("arenaown in modules.conf")
+# global.conf
+g = load("conf/global.conf")
+def header(line):
+    mm = re.match(r"^\s*\[\s*([^\]]*?)\s*\]", line)
+    return mm.group(1).strip().lower() if mm else None
+def section(name, title):
+    """(start, end) of the last [name] section, made at the end if there is none."""
+    start = end = None
+    for i, l in enumerate(g):
+        h = header(l)
+        if h is not None:
+            if start is not None and end is None:
+                end = i
+            if h == name:
+                start, end = i, None
+    if start is None:
+        while g and g[-1].strip() == "":
+            g.pop()
+        g.extend(["", f"[{title}]", ";; remote-install-test-zone.sh: owned arenas and site features (docs/arenaown.md)", ""])
+        return len(g) - 3, len(g) - 1
+    return start, len(g) if end is None else end
+def find(start, end, key):
+    for i in range(start + 1, end):
+        t = g[i].strip()
+        if t and t[0] not in ";#" and "=" in t and t.split("=", 1)[0].strip().lower() == key.lower():
+            return i
+    return None
+def put(name, title, want):
+    added = []
+    for key, value in want:
+        start, end = section(name, title)
+        if find(start, end, key) is None:
+            at = end
+            while at > start + 1 and g[at - 1].strip() == "":
+                at -= 1
+            g[at:at] = [f"{key} = {value}"]
+            added.append(key)
+    if added:
+        changed.add("conf/global.conf")
+        done.append(f"[{title}] " + ", ".join(added))
+# [ZoneLink] Scopes: read, features and arenas, keeping any other scope the zone gives
+start, end = section("zonelink", "ZoneLink")
+i = find(start, end, "Scopes")
+want = ["read", "features", "arenas"]
+if i is None:
+    put("zonelink", "ZoneLink", [("Scopes", ", ".join(want))])
+else:
+    have = [x.strip() for x in g[i].split("=", 1)[1].split(",") if x.strip()]
+    lack = [x for x in want if x not in have]
+    if lack:
+        g[i] = "Scopes = " + ", ".join(have + lack)
+        changed.add("conf/global.conf")
+        done.append("[ZoneLink] Scopes + " + ", ".join(lack))
+# [Arenas]: the policy, and owner writes
+ships = ["Warbird", "Javelin", "Spider", "Leviathan", "Terrier", "Weasel", "Lancaster", "Shark"]
+prizes = ["QuickCharge", "Energy", "Rotation", "Stealth", "Cloak", "XRadar", "Warp", "Gun", "Bomb", "BouncingBullets",
+          "Thruster", "TopSpeed", "Recharge", "Glue", "MultiFire", "Proximity", "AllWeapons", "Shields", "Shrapnel",
+          "AntiWarp", "Repel", "Burst", "Decoy", "Thor", "MultiPrize", "Brick", "Rocket", "Portal"]
+settings = [f"{s}:{k} int {lo} {hi}" for s in ships for k, lo, hi in (
+    ("InitialSpeed", 0, 6000), ("MaximumSpeed", 0, 8000), ("InitialEnergy", 100, 5000),
+    ("MaximumEnergy", 100, 5000), ("InitialBounty", 0, 1000))]
+settings += [f"PrizeWeight:{p} int 0 1000" for p in prizes]
+settings += ["Door:DoorMode int -2 255"]
+put("arenas", "Arenas", [("Mode", "auto"), ("PerPlayer", "1"), ("PerDay", "5"), ("Templates", "default"),
+                         ("ArchiveAfterDays", "30"), ("OwnerWrites", "settings, map, files, pack, bots"),
+                         ("OwnerSettings", ", ".join(settings)), ("Sources", origin)])
+# [Features]: owners may install the catalogue's features in their arena; the Foundation key (also the default)
+put("features", "Features", [("OwnerMay", "listed"),
+                             ("OwnerList", "foundation.ctf, foundation.hold-base, foundation.escort"),
+                             ("Keys", "acdb59af9c06a1dff83ebb60cc0e84ea889315a8454078b15c985de3b0d80aad")])
+# groups: sysop decides on owned arenas and manages features; the owner's group, from the kit if the zone lacks it
+gd = load("conf/groupdef.conf", need=False)
+if gd is None or not any(header(l) == "arenaowner" for l in gd):
+    refuse("owned arenas: conf/groupdef.conf has no [arenaowner] group (oss-server's zone/conf/groupdef.conf has one); add it by hand first")
+def caps(rel, names, why):
+    gl = load(rel, need=False)
+    lines = [] if gl is None else [l for l in gl]
+    while lines and lines[-1].strip() == "":
+        lines.pop()
+    off = [n for n in names if not any(l.strip() == n for l in lines) and any(re.match(rf"^[;#]+\s*{re.escape(n)}\s*$", l.strip()) for l in lines)]
+    add = [n for n in names if not any(l.strip() == n for l in lines) and n not in off]
+    if add:
+        files[rel] = lines + [f"; {why} (remote-install-test-zone.sh)"] + add + [""]
+        changed.add(rel)
+        done.append(f"{', '.join(add)} in {rel}")
+caps("conf/groupdef.dir/sysop", ["zonelink_arenas", "zonelink_features"], "decide on owned arenas and manage feature bundles from the site")
+if load("conf/groupdef.dir/arenaowner", need=False) is None:
+    kit = os.path.join(bundled, "conf/groupdef.dir/arenaowner")
+    if not os.path.isfile(kit):
+        refuse("owned arenas: the zone has no conf/groupdef.dir/arenaowner, and this oss-server's zone has none to copy")
+    with open(kit, encoding="latin-1", newline="") as f:
+        files["conf/groupdef.dir/arenaowner"] = f.read().split("\n")
+    changed.add("conf/groupdef.dir/arenaowner")
+    done.append("conf/groupdef.dir/arenaowner from the kit")
+caps("conf/groupdef.dir/arenaowner", ["managebots"], "an owner manages bots in their own arena")
+for rel in sorted(changed):
+    path = os.path.join(out, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    text = "\n".join(files[rel])
+    if rel == "conf/global.conf" and not text.endswith("\n"):
+        text += "\n"
+    with open(path, "w", encoding="latin-1", newline="") as f:
+        f.write(text)
+# the template owned arenas are made from, from the kit, if the zone has none
+tdir = os.path.join(src, "arena-templates/default")
+if not os.path.isdir(tdir):
+    kit = os.path.join(bundled, "arena-templates/default")
+    if not os.path.isfile(os.path.join(kit, "arena.conf")):
+        refuse("owned arenas: the zone has no arena-templates/default/, and this oss-server's zone has none to copy")
+    shutil.copytree(kit, os.path.join(out, "arena-templates/default"))
+    done.append("arena-templates/default/ from the kit")
+print("owned arenas: " + ("; ".join(done) if done else "already on (nothing changed)"))
+PY
+}
+# owned_try <tmp dir>: owned_conf on a copy of the zone's files, after --central-biller's edit when that is on (so a
+# zone being linked now is checked as it will be); prints what it would do. Exit 3: refused.
+owned_try() {
+  local f
+  for f in conf/global.conf conf/modules.conf conf/groupdef.conf conf/groupdef.dir/sysop conf/groupdef.dir/default conf/groupdef.dir/arenaowner; do
+    if [ -f "$VARLIB/zone/$f" ]; then mkdir -p "$(dirname "$1/zone/$f")"; cp -a "$VARLIB/zone/$f" "$1/zone/$f"; fi
+  done
+  if [ -d "$VARLIB/zone/arena-templates/default" ]; then mkdir -p "$1/zone/arena-templates/default"; fi
+  if [ -n "$CB_SITE" ]; then
+    CB_PASSWORD=${CB_PASSWORD:-x} biller_conf "$1/zone" "$1/cb" > /dev/null || return
+    (cd "$1/cb" && find . -type f) | while IFS= read -r f; do cp "$1/cb/$f" "$1/zone/$f"; done
+  fi
+  owned_conf "$1/zone" "$1/out"
+}
+
 # biller_password: WORMHOLE_BILLER_PASSWORD from $BILLER_ENV on stdout, or refuses (exit 3) with the reason on stderr
 biller_password() {
   python3 - "$BILLER_ENV" <<'PY'
@@ -640,6 +812,18 @@ if staged_pack "$NAMEFX_PACK"; then
   if bundled_knows nameeffects && bundled_knows grants; then FEATURES+=(nameeffects)
   else FEATURE_ERR="$NAMEFX_PACK is staged, but this oss-server has no nameeffects module (with grants)"; fi
 fi
+# owned arenas and site features (owned_conf): on a zone linked to the site (--central-biller, or zonelink already in
+# its modules.conf), when this oss-server has the arenaown module. Files go to the site the zone links to.
+OWNED=0 OWNED_NOTE="" OWNED_SITE=""
+if [ -n "$CB_SITE" ]; then OWNED_SITE=$CB_SITE
+elif grep -qx 'zonelink' "$VARLIB/zone/conf/modules.conf" 2>/dev/null; then
+  OWNED_SITE=$(sed -n 's#^[[:space:]]*Site[[:space:]]*=[[:space:]]*wss://\([^/]*\)/.*#\1#p' "$VARLIB/zone/conf/global.conf" 2>/dev/null | head -1)
+fi
+if [ -n "$OWNED_SITE" ]; then
+  if bundled_knows arenaown; then OWNED=1
+  else OWNED_NOTE="this oss-server has no arenaown module (zone/conf/modules.conf): owned arenas are left off"; fi
+fi
+SITE_ORIGIN="https://$OWNED_SITE"
 has_feature() { case " ${FEATURES[*]:-} " in *" $1 "*) return 0 ;; esac; return 1; }
 if has_feature items && bundled_has rewards; then FEATURES+=(rewards); fi
 if staged_pack "$SHOP_PACK" && ! { has_feature items && has_feature rewards; }; then
@@ -647,6 +831,13 @@ if staged_pack "$SHOP_PACK" && ! { has_feature items && has_feature rewards; }; 
 fi
 # the zone files the step reads (relative to the zone), besides conf/global.conf and conf/modules.conf
 FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop conf/groupdef.dir/default conf/groupdef.dir/mod)
+# the owned-arenas step's files that the steps above don't list (owned_conf; it may add the owner's group and the template)
+if [ "$OWNED" = 1 ]; then
+  FEATURE_FILES+=(conf/groupdef.dir/arenaowner)
+  if [ -d "$STAGE/zone/arena-templates/default" ]; then
+    while IFS= read -r f; do FEATURE_FILES+=("arena-templates/default/${f#./}"); done < <(cd "$STAGE/zone/arena-templates/default" && find . -type f | sort)
+  fi
+fi
 # and every other arena.conf of the zone (items and rewards are attached in each that sets AttachModules itself)
 if [ -d "$VARLIB/zone/arenas" ]; then
   while IFS= read -r f; do
@@ -1002,6 +1193,23 @@ if [ "$PRINT" = 1 ]; then
     echo "     cmd_link for every player (groupdef.dir/default), so ?link works."
     echo "     Refused unless every staff.conf name is a confirmed site account's pilot name. passwd.conf is kept."
   fi
+  if [ "$OWNED" = 1 ]; then
+    echo "---- owned arenas and site features (the zone links to $OWNED_SITE): only what is missing is added"
+    echo "     arenaown in modules.conf, after zonelink; [ZoneLink] Scopes gains read, features, arenas (others kept);"
+    echo "     [Arenas] Mode auto, PerPlayer 1, PerDay 5, Templates default, ArchiveAfterDays 30, OwnerWrites settings,"
+    echo "     map, files, pack, bots; OwnerSettings: each ship's InitialSpeed, MaximumSpeed, InitialEnergy, MaximumEnergy,"
+    echo "     InitialBounty, every PrizeWeight, Door:DoorMode (each with a min and max); Sources $SITE_ORIGIN;"
+    echo "     [Features] OwnerMay listed, OwnerList foundation.ctf, foundation.hold-base, foundation.escort; Keys the"
+    echo "     Foundation key; zonelink_arenas, zonelink_features for sysop; groupdef.dir/arenaowner (managebots) and"
+    echo "     arena-templates/default/ from the kit if the zone lacks them."
+    if [ -f "$VARLIB/zone/conf/global.conf" ]; then
+      OT=$(mktemp -d); rc=0; owned_try "$OT" > "$OT/said" 2> "$OT/err" || rc=$?
+      if [ "$rc" = 0 ]; then echo "     on this zone: $(sed 's/^owned arenas: //' "$OT/said")"; else echo "---- WOULD REFUSE: $(cat "$OT/err")"; fi
+      rm -rf "$OT"
+    fi
+  elif [ -n "$OWNED_NOTE" ]; then
+    echo "---- owned arenas: $OWNED_NOTE"
+  fi
   if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
     for a in "${STAGED_ARENAS[@]}"; do
       echo "---- arena $a: $(arena_files "$a") into the zone's arenas/$a/ (its other files kept)"
@@ -1292,6 +1500,12 @@ if [ -n "$CB_SITE" ]; then
     rm -rf "$CB_TRY"
   fi
 fi
+if [ "$OWNED" = 1 ] && [ "$FIRST" = 0 ]; then
+  OT=$(mktemp -d); rc=0; owned_try "$OT" > "$OT/said" || rc=$?
+  [ "$rc" = 0 ] || { rm -rf "$OT"; die "owned arenas: refused (see above); nothing was changed"; }
+  echo "$(cat "$OT/said") (checked on a copy; applied in step 2)"
+  rm -rf "$OT"
+fi
 
 # ---- 1. backup ----------------------------------------------------------------------------
 step "backup to $BACKUP"
@@ -1415,6 +1629,13 @@ if [ -n "$CB_SITE" ]; then
   CB_PASSWORD=$CB_PASSWORD biller_conf "$VARLIB/zone" "$cb_out"
   apply_zone_out "$cb_out"
   rm -rf "$cb_out"
+fi
+if [ "$OWNED" = 1 ]; then
+  # the same edit the preflight checked on a copy, after the zone link's (on a first install, on the new zone)
+  own_out=$(mktemp -d)
+  owned_conf "$VARLIB/zone" "$own_out"
+  apply_zone_out "$own_out"
+  rm -rf "$own_out"
 fi
 if [ ${#STAGED_ARENAS[@]} -gt 0 ]; then
   ARENAS_INSTALLING=1

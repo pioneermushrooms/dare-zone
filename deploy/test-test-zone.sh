@@ -1074,6 +1074,49 @@ expect refused "no single auth_file line" "a zone with no auth_file line is refu
 cp "$H/cb-before/modules.conf" "$CZ/modules.conf"
 printf 'chatnet\nchat\nauth_file\n' > "$CBD/stage/zone/conf/modules.conf"
 expect refused "this oss-server has no billing_ssc or zonelink module" "an oss-server without the modules" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+# owned arenas and site features (#101): on a linked zone, with an oss-server that has arenaown
+printf 'chatnet\nchat\nauth_file\n; billing_ssc\n; arenaown\n; zonelink\n' > "$CBD/stage/zone/conf/modules.conf"
+mkdir -p "$CBD/stage/zone/conf/groupdef.dir"; printf '; what an owner may do\nmanagebots\n' > "$CBD/stage/zone/conf/groupdef.dir/arenaowner"
+mkdir -p "$CBD/stage/zone/arena-templates/default"; printf '#include arenas/(default)/arena.conf\n' > "$CBD/stage/zone/arena-templates/default/arena.conf"
+printf '[Packs]\nOptional =\n\n[Arenas]\nPerDay = 2\n\n[Features]\nKeys = 1111111111111111111111111111111111111111111111111111111111111111\n' > "$CZ/global.conf"
+cbsnap own-before; nb_own=$(cbn)
+expect ok "owned arenas and site features (the zone links to site.example.org)" "--print-config says what the owned-arenas step does" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org --print-config
+check "it lists the policy, and on this zone the refusal (no [arenaowner] group)" 'grep -q "Mode auto, PerPlayer 1, PerDay 5" <<<"$LAST_OUT" && grep -q "OwnerList foundation.ctf, foundation.hold-base, foundation.escort" <<<"$LAST_OUT" && grep -q "WOULD REFUSE: owned arenas: conf/groupdef.conf has no \[arenaowner\] group" <<<"$LAST_OUT"'
+expect refused "conf/groupdef.conf has no \[arenaowner\] group" "a zone whose groupdef.conf has no [arenaowner]" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+check "refused in the preflight: no backup, the zone as it was" '[ "$(cbn)" = "$nb_own" ] && cbsame own-before && [ ! -e "$CZ/groupdef.dir/arenaowner" ]'
+printf '[default]\n#include groupdef.dir/default\n[arenaowner]\n#include groupdef.dir/default\n#include groupdef.dir/arenaowner\n' > "$CZ/groupdef.conf"
+expect ok "owned arenas: arenaown in modules.conf; \[ZoneLink\] Scopes + features, arenas; \[Arenas\] Mode, PerPlayer, Templates, ArchiveAfterDays, OwnerWrites, OwnerSettings, Sources; \[Features\] OwnerMay, OwnerList; zonelink_arenas, zonelink_features in conf/groupdef.dir/sysop; conf/groupdef.dir/arenaowner from the kit; arena-templates/default/ from the kit (checked on a copy" "the zone is linked and owned arenas turned on" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+OWN_OUT=$LAST_OUT
+check "the dry run said so too (on a copy, before the change)" 'grep -q "checked on a copy; applied in step 2" <<<"$OWN_OUT"'
+check "arenaown right after zonelink; the other modules kept" '[ "$(grep -nx arenaown "$CZ/modules.conf" | cut -d: -f1)" -gt "$(grep -nx zonelink "$CZ/modules.conf" | cut -d: -f1)" ] && grep -qx billing_ssc "$CZ/modules.conf" && grep -qx extension "$CZ/modules.conf"'
+check "[ZoneLink] Scopes = read, features, arenas" 'sed -n "/^\[ZoneLink\]/,/^\[/p" "$CZ/global.conf" | grep -qx "Scopes = read, features, arenas"'
+arenas() { sed -n "/^\[Arenas\]/,/^\[/p" "$CZ/global.conf"; }
+check "[Arenas]: the policy, with the zone's own PerDay kept" 'arenas | grep -qx "Mode = auto" && arenas | grep -qx "PerPlayer = 1" && arenas | grep -qx "PerDay = 2" && ! arenas | grep -q "PerDay = 5" && arenas | grep -qx "Templates = default" && arenas | grep -qx "ArchiveAfterDays = 30"'
+check "[Arenas]: owner writes, owner settings with bounds, files from the site" 'arenas | grep -qx "OwnerWrites = settings, map, files, pack, bots" && arenas | grep "^OwnerSettings = " | grep -q "Warbird:InitialSpeed int 0 6000, " && arenas | grep "^OwnerSettings = " | grep -q "Shark:InitialBounty int 0 1000" && arenas | grep "^OwnerSettings = " | grep -q "PrizeWeight:Portal int 0 1000" && arenas | grep -q "^OwnerSettings = .*, Door:DoorMode int -2 255$" && arenas | grep -qx "Sources = https://site.example.org"'
+check "every OwnerSettings entry is Section:Key int <min> <max>, and the line fits the zone's 4096" '[ -n "$(arenas | sed -n "s/^OwnerSettings = //p")" ] && ! arenas | sed -n "s/^OwnerSettings = //p" | tr "," "\n" | sed "s/^ //" | grep -qvE "^[A-Za-z]+:[A-Za-z]+ int -?[0-9]+ [0-9]+$" && [ "$(arenas | grep "^OwnerSettings" | wc -c)" -lt 4096 ]'
+feats() { sed -n "/^\[Features\]/,/^\[/p" "$CZ/global.conf"; }
+check "[Features]: owners may install the listed catalogue features; the zone's own Keys kept" 'feats | grep -qx "OwnerMay = listed" && feats | grep -qx "OwnerList = foundation.ctf, foundation.hold-base, foundation.escort" && feats | grep -qx "Keys = 1111111111111111111111111111111111111111111111111111111111111111" && [ "$(grep -c "^Keys" "$CZ/global.conf")" = 1 ]'
+check "sysop decides on owned arenas and features; its other lines kept" 'grep -qx zonelink_arenas "$CZ/groupdef.dir/sysop" && grep -qx zonelink_features "$CZ/groupdef.dir/sysop" && grep -qx zonelink_link "$CZ/groupdef.dir/sysop" && grep -qx cmd_aa "$CZ/groupdef.dir/sysop"'
+check "the owner's group and the template from the kit" 'grep -qx managebots "$CZ/groupdef.dir/arenaowner" && cmp -s "$CZ/../arena-templates/default/arena.conf" "$CBD/stage/zone/arena-templates/default/arena.conf"'
+B=$(cat "$CBD/root/backup-test-zone-latest")
+check "the backup holds global.conf as it was, and lists the files the step added" 'cmp -s "$B/global.conf" "$H/own-before/global.conf" && grep -qx conf/groupdef.dir/arenaowner "$B/zone-absent" && grep -qx arena-templates/default/arena.conf "$B/zone-absent"'
+cbsnap own-on; cp "$CZ/groupdef.dir/arenaowner" "$H/own-on/arenaowner"
+expect ok "owned arenas: already on (nothing changed)" "the same deploy again changes nothing" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+check "nothing changed (Scopes kept: the link step no longer resets it to read)" 'cbsame own-on && cmp -s "$CZ/groupdef.dir/arenaowner" "$H/own-on/arenaowner" && grep -qx "Scopes = read, features, arenas" "$CZ/global.conf"'
+expect ok "owned arenas: already on (nothing changed)" "a later deploy without --central-biller keeps it on (the zone is linked)" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "still nothing changed" 'cbsame own-on'
+sed -i.bak 's/^Scopes = read, features, arenas$/Scopes = read, extra/' "$CZ/global.conf"; rm -f "$CZ/global.conf.bak"
+expect ok "owned arenas: \[ZoneLink\] Scopes + features, arenas" "a Scopes missing some gains them, keeping the zone's own" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "Scopes = read, extra, features, arenas" 'grep -qx "Scopes = read, extra, features, arenas" "$CZ/global.conf"'
+cp "$H/own-before/global.conf" "$H/own-before/modules.conf" "$CZ/"; cp "$H/own-before/sysop" "$CZ/groupdef.dir/sysop"; cp "$H/own-before/default" "$CZ/groupdef.dir/default"
+rm -rf "$CZ/groupdef.dir/arenaowner" "$CZ/../arena-templates"
+touch "$FAKE/break-oss-test-zone"
+expect refused "rolling back" "a switch with owned arenas whose zone does not come up" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+rm "$FAKE/break-oss-test-zone"
+check "is put back: the zone's files as they were, the added ones gone" 'cbsame own-before && [ ! -e "$CZ/groupdef.dir/arenaowner" ] && [ ! -e "$CZ/../arena-templates/default/arena.conf" ]'
+printf 'chatnet\nchat\nauth_file\n; billing_ssc\n; zonelink\n' > "$CBD/stage/zone/conf/modules.conf"
+expect ok "owned arenas: this oss-server has no arenaown module" "an oss-server without arenaown: the step is left off, and says so" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org --print-config
+cp "$H/cb-before/global.conf" "$H/cb-before/modules.conf" "$CZ/"; cp "$H/cb-before/sysop" "$CZ/groupdef.dir/sysop"; cp "$H/cb-before/default" "$CZ/groupdef.dir/default"; rm -f "$CZ/groupdef.conf"
 rm -f "$FAKE/busy-1855"
 
 # hand-edited markers in the wrong order, a kit with a second site, a listener without a pid: refused, nothing changed
