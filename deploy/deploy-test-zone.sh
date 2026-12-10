@@ -386,9 +386,10 @@ GUARD_CI="oss-server $GUARD_CI; page and packs (oss-client $PACKS_COMMIT) $PACKS
 # modules.conf, which says which modules this oss-server has (the installer turns on only those), and global.conf,
 # whose commented sections say which settings it knows ([ZoneLink] for --central-biller), and groupdef.dir/default,
 # whose capabilities for the shop's commands the installer adds to a kept zone that predates them; and for owned
-# arenas, groupdef.dir/arenaowner and the template in arena-templates/default/, which it adds to a zone lacking them
+# arenas, groupdef.dir/arenaowner and the template in arena-templates/default/, which it adds to a zone lacking them,
+# and groupdef.conf, whose [arenaowner] group it appends to a zone's groupdef.conf that has none
 mkdir -p "$STAGE/zone/conf/groupdef.dir" "$STAGE/zone/arena-templates/default"
-for f in conf/modules.conf conf/items.conf conf/global.conf conf/groupdef.dir/default conf/groupdef.dir/arenaowner; do
+for f in conf/modules.conf conf/items.conf conf/global.conf conf/groupdef.conf conf/groupdef.dir/default conf/groupdef.dir/arenaowner; do
   git -C "$SERVER" show "$SERVER_COMMIT:zone/$f" > "$STAGE/zone/$f" 2>/dev/null || rm -f "$STAGE/zone/$f"
 done
 while IFS= read -r f; do

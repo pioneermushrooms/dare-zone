@@ -126,7 +126,10 @@
 #     gains read, features, arenas; [Arenas] (Mode, PerPlayer, PerDay, Templates, ArchiveAfterDays, OwnerWrites,
 #     OwnerSettings, Sources) and [Features] (OwnerMay, OwnerList, Keys), each only where missing;
 #     zonelink_arenas and zonelink_features for sysop; groupdef.dir/arenaowner and arena-templates/default/ from the
-#     kit if missing. Refused (before any change) if groupdef.conf has no [arenaowner]. Checked on a copy first.
+#     kit if missing; an [arenaowner] group appended to groupdef.conf, as oss-server's zone/conf/groupdef.conf has it
+#     (its comment included), if the zone's has none: every other group, and an [arenaowner] the zone already has,
+#     kept as they are. Refused (before any change) if the zone has no groupdef.conf, or lacks the group and this
+#     oss-server's groupdef.conf has none to copy. Checked on a copy first.
 #
 # Never deletes the zone directory. Keeps the 3 newest staging folders (test-zone-deploy-*).
 #
@@ -416,8 +419,32 @@ put("features", "Features", [("OwnerMay", "listed"),
                              ("Keys", "acdb59af9c06a1dff83ebb60cc0e84ea889315a8454078b15c985de3b0d80aad")])
 # groups: sysop decides on owned arenas and manages features; the owner's group, from the kit if the zone lacks it
 gd = load("conf/groupdef.conf", need=False)
-if gd is None or not any(header(l) == "arenaowner" for l in gd):
-    refuse("owned arenas: conf/groupdef.conf has no [arenaowner] group (oss-server's zone/conf/groupdef.conf has one); add it by hand first")
+if gd is None:
+    refuse("owned arenas: the zone has no conf/groupdef.conf")
+if not any(header(l) == "arenaowner" for l in gd):
+    # the group as oss-server's zone/conf/groupdef.conf has it: its header and lines, and the comment just above it
+    kit = os.path.join(bundled, "conf/groupdef.conf")
+    kl = []
+    if os.path.isfile(kit):
+        with open(kit, encoding="latin-1", newline="") as f:
+            kl = f.read().replace("\r\n", "\n").split("\n")
+    at = next((i for i, l in enumerate(kl) if header(l) == "arenaowner"), None)
+    if at is None:
+        refuse("owned arenas: conf/groupdef.conf has no [arenaowner] group, and this oss-server's zone/conf/groupdef.conf has none to copy; add it by hand first")
+    first = at
+    while first > 0 and kl[first - 1].strip()[:1] in (";", "#") and kl[first - 1].strip():
+        first -= 1
+    end = next((i for i in range(at + 1, len(kl)) if header(kl[i]) is not None), len(kl))
+    block = kl[first:end]
+    while block and block[-1].strip() == "":
+        block.pop()
+    lines = list(gd)
+    while lines and lines[-1].strip() == "":
+        lines.pop()
+    nl = "\r" if gd and gd[0].endswith("\r") else ""
+    files["conf/groupdef.conf"] = lines + [nl, f"; remote-install-test-zone.sh: added from oss-server's zone/conf/groupdef.conf{nl}"] + [l + nl for l in block] + [""]
+    changed.add("conf/groupdef.conf")
+    done.append("[arenaowner] in conf/groupdef.conf from the kit")
 def caps(rel, names, why):
     gl = load(rel, need=False)
     lines = [] if gl is None else [l for l in gl]
@@ -833,7 +860,7 @@ fi
 FEATURE_FILES=(conf/items.conf "arenas/(public)/arena.conf" "arenas/(default)/arena.conf" arenas/scf/arena.conf conf/groupdef.dir/smod conf/groupdef.dir/sysop conf/groupdef.dir/default conf/groupdef.dir/mod)
 # the owned-arenas step's files that the steps above don't list (owned_conf; it may add the owner's group and the template)
 if [ "$OWNED" = 1 ]; then
-  FEATURE_FILES+=(conf/groupdef.dir/arenaowner)
+  FEATURE_FILES+=(conf/groupdef.conf conf/groupdef.dir/arenaowner)
   if [ -d "$STAGE/zone/arena-templates/default" ]; then
     while IFS= read -r f; do FEATURE_FILES+=("arena-templates/default/${f#./}"); done < <(cd "$STAGE/zone/arena-templates/default" && find . -type f | sort)
   fi
@@ -1201,7 +1228,8 @@ if [ "$PRINT" = 1 ]; then
     echo "     InitialBounty, every PrizeWeight, Door:DoorMode (each with a min and max); Sources $SITE_ORIGIN;"
     echo "     [Features] OwnerMay listed, OwnerList foundation.ctf, foundation.hold-base, foundation.escort; Keys the"
     echo "     Foundation key; zonelink_arenas, zonelink_features for sysop; groupdef.dir/arenaowner (managebots) and"
-    echo "     arena-templates/default/ from the kit if the zone lacks them."
+    echo "     arena-templates/default/ from the kit if the zone lacks them; an [arenaowner] group (oss-server's, with"
+    echo "     its comment) appended to groupdef.conf if the zone's has none, the backup holding the file as it was."
     if [ -f "$VARLIB/zone/conf/global.conf" ]; then
       OT=$(mktemp -d); rc=0; owned_try "$OT" > "$OT/said" 2> "$OT/err" || rc=$?
       if [ "$rc" = 0 ]; then echo "     on this zone: $(sed 's/^owned arenas: //' "$OT/said")"; else echo "---- WOULD REFUSE: $(cat "$OT/err")"; fi

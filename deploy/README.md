@@ -394,8 +394,12 @@ missing is added; a key the zone already sets keeps its value, and the dry run s
   foundation.escort` (the site catalogue's features), and `Keys` (the Foundation key) if missing;
 - `zonelink_arenas` and `zonelink_features` for sysop;
 - `groupdef.dir/arenaowner` (with `managebots`) and `arena-templates/default/` from the oss-server
-  kit, if the zone lacks them. The zone's `groupdef.conf` must have an `[arenaowner]` group, or the
-  deploy is refused before it changes anything.
+  kit, if the zone lacks them;
+- an `[arenaowner]` group in `groupdef.conf`, if the zone's has none: appended exactly as oss-server's
+  `zone/conf/groupdef.conf` has it (with its comment), every other group kept, and the backup holding
+  the file as it was. An `[arenaowner]` group the zone already has is left as it is. The dry run lists
+  the addition; a zone with no `groupdef.conf`, or an oss-server with no such group to copy, is refused
+  before anything changes.
 
 **After a new biller password** (`trust-zone-biller.sh wormhole --rotate`): deploy with
 `--central-biller` again right away. Only that step writes the password from the env file into
