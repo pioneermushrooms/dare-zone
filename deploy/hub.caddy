@@ -15,7 +15,10 @@
 # /arenas/ (the arena directory: every zone's open arenas, and "Start an arena") is the Hub's; it reads
 # the site service's /api/arenas. /arena/*, singular, stays the zone plugin's, and so does the zone's
 # /arenas.js (a file: /arenas/* does not match it).
-@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/* /sign-up /sign-up/* /sign-in /sign-in/* /settings /settings/* /zones /zones/* /download /download/* /arenas /arenas/*
+# /features/ (the feature catalogue: /features/<id>/ pages and the bundle files they link to) is the
+# Hub's. The Foundation site's /features.html, /features.css and /features.js are files at the top,
+# which /features/* does not match, so they stay /var/www/foundation's.
+@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/* /sign-up /sign-up/* /sign-in /sign-in/* /settings /settings/* /zones /zones/* /download /download/* /arenas /arenas/* /features /features/*
 handle @hub {
 	root * @HUB_ROOT@
 	encode zstd gzip
