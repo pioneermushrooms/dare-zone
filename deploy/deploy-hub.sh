@@ -126,6 +126,8 @@ for f in index.html 404.html packs/index.html create/index.html docs/index.html 
 done
 # the private admin pages, from the same commit (an empty folder for a website without them)
 mkdir "$scratch/stage/admin-pages"
+# a symlinked folder would be followed on this machine, and its plain files would pass the check below
+[ ! -L "$scratch/src/admin-pages" ] || guard_die "admin-pages at $revision is a symlink, not a folder; refusing"
 if [ -d "$scratch/src/admin-pages" ]; then
   for f in "$scratch/src/admin-pages"/*; do
     [ -e "$f" ] || [ -L "$f" ] || continue

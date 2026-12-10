@@ -204,6 +204,9 @@ ih() { env "PATH=$H/stubs:$PATH" DEPLOY_LOCK_CHECK=0 HUB="$SRV/www/hub" SITE="$S
   BACKUP_ROOT="$SRV/root" SITE_HOST="$HOSTLINE" HUB_URL="$HOSTLINE" HUB_RESOLVE="subspacefoundation.com:$PORT:127.0.0.1" \
   SITE_ENV="$H/no-env" ADMIN_PAGES="$AP" ADMINS_FILE="$H/no-admins" ADMIN_OWNER="$(id -un):$(id -gn)" "$@" bash "$REPO/deploy/install-hub.sh" "$H/st"; }  # ih [VAR=value...]
 expect refused "no admin-pages folder in the stage" "a stage without its admin-pages folder" -- ih
+for k in 0 x -1 2.5; do
+  expect refused "HUB_KEEP_BACKUPS must be a whole number of 1 or more" "HUB_KEEP_BACKUPS='$k'" -- ih HUB_KEEP_BACKUPS="$k"
+done
 mkdir -p "$H/st/admin-pages"; echo x > "$H/st/admin-pages/Bad_Name.html"
 expect refused "is not named" "an admin page with a name the site service would never serve" -- ih
 rm "$H/st/admin-pages/Bad_Name.html"; ln -s /etc/passwd "$H/st/admin-pages/link.html"
@@ -315,9 +318,13 @@ check "nothing changed" 'cmp -s "$SRV/etc/Caddyfile" "$H/Caddyfile.errs" && [ "$
 cp "$H/Caddyfile.v3" "$SRV/etc/Caddyfile"
 # this deploy and the next one (refused, rolled back) start in the same second: each needs a backup of its own
 date -u +%s > "$FAKE/date-epoch"
+# four backups from one later second, numbered past 9: -10 and -11 are newer than -9, and -8 is the oldest
+LATER=$SRV/root/backup-hub-29991231T235959Z
+for i in 8 9 10 11; do mkdir "$LATER-$i"; done
 expect ok "keeps everything live" "and the deploy goes through once it is gone" -- "${DH[@]}" --by t5 "$WEB6"
 check "/ is v4's Hub" '[ "$(get /)" = "<h1>Hub v4</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
-check "old backups are pruned to HUB_KEEP_BACKUPS (3), the oldest first" '[ "$(find "$SRV/root" -maxdepth 1 -type d -name "backup-hub-[0-9]*" | wc -l | tr -d " ")" = 3 ] && [ -d "$(cat "$SRV/root/backup-hub-latest")" ] && [ ! -e "$FIRSTB" ]'
+check "old backups are pruned to HUB_KEEP_BACKUPS (3), the oldest first, -10 after -9; never this deploy's" '[ "$(find "$SRV/root" -maxdepth 1 -type d -name "backup-hub-[0-9]*" | wc -l | tr -d " ")" = 4 ] && [ -d "$(cat "$SRV/root/backup-hub-latest")" ] && [ ! -e "$FIRSTB" ] && [ -d "$LATER-11" ] && [ -d "$LATER-10" ] && [ -d "$LATER-9" ] && [ ! -e "$LATER-8" ]'
+rm -rf "$LATER"-*
 
 echo "## a site-wide CSP that is deferred beats the Hub's: the route check sees it and rolls back"
 python3 - "$SRV/etc/Caddyfile" <<'PY'
@@ -342,6 +349,10 @@ check "the guide is still not in the Hub" '! grep -rqF "$GUIDE_LINE" "$SRV/www"'
 git -C "$W" rm -q docs/guide.html 2>/dev/null; rm -f "$X/docs/guide.html"
 ln -s /etc/hosts "$W/admin-pages/evil.html"; WEB9=$(push website "an admin page that is a symlink")
 expect refused "admin-pages/evil.html at .* is not a plain file" "a website whose admin page is a symlink" -- "${DH[@]}" --by t7 "$WEB9"
+# the folder itself a symlink, to plain files elsewhere on the deploy machine: refused too
+rm "$W/admin-pages/evil.html"; mkdir -p "$H/elsewhere"; cp "$W/admin-pages/running-the-site.html" "$H/elsewhere/"
+git -C "$W" rm -rq admin-pages; ln -s "$H/elsewhere" "$W/admin-pages"; WEB10=$(push website "the admin pages folder is a symlink")
+expect refused "admin-pages at .* is a symlink, not a folder" "a website whose admin-pages folder is a symlink" -- "${DH[@]}" --by t7 "$WEB10"
 
 echo
 if [ "$fail" = 0 ]; then echo "all $n cases passed"; else echo "FAILED"; fi

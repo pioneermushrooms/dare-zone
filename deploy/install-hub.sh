@@ -58,6 +58,14 @@ BEGIN="	# BEGIN foundation-hub (dare-zone deploy/hub.caddy, installed by deploy/
 END="	# END foundation-hub"
 
 die() { echo "install-hub: $*" >&2; exit 1; }
+keep=${HUB_KEEP_BACKUPS:-5}
+[[ $keep =~ ^[0-9]+$ ]] && [ "$((10#$keep))" -ge 1 ] || die "HUB_KEEP_BACKUPS must be a whole number of 1 or more, not '$keep'"
+keep=$((10#$keep))
+# backup folders, newest first: by their timestamp, then by the -<n> suffix as a number (-10 after -9)
+newest_first() {
+  awk '{ n = $0; sub(/.*\//, "", n); s = 0; if (match(n, /-[0-9]+$/)) { s = substr(n, RSTART + 1); n = substr(n, 1, RSTART - 1) }
+         print n "\t" s "\t" $0 }' | sort -t "$(printf '\t')" -k1,1r -k2,2nr | cut -f 3-
+}
 
 # Only a guarded deploy may install (it holds the deploy lock: deploy/live-guard.sh).
 DEPLOY_LOCK_FILE=${DEPLOY_LOCK_FILE:-/var/lock/foundation-deploy.lock}
@@ -149,7 +157,6 @@ for r, what in roots:
         refuse(f"the admin pages folder {ap} holds {r} ({what}), which Caddy serves")
 PY
 ) || die "${served_check:-could not check the admin pages folder}; refusing"
-[ -f "$CADDYFILE" ] || die "no $CADDYFILE"
 
 nhost=$(grep -cxF "$SITE_HOST {" "$CADDYFILE" || true)
 [ "$nhost" = 1 ] || die "$CADDYFILE has $nhost '$SITE_HOST {' lines; expected exactly one"
@@ -322,10 +329,9 @@ rm -rf "$work"
 [ -z "$problems" ] || rollback "route check failed:$problems"
 trap - ERR
 # keep the newest HUB_KEEP_BACKUPS backups (they hold copies of the site service's env file); never this one
-keep=${HUB_KEEP_BACKUPS:-5}
 pruned=0
 while IFS= read -r o; do
   [ "$o" = "$B" ] || { rm -rf -- "$o"; pruned=$((pruned + 1)); }
-done < <(find "$BACKUP_ROOT" -maxdepth 1 -type d -name 'backup-hub-[0-9]*' | sort -r | tail -n +"$((keep + 1))")
+done < <(find "$BACKUP_ROOT" -maxdepth 1 -type d -name 'backup-hub-[0-9]*' | newest_first | tail -n +"$((keep + 1))")
 [ "$pruned" = 0 ] || echo "pruned $pruned older Hub backup(s); kept the newest $keep"
 echo "The Hub is the front page of $HUB_URL/ (backup: $B)"
