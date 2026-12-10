@@ -22,6 +22,10 @@
 # and deploy/install-hub.sh from dare-zone's origin/main (what is merged, not this checkout), copies them
 # to the server and runs install-hub.sh there, which installs, checks the routes and rolls back by itself
 # on failure. Then writes the live record.
+# The website's admin-pages/ (private admin-only pages, website#72), from the same commit, go with it:
+# install-hub.sh puts them in the site service's SITE_ADMIN_PAGES folder, outside anything Caddy
+# serves, and the record lists them ("admin_pages": the folder and each file's sha256), so a later
+# deploy refuses when they were changed by hand, as it does for the Hub's files.
 #
 # Test seams: HUB_SOURCE_URL (the website repo), HUB_BUILD_CMD (replaces `python3 build.py --out`;
 # gets <export dir> <out dir>), HUB_DARE_DIR (the dare-zone repo whose origin/main ships the routes),
@@ -81,6 +85,7 @@ WEB_CSP=$(git -C "$web" show "$revision:deploy/Caddyfile.snippet" 2>/dev/null |
   The Hub is served with the latter: bring them together through reviewed PRs, then deploy."
 echo "CSP: the Hub's, as in the website's snippet"
 
+ADMIN_LIST=$(git -C "$web" ls-tree --name-only "$revision" admin-pages/ 2>/dev/null | sed 's#^admin-pages/##' | paste -sd' ' -)
 if [ "$DRY" = 1 ]; then
   cat <<EOF
 
@@ -96,8 +101,12 @@ It would:
     Caddyfile and $HUB_DIR, install the Hub, route /, /index.html, /404.html, /packs/*, /create/*,
     /docs/*, /static/*, /sign-up/*, /sign-in/*, /settings/*, /download/* to it in the subspacefoundation.com block
     (nothing else changes), reload Caddy,
-    check the routes (and /fly.html, /arena/, /account/signup), rolling back by itself on failure
- 4. write $RECORD
+    check the routes (and /fly.html, /arena/, /account/signup), rolling back by itself on failure;
+    with it, the admin pages of $revision (${ADMIN_LIST:-none}) into the site service's
+    SITE_ADMIN_PAGES folder (from /etc/site-service.env, else /srv/site-service/admin-pages; never
+    under a folder Caddy serves), root:site-service 750/640, adding SITE_ADMIN_PAGES and
+    SITE_ADMINS to that env file if missing (the admin list itself is never written)
+ 4. write $RECORD, with the admin pages' folder and hashes
 DRY RUN: the checks pass; the deploy would go ahead as above.
 EOF
   exit 0
@@ -115,6 +124,38 @@ fi
 for f in index.html 404.html packs/index.html create/index.html docs/index.html static/site.css; do
   [ -f "$scratch/stage/hub/$f" ] || guard_die "the build has no $f"
 done
+# the private admin pages, from the same commit (an empty folder for a website without them)
+mkdir "$scratch/stage/admin-pages"
+# a symlinked folder would be followed on this machine, and its plain files would pass the check below
+[ ! -L "$scratch/src/admin-pages" ] || guard_die "admin-pages at $revision is a symlink, not a folder; refusing"
+if [ -d "$scratch/src/admin-pages" ]; then
+  for f in "$scratch/src/admin-pages"/*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    # a symlink would ship whatever it points at on this machine
+    [ ! -L "$f" ] && [ -f "$f" ] || guard_die "admin-pages/$(basename "$f") at $revision is not a plain file (a symlink or folder); refusing"
+    cp "$f" "$scratch/stage/admin-pages/"
+  done
+fi
+# and none of them, nor a line of their text, is in the public build (the website's build checks this
+# too: check_no_admin_text)
+leak=$(python3 - "$scratch/stage/admin-pages" "$scratch/stage/hub" <<'PY'
+import os, sys
+ap, hub = sys.argv[1:3]
+lines, names = set(), set(os.listdir(ap))
+for n in names:
+    for l in open(os.path.join(ap, n), encoding="utf-8", errors="replace"):
+        if len(l.strip()) >= 40:
+            lines.add(l.strip())
+for root, _, files in os.walk(hub):
+    for f in files:
+        p = os.path.join(root, f)
+        text = open(p, encoding="utf-8", errors="replace").read() if f.endswith((".html", ".js", ".json", ".css", ".txt", ".md", ".xml")) else ""
+        if f in names or any(l in text for l in lines):
+            print(os.path.relpath(p, hub))
+PY
+)
+[ -z "$leak" ] || guard_die "the build holds admin page text, which must never be public: $leak"
+echo "admin pages: $(find "$scratch/stage/admin-pages" -type f -exec basename {} \; | sort | paste -sd' ' -)"
 python3 - "$revision" "$SOURCE_URL" "$DARE_COMMIT" > "$scratch/stage/hub/deploy.json" <<'PY'
 import json, sys
 rev, url, dare = sys.argv[1:4]
@@ -122,6 +163,29 @@ print(json.dumps({"website_repo": url, "website_commit": rev, "build": "python3 
                   "routes": {"from": "dare-zone deploy/hub.caddy", "commit": dare}}, indent=2))
 PY
 echo "built: $(cd "$scratch/stage/hub" && find . -type f | wc -l | tr -d ' ') files"
+
+# check_admin_pages: refuses when an admin page the live record lists differs on the server (a hand
+# change), unless --force-rollback; an older record without "admin_pages" has nothing to check.
+check_admin_pages() {
+  local dir sums out
+  dir=$(printf '%s' "$GUARD_LIVE_JSON" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("admin_pages") or {}).get("dir", ""))')
+  [ -n "$dir" ] || { echo "admin pages: the live record lists none"; return 0; }
+  sums=$(printf '%s' "$GUARD_LIVE_JSON" | python3 -c '
+import json, sys
+for n, sha in sorted(json.load(sys.stdin)["admin_pages"].get("files", {}).items()):
+    print(f"{sha}  {n}")')
+  [ -n "$sums" ] || { echo "admin pages: none were live"; return 0; }
+  # shellcheck disable=SC2016  # runs on the server
+  if out=$(printf '%s\n' "$sums" | guard_remote bash -c 'cd "$1" && sha256sum -c - 2>&1 | grep -v ": OK$"; exit "${PIPESTATUS[0]}"' _ "$dir"); then
+    echo "admin pages: all $(printf '%s\n' "$sums" | wc -l | tr -d ' ') are as deployed"
+    return 0
+  fi
+  echo "These admin pages in $GUARD_HOST:$dir changed since the last recorded deploy (by hand?):" >&2
+  printf '%s\n' "$out" | sed 's/^/  /' >&2
+  [ "$GUARD_FORCE_ROLLBACK" = 1 ] && { echo "WARNING: --force-rollback given; overwriting them" >&2; return 0; }
+  guard_die "the admin pages live are not what the record says. Get that change merged into the website and
+  deployed through this script, or pass --force-rollback if overwriting it is intended."
+}
 
 # ---- lock, re-check, ship ------------------------------------------------------------------------
 echo "== lock and check what is live"
@@ -133,16 +197,28 @@ $GUARD_LIVE_JSON"
   echo "first deploy: no Hub record yet"
 else
   guard_check_ancestry "$RECORD"
+  check_admin_pages
 fi
 
 REMOTE=$GUARD_BACKUP_ROOT/hub-deploy-$(date -u +%Y%m%d-%H%M%S)
 echo "== copy to $GUARD_HOST:$REMOTE"
 # shellcheck disable=SC2016  # runs on the server
-COPYFILE_DISABLE=1 tar --no-xattrs -C "$scratch/stage" -cz hub deploy |
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$scratch/stage" -cz hub deploy admin-pages |
   guard_remote bash -c 'mkdir -p "$1" && tar -C "$1" -xz --no-same-owner' _ "$REMOTE"
 echo "== install"
 guard_remote bash "$REMOTE/deploy/install-hub.sh" "$REMOTE"
 GUARD_SHIPPED_DIR=$scratch/stage/hub
 guard_write_record "$RECORD" hub
+# shellcheck disable=SC2016  # runs on the server: the record gains the admin pages install-hub.sh put in place
+guard_remote python3 -c '
+import json, os, sys
+rec_path, ap_path = sys.argv[1:3]
+rec = json.load(open(rec_path))
+rec["admin_pages"] = json.load(open(ap_path))
+tmp = rec_path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(rec, f, indent=2); f.write("\n")
+os.chmod(tmp, 0o644); os.replace(tmp, rec_path)' "$RECORD" "$REMOTE/admin-pages.json" ||
+  guard_die "the deploy went out but adding the admin pages to $RECORD failed; add them by hand (deploy/live-record.sh)"
 guard_unlock
 echo "Deployed the Hub: website $revision, routes from dare-zone $DARE_COMMIT"
