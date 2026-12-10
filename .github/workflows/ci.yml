@@ -53,6 +53,10 @@ jobs:
           sudo systemctl stop caddy || true
           caddy version
           bash deploy/test-deploy-hub.sh
+      - name: Site service deploy tests (fake ssh, real sqlite3)
+        run: |
+          command -v sqlite3 || { sudo apt-get update -q && sudo apt-get install -y -q sqlite3; }
+          bash deploy/test-deploy-site-service.sh
       - name: Site checks
         run: bash tools/check-site.sh
       - name: Tutorial vector sync guard

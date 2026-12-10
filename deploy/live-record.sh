@@ -1,7 +1,8 @@
 #!/bin/bash
 # Shows or seeds the live records on the Foundation server (see deploy/live-guard.sh).
 #
-#   deploy/live-record.sh [show]
+#   deploy/live-record.sh [show]     (the site's, the client's, the Hub's and the site service's records,
+#                                     and who holds the deploy lock)
 #   deploy/live-record.sh seed site   --commit <sha> --branch <b> --by <label> [--replace]
 #   deploy/live-record.sh seed client --commit <sha> --branch <b> --by <label> --compare <build dir> [--replace]
 #
@@ -19,7 +20,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 cmd=${1:-show}; [ $# -eq 0 ] || shift
 if [ "$cmd" = show ]; then
-  for r in "$GUARD_SITE_DIR/DEPLOYED.json" "$GUARD_PLAY_DIR/DEPLOYED.json"; do
+  for r in "$GUARD_SITE_DIR/DEPLOYED.json" "$GUARD_PLAY_DIR/DEPLOYED.json" \
+           "${HUB_DIR:-/var/www/hub}/DEPLOYED.json" "${SS_DIR:-/srv/site-service}/DEPLOYED.json"; do
     echo "== $GUARD_HOST:$r"
     guard_read_record "$r"; echo "${GUARD_LIVE_JSON:-(no record)}"
   done
