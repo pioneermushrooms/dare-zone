@@ -390,8 +390,12 @@ missing is added; a key the zone already sets keeps its value, and the dry run s
   `ArchiveAfterDays = 30`, `OwnerWrites = settings, map, files, pack, bots`, `OwnerSettings` (each
   ship's speeds, energy and starting bounty, every prize weight, `Door:DoorMode`, and each team's
   spawn for Team0 to Team3, `Spawn:TeamN-X` and `-Y` (0–1023) and `-Radius` (0–50), each with a
-  min and max), and `Sources = https://$SITE_HOST` (where owners' files are fetched from). A zone
-  that already has an `OwnerSettings` line keeps it, and gains just the spawn entries it lacks;
+  min and max), `Sources = https://$SITE_HOST` (where owners' files are fetched from), and
+  `OwnerControls = privacy, restart, messages` (the site's arena controls, zone-link 0.16.0; they
+  take effect with an oss-server that has oss-server#246, and `InvitesMax`, `MessagesMax`,
+  `MessageMinSecs` and `RestartsPerHour` stay at their defaults). A zone's own value of any of
+  these is kept; a zone that already has an `OwnerSettings` line keeps it, and gains just the spawn
+  entries it lacks;
 - `[Features]`: `OwnerMay = listed` and `OwnerList = foundation.ctf, foundation.hold-base,
   foundation.escort` (the site catalogue's features), and `Keys` (the Foundation key) if missing;
 - `zonelink_arenas` and `zonelink_features` for sysop;

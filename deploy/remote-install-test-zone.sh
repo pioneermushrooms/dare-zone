@@ -124,7 +124,7 @@
 # Owned arenas and site features (owned_conf), on a zone linked to the site (--central-biller, or zonelink already in
 #     its modules.conf) when this oss-server has arenaown: arenaown in modules.conf after zonelink; [ZoneLink] Scopes
 #     gains read, features, arenas; [Arenas] (Mode, PerPlayer, PerDay, Templates, ArchiveAfterDays, OwnerWrites,
-#     OwnerSettings, Sources) and [Features] (OwnerMay, OwnerList, Keys), each only where missing, except that an
+#     OwnerSettings, Sources, OwnerControls) and [Features] (OwnerMay, OwnerList, Keys), each only where missing, except that an
 #     OwnerSettings line the zone has gains the team spawn entries (Spawn:Team0-X .. Spawn:Team3-Radius) it lacks;
 #     zonelink_arenas and zonelink_features for sysop; groupdef.dir/arenaowner and arena-templates/default/ from the
 #     kit if missing; an [arenaowner] group appended to groupdef.conf, as oss-server's zone/conf/groupdef.conf has it
@@ -416,7 +416,9 @@ spawns = [f"Spawn:Team{t}-{k} int 0 {hi}" for t in range(4) for k, hi in (("X", 
 settings += spawns
 put("arenas", "Arenas", [("Mode", "auto"), ("PerPlayer", "1"), ("PerDay", "5"), ("Templates", "default"),
                          ("ArchiveAfterDays", "30"), ("OwnerWrites", "settings, map, files, pack, bots"),
-                         ("OwnerSettings", ", ".join(settings)), ("Sources", origin)])
+                         ("OwnerSettings", ", ".join(settings)), ("Sources", origin),
+                         # zone-link 0.16.0 arena controls (oss-server#246); an older oss-server ignores the key
+                         ("OwnerControls", "privacy, restart, messages")])
 # an OwnerSettings line the zone already has gains the spawn entries it lacks (by Section:Key); the rest is kept
 start, end = section("arenas", "Arenas")
 i = find(start, end, "OwnerSettings")
@@ -1243,6 +1245,8 @@ if [ "$PRINT" = 1 ]; then
     echo "     map, files, pack, bots; OwnerSettings: each ship's InitialSpeed, MaximumSpeed, InitialEnergy, MaximumEnergy,"
     echo "     InitialBounty, every PrizeWeight, Door:DoorMode, each team's Spawn X, Y and Radius for Team0 to Team3"
     echo "     (each with a min and max; a zone's own OwnerSettings gains just the spawns it lacks); Sources $SITE_ORIGIN;"
+    echo "     OwnerControls privacy, restart, messages (the site's arena controls; they take effect with an oss-server"
+    echo "     that has them, oss-server#246, and the limits stay at their defaults);"
     echo "     [Features] OwnerMay listed, OwnerList foundation.ctf, foundation.hold-base, foundation.escort; Keys the"
     echo "     Foundation key; zonelink_arenas, zonelink_features for sysop; groupdef.dir/arenaowner (managebots) and"
     echo "     arena-templates/default/ from the kit if the zone lacks them; an [arenaowner] group (oss-server's, with"
