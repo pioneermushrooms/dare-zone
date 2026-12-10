@@ -27,6 +27,7 @@ public sealed partial class ArenaOwnership
         public int Teams { get; } = teams;
         public IReadOnlyList<MapLabel> Labels = [];
         public bool LabelsLoaded;
+        public CtfPlan? CtfPlan; // capture the flag's bases and flag spots on the map (labels, or a classic map's own)
         public readonly RoundScore Score = new(config.WinScore);
         public readonly LivesLedger? Lives = config.Lives > 0 ? new LivesLedger(config.Lives) : null;
         public readonly CtfFlags? Ctf = config.Rule == GameRule.Ctf ? new CtfFlags(teams, TimeSpan.FromSeconds(config.CtfReturnSec), config.CtfNeedOwnFlag) : null;
@@ -137,11 +138,11 @@ public sealed partial class ArenaOwnership
         if (state.Config.Rule == GameRule.None || _rulesMap is not { } map) return;
         _ = Task.Run(async () =>
         {
-            IReadOnlyList<MapLabel> labels = [];
+            MapContents contents = new([], [], []);
             try
             {
                 if (await map.GetMapFilenameAsync(arena, null) is { } path && File.Exists(path))
-                    labels = MapLabels.Read(await File.ReadAllBytesAsync(path));
+                    contents = MapLabels.ReadMap(await File.ReadAllBytesAsync(path));
             }
             catch (Exception ex) { Log(LogLevel.Warn, $"{{{arena.Name}}} GameMode: can't read the map's labels: {ex.Message}"); }
             _mainloop.QueueMainWorkItem(s =>
@@ -149,16 +150,28 @@ public sealed partial class ArenaOwnership
                 if (!_rules.TryGetValue(s.arena, out var st) || st != s.state) return; // settings changed meanwhile
                 lock (st.Lock)
                 {
-                    st.Labels = s.labels;
-                    st.LabelsLoaded = true;
+                    var labels = s.contents.Labels;
                     st.FlagSpots.Clear();
-                    foreach (var l in s.labels)
-                        if (l.Kind == "flagspot" && l.Team is { } t && l.X >= 0 && l.Y >= 0) st.FlagSpots.TryAdd(t, new TileCoordinates((short)l.X, (short)l.Y));
+                    st.CtfPlan = null;
+                    if (st.Config.Rule == GameRule.Ctf && st.Teams >= 2)
+                    {
+                        // Capture the flag: the labels, or a classic map's own flags and team regions (CtfLayout). A region
+                        // used as a base becomes a base label here, so captures find it by name like a labelled one.
+                        var plan = st.CtfPlan = CtfLayout.Resolve(st.Teams, s.contents);
+                        (labels, var spots) = CtfLayout.Apply(plan, labels);
+                        foreach (var (team, (x, y)) in spots) st.FlagSpots.TryAdd(team, new TileCoordinates((short)x, (short)y));
+                    }
+                    else
+                        foreach (var l in labels)
+                            if (l.Kind == "flagspot" && l.Team is { } t && l.X >= 0 && l.Y >= 0) st.FlagSpots.TryAdd(t, new TileCoordinates((short)l.X, (short)l.Y));
+                    st.Labels = labels;
+                    st.LabelsLoaded = true;
                 }
-                Log(LogLevel.Info, $"{{{s.arena.Name}}} GameMode: map labels: {s.labels.Count(l => l.Kind == "base")} base(s), {st.FlagSpots.Count} flag spot(s).");
+                Log(LogLevel.Info, $"{{{s.arena.Name}}} GameMode: map labels: {st.Labels.Count(l => l.Kind == "base")} base(s), {st.FlagSpots.Count} flag spot(s)"
+                    + (st.CtfPlan is { } p && p.Teams.Any(o => o.Base?.From == "region" || o.Spot?.From == "tile") ? " (from the map's own flags and regions)." : "."));
                 UpdateCtfBehavior(s.arena, st);
                 WarnMissingLabels(s.arena, st);
-            }, (arena, state, labels));
+            }, (arena, state, contents));
         });
     }
 
@@ -169,15 +182,7 @@ public sealed partial class ArenaOwnership
         if (s.Config.Rule == GameRule.HoldBase && !s.Labels.Any(l => l.Kind == "base")) return "Hold the base needs a base";
         if (s.Config.Rule != GameRule.Ctf) return null;
         if (s.Teams < 2) return "Capture the flag needs two or more teams (Flag:FlagCount)";
-        var missing = new List<string>();
-        for (short t = 0; t < s.Teams; t++)
-        {
-            var parts = new List<string>();
-            if (!s.Labels.Any(l => l.Kind == "base" && l.Team == t)) parts.Add("a base");
-            if (!s.FlagSpots.ContainsKey(t)) parts.Add("a flag spot");
-            if (parts.Count > 0) missing.Add($"{string.Join(" and ", parts)} for {MapLabels.TeamName(t)}");
-        }
-        return missing.Count == 0 ? null : "Capture the flag needs " + string.Join(", ", missing);
+        return s.CtfPlan is { } plan ? CtfLayout.Missing(plan)?.TrimEnd('.') : "Capture the flag needs a base and a flag spot for each team";
     }
 
     private void WarnMissingLabels(Arena arena, RulesState s)
