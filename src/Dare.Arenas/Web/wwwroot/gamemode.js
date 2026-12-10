@@ -609,7 +609,7 @@ const GameModeTab = (() => {
     if (o === "ctf") {
       const c = g.ctf;
       out.push(el("p", { class: "gmq", text: "Capture the flag" }));
-      out.push(el("p", { class: "dim small", text: "Each team's flag sits on its flag spot. Carry the enemy's flag into your own base to capture it. Place a base and a flag spot for each team in the map editor (Game labels)." }));
+      out.push(el("p", { class: "dim small", text: "Each team's flag sits on its flag spot. Carry the enemy's flag into your own base to capture it. Place a base and a flag spot for each team in the map editor (Game labels), or use a classic map as it is: its flags, and regions named for each team (Red Base, Team0, Base A…)." }));
       out.push(row("Own flag must be home", "A capture only counts while your own flag is on its spot.", yesNo(c.needOwnFlag, (v) => setG((x) => { x.ctf.needOwnFlag = v; }), "Own flag must be home")));
       out.push(row("Dropped flags go home after", "Seconds; 0 to wait for a teammate to touch it.", numBox(c.returnSec, 0, 600, (v) => setG((x) => { x.ctf.returnSec = v; }), "Return time", "seconds")));
       out.push(row("Carrier shows on radar", "Everyone sees the carrier as a red dot.", yesNo(g.flags.carrierOnRadar, (v) => setG((x) => { x.flags.carrierOnRadar = v; }), "Carrier on radar")));
@@ -664,10 +664,11 @@ const GameModeTab = (() => {
     if (!r.ok) return null;
     const parsed = Lvl.parse(new Uint8Array(await r.arrayBuffer()));
     let flags = 0, goals = 0;
-    for (const t of parsed.grid) { if (t === 170) flags++; else if (t === 172) goals++; }
+    const flagTiles = [];
+    parsed.grid.forEach((t, i) => { if (t === 170) { flags++; flagTiles.push([i % 1024, Math.floor(i / 1024)]); } else if (t === 172) goals++; });
     let labels = [];
     try { if (typeof Elvl !== "undefined" && typeof GameLabels !== "undefined") labels = GameLabels.fromRegions(Elvl.regions(parsed.prefix)); } catch { labels = []; }
-    return { arena, flags, goals, labels };
+    return { arena, flags, goals, labels, flagTiles };
   }
 
   async function loadMap() {
@@ -684,7 +685,8 @@ const GameModeTab = (() => {
     const m = st.map, o = game().objective;
     if (!m) return null;
     const editor = () => { const a = el("a", { href: "/arena/map?arena=" + encodeURIComponent(m.arena), text: "Open the map editor" }); return a; };
-    const fix = () => el("a", { class: "btn hot", href: "/arena/map?arena=" + encodeURIComponent(m.arena), text: "Fix the map" });
+    // Fix the map opens the editor at its Game labels (capture the flag: with "Make labels from this map's flags").
+    const fix = () => el("a", { class: "btn hot", href: "/arena/map?arena=" + encodeURIComponent(m.arena) + (o === "ctf" && m.flags ? "&labels=ctf" : "&labels=1"), text: "Fix the map" });
     if (o === "turf" && m.flags === 0) return el("div", { class: "gmwarn" }, el("span", { text: `Turf needs flags on the map, and ${m.arena}'s map has none.` }), fix());
     if (o === "turf") return el("div", { class: "gmok small", text: `${m.arena}'s map has ${m.flags} flag${m.flags === 1 ? "" : "s"}.` });
     if (o === "powerball" && m.goals === 0) return el("div", { class: "gmwarn" }, el("span", { text: `Powerball needs goals on the map, and ${m.arena}'s map has none.` }), fix());
@@ -699,8 +701,11 @@ const GameModeTab = (() => {
       parts.push(f ? `Flags appear at the map's Flag spawn area (${f.x}, ${f.y}, radius ${f.r}).` : "Flags appear near the middle of the map; place a Flag spawn area label in the map editor to choose.");
     }
     if (RULE_GAMES.includes(o)) {
-      const check = R.labelCheck(game(), m.labels);
-      if (!check.ok) return el("div", { class: "gmwarn" }, el("span", { text: `${check.lines.join(" ")} ${m.arena}'s map doesn't have that yet.` }), fix());
+      const check = R.labelCheck(game(), m.labels, m.flagTiles);
+      if (!check.ok) {
+        const how = o === "ctf" && m.flags ? " Fix the map can make labels from its flags for you to adjust." : " Add them in the map editor's Game labels.";
+        return el("div", { class: "gmwarn" }, el("span", { text: `${check.lines.join(" ")}${how}` }), fix());
+      }
       parts.push(...check.lines);
     }
     if (!parts.length) return null;

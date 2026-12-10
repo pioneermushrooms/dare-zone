@@ -51,6 +51,42 @@
     });
   }
 
+  /** The [x, y] of a map's flag tiles (170), from its tile grid. */
+  function flagTilesOf(grid) {
+    const out = [];
+    if (grid) for (let i = 0; i < grid.length; i++) if (grid[i] === 170) out.push([i % N, Math.floor(i / N)]);
+    return out;
+  }
+
+  /** Capture the flag labels made from a map's flags ("Make labels from this map's flags"), by Rules.ctfLayout
+      (gamemode-rules.js): for each team, a Flag spot on its flag and, if it has no base, a 9 × 9 Base around it.
+      What a team already has is kept; a flag spot with no team is given one. Teams: two, or as many as the map's
+      bases and regions name. Returns { labels (a new list), made, missing (team names with no flag) }. */
+  function ctfLabelsFromFlags(labels, flagTiles, Rules) {
+    const named = labels.map((l) => (l.kind === "base" || l.kind === "flagspot" ? l.team ?? -1
+      : l.kind === "foreign" ? Rules.teamOfName(l.name, false) : -1));
+    const teams = Math.min(4, Math.max(2, Math.max(-1, ...named) + 1));
+    const lay = Rules.ctfLayout(teams, labels, flagTiles);
+    const next = labels.map((l) => ({ ...l }));
+    let made = 0;
+    const missing = [];
+    for (const o of lay.teams) {
+      if (!o.spot) { missing.push(TEAMS[o.team]); continue; }
+      if (!next.some((l) => l.kind === "flagspot" && l.team === o.team)) {
+        const loose = next.find((l) => l.kind === "flagspot" && !(l.team >= 0 && l.team < teams) && l.x === o.spot.x && l.y === o.spot.y);
+        if (loose) loose.team = o.team;
+        else next.push({ kind: "flagspot", team: o.team, index: next.filter((l) => l.kind === "flagspot").length, name: `${TEAMS[o.team]} flag`, x: o.spot.x, y: o.spot.y });
+        made++;
+      }
+      if (!o.base) {
+        const x = Math.max(0, Math.min(N - 9, o.spot.x - 4)), y = Math.max(0, Math.min(N - 9, o.spot.y - 4));
+        next.push({ kind: "base", team: o.team, name: `${TEAMS[o.team]} base`, x, y, w: 9, h: 9, noFlagDrops: false, noWeapons: false, noAntiwarp: false });
+        made++;
+      }
+    }
+    return { labels: next, made, missing };
+  }
+
   /** Regions for labels (names made unique for the server). */
   function toRegions(labels) {
     const regs = labels.map((l) => {
@@ -141,9 +177,29 @@
     const hint = el("p", { class: "hint lbhint" });
     const form = el("div", { class: "lbform" });
     const counts = el("p", { class: "hint lbcounts" });
+    // Capture the flag from a classic map: base and flag spot labels around its flags, for the owner to adjust.
+    const Rules = typeof window !== "undefined" && window.GameModeRules;
+    const makeCtf = el("button", { type: "button", class: "btn small", text: "Make labels from this map's flags" });
+    const ctfNote = el("p", { class: "hint lbctf" });
+    makeCtf.addEventListener("click", () => {
+      const r = ctfLabelsFromFlags(labels, flagTilesOf(hooks.get().grid), Rules);
+      if (!r.made) { ctfNote.textContent = r.missing.length ? `No flag found for ${r.missing.join(" or ")}.` : "Every team already has a base and a flag spot."; return; }
+      labels = r.labels;
+      show.checked = true;
+      save(`Made ${r.made} label${r.made === 1 ? "" : "s"} from the map's flags. Move or resize them, then Publish.`);
+      ctfNote.textContent = r.missing.length ? `No flag found for ${r.missing.join(" or ")}: place a Flag spot for it.` : "Each team has a base and a flag spot now. Drag them to adjust, then Publish.";
+      mv.redraw();
+    });
+    const ctfBox = el("div", { class: "lbctfbox" }, makeCtf, ctfNote);
     host.replaceChildren(el("p", { class: "kicker", text: "Game labels" }),
       el("div", { class: "row lbtoggles" }, el("label", { class: "hint" }, show, " Show"), el("label", { class: "hint" }, edit, " Edit")),
-      list, add, hint, form, counts);
+      list, add, hint, form, counts, ctfBox);
+    // Opened from the game mode wizard's "Fix the map" (?labels=…): the panel in view, saying what to do.
+    const asked = new URLSearchParams(location.search).get("labels");
+    if (asked) {
+      if (asked === "ctf") ctfNote.textContent = "Capture the flag needs a base and a flag spot for each team. Make labels from this map's flags puts them around its flags.";
+      setTimeout(() => host.scrollIntoView({ block: "start" }), 0);
+    }
 
     // Label editing and LVZ placing both take the map's clicks, and LVZ's handler comes first: only one is on.
     const lvzEdit = () => lvzToggle(document);
@@ -175,7 +231,7 @@
       if (kind === "flagspawn") return { kind, name: "Flag spawn area", x, y, r: 10 };
       if (kind === "ballspawn") return { kind, index: n(kind), name: `Ball ${n(kind) + 1}`, x, y, r: 2 };
       if (kind === "base") { const t = Math.min(3, n(kind)); return { kind, team: t, name: `${TEAMS[t]} base`, x, y, w: 1, h: 1, noFlagDrops: false, noWeapons: false, noAntiwarp: false }; }
-      if (kind === "flagspot") return { kind, index: n(kind), name: `Flag ${n(kind) + 1}`, x, y };
+      if (kind === "flagspot") { const t = Math.min(3, n(kind)); return { kind, team: t, index: n(kind), name: `${TEAMS[t]} flag`, x, y }; }
       if (kind === "route") return { kind, index: n(kind) + 1, name: `Route ${n(kind) + 1}`, x, y, r: 0 };
       if (kind === "stage") {
         const t = labels.filter((l) => l.kind === "stage" && (l.index ?? 0) === 0).length % 2;
@@ -202,6 +258,7 @@
       let flags = 0, goals = 0;
       if (g) for (const t of g) { if (t === 170) flags++; else if (t === 172) goals++; }
       const foreign = labels.filter((l) => l.kind === "foreign").length;
+      ctfBox.hidden = !Rules || flags < 2;
       counts.textContent = `On this map: ${flags} turf flag tile${flags === 1 ? "" : "s"} · ${goals} goal tile${goals === 1 ? "" : "s"} · ${labels.length - foreign} label${labels.length - foreign === 1 ? "" : "s"}` + (foreign ? ` · ${foreign} region${foreign === 1 ? "" : "s"} from another editor (kept)` : "");
     }
 
@@ -211,7 +268,7 @@
       const name = el("input", { value: l.name, maxlength: "40", "aria-label": "Label name" });
       name.addEventListener("change", () => { l.name = name.value.trim() || l.name; save(); });
       const rows = [el("label", { class: "lbrow" }, el("span", { text: "Name" }), name)];
-      if (l.kind === "spawn" || l.kind === "base" || l.kind === "stage") {
+      if (l.kind === "spawn" || l.kind === "base" || l.kind === "stage" || l.kind === "flagspot") {
         const team = el("select", { "aria-label": "Team" });
         TEAMS.forEach((t, i) => team.append(el("option", { value: String(i), text: `${t} (team ${i + 1})` })));
         team.value = String(l.team ?? 0);
@@ -367,5 +424,5 @@
     } catch { return "Spawn settings not set: the server didn't answer."; }
   }
 
-  return { KINDS, TEAMS, fromRegions, toRegions, spawnSettings, resetSettings, mount, publishSettings, lvzToggle };
+  return { KINDS, TEAMS, fromRegions, toRegions, spawnSettings, resetSettings, flagTilesOf, ctfLabelsFromFlags, mount, publishSettings, lvzToggle };
 });

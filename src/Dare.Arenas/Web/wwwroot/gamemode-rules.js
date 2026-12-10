@@ -263,11 +263,105 @@
   const TEAM_NAMES = ["Red", "Blue", "Green", "Yellow"];
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-  /** Whether the map has the labels the game needs: { ok, lines } (sentences to show). */
-  function labelCheck(game, labels) {
+  // ---- capture the flag on a map: its Game labels, or a classic map's own flags and team regions ----
+  // Kept in step with Dare.Arenas.Core.CtfLayout (the server's check): tests/ctf-layout-vectors.json runs
+  // through both.
+  const N = 1024;
+  const TEAM_WORDS = ["red", "blue", "green", "yellow"];
+  const NUMBERED = /(?:^|[^a-z])(?:team|freq|base|side)[\s_-]*([0-9])(?![0-9])/;
+  const LETTERED = /(?:^|[^a-z])(?:team|base|side)[\s_-]*([a-d])(?![a-z0-9])/;
+  const BARE = /^(?:red|blue|green|yellow|(?:team|freq|base|side)[\s_-]*[0-9a-d])$/;
+
+  /** The team a region's name names (Red, Team0, Freq 1, Base A…), or -1. `oneBased`: numbers count from 1. */
+  function teamOfName(name, oneBased) {
+    const s = String(name || "").trim().toLowerCase();
+    const color = TEAM_WORDS.findIndex((w) => new RegExp(`(?:^|[^a-z])${w}(?:[^a-z]|$)`).test(s));
+    if (color >= 0) return color;
+    let m = NUMBERED.exec(s);
+    if (m) return +m[1] - (oneBased ? 1 : 0);
+    m = LETTERED.exec(s);
+    return m ? "abcd".indexOf(m[1]) : -1;
+  }
+
+  /** Whether a region with this name (and the eLVL base flag) is clearly a team's base, not a spawn or a zone. */
+  function baseLike(name, isBase) {
+    const s = String(name || "").trim().toLowerCase();
+    if (isBase || BARE.test(s)) return true;
+    return /base|flag|home|goal|cap/.test(s) && !/spawn|start|safe|warp/.test(s);
+  }
+
+  const centre = (b) => [b.x + (b.w - 1) / 2, b.y + (b.h - 1) / 2];
+  const inBox = (b, x, y) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+
+  /** Where capture the flag's bases and flag spots are on a map, for `teams` teams. `labels`: GameLabels.fromRegions
+      (our labels by kind, other regions as "foreign" with their region and bounding box); `flagTiles`: [x, y] of
+      the map's flag tiles (170). A team's base is its Base label, else a region whose name clearly names it; its
+      flag spot is its Flag spot label, else a flag spot label with no team or (when there are none) a flag tile,
+      given to the base it lies in or the nearest one (with no bases, two teams split the flags by side).
+      Returns { teams: [{ team, base: { name, from: "label"|"region", x, y, w, h } | null,
+      spot: { x, y, from: "label"|"tile", label? } | null }], flags, regions }. */
+  function ctfLayout(teams, labels, flagTiles) {
+    const list = Array.isArray(labels) ? labels : [];
+    const flags = (Array.isArray(flagTiles) ? flagTiles : []).map(([x, y]) => [x, y]);
+    const box = (l) => ({ x: +l.x || 0, y: +l.y || 0, w: Math.max(1, +l.w || 1), h: Math.max(1, +l.h || 1) });
+    const foreign = list.filter((l) => l.kind === "foreign");
+    const numbers = foreign.map((l) => NUMBERED.exec(String(l.name || "").toLowerCase())).filter(Boolean).map((m) => +m[1]);
+    const oneBased = numbers.length > 0 && !numbers.includes(0);
+    const out = [];
+    for (let t = 0; t < teams; t++) {
+      const lab = list.find((l) => l.kind === "base" && l.team === t);
+      let base = lab ? { name: lab.name, from: "label", ...box(lab) } : null;
+      if (!base) {
+        const regs = foreign.filter((l) => teamOfName(l.name, oneBased) === t && baseLike(l.name, l.region && l.region.base));
+        regs.sort((a, b) => Number(!!(b.region && b.region.base)) - Number(!!(a.region && a.region.base)));
+        if (regs.length) base = { name: regs[0].name, from: "region", ...box(regs[0]), tiles: regs[0].region && regs[0].region.tiles };
+      }
+      const spot = list.find((l) => l.kind === "flagspot" && l.team === t);
+      out.push({ team: t, base, spot: spot ? { x: spot.x, y: spot.y, from: "label", label: spot.name } : null });
+    }
+    // The flags no label gives a team: flag spot labels with no team, else the map's flag tiles.
+    const loose = list.filter((l) => l.kind === "flagspot" && !(l.team >= 0 && l.team < teams));
+    const cands = loose.length ? loose.map((l) => ({ x: l.x, y: l.y, from: "label", label: l.name })) : flags.map(([x, y]) => ({ x, y, from: "tile" }));
+    const withBase = out.filter((o) => o.base);
+    const owner = (c) => {
+      const inside = withBase.find((o) => (o.base.tiles ? o.base.tiles.has(c.y * N + c.x) : inBox(o.base, c.x, c.y)));
+      if (inside) return inside.team;
+      let best = -1, bd = Infinity;
+      for (const o of withBase) {
+        const [cx, cy] = centre(o.base), d = (c.x - cx) ** 2 + (c.y - cy) ** 2;
+        if (d < bd) { bd = d; best = o.team; }
+      }
+      return best;
+    };
+    if (withBase.length) for (const c of cands) c.team = owner(c);
+    else if (teams === 2 && cands.length >= 2) {
+      // No bases: the flags split along the way they spread, the first side Red's.
+      const xs = cands.map((c) => c.x), ys = cands.map((c) => c.y);
+      const k = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys) ? "x" : "y";
+      const sorted = [...cands].sort((a, b) => a[k] - b[k] || a.x - b.x || a.y - b.y);
+      sorted.forEach((c, i) => { c.team = i < sorted.length / 2 ? 0 : 1; });
+    }
+    for (const o of out) {
+      if (o.spot) continue;
+      const mine = cands.filter((c) => c.team === o.team);
+      if (!mine.length) continue;
+      if (o.base) {
+        const [cx, cy] = centre(o.base);
+        mine.sort((a, b) => (a.x - cx) ** 2 + (a.y - cy) ** 2 - ((b.x - cx) ** 2 + (b.y - cy) ** 2));
+      }
+      const c = mine[0];
+      o.spot = { x: c.x, y: c.y, from: c.from, ...(c.label ? { label: c.label } : {}) };
+    }
+    for (const o of out) if (o.base) delete o.base.tiles;
+    return { teams: out, flags: flags.length, regions: foreign.length };
+  }
+
+  /** Whether the map has what the game needs: { ok, lines } (sentences to show). `flagTiles`: the map's flag
+      tiles, [x, y] each (capture the flag can use them, with its team regions, in place of labels). */
+  function labelCheck(game, labels, flagTiles = []) {
     const g = withDefaults(game);
     const list = Array.isArray(labels) ? labels : [];
-    const bases = list.filter((l) => l.kind === "base"), spots = list.filter((l) => l.kind === "flagspot");
+    const bases = list.filter((l) => l.kind === "base");
     if (g.objective === "holdbase")
       return bases.length ? { ok: true, lines: [`Your map has ${plural(bases.length, "base", "bases")}.`] } : { ok: false, lines: ["Hold the base needs a base."] };
     if (g.objective === "escort") {
@@ -278,15 +372,33 @@
       return need.length ? { ok: false, lines: [`Escort needs ${need.join(" and ")}.`] } : { ok: true, lines: [`Your map has ${plural(route, "route point", "route points")}.`] };
     }
     if (g.objective !== "ctf") return { ok: true, lines: [] };
+    const lay = ctfLayout(ctfTeams(g), list, flagTiles);
+    return ctfWords(lay);
+  }
+
+  /** capture the flag's check in words, from ctfLayout: { ok, lines }. */
+  function ctfWords(lay) {
     const missing = [];
-    for (let t = 0; t < ctfTeams(g); t++) {
+    for (const o of lay.teams) {
       const need = [];
-      if (!bases.some((l) => l.team === t)) need.push("a base");
-      if (!spots.some((l) => l.team === t)) need.push("a flag spot");
-      if (need.length) missing.push(`${need.join(" and ")} for ${TEAM_NAMES[t]}`);
+      if (!o.base) need.push("a base");
+      if (!o.spot) need.push("a flag spot");
+      if (need.length) missing.push(`${need.join(" and ")} for ${TEAM_NAMES[o.team]}`);
     }
-    if (missing.length) return { ok: false, lines: [`Capture the flag needs ${missing.join(", ")}.`] };
-    return { ok: true, lines: [`Your map has ${plural(bases.length, "base", "bases")} and ${plural(spots.length, "flag spot", "flag spots")}.`] };
+    const nb = lay.teams.filter((o) => o.base).length, ns = lay.teams.filter((o) => o.spot).length;
+    const classic = lay.teams.some((o) => (o.base && o.base.from === "region") || (o.spot && o.spot.from === "tile"));
+    if (!missing.length) {
+      if (!classic) return { ok: true, lines: [`Your map has ${plural(nb, "base", "bases")} and ${plural(ns, "flag spot", "flag spots")}.`] };
+      const each = lay.teams.map((o) => `${TEAM_NAMES[o.team]}'s base is ${o.base.name}, its flag at ${o.spot.x}, ${o.spot.y}`);
+      return { ok: true, lines: [`Using the map's own flags and bases: ${each.join("; ")}.`] };
+    }
+    // What was found, then what is missing.
+    const flagWords = lay.flags ? plural(lay.flags, "flag", "flags") : "no flags";
+    const named = lay.teams.filter((o) => o.base).map((o) => `a base for ${TEAM_NAMES[o.team]}`);
+    const found = !named.length
+      ? `Your map has ${flagWords} ${lay.flags ? "but" : "and"} no labelled bases.`
+      : `Your map has ${flagWords} and ${named.join(" and ")}.`;
+    return { ok: false, lines: [found, `Capture the flag needs ${missing.join(", ")}.`] };
   }
 
   /** What the map must have for the game, as one sentence ("" when it needs nothing). */
@@ -301,5 +413,5 @@
     }
   }
 
-  return { needs, labelCheck, OBJECTIVES, GOAL_LAYOUTS, defaults, withDefaults, usesFlags, usesBall, attach, settings, summary };
+  return { needs, labelCheck, ctfLayout, ctfWords, teamOfName, OBJECTIVES, GOAL_LAYOUTS, defaults, withDefaults, usesFlags, usesBall, attach, settings, summary };
 });

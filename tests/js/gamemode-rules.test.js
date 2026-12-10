@@ -198,8 +198,9 @@ test("the label check names what the map is missing", () => {
   const labels = [{ kind: "base", team: 0 }, { kind: "flagspot", team: 0 }, { kind: "base", team: 1 }];
   const r = R.labelCheck(game("ctf"), labels);
   assert.equal(r.ok, false);
-  assert.deepEqual(r.lines, ["Capture the flag needs a flag spot for Blue."]);
-  assert.deepEqual(R.labelCheck(game("ctf"), []).lines, ["Capture the flag needs a base and a flag spot for Red, a base and a flag spot for Blue."]);
+  assert.deepEqual(r.lines, ["Your map has no flags and a base for Red and a base for Blue.", "Capture the flag needs a flag spot for Blue."]);
+  assert.deepEqual(R.labelCheck(game("ctf"), []).lines, ["Your map has no flags and no labelled bases.", "Capture the flag needs a base and a flag spot for Red, a base and a flag spot for Blue."]);
+  assert.deepEqual(R.labelCheck(game("ctf"), [], [[10, 500], [900, 500]]).lines, ["Your map has 2 flags but no labelled bases.", "Capture the flag needs a base for Red, a base for Blue."]);
   assert.deepEqual(R.labelCheck(game("holdbase"), []), { ok: false, lines: ["Hold the base needs a base."] });
   assert.deepEqual(R.labelCheck(game("fight"), []), { ok: true, lines: [] });
 });

@@ -1,0 +1,165 @@
+{
+  "about": "Capture the flag on a map: cases run through both the wizard's check (gamemode-rules.js ctfLayout, tests/js/ctf-layout.test.js) and the server's (Dare.Arenas.Core.CtfLayout, CtfLayoutTests), so the two agree. A region is { name, base (eLVL rBSE), rect [x, y, w, h], label? (the map editor's: kind, team, x, y) }; flags are flag tiles [x, y]. expect: per team, base name and where it came from, flag spot and where it came from; missing: what the check says, null when the map has it all.",
+  "cases": [
+    {
+      "name": "a classic map: flags inside regions named for each team",
+      "teams": 2,
+      "regions": [
+        { "name": "Red Base", "rect": [100, 500, 20, 20] },
+        { "name": "Blue Base", "rect": [900, 500, 20, 20] },
+        { "name": "Middle", "rect": [500, 500, 10, 10] }
+      ],
+      "flags": [[110, 510], [910, 508]],
+      "expect": [
+        { "base": "Red Base", "baseFrom": "region", "spot": [110, 510], "spotFrom": "tile" },
+        { "base": "Blue Base", "baseFrom": "region", "spot": [910, 508], "spotFrom": "tile" }
+      ],
+      "missing": null
+    },
+    {
+      "name": "Team0 and Team1, each flag just outside its base, goes to the nearest",
+      "teams": 2,
+      "regions": [
+        { "name": "Team1", "rect": [800, 100, 30, 30] },
+        { "name": "Team0", "rect": [100, 100, 30, 30] }
+      ],
+      "flags": [[815, 140], [115, 140]],
+      "expect": [
+        { "base": "Team0", "baseFrom": "region", "spot": [115, 140], "spotFrom": "tile" },
+        { "base": "Team1", "baseFrom": "region", "spot": [815, 140], "spotFrom": "tile" }
+      ],
+      "missing": null
+    },
+    {
+      "name": "Team 1 and Team 2 count from one",
+      "teams": 2,
+      "regions": [
+        { "name": "Team 1 home", "rect": [10, 10, 10, 10] },
+        { "name": "Team 2 home", "rect": [990, 990, 10, 10] }
+      ],
+      "flags": [[15, 15], [995, 995]],
+      "expect": [
+        { "base": "Team 1 home", "baseFrom": "region", "spot": [15, 15], "spotFrom": "tile" },
+        { "base": "Team 2 home", "baseFrom": "region", "spot": [995, 995], "spotFrom": "tile" }
+      ],
+      "missing": null
+    },
+    {
+      "name": "a spawn named for a team is not its base; Base A and Base B are",
+      "teams": 2,
+      "regions": [
+        { "name": "Red Spawn", "rect": [300, 300, 5, 5] },
+        { "name": "Base A", "rect": [200, 600, 20, 20] },
+        { "name": "Base B", "rect": [800, 600, 20, 20] }
+      ],
+      "flags": [[210, 610], [810, 610]],
+      "expect": [
+        { "base": "Base A", "baseFrom": "region", "spot": [210, 610], "spotFrom": "tile" },
+        { "base": "Base B", "baseFrom": "region", "spot": [810, 610], "spotFrom": "tile" }
+      ],
+      "missing": null
+    },
+    {
+      "name": "a region marked base wins over another naming the same team",
+      "teams": 2,
+      "regions": [
+        { "name": "Red flag room", "rect": [100, 100, 10, 10] },
+        { "name": "Red", "base": true, "rect": [100, 300, 10, 10] },
+        { "name": "Blue", "rect": [900, 300, 10, 10] }
+      ],
+      "flags": [[105, 305], [905, 305]],
+      "expect": [
+        { "base": "Red", "baseFrom": "region", "spot": [105, 305], "spotFrom": "tile" },
+        { "base": "Blue", "baseFrom": "region", "spot": [905, 305], "spotFrom": "tile" }
+      ],
+      "missing": null
+    },
+    {
+      "name": "flags but no bases: the flags split by side, and bases are still needed",
+      "teams": 2,
+      "regions": [{ "name": "Lobby", "rect": [500, 500, 10, 10] }],
+      "flags": [[900, 512], [120, 500]],
+      "expect": [
+        { "base": null, "baseFrom": null, "spot": [120, 500], "spotFrom": "tile" },
+        { "base": null, "baseFrom": null, "spot": [900, 512], "spotFrom": "tile" }
+      ],
+      "missing": "Your map has 2 flags but no labelled bases. Capture the flag needs a base for Red, a base for Blue."
+    },
+    {
+      "name": "no flags and no labels",
+      "teams": 2,
+      "regions": [],
+      "flags": [],
+      "expect": [
+        { "base": null, "baseFrom": null, "spot": null, "spotFrom": null },
+        { "base": null, "baseFrom": null, "spot": null, "spotFrom": null }
+      ],
+      "missing": "Your map has no flags and no labelled bases. Capture the flag needs a base and a flag spot for Red, a base and a flag spot for Blue."
+    },
+    {
+      "name": "the map editor's labels come first, whatever the map's flags",
+      "teams": 2,
+      "regions": [
+        { "name": "Red base", "rect": [100, 100, 10, 10], "label": { "kind": "base", "team": 0 } },
+        { "name": "Blue base", "rect": [700, 100, 10, 10], "label": { "kind": "base", "team": 1 } },
+        { "name": "Red flag", "rect": [104, 104, 1, 1], "label": { "kind": "flagspot", "team": 0, "x": 104, "y": 104 } },
+        { "name": "Blue flag", "rect": [704, 104, 1, 1], "label": { "kind": "flagspot", "team": 1, "x": 704, "y": 104 } },
+        { "name": "Blue Base", "rect": [300, 300, 10, 10] }
+      ],
+      "flags": [[305, 305]],
+      "expect": [
+        { "base": "Red base", "baseFrom": "label", "spot": [104, 104], "spotFrom": "label" },
+        { "base": "Blue base", "baseFrom": "label", "spot": [704, 104], "spotFrom": "label" }
+      ],
+      "missing": null
+    },
+    {
+      "name": "flag spot labels with no team go to the base they're in, ahead of flag tiles",
+      "teams": 2,
+      "regions": [
+        { "name": "Red base", "rect": [100, 100, 10, 10], "label": { "kind": "base", "team": 0 } },
+        { "name": "Blue base", "rect": [700, 100, 10, 10], "label": { "kind": "base", "team": 1 } },
+        { "name": "Flag 2", "rect": [705, 105, 1, 1], "label": { "kind": "flagspot", "x": 705, "y": 105 } },
+        { "name": "Flag 1", "rect": [101, 101, 1, 1], "label": { "kind": "flagspot", "x": 101, "y": 101 } }
+      ],
+      "flags": [[102, 102], [702, 102]],
+      "expect": [
+        { "base": "Red base", "baseFrom": "label", "spot": [101, 101], "spotFrom": "label" },
+        { "base": "Blue base", "baseFrom": "label", "spot": [705, 105], "spotFrom": "label" }
+      ],
+      "missing": null
+    },
+    {
+      "name": "both flags nearest Red's base: Blue has none",
+      "teams": 2,
+      "regions": [
+        { "name": "Red Base", "rect": [100, 100, 20, 20] },
+        { "name": "Blue Base", "rect": [900, 900, 20, 20] }
+      ],
+      "flags": [[130, 110], [90, 110]],
+      "expect": [
+        { "base": "Red Base", "baseFrom": "region", "spot": [90, 110], "spotFrom": "tile" },
+        { "base": "Blue Base", "baseFrom": "region", "spot": null, "spotFrom": null }
+      ],
+      "missing": "Your map has 2 flags and a base for Red and a base for Blue. Capture the flag needs a flag spot for Blue."
+    },
+    {
+      "name": "four teams by colour",
+      "teams": 4,
+      "regions": [
+        { "name": "Yellow base", "rect": [900, 900, 10, 10] },
+        { "name": "Green base", "rect": [100, 900, 10, 10] },
+        { "name": "Blue base", "rect": [900, 100, 10, 10] },
+        { "name": "Red base", "rect": [100, 100, 10, 10] }
+      ],
+      "flags": [[105, 105], [905, 105], [105, 905], [905, 905]],
+      "expect": [
+        { "base": "Red base", "baseFrom": "region", "spot": [105, 105], "spotFrom": "tile" },
+        { "base": "Blue base", "baseFrom": "region", "spot": [905, 105], "spotFrom": "tile" },
+        { "base": "Green base", "baseFrom": "region", "spot": [105, 905], "spotFrom": "tile" },
+        { "base": "Yellow base", "baseFrom": "region", "spot": [905, 905], "spotFrom": "tile" }
+      ],
+      "missing": null
+    }
+  ]
+}
