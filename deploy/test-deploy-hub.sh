@@ -23,11 +23,19 @@ trap cleanup EXIT
 echo '<h1>the old front page</h1>' > "$SRV/www/foundation/index.html"
 echo '<h1>fly in Wormhole</h1>' > "$SRV/www/foundation/fly.html"
 echo 'body{}' > "$SRV/www/foundation/style.css"
+mkdir -p "$SRV/etc/caddy.d"
+printf 'http://imported.example.org:%s {\n\trespond "imported" 200\n}\n' "$PORT" > "$SRV/etc/caddy.d/imported.caddy"
 cat > "$SRV/etc/Caddyfile" <<EOF
 {
 	admin 127.0.0.1:$APORT
 	auto_https off
 }
+
+# a snippet and a file import: the admin pages check follows both
+(hubtest_common) {
+	header X-Test-Snippet 1
+}
+import $SRV/etc/caddy.d/*.caddy
 
 $HOSTLINE {
 	root * $SRV/www/foundation
@@ -43,6 +51,7 @@ $HOSTLINE {
 
 # another site on the server, with a handle_errors of its own: not the Hub's business
 http://other.example.org:$PORT {
+	import hubtest_common
 	handle_errors {
 		respond "other site's error" 404
 	}
@@ -51,7 +60,8 @@ http://other.example.org:$PORT {
 EOF
 cp "$SRV/etc/Caddyfile" "$H/Caddyfile.orig"
 # the site service's settings, as installed (invented values), without the admin settings yet
-printf 'SITE_DATABASE=/var/lib/site-service/site.db\nSITE_LISTEN=127.0.0.1:8090\n' > "$SRV/etc/site-service.env"
+# (no final newline: the deploy must not join its first line to the last one)
+printf 'SITE_DATABASE=/var/lib/site-service/site.db\nSITE_LISTEN=127.0.0.1:8090' > "$SRV/etc/site-service.env"
 cp "$SRV/etc/site-service.env" "$H/site-service.env.orig"
 AP=$SRV/srv/site-service/admin-pages
 caddy start --config "$SRV/etc/Caddyfile" --adapter caddyfile >/dev/null 2>&1 || { echo "could not start caddy" >&2; exit 1; }
@@ -91,7 +101,7 @@ S
 chmod +x "$H/stubs/"*
 SRVENV="PATH=$H/stubs:\$PATH TMPDIR=$H/srvtmp DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock HUB=$SRV/www/hub SITE=$SRV/www/foundation \
 CADDYFILE=$SRV/etc/Caddyfile BACKUP_ROOT=$SRV/root SITE_HOST=$HOSTLINE HUB_URL=$HOSTLINE HUB_RESOLVE=subspacefoundation.com:$PORT:127.0.0.1 \
-SITE_ENV=$SRV/etc/site-service.env ADMIN_PAGES=$AP ADMINS_FILE=$SRV/etc/site-service.admins ADMIN_OWNER=$(id -un):$(id -gn)"
+SITE_ENV=$SRV/etc/site-service.env ADMIN_PAGES=$AP ADMINS_FILE=$SRV/etc/site-service.admins ADMIN_OWNER=$(id -un):$(id -gn) HUB_KEEP_BACKUPS=3"
 cat > "$H/fakessh" <<EOF
 #!/bin/bash
 shift   # host
@@ -200,8 +210,20 @@ rm "$H/st/admin-pages/Bad_Name.html"; ln -s /etc/passwd "$H/st/admin-pages/link.
 expect refused "folders or symlinks" "an admin page that is a symlink" -- ih
 rm "$H/st/admin-pages/link.html"; cp "$W/admin-pages/running-the-site.html" "$H/st/admin-pages/"
 printf 'SITE_ADMIN_PAGES="%s"\n' "$SRV/www/hub/private" > "$H/env-in-hub"
-expect refused "inside a folder Caddy serves" "an admin pages folder inside the Hub (quoted in the env file)" -- ih SITE_ENV="$H/env-in-hub"
-expect refused "which the Caddyfile serves" "an admin pages folder under another root in the Caddyfile" -- ih ADMIN_PAGES="$SRV/www/foundation/x"
+expect refused "is inside .*www/hub (the Hub)" "an admin pages folder inside the Hub (quoted in the env file)" -- ih SITE_ENV="$H/env-in-hub"
+expect refused "inside .*www/foundation" "an admin pages folder under another root in the Caddyfile" -- ih ADMIN_PAGES="$SRV/www/foundation/x"
+expect refused "inside" "the same, spelled with //" -- ih ADMIN_PAGES="$SRV/www//foundation/x"
+expect refused "inside" "the Hub's folder, spelled with /./" -- ih ADMIN_PAGES="$SRV/www/./hub/x"
+ln -s "$SRV/www/foundation" "$H/sneaky"
+expect refused "inside" "a served folder reached through a symlinked parent" -- ih ADMIN_PAGES="$H/sneaky/x"
+expect refused "holds" "a folder that holds a served folder" -- ih ADMIN_PAGES="$SRV/www"
+{ cat "$SRV/etc/Caddyfile"; printf 'http://m.example.org:%s {\n\t@m path /m/*\n\troot @m %s\n\tfile_server\n}\n' "$PORT" "$H/matched"; } > "$H/Caddyfile.matcher"
+expect refused "inside .*matched" "a root with a matcher (the path is the last field)" -- ih CADDYFILE="$H/Caddyfile.matcher" ADMIN_PAGES="$H/matched/x"
+mkdir -p "$H/more"; printf 'http://more.example.org:%s {\n\troot * %s\n\tfile_server\n}\n' "$PORT" "$H/imported" > "$H/more/a.caddy"
+{ cat "$SRV/etc/Caddyfile"; echo "import $H/more/*.caddy"; } > "$H/Caddyfile.import"
+expect refused "inside .*imported" "a root in an imported file" -- ih CADDYFILE="$H/Caddyfile.import" ADMIN_PAGES="$H/imported/x"
+{ cat "$SRV/etc/Caddyfile"; echo "import no-such-snippet"; } > "$H/Caddyfile.unknown"
+expect refused "cannot follow .import no-such-snippet" "an import it cannot follow (fails closed)" -- ih CADDYFILE="$H/Caddyfile.unknown"
 expect refused "no deploy holds" "install-hub.sh without the deploy lock"     -- env "PATH=$H/stubs:$PATH" DEPLOY_LOCK_FILE="$SRV/lock/deploy.lock" bash "$REPO/deploy/install-hub.sh" "$H/st"
 rm "$H/st/hub/docs/index.html"
 expect refused "the staged Hub has no docs/index.html" "a Hub without its docs page" -- env DEPLOY_LOCK_CHECK=0 bash "$REPO/deploy/install-hub.sh" "$H/st"
@@ -226,11 +248,13 @@ check "the admin pages are in the site service's folder, as in the website commi
 mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 check "readable by the owner and its group only (750, 640)" '[ "$(mode "$AP")" = 750 ] && [ "$(mode "$AP/running-the-site.html")" = 640 ]'
 check "they are not in the Hub, and the web never serves them" '! grep -rqF "$GUIDE_LINE" "$SRV/www" && [ "$(code /running-the-site.html)" = 404 ] && [ "$(code /admin-pages/running-the-site.html)" = 404 ] && ! get /admin-pages/running-the-site.html | grep -qF "$GUIDE_LINE"'
-check "the env file gained SITE_ADMIN_PAGES and SITE_ADMINS, and kept its lines" 'grep -qx "SITE_ADMIN_PAGES=$AP" "$SRV/etc/site-service.env" && grep -qx "SITE_ADMINS=$SRV/etc/site-service.admins" "$SRV/etc/site-service.env" && head -n 2 "$SRV/etc/site-service.env" | cmp -s - "$H/site-service.env.orig"'
+check "the env file gained SITE_ADMIN_PAGES and SITE_ADMINS, and kept its lines whole" 'grep -qx "SITE_ADMIN_PAGES=$AP" "$SRV/etc/site-service.env" && grep -qx "SITE_ADMINS=$SRV/etc/site-service.admins" "$SRV/etc/site-service.env" && grep -qx "SITE_DATABASE=/var/lib/site-service/site.db" "$SRV/etc/site-service.env" && grep -qx "SITE_LISTEN=127.0.0.1:8090" "$SRV/etc/site-service.env"'
 check "the admin list was made empty, never filled" '[ -f "$SRV/etc/site-service.admins" ] && [ ! -s "$SRV/etc/site-service.admins" ]'
 check "the deploy says the site service needs one restart, and never restarts it" 'grep -q "systemctl restart site-service" <<<"$LAST_OUT" && ! grep -q "restart site-service" "$FAKE/calls"'
 check "the record lists the admin pages: folder and hash" 'python3 -c "import json,sys; a=json.load(open(sys.argv[1]))[\"admin_pages\"]; sys.exit(not (a[\"dir\"]==sys.argv[2] and len(a[\"files\"][\"running-the-site.html\"])==64))" "$SRV/www/hub/DEPLOYED.json" "$AP"'
 check "the backup holds the env file as it was" 'cmp -s "$(cat "$SRV/root/backup-hub-latest")/site-service.env" "$H/site-service.env.orig"'
+check "and only root can read it: backup folder 700, env copy 600" '[ "$(mode "$(cat "$SRV/root/backup-hub-latest")")" = 700 ] && [ "$(mode "$(cat "$SRV/root/backup-hub-latest")/site-service.env")" = 600 ]'
+FIRSTB=$(cat "$SRV/root/backup-hub-latest")
 expect refused "--first-deploy, but" "--first-deploy again"                    -- "${DH[@]}" --by t2 --first-deploy "$WEB2"
 
 echo "## redeploy"
@@ -238,9 +262,12 @@ check "before the Hub has account pages, /sign-in/ is the Hub's 404" '[ "$(code 
 echo '<h1>Hub v3</h1>' > "$X/index.html"
 for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download; do mkdir -p "$X/$a"; echo "<h1>$a</h1>" > "$X/$a/index.html"; done
 echo "admins v3" > "$SRV/etc/site-service.admins"   # the operator's list
+# the operator set SITE_ADMINS empty: it is set, so no second line is added
+sed -i.bak 's#^SITE_ADMINS=.*#SITE_ADMINS=#' "$SRV/etc/site-service.env"; rm -f "$SRV/etc/site-service.env.bak"
 printf '<h2>Running the site, v3</h2>\n%s\n' "$GUIDE_LINE" > "$W/admin-pages/running-the-site.html"
 WEB3=$(push website "hub v3")
 expect ok "keeps everything live" "a newer website commit deploys"           -- "${DH[@]}" --by t3 "$WEB3"
+check "SITE_ADMINS, set empty, is left as it is" 'grep -qx "SITE_ADMINS=" "$SRV/etc/site-service.env"'
 check "the admin pages are v3's; the env file has each setting once; the admin list is the operator's" 'grep -q "v3" "$AP/running-the-site.html" && [ "$(grep -c "^SITE_ADMIN_PAGES=" "$SRV/etc/site-service.env")" = 1 ] && [ "$(grep -c "^SITE_ADMINS=" "$SRV/etc/site-service.env")" = 1 ] && [ "$(cat "$SRV/etc/site-service.admins")" = "admins v3" ] && ! grep -q "restart site-service" <<<"$LAST_OUT"'
 check "the backup holds the admin pages they replaced" '! grep -q v3 "$(cat "$SRV/root/backup-hub-latest")/admin-pages/running-the-site.html"'
 check "/ is the new Hub; still one marked block; outside unchanged" '[ "$(get /)" = "<h1>Hub v3</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
@@ -290,6 +317,7 @@ cp "$H/Caddyfile.v3" "$SRV/etc/Caddyfile"
 date -u +%s > "$FAKE/date-epoch"
 expect ok "keeps everything live" "and the deploy goes through once it is gone" -- "${DH[@]}" --by t5 "$WEB6"
 check "/ is v4's Hub" '[ "$(get /)" = "<h1>Hub v4</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
+check "old backups are pruned to HUB_KEEP_BACKUPS (3), the oldest first" '[ "$(find "$SRV/root" -maxdepth 1 -type d -name "backup-hub-[0-9]*" | wc -l | tr -d " ")" = 3 ] && [ -d "$(cat "$SRV/root/backup-hub-latest")" ] && [ ! -e "$FIRSTB" ]'
 
 echo "## a site-wide CSP that is deferred beats the Hub's: the route check sees it and rolls back"
 python3 - "$SRV/etc/Caddyfile" <<'PY'
@@ -311,6 +339,9 @@ echo "## the admin pages never go out in the public build"
 cp "$W/admin-pages/running-the-site.html" "$X/docs/guide.html"; WEB8=$(push website "a build that holds the guide")
 expect refused "admin page text, which must never be public: docs/guide.html" "a build holding an admin page's text" -- "${DH[@]}" --by t7 "$WEB8"
 check "the guide is still not in the Hub" '! grep -rqF "$GUIDE_LINE" "$SRV/www"'
+git -C "$W" rm -q docs/guide.html 2>/dev/null; rm -f "$X/docs/guide.html"
+ln -s /etc/hosts "$W/admin-pages/evil.html"; WEB9=$(push website "an admin page that is a symlink")
+expect refused "admin-pages/evil.html at .* is not a plain file" "a website whose admin page is a symlink" -- "${DH[@]}" --by t7 "$WEB9"
 
 echo
 if [ "$fail" = 0 ]; then echo "all $n cases passed"; else echo "FAILED"; fi

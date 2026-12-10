@@ -127,7 +127,12 @@ done
 # the private admin pages, from the same commit (an empty folder for a website without them)
 mkdir "$scratch/stage/admin-pages"
 if [ -d "$scratch/src/admin-pages" ]; then
-  for f in "$scratch/src/admin-pages"/*; do [ ! -f "$f" ] || cp "$f" "$scratch/stage/admin-pages/"; done
+  for f in "$scratch/src/admin-pages"/*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    # a symlink would ship whatever it points at on this machine
+    [ ! -L "$f" ] && [ -f "$f" ] || guard_die "admin-pages/$(basename "$f") at $revision is not a plain file (a symlink or folder); refusing"
+    cp "$f" "$scratch/stage/admin-pages/"
+  done
 fi
 # and none of them, nor a line of their text, is in the public build (the website's build checks this
 # too: check_no_admin_text)

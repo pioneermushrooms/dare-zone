@@ -32,12 +32,15 @@
 #
 # Rollback by hand (prints the commands too): cat $B/Caddyfile > /etc/caddy/Caddyfile; caddy validate
 # --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy; rm -rf /var/www/hub &&
-# mv $B/hub /var/www/hub (or leave it out if $B has none: the Hub was not there before).
+# mv $B/hub /var/www/hub (or leave it out if $B has none: the Hub was not there before); the admin
+# pages: rm -rf <SITE_ADMIN_PAGES> && mv $B/admin-pages <SITE_ADMIN_PAGES> (if $B has them); the site
+# service's settings: cat $B/site-service.env > /etc/site-service.env (then systemctl restart site-service).
+# Backups are root's only (folder 700, env copy 600); the newest HUB_KEEP_BACKUPS (5) are kept.
 #
 # Test seams (production defaults): DEPLOY_LOCK_CHECK, DEPLOY_LOCK_FILE, HUB, SITE, CADDYFILE,
 # BACKUP_ROOT, SITE_HOST (the site block's address), HUB_URL (where the routes are checked),
 # HUB_RESOLVE (curl --resolve; empty for none), SITE_ENV, ADMIN_PAGES (when the env file names
-# none), ADMINS_FILE and ADMIN_OWNER (chown's user:group for the admin pages).
+# none), ADMINS_FILE, ADMIN_OWNER (chown's user:group for the admin pages) and HUB_KEEP_BACKUPS.
 set -Eeuo pipefail
 stage=$(cd "${1:?usage: install-hub.sh STAGE_DIR}" && pwd)
 HUB=${HUB:-/var/www/hub}
@@ -86,14 +89,66 @@ for f in "$apnew"/*; do
 done
 # where the site service reads them: its env file's SITE_ADMIN_PAGES, else ADMIN_PAGES
 env_value() { [ -f "$SITE_ENV" ] && sed -n "s/^[[:space:]]*$1=//p" "$SITE_ENV" | tail -n 1 | sed 's/^"\(.*\)"$/\1/; s/^'"'"'\(.*\)'"'"'$/\1/'; }
+# env_has KEY: the env file sets KEY, even to nothing (then it is not added again)
+env_has() { [ -f "$SITE_ENV" ] && grep -qE "^[[:space:]]*$1=" "$SITE_ENV"; }
 AP=$(env_value SITE_ADMIN_PAGES || true); AP=${AP:-$ADMIN_PAGES}
+if env_has SITE_ADMIN_PAGES && [ -z "$(env_value SITE_ADMIN_PAGES || true)" ]; then
+  echo "NOTE: $SITE_ENV sets SITE_ADMIN_PAGES empty, so the site service serves no admin pages; installing them in $AP anyway"
+fi
 [[ "$AP" == /*/* && "$AP" != *..* && "$AP" != */ ]] || die "the admin pages folder '$AP' is not an absolute path of two parts or more"
-# never under a folder Caddy serves (the Hub, the Foundation site, or any root in the Caddyfile)
-while read -r r; do
-  [ -n "$r" ] || continue
-  case "$AP/" in "${r%/}"/*) die "the admin pages folder $AP is inside $r, which the Caddyfile serves; refusing" ;; esac
-done < <(awk '$1 == "root" { print ($2 == "*" ? $3 : $2) }' "$CADDYFILE")
-case "$AP/" in "$HUB"/*|"$SITE"/*) die "the admin pages folder $AP is inside a folder Caddy serves; refusing" ;; esac
+# never under a folder Caddy serves, nor holding one: the Hub, the Foundation site, and every `root` in
+# the Caddyfile and the files it imports. Paths are compared resolved (symlinks, `//`, `.`), and a
+# Caddyfile this cannot read fully (an import it cannot follow, a root it cannot resolve) is refused.
+[ -f "$CADDYFILE" ] || die "no $CADDYFILE"
+served_check=$(python3 - "$CADDYFILE" "$AP" "$HUB" "$SITE" <<'PY'
+import glob, os, re, sys
+caddyfile, ap, hub, site = sys.argv[1:5]
+def refuse(msg):
+    print(msg); sys.exit(1)
+roots = [(hub, "the Hub"), (site, "the Foundation site")]
+seen, snippets, unresolved = set(), set(), []
+def read(path):
+    path = os.path.realpath(path)
+    if path in seen:
+        return
+    seen.add(path)
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError as e:
+        refuse(f"cannot read {path}, which the Caddyfile imports: {e}")
+    for line in text.splitlines():
+        t = re.sub(r"(^|\s)#.*", "", line).split()
+        if not t:
+            continue
+        m = re.fullmatch(r"\((\S+)\)", t[0])
+        if m:
+            snippets.add(m.group(1))
+        elif t[0] == "root" and len(t) >= 2 and t[-1] != "{":
+            r = t[-1].strip('"')
+            if "{" in r or not r.startswith("/"):
+                refuse(f"cannot tell what {path} serves: root {r}")
+            roots.append((r, f"a root in {path}"))
+        elif t[0] == "import" and len(t) >= 2:
+            pat = t[1].strip('"')
+            full = pat if pat.startswith("/") else os.path.join(os.path.dirname(path), pat)
+            files = sorted(f for f in glob.glob(full) if os.path.isfile(f))
+            for f in files:
+                read(f)
+            if not files and not glob.has_magic(pat):
+                unresolved.append((pat, path))
+read(caddyfile)
+for pat, path in unresolved:
+    if pat not in snippets:
+        refuse(f"cannot follow `import {pat}` in {path} (no such file or snippet)")
+a = os.path.realpath(ap)
+for r, what in roots:
+    rr = os.path.realpath(r)
+    if a == rr or a.startswith(rr.rstrip("/") + "/"):
+        refuse(f"the admin pages folder {ap} is inside {r} ({what}), which Caddy serves")
+    if rr.startswith(a.rstrip("/") + "/"):
+        refuse(f"the admin pages folder {ap} holds {r} ({what}), which Caddy serves")
+PY
+) || die "${served_check:-could not check the admin pages folder}; refusing"
 [ -f "$CADDYFILE" ] || die "no $CADDYFILE"
 
 nhost=$(grep -cxF "$SITE_HOST {" "$CADDYFILE" || true)
@@ -135,14 +190,15 @@ fi
 # Hub inside that backup's hub/, and a rollback would restore the older Hub)
 mkdir -p "$BACKUP_ROOT"
 base=$BACKUP_ROOT/backup-hub-$(date -u +%Y%m%dT%H%M%SZ) B=$base i=1
-while ! mkdir "$B" 2>/dev/null; do
+while ! mkdir -m 700 "$B" 2>/dev/null; do
   [ "$i" -lt 100 ] || die "can't make a backup folder $base"
   B=$base-$i i=$((i + 1))
 done
 cp -a "$CADDYFILE" "$B/Caddyfile"
 HAD_HUB=0; [ -d "$HUB" ] && HAD_HUB=1
 HAD_AP=0; [ -d "$AP" ] && HAD_AP=1
-HAD_ENV=0; if [ -f "$SITE_ENV" ]; then HAD_ENV=1; cp -a "$SITE_ENV" "$B/site-service.env"; fi
+# the env file holds the site service's secrets: its copy is root's only (the folder is 700 too)
+HAD_ENV=0; if [ -f "$SITE_ENV" ]; then HAD_ENV=1; install -m 600 "$SITE_ENV" "$B/site-service.env"; fi
 MADE_ADMINS=0
 echo "$B" > "$BACKUP_ROOT/backup-hub-latest"
 echo "backup: $B (Caddyfile$([ "$HAD_HUB" = 1 ] && echo ", and the live Hub once replaced"))"
@@ -186,8 +242,8 @@ echo "admin pages: $napages in $AP (only the site service's group can read them)
 # the site service's settings for them, added when missing (never changed when set)
 if [ "$HAD_ENV" = 1 ]; then
   add=()
-  [ -n "$(env_value SITE_ADMIN_PAGES || true)" ] || add+=("SITE_ADMIN_PAGES=$AP")
-  if [ -z "$(env_value SITE_ADMINS || true)" ]; then
+  env_has SITE_ADMIN_PAGES || add+=("SITE_ADMIN_PAGES=$AP")
+  if ! env_has SITE_ADMINS; then
     add+=("SITE_ADMINS=$ADMINS_FILE")
     if [ ! -e "$ADMINS_FILE" ]; then
       install -m 640 /dev/null "$ADMINS_FILE"; chown "$ADMIN_OWNER" "$ADMINS_FILE"; MADE_ADMINS=1
@@ -196,6 +252,8 @@ if [ "$HAD_ENV" = 1 ]; then
   fi
   if [ ${#add[@]} -gt 0 ]; then
     cp -p "$SITE_ENV" "$SITE_ENV.new"
+    # a file without a final newline would join our first line to its last one
+    [ ! -s "$SITE_ENV.new" ] || [ -z "$(tail -c 1 "$SITE_ENV.new")" ] || echo >> "$SITE_ENV.new"
     { echo "# added by dare-zone deploy/install-hub.sh: the admin pages (site-service docs/api.md, Admins)"; printf '%s\n' "${add[@]}"; } >> "$SITE_ENV.new"
     mv "$SITE_ENV.new" "$SITE_ENV"
     echo "added to $SITE_ENV: ${add[*]}"
@@ -263,4 +321,11 @@ done
 rm -rf "$work"
 [ -z "$problems" ] || rollback "route check failed:$problems"
 trap - ERR
+# keep the newest HUB_KEEP_BACKUPS backups (they hold copies of the site service's env file); never this one
+keep=${HUB_KEEP_BACKUPS:-5}
+pruned=0
+while IFS= read -r o; do
+  [ "$o" = "$B" ] || { rm -rf -- "$o"; pruned=$((pruned + 1)); }
+done < <(find "$BACKUP_ROOT" -maxdepth 1 -type d -name 'backup-hub-[0-9]*' | sort -r | tail -n +"$((keep + 1))")
+[ "$pruned" = 0 ] || echo "pruned $pruned older Hub backup(s); kept the newest $keep"
 echo "The Hub is the front page of $HUB_URL/ (backup: $B)"
