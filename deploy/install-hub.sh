@@ -15,7 +15,7 @@
 #     else in the Caddyfile changes, checked); validates, then reloads Caddy
 #  4. checks the routes: /, /index.html, /packs/, a pack page, a pack zip, /create/, /docs/,
 #     /static/site.css, /404.html, the account pages (/sign-up/, /sign-in/, /settings/ and their
-#     sub-pages, and My zones at /zones/) and /download/, when the build has them, are the Hub's files with the Hub's Content-Security-Policy (and nosniff, DENY);
+#     sub-pages, and My zones at /zones/), /download/ and the arena directory /arenas/, when the build has them, are the Hub's files with the Hub's Content-Security-Policy (and nosniff, DENY);
 #     a missing page gets the Hub's 404 page; /fly.html is still /var/www/foundation's; /arena/ and
 #     /account/signup still answer. Any failure: the Caddyfile and the Hub are put back, Caddy reloaded.
 #  The admin pages (website admin-pages/, subspace-foundation/website#72): the site service serves
@@ -314,7 +314,7 @@ hub_file /docs/ docs/index.html
 hub_file /static/site.css static/site.css
 hub_file /404.html 404.html
 # the account and download pages, when this build has them (older builds do not; their paths then get the Hub's 404)
-for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download; do
+for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download arenas; do
   [ ! -f "$new/$a/index.html" ] || hub_file "/$a/" "$a/index.html"
 done
 hub_file "/no-such-page-$$.html" 404.html 404
