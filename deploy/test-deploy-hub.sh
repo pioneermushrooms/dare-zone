@@ -222,7 +222,9 @@ check "the record: website commit, by, hub part, file hashes" '[ "$(field "$SRV/
 check "deploy.json names the dare-zone commit of the routes" 'grep -q "$DZ1" "$SRV/www/hub/deploy.json"'
 check "the backup holds the Caddyfile as it was" 'cmp -s "$(cat "$SRV/root/backup-hub-latest")/Caddyfile" "$H/Caddyfile.orig"'
 check "the admin pages are in the site service's folder, as in the website commit" 'cmp -s "$AP/running-the-site.html" "$W/admin-pages/running-the-site.html" && [ "$(ls "$AP")" = running-the-site.html ]'
-check "readable by the owner and its group only (750, 640)" '[ "$(stat -f %Lp "$AP" 2>/dev/null || stat -c %a "$AP")" = 750 ] && [ "$(stat -f %Lp "$AP/running-the-site.html" 2>/dev/null || stat -c %a "$AP/running-the-site.html")" = 640 ]'
+# (GNU stat first: on Linux `stat -f` is the file system's status and succeeds with other output)
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+check "readable by the owner and its group only (750, 640)" '[ "$(mode "$AP")" = 750 ] && [ "$(mode "$AP/running-the-site.html")" = 640 ]'
 check "they are not in the Hub, and the web never serves them" '! grep -rqF "$GUIDE_LINE" "$SRV/www" && [ "$(code /running-the-site.html)" = 404 ] && [ "$(code /admin-pages/running-the-site.html)" = 404 ] && ! get /admin-pages/running-the-site.html | grep -qF "$GUIDE_LINE"'
 check "the env file gained SITE_ADMIN_PAGES and SITE_ADMINS, and kept its lines" 'grep -qx "SITE_ADMIN_PAGES=$AP" "$SRV/etc/site-service.env" && grep -qx "SITE_ADMINS=$SRV/etc/site-service.admins" "$SRV/etc/site-service.env" && head -n 2 "$SRV/etc/site-service.env" | cmp -s - "$H/site-service.env.orig"'
 check "the admin list was made empty, never filled" '[ -f "$SRV/etc/site-service.admins" ] && [ ! -s "$SRV/etc/site-service.admins" ]'
