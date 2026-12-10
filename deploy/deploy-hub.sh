@@ -27,9 +27,18 @@
 # serves, and the record lists them ("admin_pages": the folder and each file's sha256), so a later
 # deploy refuses when they were changed by hand, as it does for the Hub's files.
 #
+# oss-pack: the build makes the feature bundles with oss-pack, so it uses the one the website pins
+# (sources.toml [oss_pack] rev: an oss-client commit, with oss-core at that commit's oss-core.rev),
+# never an oss-pack on the PATH or in OSS_PACK. It is built from those two exact commits (cargo build
+# --release --locked -p oss-pack, from clean exports) and kept in ~/.cache/oss-pack/<client>-<core>/,
+# so a later deploy at the same pin reuses it. The pins go in the Hub's deploy.json.
+#
 # Test seams: HUB_SOURCE_URL (the website repo), HUB_BUILD_CMD (replaces `python3 build.py --out`;
-# gets <export dir> <out dir>), HUB_DARE_DIR (the dare-zone repo whose origin/main ships the routes),
-# HUB_DIR (the Hub on the server), DEPLOY_* (deploy/live-guard.sh).
+# gets <export dir> <out dir>, and OSS_PACK in its environment), HUB_DARE_DIR (the dare-zone repo whose
+# origin/main ships the routes), HUB_DIR (the Hub on the server), HUB_OSS_CLIENT_URL, HUB_OSS_CORE_URL
+# (where the pinned commits are fetched), HUB_OSS_PACK_CACHE (~/.cache/oss-pack), HUB_OSS_PACK_BUILD_CMD
+# (replaces the cargo build; gets <oss-client export> <out binary>, oss-core exported beside it),
+# DEPLOY_* (deploy/live-guard.sh).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=deploy/live-guard.sh
@@ -38,6 +47,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SOURCE_URL=${HUB_SOURCE_URL:-https://github.com/subspace-foundation/website.git}
 DARE=${HUB_DARE_DIR:-$(cd "$HERE/.." && pwd)}
 HUB_DIR=${HUB_DIR:-/var/www/hub}
+OSS_CLIENT_URL=${HUB_OSS_CLIENT_URL:-https://github.com/subspace-foundation/oss-client.git}
+OSS_CORE_URL=${HUB_OSS_CORE_URL:-https://github.com/subspace-foundation/oss-core.git}
+OSS_PACK_CACHE=${HUB_OSS_PACK_CACHE:-$HOME/.cache/oss-pack}
 RECORD=$HUB_DIR/DEPLOYED.json
 GUARD_BRANCHES=main
 DRY=0 FIRST=0 revision=""
@@ -85,6 +97,25 @@ WEB_CSP=$(git -C "$web" show "$revision:deploy/Caddyfile.snippet" 2>/dev/null |
   The Hub is served with the latter: bring them together through reviewed PRs, then deploy."
 echo "CSP: the Hub's, as in the website's snippet"
 
+# ---- oss-pack: the website's pin, and the oss-core that commit pins -----------------------------
+pin() {  # pin <file contents on stdin>: the first line that is not a comment, if it is a full sha
+  grep -v '^#' | head -n 1 | tr -d '[:space:]'
+}
+PACK_CLIENT=$(git -C "$web" show "$revision:sources.toml" 2>/dev/null |
+  python3 -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read()).get("oss_pack", {}).get("rev", ""))' 2>/dev/null) || PACK_CLIENT=""
+[[ "$PACK_CLIENT" =~ ^[a-f0-9]{40}$ ]] || guard_die "the website's sources.toml at $revision pins no oss-pack ([oss_pack] rev, a full oss-client commit); the build needs it"
+pack_src=$scratch/oss-pack
+git init -q --bare "$pack_src/client.git"
+git -C "$pack_src/client.git" fetch -q "$OSS_CLIENT_URL" "$PACK_CLIENT" 2>/dev/null ||
+  guard_die "the pinned oss-pack commit $PACK_CLIENT is not in $OSS_CLIENT_URL"
+PACK_CORE=$(git -C "$pack_src/client.git" show "$PACK_CLIENT:oss-core.rev" 2>/dev/null | pin) || PACK_CORE=""
+[[ "$PACK_CORE" =~ ^[a-f0-9]{40}$ ]] || guard_die "oss-client $PACK_CLIENT has no oss-core.rev naming a full commit"
+PACK_BIN=$OSS_PACK_CACHE/$PACK_CLIENT-$PACK_CORE/oss-pack
+if [ -x "$PACK_BIN" ]; then PACK_STATE="built before, reused: $PACK_BIN"
+else PACK_STATE="to build into $PACK_BIN"; fi
+[ -z "${OSS_PACK:-}" ] || echo "note: OSS_PACK is set but not used; the deploy uses the website's pinned oss-pack"
+echo "oss-pack: oss-client $PACK_CLIENT, oss-core $PACK_CORE (the website's pin); $PACK_STATE"
+
 ADMIN_LIST=$(git -C "$web" ls-tree --name-only "$revision" admin-pages/ 2>/dev/null | sed 's#^admin-pages/##' | paste -sd' ' -)
 if [ "$DRY" = 1 ]; then
   cat <<EOF
@@ -95,7 +126,8 @@ routes    dare-zone $DARE_COMMIT  (origin/main: deploy/hub.caddy, deploy/install
 by        $GUARD_BY
 
 It would:
- 1. build: python3 build.py --out <stage>/hub, in a clean export of $revision
+ 1. build: python3 build.py --out <stage>/hub --oss-pack <pinned> --require-oss-pack, in a clean
+    export of $revision; oss-pack from oss-client $PACK_CLIENT and oss-core $PACK_CORE ($PACK_STATE)
  2. take the deploy lock; $([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if $RECORD exists" || echo "refuse unless the commit contains the live one in $RECORD, and files changed by hand")
  3. copy the stage to /root/hub-deploy-<utc ts>/ and run deploy/install-hub.sh there: back up the
     Caddyfile and $HUB_DIR, install the Hub, route /, /index.html, /404.html, /packs/*, /create/*,
@@ -112,14 +144,36 @@ EOF
   exit 0
 fi
 
+# ---- oss-pack, from the pinned commits (once per pin) ---------------------------------------------
+if [ ! -x "$PACK_BIN" ]; then
+  echo "== build oss-pack: oss-client $PACK_CLIENT, oss-core $PACK_CORE"
+  git init -q --bare "$pack_src/core.git"
+  git -C "$pack_src/core.git" fetch -q "$OSS_CORE_URL" "$PACK_CORE" 2>/dev/null ||
+    guard_die "oss-core $PACK_CORE (pinned by oss-client $PACK_CLIENT) is not in $OSS_CORE_URL"
+  mkdir -p "$pack_src/tree/oss-client" "$pack_src/tree/oss-core" "$OSS_PACK_CACHE"
+  git -C "$pack_src/client.git" archive --format=tar "$PACK_CLIENT" | tar -x -C "$pack_src/tree/oss-client"
+  git -C "$pack_src/core.git" archive --format=tar "$PACK_CORE" | tar -x -C "$pack_src/tree/oss-core"
+  out=$pack_src/oss-pack
+  if [ -n "${HUB_OSS_PACK_BUILD_CMD:-}" ]; then
+    bash -c "$HUB_OSS_PACK_BUILD_CMD" _ "$pack_src/tree/oss-client" "$out"
+  else
+    (cd "$pack_src/tree/oss-client" && CARGO_TARGET_DIR=$OSS_PACK_CACHE/target cargo build -q --release --locked -p oss-pack) &&
+      cp "$OSS_PACK_CACHE/target/release/oss-pack" "$out"
+  fi || guard_die "building oss-pack from oss-client $PACK_CLIENT failed"
+  [ -x "$out" ] || guard_die "the oss-pack build made no binary"
+  mkdir -p "$(dirname "$PACK_BIN")"
+  cp "$out" "$PACK_BIN.tmp" && mv -f "$PACK_BIN.tmp" "$PACK_BIN"
+  echo "oss-pack: built $PACK_BIN"
+fi
+
 # ---- build, from that exact commit -----------------------------------------------------------
 echo "== build $revision"
 mkdir "$scratch/src"
 git -C "$web" archive --format=tar "$revision" | tar -x -C "$scratch/src"
 if [ -n "${HUB_BUILD_CMD:-}" ]; then
-  bash -c "$HUB_BUILD_CMD" _ "$scratch/src" "$scratch/stage/hub"
+  OSS_PACK=$PACK_BIN bash -c "$HUB_BUILD_CMD" _ "$scratch/src" "$scratch/stage/hub"
 else
-  (cd "$scratch/src" && python3 build.py --out "$scratch/stage/hub")
+  (cd "$scratch/src" && OSS_PACK=$PACK_BIN python3 build.py --out "$scratch/stage/hub" --oss-pack "$PACK_BIN" --require-oss-pack)
 fi
 for f in index.html 404.html packs/index.html create/index.html docs/index.html static/site.css; do
   [ -f "$scratch/stage/hub/$f" ] || guard_die "the build has no $f"
@@ -156,10 +210,11 @@ PY
 )
 [ -z "$leak" ] || guard_die "the build holds admin page text, which must never be public: $leak"
 echo "admin pages: $(find "$scratch/stage/admin-pages" -type f -exec basename {} \; | sort | paste -sd' ' -)"
-python3 - "$revision" "$SOURCE_URL" "$DARE_COMMIT" > "$scratch/stage/hub/deploy.json" <<'PY'
+python3 - "$revision" "$SOURCE_URL" "$DARE_COMMIT" "$PACK_CLIENT" "$PACK_CORE" > "$scratch/stage/hub/deploy.json" <<'PY'
 import json, sys
-rev, url, dare = sys.argv[1:4]
+rev, url, dare, client, core = sys.argv[1:6]
 print(json.dumps({"website_repo": url, "website_commit": rev, "build": "python3 build.py",
+                  "oss_pack": {"oss_client_commit": client, "oss_core_commit": core},
                   "routes": {"from": "dare-zone deploy/hub.caddy", "commit": dare}}, indent=2))
 PY
 echo "built: $(cd "$scratch/stage/hub" && find . -type f | wc -l | tr -d ' ') files"

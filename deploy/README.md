@@ -22,7 +22,11 @@ Many sessions work at once; whoever deploys last must never roll back anyone els
      its own subdomain (see "The Open SubSpace test zone" below).
    - `deploy/deploy-hub.sh --by <label> <full website sha>`: the SubSpace Foundation Hub
      (subspace-foundation/website) as the front page (see "The Hub" below).
-   - `deploy/live-record.sh`: shows what is live and who holds the deploy lock.
+   - `deploy/deploy-site-service.sh --by <label> <full site-service sha>`: the site service
+     (subspace-foundation/site-service: accounts, My zones, the zone link, the central biller; see
+     "The site service" below).
+   - `deploy/live-record.sh`: shows what is live (site, client, Hub, site service) and who holds the
+     deploy lock.
 4. **Never copy files to the server by hand**, and deploy only when the product owner asks for it.
 
 What the scripts enforce:
@@ -77,6 +81,12 @@ deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback
 - The commit must be on the website's `main` with its `ci` check passed, and its
   `deploy/Caddyfile.snippet` must set the same Content-Security-Policy as `deploy/hub.caddy` here
   (change both through reviewed PRs).
+- **oss-pack.** The build makes the feature bundles with oss-pack, so the deploy uses the one the website
+  pins (`sources.toml` `[oss_pack] rev`, an oss-client commit, with oss-core at that commit's
+  `oss-core.rev`), never one on the PATH or in `OSS_PACK`. It builds it from those two commits
+  (`cargo build --release --locked -p oss-pack`, clean exports) into `~/.cache/oss-pack/<client>-<core>/`,
+  reuses it for later deploys at the same pin, passes it to `build.py` with `--require-oss-pack`, and
+  records the pins in the Hub's `deploy.json`. A website commit without the pin is refused.
 - It builds `dist/` from that exact commit, takes `hub.caddy` and `install-hub.sh` from dare-zone's
   `origin/main`, and under the deploy lock checks the Hub's record (`/var/www/hub/DEPLOYED.json`:
   ancestry, files changed by hand; `--first-deploy` the first time).
@@ -112,6 +122,50 @@ deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback
   route check fails and the deploy rolls back: exclude the Hub's paths from it first, in a reviewed change.
 
 Tests: `deploy/test-deploy-hub.sh` (a real Caddy on loopback; needs `caddy` on PATH).
+
+### The site service
+
+The site service (repo subspace-foundation/site-service; its `deploy/RUNBOOK.md` describes the host)
+answers the Hub's account pages, My zones, the zone link and the central biller from
+`/srv/site-service/site-service` (unit `site-service`, settings in `/etc/site-service.env`). It is
+deployed only with:
+
+```bash
+deploy/deploy-site-service.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback] <full site-service sha>
+```
+
+- The commit must be on site-service's `main` with CI passed: `test (ubuntu-latest)`,
+  `test (windows-latest)`, `docs` and `deny`. macOS is reported, not required (GitHub's macOS runners keep
+  cancelling jobs).
+- It builds the release binary for Linux x86-64 in Docker (`rust:1-bookworm`, target and registry kept
+  in `~/.cache/oss-linux/`) from clean exports of that exact commit, with oss-server at its
+  `oss-server.rev` and oss-core at that commit's `oss-core.rev` beside it, as site-service's CI does.
+- `--dry-run` reads the live record (and nothing else on the server), prints it against the new commit
+  with every site-service commit between them (or the ones it would drop), and what the deploy would do.
+  It builds nothing and takes no lock.
+- Under the deploy lock (a held lock refuses at once, naming who holds it) it checks the record,
+  `/srv/site-service/DEPLOYED.json` (ancestry, and the binary's sha256: a binary changed by hand is
+  refused; `--first-deploy` the first time, when the live binary was installed by hand), and runs
+  `install-site-service.sh` from dare-zone's `origin/main` on the server, which refuses to run outside
+  a deploy and:
+  - refuses before changing anything unless the unit runs `/srv/site-service/site-service` and
+    `SITE_DATABASE` is a database file that exists;
+  - backs up the database (`sqlite3 .backup`, a consistent copy while it runs) and the running binary
+    to `/root/backup-site-service-<ts>/` (700; the database copy 600: it holds email addresses and
+    password hashes; the newest 5 are kept), and notes the schema (`PRAGMA user_version`);
+  - installs the binary (the old one also as `site-service.prev`) and restarts `site-service`;
+  - checks the unit is active, `/api/health` answers `ok` with the commit's version, and, when
+    `SITE_ADMINS` is set, the log since the restart says "admins loaded" (a bad admin file stops the
+    service at start);
+  - on any failure stops the service, puts the old binary back and, if the new one migrated the
+    database, the backup too (anything written since is lost), then starts and checks the old one.
+- The record names the commit, its oss-server and oss-core, the version, the schema before and after,
+  whether it migrated, and the backup. `deploy/live-record.sh` shows it.
+
+**Before the first deploy:** the live binary was installed by hand, so there is no record:
+`--first-deploy` once. Run `--dry-run` first, as always.
+
+Tests: `deploy/test-deploy-site-service.sh` (fake ssh and systemd, a real `sqlite3` database).
 
 The zone's bot program (`oss-bot`, used by arena bots and the tutorial) is updated only by a zone deploy
 that bundles a Linux build: `OSS_BOT_LINUX=<path> deploy/deploy.sh ...`. A client deploy alone leaves the

@@ -146,11 +146,20 @@ echo 'body{color:#eee}' > "$X/static/site.css"
 mkdir -p "$W/admin-pages"
 GUIDE_LINE='<p>Invented admin guide text, long enough to be looked for in the build.</p>'
 printf '<h2>Running the site</h2>\n%s\n' "$GUIDE_LINE" > "$W/admin-pages/running-the-site.html"
+# oss-pack: the website pins an oss-client commit, which pins an oss-core commit
+mkrepo oss-core; echo core > "$H/src/oss-core/README"; CORE1=$(push oss-core core)
+mkrepo oss-client; printf '# the oss-core commit\n%s\n' "$CORE1" > "$H/src/oss-client/oss-core.rev"; CLIENT1=$(push oss-client client)
+printf '[oss_pack]\nrepo = "https://example.invalid/oss-client"\nrev = "%s"\n' "$CLIENT1" > "$W/sources.toml"
 WEB1=$(push website "hub v1")
 
 export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock DEPLOY_BACKUP_ROOT=$SRV/root \
   DEPLOY_LOCK_WAIT=5 DEPLOY_GH=$H/fakegh HUB_SOURCE_URL=$H/origin/website.git HUB_DARE_DIR=$D HUB_DIR=$SRV/www/hub \
-  HUB_BUILD_CMD='cp -R "$1/dist-src" "$2"'
+  HUB_BUILD_CMD='cp -R "$1/dist-src" "$2" && "$OSS_PACK" >> "$FAKE/oss-pack-used"' \
+  HUB_OSS_CLIENT_URL=$H/origin/oss-client.git HUB_OSS_CORE_URL=$H/origin/oss-core.git HUB_OSS_PACK_CACHE=$H/oss-pack-cache \
+  HUB_OSS_PACK_BUILD_CMD='printf "#!/bin/sh\necho pinned oss-pack %s %s\n" "$(basename "$1")" "$(cat "$1/oss-core.rev" | tail -n 1)" > "$2" && chmod +x "$2" && echo built >> "$FAKE/oss-pack-builds"'
+# a stale oss-pack on the PATH and in OSS_PACK: never used
+mkdir -p "$H/stale"; printf '#!/bin/sh\necho stale oss-pack\n' > "$H/stale/oss-pack"; chmod +x "$H/stale/oss-pack"
+export OSS_PACK=$H/stale/oss-pack PATH=$H/stale:$PATH
 
 expect() {
   local want=$1 pat=$2 name=$3; shift 4
@@ -183,7 +192,13 @@ expect refused "say who deploys" "no --by"                                    --
 expect refused "usage:" "a short sha"                                         -- "${DH[@]}" --by t1 "${WEB1:0:7}"
 expect ok "DRY RUN: the checks pass" "dry run passes"                         -- "${DH[@]}" --by t1 --dry-run "$WEB1"
 check "dry run names the website and dare-zone commits" 'grep -q "$WEB1" <<<"$LAST_OUT" && grep -q "$DZ1" <<<"$LAST_OUT"'
+check "dry run names the pinned oss-pack, builds nothing and never uses the stale one" 'grep -q "oss-pack: oss-client $CLIENT1, oss-core $CORE1" <<<"$LAST_OUT" && grep -q "OSS_PACK is set but not used" <<<"$LAST_OUT" && [ ! -e "$FAKE/oss-pack-builds" ] && [ ! -e "$FAKE/oss-pack-used" ]'
 check "dry run names the admin pages and where they go" 'grep -q "running-the-site.html" <<<"$LAST_OUT" && grep -q "SITE_ADMIN_PAGES" <<<"$LAST_OUT" && grep -q "never" <<<"$LAST_OUT"'
+mv "$W/sources.toml" "$H/sources.toml.keep"; NOPIN=$(push website "no oss-pack pin")
+expect refused "pins no oss-pack" "a website commit that pins no oss-pack"     -- "${DH[@]}" --by t1 --dry-run "$NOPIN"
+printf '[oss_pack]\nrev = "%s"\n' "$(printf '%040d' 0)" > "$W/sources.toml"; BADPIN=$(push website "a pin oss-client lacks")
+expect refused "is not in" "an oss-pack pin oss-client doesn't have"          -- "${DH[@]}" --by t1 --dry-run "$BADPIN"
+mv "$H/sources.toml.keep" "$W/sources.toml"; push website "the pin back" >/dev/null
 git -C "$W" switch -q -c side; echo side > "$W/side"; SIDE=$(push website side side); git -C "$W" switch -q main
 expect refused "is not on origin's integration branch" "a commit not on website main" -- "${DH[@]}" --by t1 --dry-run "$SIDE"
 printf 'ci\tfailure\n' > "$H/ci/$WEB1"
@@ -246,6 +261,8 @@ check "another site's handle_errors didn't stop the deploy, and still answers" '
 check "one marked block, nothing else in the Caddyfile changed" '[ "$(nblocks)" = 1 ] && outside_same'
 check "the record: website commit, by, hub part, file hashes" '[ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB2" ] && [ "$(field "$SRV/www/hub/DEPLOYED.json" by)" = t2 ] && grep -q "\"hub\"" "$SRV/www/hub/DEPLOYED.json" && grep -q "index.html" "$SRV/www/hub/DEPLOYED.json"'
 check "deploy.json names the dare-zone commit of the routes" 'grep -q "$DZ1" "$SRV/www/hub/deploy.json"'
+check "the build used the pinned oss-pack, built once from oss-client with its oss-core pin" '[ "$(tail -n 1 "$FAKE/oss-pack-used")" = "pinned oss-pack oss-client $CORE1" ] && [ "$(grep -c built "$FAKE/oss-pack-builds")" = 1 ]'
+check "deploy.json names the oss-pack pins" 'python3 -c "import json,sys; o=json.load(open(sys.argv[1]))[\"oss_pack\"]; sys.exit(not (o[\"oss_client_commit\"]==sys.argv[2] and o[\"oss_core_commit\"]==sys.argv[3]))" "$SRV/www/hub/deploy.json" "$CLIENT1" "$CORE1"'
 check "the backup holds the Caddyfile as it was" 'cmp -s "$(cat "$SRV/root/backup-hub-latest")/Caddyfile" "$H/Caddyfile.orig"'
 check "the admin pages are in the site service's folder, as in the website commit" 'cmp -s "$AP/running-the-site.html" "$W/admin-pages/running-the-site.html" && [ "$(ls "$AP")" = running-the-site.html ]'
 # (GNU stat first: on Linux `stat -f` is the file system's status and succeeds with other output)
@@ -271,6 +288,7 @@ sed -i.bak 's#^SITE_ADMINS=.*#SITE_ADMINS=#' "$SRV/etc/site-service.env"; rm -f 
 printf '<h2>Running the site, v3</h2>\n%s\n' "$GUIDE_LINE" > "$W/admin-pages/running-the-site.html"
 WEB3=$(push website "hub v3")
 expect ok "keeps everything live" "a newer website commit deploys"           -- "${DH[@]}" --by t3 "$WEB3"
+check "the same pin reuses the oss-pack it built" '[ "$(grep -c built "$FAKE/oss-pack-builds")" = 1 ] && [ "$(tail -n 1 "$FAKE/oss-pack-used")" = "pinned oss-pack oss-client $CORE1" ] && grep -q "built before, reused" <<<"$LAST_OUT"'
 check "SITE_ADMINS, set empty, is left as it is" 'grep -qx "SITE_ADMINS=" "$SRV/etc/site-service.env"'
 check "the admin pages are v3's; the env file has each setting once; the admin list is the operator's" 'grep -q "v3" "$AP/running-the-site.html" && [ "$(grep -c "^SITE_ADMIN_PAGES=" "$SRV/etc/site-service.env")" = 1 ] && [ "$(grep -c "^SITE_ADMINS=" "$SRV/etc/site-service.env")" = 1 ] && [ "$(cat "$SRV/etc/site-service.admins")" = "admins v3" ] && ! grep -q "restart site-service" <<<"$LAST_OUT"'
 check "the backup holds the admin pages they replaced" '! grep -q v3 "$(cat "$SRV/root/backup-hub-latest")/admin-pages/running-the-site.html"'
