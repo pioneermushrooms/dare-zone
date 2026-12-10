@@ -84,6 +84,22 @@ deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback
   installs, reloads Caddy and checks the routes: the Hub's pages (a pack page and its zip too) are the
   installed files with the Hub's CSP (and `nosniff`, `DENY`), a missing page gets the Hub's 404 with all the Hub's headers, `/fly.html` is still the
   Foundation site's, and `/arena/` and `/account/signup` answer. Any failure puts both back.
+- **The admin pages.** The website's private `admin-pages/` (the admin-only guide, website#72) are never in
+  `dist/`, and the deploy refuses a build that holds their text. From the same website commit,
+  `install-hub.sh` puts them where the site service serves them to signed-in admins only (site-service#24):
+  - the folder is `SITE_ADMIN_PAGES` from `/etc/site-service.env`, else `/srv/site-service/admin-pages`;
+  - it is refused if it is under `/var/www/hub`, the Foundation site or any `root` in the Caddyfile;
+  - it is built beside the live folder and renamed into place, owned `root:site-service`, folder 750 and files 640;
+  - it is backed up with the Hub and put back on any failure.
+
+  The record lists them (`admin_pages`: the folder and each file's sha256). The next deploy refuses if one
+  was changed by hand, as it does for the Hub's files.
+- **The site service's settings.** When `/etc/site-service.env` lacks `SITE_ADMIN_PAGES` or `SITE_ADMINS`,
+  the deploy adds them. `SITE_ADMINS=/etc/site-service.admins` is made empty if missing, which means no admins.
+  The admin list is the operator's to write (account ids, one per line; site-service `deploy/RUNBOOK.md`,
+  "Changing the admins"), never the script's. The service reads its settings at start, so after a deploy
+  that adds them, the deploy says so: run `systemctl restart site-service` once. The deploy never restarts
+  it. Later changes to the list take effect with `systemctl kill -s HUP site-service`.
 - It refuses a `subspacefoundation.com` site block that has its own `handle_errors` (it would clash
   with the Hub's 404 page). Other sites' `handle_errors` are left alone.
   If the site block sets a Content-Security-Policy with `defer`, that one wins over the Hub's, so the

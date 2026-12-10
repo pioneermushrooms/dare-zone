@@ -11,7 +11,7 @@ command -v caddy >/dev/null || { echo "test-deploy-hub.sh needs caddy on PATH (b
 H=$(mktemp -d "${TMPDIR:-/tmp}/hub-test.XXXXXX")
 SRV=$H/server
 export FAKE=$H/fake
-mkdir -p "$SRV"/{www/foundation,etc,root,lock} "$FAKE" "$H/stubs" "$H/ci"
+mkdir -p "$SRV"/{www/foundation,etc,root,lock,srv/site-service} "$FAKE" "$H/stubs" "$H/ci"
 fail=0 n=0
 port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 PORT=$(port) APORT=$(port)
@@ -50,6 +50,10 @@ http://other.example.org:$PORT {
 }
 EOF
 cp "$SRV/etc/Caddyfile" "$H/Caddyfile.orig"
+# the site service's settings, as installed (invented values), without the admin settings yet
+printf 'SITE_DATABASE=/var/lib/site-service/site.db\nSITE_LISTEN=127.0.0.1:8090\n' > "$SRV/etc/site-service.env"
+cp "$SRV/etc/site-service.env" "$H/site-service.env.orig"
+AP=$SRV/srv/site-service/admin-pages
 caddy start --config "$SRV/etc/Caddyfile" --adapter caddyfile >/dev/null 2>&1 || { echo "could not start caddy" >&2; exit 1; }
 
 # ---- stubs (server side): systemctl drives the real Caddy
@@ -86,7 +90,8 @@ exec python3 -c 'import sys, time; f = [a for a in sys.argv[2:] if a.startswith(
 S
 chmod +x "$H/stubs/"*
 SRVENV="PATH=$H/stubs:\$PATH TMPDIR=$H/srvtmp DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock HUB=$SRV/www/hub SITE=$SRV/www/foundation \
-CADDYFILE=$SRV/etc/Caddyfile BACKUP_ROOT=$SRV/root SITE_HOST=$HOSTLINE HUB_URL=$HOSTLINE HUB_RESOLVE=subspacefoundation.com:$PORT:127.0.0.1"
+CADDYFILE=$SRV/etc/Caddyfile BACKUP_ROOT=$SRV/root SITE_HOST=$HOSTLINE HUB_URL=$HOSTLINE HUB_RESOLVE=subspacefoundation.com:$PORT:127.0.0.1 \
+SITE_ENV=$SRV/etc/site-service.env ADMIN_PAGES=$AP ADMINS_FILE=$SRV/etc/site-service.admins ADMIN_OWNER=$(id -un):$(id -gn)"
 cat > "$H/fakessh" <<EOF
 #!/bin/bash
 shift   # host
@@ -126,6 +131,10 @@ printf 'PK\003\004fake zip' > "$X/packs/files/example.alpha-1.0.0.zip"
 echo '<h1>Create</h1>' > "$X/create/index.html"
 echo '<h1>Docs</h1>' > "$X/docs/index.html"
 echo 'body{color:#eee}' > "$X/static/site.css"
+# the private admin page: in the repo, never in the build (dist-src)
+mkdir -p "$W/admin-pages"
+GUIDE_LINE='<p>Invented admin guide text, long enough to be looked for in the build.</p>'
+printf '<h2>Running the site</h2>\n%s\n' "$GUIDE_LINE" > "$W/admin-pages/running-the-site.html"
 WEB1=$(push website "hub v1")
 
 export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock DEPLOY_BACKUP_ROOT=$SRV/root \
@@ -163,6 +172,7 @@ expect refused "say who deploys" "no --by"                                    --
 expect refused "usage:" "a short sha"                                         -- "${DH[@]}" --by t1 "${WEB1:0:7}"
 expect ok "DRY RUN: the checks pass" "dry run passes"                         -- "${DH[@]}" --by t1 --dry-run "$WEB1"
 check "dry run names the website and dare-zone commits" 'grep -q "$WEB1" <<<"$LAST_OUT" && grep -q "$DZ1" <<<"$LAST_OUT"'
+check "dry run names the admin pages and where they go" 'grep -q "running-the-site.html" <<<"$LAST_OUT" && grep -q "SITE_ADMIN_PAGES" <<<"$LAST_OUT" && grep -q "never" <<<"$LAST_OUT"'
 git -C "$W" switch -q -c side; echo side > "$W/side"; SIDE=$(push website side side); git -C "$W" switch -q main
 expect refused "is not on origin's integration branch" "a commit not on website main" -- "${DH[@]}" --by t1 --dry-run "$SIDE"
 printf 'ci\tfailure\n' > "$H/ci/$WEB1"
@@ -179,10 +189,23 @@ check "nothing changed on the server" '[ "$(srv_snapshot)" = "$before" ] && [ ! 
 
 echo "## installer refusals"
 mkdir -p "$H/st/hub" "$H/st/deploy"; cp -R "$X/." "$H/st/hub/"; cp "$REPO/deploy/hub.caddy" "$H/st/deploy/"
+# (the server's settings, for the installer's own checks; DEPLOY_LOCK_CHECK=0 stands in for the lock)
+ih() { env "PATH=$H/stubs:$PATH" DEPLOY_LOCK_CHECK=0 HUB="$SRV/www/hub" SITE="$SRV/www/foundation" CADDYFILE="$SRV/etc/Caddyfile" \
+  BACKUP_ROOT="$SRV/root" SITE_HOST="$HOSTLINE" HUB_URL="$HOSTLINE" HUB_RESOLVE="subspacefoundation.com:$PORT:127.0.0.1" \
+  SITE_ENV="$H/no-env" ADMIN_PAGES="$AP" ADMINS_FILE="$H/no-admins" ADMIN_OWNER="$(id -un):$(id -gn)" "$@" bash "$REPO/deploy/install-hub.sh" "$H/st"; }  # ih [VAR=value...]
+expect refused "no admin-pages folder in the stage" "a stage without its admin-pages folder" -- ih
+mkdir -p "$H/st/admin-pages"; echo x > "$H/st/admin-pages/Bad_Name.html"
+expect refused "is not named" "an admin page with a name the site service would never serve" -- ih
+rm "$H/st/admin-pages/Bad_Name.html"; ln -s /etc/passwd "$H/st/admin-pages/link.html"
+expect refused "folders or symlinks" "an admin page that is a symlink" -- ih
+rm "$H/st/admin-pages/link.html"; cp "$W/admin-pages/running-the-site.html" "$H/st/admin-pages/"
+printf 'SITE_ADMIN_PAGES="%s"\n' "$SRV/www/hub/private" > "$H/env-in-hub"
+expect refused "inside a folder Caddy serves" "an admin pages folder inside the Hub (quoted in the env file)" -- ih SITE_ENV="$H/env-in-hub"
+expect refused "which the Caddyfile serves" "an admin pages folder under another root in the Caddyfile" -- ih ADMIN_PAGES="$SRV/www/foundation/x"
 expect refused "no deploy holds" "install-hub.sh without the deploy lock"     -- env "PATH=$H/stubs:$PATH" DEPLOY_LOCK_FILE="$SRV/lock/deploy.lock" bash "$REPO/deploy/install-hub.sh" "$H/st"
 rm "$H/st/hub/docs/index.html"
 expect refused "the staged Hub has no docs/index.html" "a Hub without its docs page" -- env DEPLOY_LOCK_CHECK=0 bash "$REPO/deploy/install-hub.sh" "$H/st"
-check "and nothing changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$SRV/www/hub" ]'
+check "and nothing changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$SRV/www/hub" ] && [ ! -e "$AP" ]'
 
 echo "## first deploy"
 expect ok "The Hub is the front page" "--first-deploy installs the Hub"       -- "${DH[@]}" --by t2 --first-deploy "$WEB2"
@@ -198,14 +221,26 @@ check "one marked block, nothing else in the Caddyfile changed" '[ "$(nblocks)" 
 check "the record: website commit, by, hub part, file hashes" '[ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB2" ] && [ "$(field "$SRV/www/hub/DEPLOYED.json" by)" = t2 ] && grep -q "\"hub\"" "$SRV/www/hub/DEPLOYED.json" && grep -q "index.html" "$SRV/www/hub/DEPLOYED.json"'
 check "deploy.json names the dare-zone commit of the routes" 'grep -q "$DZ1" "$SRV/www/hub/deploy.json"'
 check "the backup holds the Caddyfile as it was" 'cmp -s "$(cat "$SRV/root/backup-hub-latest")/Caddyfile" "$H/Caddyfile.orig"'
+check "the admin pages are in the site service's folder, as in the website commit" 'cmp -s "$AP/running-the-site.html" "$W/admin-pages/running-the-site.html" && [ "$(ls "$AP")" = running-the-site.html ]'
+check "readable by the owner and its group only (750, 640)" '[ "$(stat -f %Lp "$AP" 2>/dev/null || stat -c %a "$AP")" = 750 ] && [ "$(stat -f %Lp "$AP/running-the-site.html" 2>/dev/null || stat -c %a "$AP/running-the-site.html")" = 640 ]'
+check "they are not in the Hub, and the web never serves them" '! grep -rqF "$GUIDE_LINE" "$SRV/www" && [ "$(code /running-the-site.html)" = 404 ] && [ "$(code /admin-pages/running-the-site.html)" = 404 ] && ! get /admin-pages/running-the-site.html | grep -qF "$GUIDE_LINE"'
+check "the env file gained SITE_ADMIN_PAGES and SITE_ADMINS, and kept its lines" 'grep -qx "SITE_ADMIN_PAGES=$AP" "$SRV/etc/site-service.env" && grep -qx "SITE_ADMINS=$SRV/etc/site-service.admins" "$SRV/etc/site-service.env" && head -n 2 "$SRV/etc/site-service.env" | cmp -s - "$H/site-service.env.orig"'
+check "the admin list was made empty, never filled" '[ -f "$SRV/etc/site-service.admins" ] && [ ! -s "$SRV/etc/site-service.admins" ]'
+check "the deploy says the site service needs one restart, and never restarts it" 'grep -q "systemctl restart site-service" <<<"$LAST_OUT" && ! grep -q "restart site-service" "$FAKE/calls"'
+check "the record lists the admin pages: folder and hash" 'python3 -c "import json,sys; a=json.load(open(sys.argv[1]))[\"admin_pages\"]; sys.exit(not (a[\"dir\"]==sys.argv[2] and len(a[\"files\"][\"running-the-site.html\"])==64))" "$SRV/www/hub/DEPLOYED.json" "$AP"'
+check "the backup holds the env file as it was" 'cmp -s "$(cat "$SRV/root/backup-hub-latest")/site-service.env" "$H/site-service.env.orig"'
 expect refused "--first-deploy, but" "--first-deploy again"                    -- "${DH[@]}" --by t2 --first-deploy "$WEB2"
 
 echo "## redeploy"
 check "before the Hub has account pages, /sign-in/ is the Hub's 404" '[ "$(code /sign-in/)" = 404 ] && [ "$(get /sign-in/)" = "<h1>Not here</h1>" ]'
 echo '<h1>Hub v3</h1>' > "$X/index.html"
 for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download; do mkdir -p "$X/$a"; echo "<h1>$a</h1>" > "$X/$a/index.html"; done
+echo "admins v3" > "$SRV/etc/site-service.admins"   # the operator's list
+printf '<h2>Running the site, v3</h2>\n%s\n' "$GUIDE_LINE" > "$W/admin-pages/running-the-site.html"
 WEB3=$(push website "hub v3")
 expect ok "keeps everything live" "a newer website commit deploys"           -- "${DH[@]}" --by t3 "$WEB3"
+check "the admin pages are v3's; the env file has each setting once; the admin list is the operator's" 'grep -q "v3" "$AP/running-the-site.html" && [ "$(grep -c "^SITE_ADMIN_PAGES=" "$SRV/etc/site-service.env")" = 1 ] && [ "$(grep -c "^SITE_ADMINS=" "$SRV/etc/site-service.env")" = 1 ] && [ "$(cat "$SRV/etc/site-service.admins")" = "admins v3" ] && ! grep -q "restart site-service" <<<"$LAST_OUT"'
+check "the backup holds the admin pages they replaced" '! grep -q v3 "$(cat "$SRV/root/backup-hub-latest")/admin-pages/running-the-site.html"'
 check "/ is the new Hub; still one marked block; outside unchanged" '[ "$(get /)" = "<h1>Hub v3</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
 check "the account pages are the Hub's, with the Hub's CSP" '[ "$(get /sign-up/)" = "<h1>sign-up</h1>" ] && [ "$(get /sign-up/confirm/)" = "<h1>sign-up/confirm</h1>" ] && [ "$(get /sign-in/)" = "<h1>sign-in</h1>" ] && [ "$(get /sign-in/forgot/)" = "<h1>sign-in/forgot</h1>" ] && [ "$(get /sign-in/reset/)" = "<h1>sign-in/reset</h1>" ] && [ "$(get /settings/)" = "<h1>settings</h1>" ] && [ "$(csp /settings/)" = "$CSP" ]'
 check "/zones/ (My zones) is the Hub's, with the Hub's CSP" '[ "$(get /zones/)" = "<h1>zones</h1>" ] && [ "$(csp /zones/)" = "$CSP" ]'
@@ -216,16 +251,20 @@ expect refused "DROP these live commits" "an older website commit"            --
 echo hand > "$SRV/www/hub/index.html"
 expect refused "changed since the last recorded deploy" "a Hub file changed by hand" -- "${DH[@]}" --by t3 "$WEB3"
 git -C "$W" show "$WEB3:dist-src/index.html" > "$SRV/www/hub/index.html"
+echo hand > "$AP/running-the-site.html"
+expect refused "admin pages in .* changed since the last recorded deploy" "an admin page changed by hand" -- "${DH[@]}" --by t3 "$WEB3"
+git -C "$W" show "$WEB3:admin-pages/running-the-site.html" > "$AP/running-the-site.html"
 
 echo "## failures roll back"
-cp "$SRV/etc/Caddyfile" "$H/Caddyfile.v3"; cp -R "$SRV/www/hub" "$H/hub.v3"
-echo '<h1>Hub v4</h1>' > "$X/index.html"; WEB4=$(push website "hub v4")
+cp "$SRV/etc/Caddyfile" "$H/Caddyfile.v3"; cp -R "$SRV/www/hub" "$H/hub.v3"; cp -R "$AP" "$H/ap.v3"; cp "$SRV/etc/site-service.env" "$H/env.v3"
+echo '<h1>Hub v4</h1>' > "$X/index.html"; printf '<h2>v4</h2>\n%s\n' "$GUIDE_LINE" > "$W/admin-pages/running-the-site.html"; WEB4=$(push website "hub v4")
 # a Caddyfile without the Hub's routes (so the failed deploy really changes it), then Caddy won't reload
 cp "$H/Caddyfile.orig" "$SRV/etc/Caddyfile"; PATH=$H/stubs:$PATH systemctl reload caddy
 touch "$FAKE/reload-fails"
 expect refused "rolling back" "Caddy does not reload"                         -- "${DH[@]}" --by t4 "$WEB4"
 rm "$FAKE/reload-fails"
 check "the Caddyfile and the Hub are as before, the record too" 'cmp -s "$SRV/etc/Caddyfile" "$H/Caddyfile.orig" && diff -r "$SRV/www/hub" "$H/hub.v3" >/dev/null && [ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB3" ] && [ "$(get /)" = "<h1>the old front page</h1>" ]'
+check "so are the admin pages and the env file" 'diff -r "$AP" "$H/ap.v3" >/dev/null && [ ! -e "$AP.new" ] && cmp -s "$SRV/etc/site-service.env" "$H/env.v3"'
 cp "$H/Caddyfile.v3" "$SRV/etc/Caddyfile"; PATH=$H/stubs:$PATH systemctl reload caddy
 rm "$SRV/www/foundation/fly.html"
 expect refused "fly.html is missing" "the Foundation site has no fly.html"     -- "${DH[@]}" --by t4 "$WEB4"
@@ -265,6 +304,11 @@ echo '<h1>Hub v7</h1>' > "$X/index.html"; WEB7=$(push website "hub v7")
 expect refused "route check failed: /:CSP=" "the Hub's pages would go out without the Hub's CSP" -- "${DH[@]}" --by t6 "$WEB7"
 check "the Caddyfile and the Hub are as before" 'cmp -s "$SRV/etc/Caddyfile" "$H/Caddyfile.deferred" && diff -r "$SRV/www/hub" "$H/hub.v4" >/dev/null && [ "$(field "$SRV/www/hub/DEPLOYED.json" commit)" = "$WEB6" ]'
 rm "$FAKE/date-epoch"
+
+echo "## the admin pages never go out in the public build"
+cp "$W/admin-pages/running-the-site.html" "$X/docs/guide.html"; WEB8=$(push website "a build that holds the guide")
+expect refused "admin page text, which must never be public: docs/guide.html" "a build holding an admin page's text" -- "${DH[@]}" --by t7 "$WEB8"
+check "the guide is still not in the Hub" '! grep -rqF "$GUIDE_LINE" "$SRV/www"'
 
 echo
 if [ "$fail" = 0 ]; then echo "all $n cases passed"; else echo "FAILED"; fi
