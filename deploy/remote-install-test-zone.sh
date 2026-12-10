@@ -124,7 +124,8 @@
 # Owned arenas and site features (owned_conf), on a zone linked to the site (--central-biller, or zonelink already in
 #     its modules.conf) when this oss-server has arenaown: arenaown in modules.conf after zonelink; [ZoneLink] Scopes
 #     gains read, features, arenas; [Arenas] (Mode, PerPlayer, PerDay, Templates, ArchiveAfterDays, OwnerWrites,
-#     OwnerSettings, Sources) and [Features] (OwnerMay, OwnerList, Keys), each only where missing;
+#     OwnerSettings, Sources) and [Features] (OwnerMay, OwnerList, Keys), each only where missing, except that an
+#     OwnerSettings line the zone has gains the team spawn entries (Spawn:Team0-X .. Spawn:Team3-Radius) it lacks;
 #     zonelink_arenas and zonelink_features for sysop; groupdef.dir/arenaowner and arena-templates/default/ from the
 #     kit if missing; an [arenaowner] group appended to groupdef.conf, as oss-server's zone/conf/groupdef.conf has it
 #     (its comment included), if the zone's has none: every other group, and an [arenaowner] the zone already has,
@@ -410,9 +411,24 @@ settings = [f"{s}:{k} int {lo} {hi}" for s in ships for k, lo, hi in (
     ("MaximumEnergy", 100, 5000), ("InitialBounty", 0, 1000))]
 settings += [f"PrizeWeight:{p} int 0 1000" for p in prizes]
 settings += ["Door:DoorMode int -2 255"]
+# each team's spawn spot and spread (Team0 to Team3), which the site's Settings editor places on the arena's map
+spawns = [f"Spawn:Team{t}-{k} int 0 {hi}" for t in range(4) for k, hi in (("X", 1023), ("Y", 1023), ("Radius", 50))]
+settings += spawns
 put("arenas", "Arenas", [("Mode", "auto"), ("PerPlayer", "1"), ("PerDay", "5"), ("Templates", "default"),
                          ("ArchiveAfterDays", "30"), ("OwnerWrites", "settings, map, files, pack, bots"),
                          ("OwnerSettings", ", ".join(settings)), ("Sources", origin)])
+# an OwnerSettings line the zone already has gains the spawn entries it lacks (by Section:Key); the rest is kept
+start, end = section("arenas", "Arenas")
+i = find(start, end, "OwnerSettings")
+have = [x.strip() for x in g[i].split("=", 1)[1].split(",") if x.strip()]
+names = {x.split()[0].lower() for x in have}
+lack = [x for x in spawns if x.split()[0].lower() not in names]
+if lack:
+    g[i] = "OwnerSettings = " + ", ".join(have + lack)
+    if len(g[i]) + 1 >= 4096:
+        refuse("owned arenas: [Arenas] OwnerSettings would be longer than the zone's 4096-byte line with the team spawns; shorten it by hand first")
+    changed.add("conf/global.conf")
+    done.append("[Arenas] OwnerSettings + team spawns")
 # [Features]: owners may install the catalogue's features in their arena; the Foundation key (also the default)
 put("features", "Features", [("OwnerMay", "listed"),
                              ("OwnerList", "foundation.ctf, foundation.hold-base, foundation.escort"),
@@ -1225,7 +1241,8 @@ if [ "$PRINT" = 1 ]; then
     echo "     arenaown in modules.conf, after zonelink; [ZoneLink] Scopes gains read, features, arenas (others kept);"
     echo "     [Arenas] Mode auto, PerPlayer 1, PerDay 5, Templates default, ArchiveAfterDays 30, OwnerWrites settings,"
     echo "     map, files, pack, bots; OwnerSettings: each ship's InitialSpeed, MaximumSpeed, InitialEnergy, MaximumEnergy,"
-    echo "     InitialBounty, every PrizeWeight, Door:DoorMode (each with a min and max); Sources $SITE_ORIGIN;"
+    echo "     InitialBounty, every PrizeWeight, Door:DoorMode, each team's Spawn X, Y and Radius for Team0 to Team3"
+    echo "     (each with a min and max; a zone's own OwnerSettings gains just the spawns it lacks); Sources $SITE_ORIGIN;"
     echo "     [Features] OwnerMay listed, OwnerList foundation.ctf, foundation.hold-base, foundation.escort; Keys the"
     echo "     Foundation key; zonelink_arenas, zonelink_features for sysop; groupdef.dir/arenaowner (managebots) and"
     echo "     arena-templates/default/ from the kit if the zone lacks them; an [arenaowner] group (oss-server's, with"
