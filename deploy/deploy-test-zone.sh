@@ -385,11 +385,15 @@ GUARD_CI="oss-server $GUARD_CI; page and packs (oss-client $PACKS_COMMIT) $PACKS
 # the bundled zone files the installer may add to the kept zone: the sample shop catalogue, and the bundled
 # modules.conf, which says which modules this oss-server has (the installer turns on only those), and global.conf,
 # whose commented sections say which settings it knows ([ZoneLink] for --central-biller), and groupdef.dir/default,
-# whose capabilities for the shop's commands the installer adds to a kept zone that predates them
-mkdir -p "$STAGE/zone/conf/groupdef.dir"
-for f in conf/modules.conf conf/items.conf conf/global.conf conf/groupdef.dir/default; do
+# whose capabilities for the shop's commands the installer adds to a kept zone that predates them; and for owned
+# arenas, groupdef.dir/arenaowner and the template in arena-templates/default/, which it adds to a zone lacking them
+mkdir -p "$STAGE/zone/conf/groupdef.dir" "$STAGE/zone/arena-templates/default"
+for f in conf/modules.conf conf/items.conf conf/global.conf conf/groupdef.dir/default conf/groupdef.dir/arenaowner; do
   git -C "$SERVER" show "$SERVER_COMMIT:zone/$f" > "$STAGE/zone/$f" 2>/dev/null || rm -f "$STAGE/zone/$f"
 done
+while IFS= read -r f; do
+  git -C "$SERVER" show "$SERVER_COMMIT:$f" > "$STAGE/zone/${f#zone/}"
+done < <(git -C "$SERVER" ls-tree -r --name-only "$SERVER_COMMIT" -- zone/arena-templates/default/)
 has_module() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/zone/conf/modules.conf"; }
 for m in "hill foundation.hill" "bots $BOTS_PACK" "cmdlist $CMDLIST_PACK" "items $SHOP_PACK" "rewards $SHOP_PACK"; do
   read -r mod pid <<<"$m"
