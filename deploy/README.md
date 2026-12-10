@@ -388,8 +388,10 @@ missing is added; a key the zone already sets keeps its value, and the dry run s
 - `[ZoneLink] Scopes` gains `read`, `features` and `arenas` (any other scope is kept);
 - `[Arenas]`: `Mode = auto`, `PerPlayer = 1`, `PerDay = 5`, `Templates = default`,
   `ArchiveAfterDays = 30`, `OwnerWrites = settings, map, files, pack, bots`, `OwnerSettings` (each
-  ship's speeds, energy and starting bounty, every prize weight and `Door:DoorMode`, each with a
-  min and max), and `Sources = https://$SITE_HOST` (where owners' files are fetched from);
+  ship's speeds, energy and starting bounty, every prize weight, `Door:DoorMode`, and each team's
+  spawn for Team0 to Team3, `Spawn:TeamN-X` and `-Y` (0–1023) and `-Radius` (0–50), each with a
+  min and max), and `Sources = https://$SITE_HOST` (where owners' files are fetched from). A zone
+  that already has an `OwnerSettings` line keeps it, and gains just the spawn entries it lacks;
 - `[Features]`: `OwnerMay = listed` and `OwnerList = foundation.ctf, foundation.hold-base,
   foundation.escort` (the site catalogue's features), and `Keys` (the Foundation key) if missing;
 - `zonelink_arenas` and `zonelink_features` for sysop;
