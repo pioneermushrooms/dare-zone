@@ -22,6 +22,7 @@ trap cleanup EXIT
 # ---- the server: the Foundation site and its Caddyfile (a site-wide CSP of its own) ----------
 echo '<h1>the old front page</h1>' > "$SRV/www/foundation/index.html"
 echo '<h1>fly in Wormhole</h1>' > "$SRV/www/foundation/fly.html"
+echo '// the zone plugin arenas.js' > "$SRV/www/foundation/arenas.js"
 echo 'body{}' > "$SRV/www/foundation/style.css"
 mkdir -p "$SRV/etc/caddy.d"
 printf 'http://imported.example.org:%s {\n\trespond "imported" 200\n}\n' "$PORT" > "$SRV/etc/caddy.d/imported.caddy"
@@ -263,7 +264,7 @@ expect refused "--first-deploy, but" "--first-deploy again"                    -
 echo "## redeploy"
 check "before the Hub has account pages, /sign-in/ is the Hub's 404" '[ "$(code /sign-in/)" = 404 ] && [ "$(get /sign-in/)" = "<h1>Not here</h1>" ]'
 echo '<h1>Hub v3</h1>' > "$X/index.html"
-for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download; do mkdir -p "$X/$a"; echo "<h1>$a</h1>" > "$X/$a/index.html"; done
+for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download arenas; do mkdir -p "$X/$a"; echo "<h1>$a</h1>" > "$X/$a/index.html"; done
 echo "admins v3" > "$SRV/etc/site-service.admins"   # the operator's list
 # the operator set SITE_ADMINS empty: it is set, so no second line is added
 sed -i.bak 's#^SITE_ADMINS=.*#SITE_ADMINS=#' "$SRV/etc/site-service.env"; rm -f "$SRV/etc/site-service.env.bak"
@@ -277,6 +278,8 @@ check "/ is the new Hub; still one marked block; outside unchanged" '[ "$(get /)
 check "the account pages are the Hub's, with the Hub's CSP" '[ "$(get /sign-up/)" = "<h1>sign-up</h1>" ] && [ "$(get /sign-up/confirm/)" = "<h1>sign-up/confirm</h1>" ] && [ "$(get /sign-in/)" = "<h1>sign-in</h1>" ] && [ "$(get /sign-in/forgot/)" = "<h1>sign-in/forgot</h1>" ] && [ "$(get /sign-in/reset/)" = "<h1>sign-in/reset</h1>" ] && [ "$(get /settings/)" = "<h1>settings</h1>" ] && [ "$(csp /settings/)" = "$CSP" ]'
 check "/zones/ (My zones) is the Hub's, with the Hub's CSP" '[ "$(get /zones/)" = "<h1>zones</h1>" ] && [ "$(csp /zones/)" = "$CSP" ]'
 check "/download/ is the Hub's, with the Hub's CSP" '[ "$(get /download/)" = "<h1>download</h1>" ] && [ "$(csp /download/)" = "$CSP" ]'
+check "/arenas/ (the arena directory) is the Hub's, with the Hub's CSP" '[ "$(get /arenas/)" = "<h1>arenas</h1>" ] && [ "$(csp /arenas/)" = "$CSP" ]'
+check "/arena/ (singular) and /arenas.js stay the Foundation site's" '[ "$(get /arena/x)" = "arena pages" ] && [ "$(get /arenas.js)" = "// the zone plugin arenas.js" ] && [ "$(csp /arenas.js)" != "$CSP" ]'
 check "/account/ is still the zone plugin's" '[ "$(get /account/signup)" = "account pages" ] && [ "$(get /account/verify)" = "account pages" ]'
 check "the backup holds the Hub it replaced" '[ "$(cat "$(cat "$SRV/root/backup-hub-latest")/hub/index.html")" = "$(git -C "$W" show "$WEB2:dist-src/index.html")" ]'
 expect refused "DROP these live commits" "an older website commit"            -- "${DH[@]}" --by t3 "$WEB2"
