@@ -385,12 +385,19 @@ on owned arenas ("Start an arena" on the Hub) and feature installs from the site
 missing is added; a key the zone already sets keeps its value, and the dry run shows each change:
 
 - `arenaown` in `modules.conf`, right after `zonelink`;
-- `features` (oss-server's features store, which installs the site's features) in `modules.conf`,
-  just before `lua`, whose arenas run the features' modules. Without it every install from the Hub
-  fails with "the features module is not loaded". The step is refused, before any change, if the
-  zone's `modules.conf` has no `lua` line, or if this oss-server has no `features` module (found by
-  its capability name, `features_unblock`, in `bin/oss-server`: the module is always built in but
-  not in the bundled `modules.conf`);
+- `features` (oss-server's features store, which installs the site's features) and `lua` (which
+  runs the installed features' modules in their arenas) in `modules.conf`, `features` first. Without
+  them every install from the Hub fails with "the features module is not loaded", and no Lua game
+  mode can run. Each is added only if missing: both right after `arenaown` when the zone has
+  neither, a missing `features` just before the zone's own `lua`, a missing `lua` just after its own
+  `features`. `lua` needs no `[Lua]` settings: its defaults (`Directory = lua`,
+  `StoreDirectory = data/lua`) are where the features store installs modules, and it makes `lua/`
+  on the first install; a zone's own `[Lua]` lines are kept. None of oss-server's example Lua
+  modules are copied in (as `--init-zone` would): their folders would take the official bundles'
+  module names (`module_taken`). The step is refused, before any change, if this oss-server has no
+  `features` module (found by its capability name, `features_unblock`, in `bin/oss-server`: the
+  module is always built in but not in the bundled `modules.conf`) or no `lua` (the bundled
+  `modules.conf`);
 - `[ZoneLink] Scopes` gains `read`, `features` and `arenas` (any other scope is kept);
 - `[Arenas]`: `Mode = auto`, `PerPlayer = 1`, `PerDay = 5`, `Templates = default`,
   `ArchiveAfterDays = 30`, `OwnerWrites = settings, map, files, pack, bots`, `OwnerSettings` (each

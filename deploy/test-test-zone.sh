@@ -1016,7 +1016,7 @@ RCB=(env DEPLOY_LOCK_CHECK=0 PATH="$H/stubs:$PATH" OPT="$CBD/opt" VARLIB="$CBD/v
   bash "$REPO/deploy/remote-install-test-zone.sh")
 expect ok "" "a zone to switch (first install, its own logins)" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
 CZ=$CBD/varlib/zone/conf
-printf 'chatnet\nchat\nauth_file\nextension\nlua\n' > "$CZ/modules.conf"
+printf 'chatnet\nchat\nauth_file\nextension\n' > "$CZ/modules.conf"
 printf '[Users]\n' > "$CZ/passwd.conf"; cp "$CZ/passwd.conf" "$H/cb-passwd"
 printf '[GroupPasswords]\nsysop = secretgroup\n\n[(global)]\nBoss = sysop\n' > "$CZ/staff.conf"
 mkdir -p "$CZ/groupdef.dir"; printf '; sysop\ncmd_aa\n' > "$CZ/groupdef.dir/sysop"; printf '; default\ncmd_help\ncmd_go\n' > "$CZ/groupdef.dir/default"
@@ -1075,7 +1075,7 @@ cp "$H/cb-before/modules.conf" "$CZ/modules.conf"
 printf 'chatnet\nchat\nauth_file\n' > "$CBD/stage/zone/conf/modules.conf"
 expect refused "this oss-server has no billing_ssc or zonelink module" "an oss-server without the modules" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
 # owned arenas and site features (#101): on a linked zone, with an oss-server that has arenaown
-printf 'chatnet\nchat\nauth_file\n; billing_ssc\n; arenaown\n; zonelink\n' > "$CBD/stage/zone/conf/modules.conf"
+printf 'chatnet\nchat\nauth_file\n; billing_ssc\n; arenaown\n; zonelink\nlua\n' > "$CBD/stage/zone/conf/modules.conf"
 # and the features module (#115), which the installer finds by its capability name in the binary
 printf 'x\nfeatures_unblock\n' > "$CBD/stage/bin/oss-server"
 mkdir -p "$CBD/stage/zone/conf/groupdef.dir"; printf '; what an owner may do\nmanagebots\n' > "$CBD/stage/zone/conf/groupdef.dir/arenaowner"
@@ -1096,12 +1096,14 @@ mv "$H/gd-held" "$CZ/groupdef.conf"
 cp "$H/kit-groupdef.conf" "$CBD/stage/zone/conf/groupdef.conf"
 expect ok "an \[arenaowner\] group (oss-server's, with" "--print-config: the step appends a missing [arenaowner] group" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org --print-config
 check "and on this zone it lists the addition" 'grep -q "on this zone: .*\[arenaowner\] in conf/groupdef.conf from the kit" <<<"$LAST_OUT" && ! grep -q "WOULD REFUSE" <<<"$LAST_OUT" && cmp -s "$CZ/groupdef.conf" "$H/zone-groupdef.conf"'
-expect ok "owned arenas: arenaown in modules.conf; features in modules.conf; \[ZoneLink\] Scopes + features, arenas; \[Arenas\] Mode, PerPlayer, Templates, ArchiveAfterDays, OwnerWrites, OwnerSettings, Sources, OwnerControls; \[Features\] OwnerMay, OwnerList; \[arenaowner\] in conf/groupdef.conf from the kit; zonelink_arenas, zonelink_features in conf/groupdef.dir/sysop; conf/groupdef.dir/arenaowner from the kit; arena-templates/default/ from the kit (checked on a copy" "the zone is linked and owned arenas turned on" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
+expect ok "owned arenas: arenaown in modules.conf; features and lua in modules.conf; \[ZoneLink\] Scopes + features, arenas; \[Arenas\] Mode, PerPlayer, Templates, ArchiveAfterDays, OwnerWrites, OwnerSettings, Sources, OwnerControls; \[Features\] OwnerMay, OwnerList; \[arenaowner\] in conf/groupdef.conf from the kit; zonelink_arenas, zonelink_features in conf/groupdef.dir/sysop; conf/groupdef.dir/arenaowner from the kit; arena-templates/default/ from the kit (checked on a copy" "the zone is linked and owned arenas turned on" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org --central-biller site.example.org
 check "groupdef.conf: the zone's lines first, unchanged, then oss-server's [arenaowner] group with its comment" '[ "$(head -c "$(wc -c < "$H/zone-groupdef.conf" | tr -d " ")" "$CZ/groupdef.conf" | sed -e :a -e "/^\n*\$/{\$d;N;ba" -e "}")" = "$(sed -e :a -e "/^\n*\$/{\$d;N;ba" -e "}" "$H/zone-groupdef.conf")" ] && diff <(sed -n "/^; the owner of an owned arena/,/^#include groupdef.dir\/arenaowner/p" "$CZ/groupdef.conf") <(sed -n "/^; the owner of an owned arena/,/^#include groupdef.dir\/arenaowner/p" "$H/kit-groupdef.conf") >/dev/null && [ "$(grep -c "^\[arenaowner\]" "$CZ/groupdef.conf")" = 1 ] && grep -qx helper_only_cap "$CZ/groupdef.conf" && ! grep -q "^\[mod\]" <(sed -n "/^\[arenaowner\]/,\$p" "$CZ/groupdef.conf")'
 OWN_OUT=$LAST_OUT
 check "the dry run said so too (on a copy, before the change)" 'grep -q "checked on a copy; applied in step 2" <<<"$OWN_OUT"'
 check "arenaown right after zonelink; the other modules kept" '[ "$(grep -nx arenaown "$CZ/modules.conf" | cut -d: -f1)" -gt "$(grep -nx zonelink "$CZ/modules.conf" | cut -d: -f1)" ] && grep -qx billing_ssc "$CZ/modules.conf" && grep -qx extension "$CZ/modules.conf"'
-check "features once, just before lua; the other modules kept" '[ "$(grep -cx features "$CZ/modules.conf")" = 1 ] && [ "$(grep -nx features "$CZ/modules.conf" | cut -d: -f1)" = "$(( $(grep -nx lua "$CZ/modules.conf" | cut -d: -f1) - 1 ))" ] && grep -qx extension "$CZ/modules.conf" && grep -qx arenaown "$CZ/modules.conf"'
+mods() { grep -v "^[;#]" "$CZ/modules.conf" | grep -v "^[[:space:]]*\$"; }
+check "a fresh zone: features then lua, once each, right after arenaown; the other modules kept" '[ "$(mods | grep -A2 -x arenaown | tr "\n" " ")" = "arenaown features lua " ] && [ "$(grep -cx features "$CZ/modules.conf")" = 1 ] && [ "$(grep -cx lua "$CZ/modules.conf")" = 1 ] && grep -qx extension "$CZ/modules.conf"'
+check "no [Lua] settings, and none of oss-server's example Lua modules" '! grep -q "^\[Lua\]" "$CZ/global.conf" && [ ! -e "$CBD/varlib/zone/lua" ]'
 check "[ZoneLink] Scopes = read, features, arenas" 'sed -n "/^\[ZoneLink\]/,/^\[/p" "$CZ/global.conf" | grep -qx "Scopes = read, features, arenas"'
 arenas() { sed -n "/^\[Arenas\]/,/^\[/p" "$CZ/global.conf"; }
 check "[Arenas]: the policy, with the zone's own PerDay kept" 'arenas | grep -qx "Mode = auto" && arenas | grep -qx "PerPlayer = 1" && arenas | grep -qx "PerDay = 2" && ! arenas | grep -q "PerDay = 5" && arenas | grep -qx "Templates = default" && arenas | grep -qx "ArchiveAfterDays = 30"'
@@ -1133,22 +1135,29 @@ expect ok "owned arenas: already on (nothing changed)" "and once it lists them, 
 sed -i.bak 's/^OwnerList = .*$/OwnerList = Foundation.Time-Trial, Foundation.Duel, example.mine, FOUNDATION.BASE-DUEL/' "$CZ/global.conf"; rm -f "$CZ/global.conf.bak"
 expect ok "owned arenas: already on (nothing changed)" "a list that has them in another case is kept as it is" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
 check "OwnerList as the zone wrote it" 'feats | grep -qx "OwnerList = Foundation.Time-Trial, Foundation.Duel, example.mine, FOUNDATION.BASE-DUEL"'
-# features (#115): a zone that loads it elsewhere keeps it there; one without it gains it once, before lua
+# features and lua (#115): a zone's own lines stay where they are; a missing one goes next to the other
 printf 'chatnet\nfeatures\nchat\n' > "$H/m-own"; grep -vx -e chatnet -e chat -e features "$CZ/modules.conf" >> "$H/m-own"; cp "$H/m-own" "$CZ/modules.conf"
-expect ok "owned arenas: already on (nothing changed)" "a zone that loads features elsewhere keeps it where it is" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
-check "modules.conf as the zone wrote it" 'cmp -s "$CZ/modules.conf" "$H/m-own"'
+printf '\n[Lua]\nDirectory = zone-lua\n' >> "$CZ/global.conf"; cp "$CZ/global.conf" "$H/g-lua"
+expect ok "owned arenas: already on (nothing changed)" "a zone that loads features elsewhere, with its own [Lua], keeps both" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "modules.conf and its [Lua] as the zone wrote them" 'cmp -s "$CZ/modules.conf" "$H/m-own" && cmp -s "$CZ/global.conf" "$H/g-lua"'
 grep -vx features "$CZ/modules.conf" > "$H/m-nofeat"; cp "$H/m-nofeat" "$CZ/modules.conf"
-expect ok "owned arenas: features in modules.conf" "a zone without features gains it" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
-check "features once, just before lua" '[ "$(grep -cx features "$CZ/modules.conf")" = 1 ] && [ "$(grep -nx features "$CZ/modules.conf" | cut -d: -f1)" = "$(( $(grep -nx lua "$CZ/modules.conf" | cut -d: -f1) - 1 ))" ]'
+expect ok "owned arenas: features in modules.conf" "a zone with its own lua but no features gains it, just before lua" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "features once, just before the zone's lua" '[ "$(mods | grep -B1 -x lua | head -1)" = features ] && [ "$(grep -cx features "$CZ/modules.conf")" = 1 ]'
 check "the backup holds modules.conf without it, for a rollback" 'cmp -s "$(cat "$CBD/root/backup-test-zone-latest")/modules.conf" "$H/m-nofeat"'
-grep -vx -e features -e lua "$CZ/modules.conf" > "$H/m-nolua"; cp "$H/m-nolua" "$CZ/modules.conf"; nb_lua=$(cbn)
-expect refused "conf/modules.conf has no lua line to put features before" "a zone with no lua line is refused" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
-check "refused in the preflight: no backup, modules.conf as it was" '[ "$(cbn)" = "$nb_lua" ] && cmp -s "$CZ/modules.conf" "$H/m-nolua"'
-cp "$H/m-nofeat" "$CZ/modules.conf"; printf 'x\n' > "$CBD/stage/bin/oss-server"; nb_old=$(cbn)
+grep -vx lua "$CZ/modules.conf" > "$H/m-nolua"; printf 'features\nchatnet\n' > "$H/m-x"; grep -vx -e features -e chatnet "$H/m-nolua" >> "$H/m-x"; cp "$H/m-x" "$CZ/modules.conf"
+expect ok "owned arenas: lua in modules.conf" "a zone with its own features but no lua gains it, just after features" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "lua once, just after the zone's features, which stays first" '[ "$(mods | head -2 | tr "\n" " ")" = "features lua " ] && [ "$(grep -cx lua "$CZ/modules.conf")" = 1 ]'
+grep -vx -e features -e lua "$CZ/modules.conf" > "$H/m-neither"; cp "$H/m-neither" "$CZ/modules.conf"
+expect ok "owned arenas: features and lua in modules.conf" "a zone with neither gains both, after arenaown" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "features then lua, right after arenaown" '[ "$(mods | grep -A2 -x arenaown | tr "\n" " ")" = "arenaown features lua " ]'
+cp "$H/m-neither" "$CZ/modules.conf"; printf 'x\n' > "$CBD/stage/bin/oss-server"; nb_old=$(cbn)
 expect refused "this oss-server has no features module" "an oss-server without the features module is refused" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
-check "refused in the preflight: no backup, modules.conf as it was" '[ "$(cbn)" = "$nb_old" ] && cmp -s "$CZ/modules.conf" "$H/m-nofeat"'
-printf 'x\nfeatures_unblock\n' > "$CBD/stage/bin/oss-server"
-expect ok "owned arenas: features in modules.conf" "with the module back, the zone gains it" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "refused in the preflight: no backup, modules.conf as it was" '[ "$(cbn)" = "$nb_old" ] && cmp -s "$CZ/modules.conf" "$H/m-neither"'
+printf 'x\nfeatures_unblock\n' > "$CBD/stage/bin/oss-server"; cp "$CBD/stage/zone/conf/modules.conf" "$H/kit-modules"; grep -vx lua "$H/kit-modules" > "$CBD/stage/zone/conf/modules.conf"
+expect refused "this oss-server has no lua module" "an oss-server without the lua module is refused" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
+check "refused in the preflight: no backup, modules.conf as it was" '[ "$(cbn)" = "$nb_old" ] && cmp -s "$CZ/modules.conf" "$H/m-neither"'
+cp "$H/kit-modules" "$CBD/stage/zone/conf/modules.conf"
+expect ok "owned arenas: features and lua in modules.conf" "with both modules back, the zone gains them" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
 sed -i.bak 's/^OwnerControls = .*$/OwnerControls = privacy/' "$CZ/global.conf"; rm -f "$CZ/global.conf.bak"
 expect ok "owned arenas: already on (nothing changed)" "a zone's own OwnerControls is kept" -- "${RCB[@]}" "$CBD/stage" --host wormhole.example.org
 check "OwnerControls = privacy, as the zone set it" 'arenas | grep -qx "OwnerControls = privacy" && [ "$(arenas | grep -c "^OwnerControls")" = 1 ]'
