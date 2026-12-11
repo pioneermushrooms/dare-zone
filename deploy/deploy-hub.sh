@@ -34,12 +34,19 @@
 # --release --locked -p oss-pack, from clean exports) and kept in ~/.cache/oss-pack/<client>-<core>/,
 # so a later deploy at the same pin reuses it. The pins go in the Hub's deploy.json.
 #
+# Classic tilesets: when the website's sources.toml pins the private classic-tilesets repository
+# ([classic_tilesets] repo, rev, path), this machine must be able to read it without a prompt (its git
+# credentials or a deploy key); the deploy fetches that commit, checks its originals against its
+# SHA256SUMS, builds with --classic-tilesets <path> --require-classic-tilesets and checks the build has
+# them. The pin goes in deploy.json too. A website that pins none builds without them.
+#
 # Test seams: HUB_SOURCE_URL (the website repo), HUB_BUILD_CMD (replaces `python3 build.py --out`;
 # gets <export dir> <out dir>, and OSS_PACK in its environment), HUB_DARE_DIR (the dare-zone repo whose
 # origin/main ships the routes), HUB_DIR (the Hub on the server), HUB_OSS_CLIENT_URL, HUB_OSS_CORE_URL
 # (where the pinned commits are fetched), HUB_OSS_PACK_CACHE (~/.cache/oss-pack), HUB_OSS_PACK_BUILD_CMD
 # (replaces the cargo build; gets <oss-client export> <out binary>, oss-core exported beside it),
-# DEPLOY_* (deploy/live-guard.sh).
+# HUB_CLASSIC_TILESETS_URL (where the pinned classic tilesets are fetched; HUB_BUILD_CMD gets their
+# folder as CLASSIC_TILESETS), DEPLOY_* (deploy/live-guard.sh).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=deploy/live-guard.sh
@@ -138,6 +145,59 @@ else PACK_STATE="to build into $PACK_BIN"; fi
 [ -z "${OSS_PACK:-}" ] || echo "note: OSS_PACK is set but not used; the deploy uses the website's pinned oss-pack"
 echo "oss-pack: oss-client $PACK_CLIENT, oss-core $PACK_CORE (the website's pin); $PACK_STATE"
 
+# ---- classic tilesets: the website's pin of the private classic-tilesets repository, if it has one ----
+# (website#262) The deploy fetches the pinned commit itself, after checking that this machine can read
+# the private repository without a prompt, verifies its originals against its SHA256SUMS, and builds with
+# --classic-tilesets <its folder of made sheets> --require-classic-tilesets, so the sheets can never drop
+# out of the live Hub unnoticed. A website that pins none builds without them, as before.
+CT_PIN=$(git -C "$web" show "$revision:sources.toml" 2>/dev/null | python3 -c '
+import sys, tomllib
+c = tomllib.loads(sys.stdin.read()).get("classic_tilesets")
+if c is not None:
+    print(" ".join(str(c.get(k) or "-").replace(" ", "_") for k in ("repo", "rev", "path")))' 2>/dev/null) ||
+  guard_die "the website's sources.toml at $revision can't be read"
+CT_DIR="" CT_REPO="" CT_REV="" CT_PATH="" CT_STATE="none (the website pins no classic tilesets)"
+if [ -n "$CT_PIN" ]; then
+  read -r CT_REPO CT_REV CT_PATH <<<"$CT_PIN"
+  [ "$CT_REPO" != - ] || guard_die "the website's sources.toml at $revision pins classic tilesets with no repo"
+  [[ "$CT_REV" =~ ^[a-f0-9]{40}$ ]] ||
+    guard_die "the website's sources.toml at $revision pins classic tilesets with no full commit ([classic_tilesets] rev)"
+  case "$CT_PATH" in -|/*|..|../*|*/..|*/../*) guard_die "the website's [classic_tilesets] path ($CT_PATH) must be a folder inside that repository" ;; esac
+  CT_URL=${HUB_CLASSIC_TILESETS_URL:-$CT_REPO}
+  # never a password prompt or a host-key question: a deploy must fail plainly instead
+  ct_git() { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" git "$@"; }
+  ct_git ls-remote "$CT_URL" >/dev/null 2>&1 ||
+    guard_die "this machine can't read $CT_REPO (the private classic tilesets the website pins) without a prompt.
+  Give it read access (the GitHub account's git credentials, or a deploy key), or take the pin out of the website."
+  git init -q --bare "$scratch/classic.git"
+  ct_git -C "$scratch/classic.git" fetch -q "$CT_URL" "$CT_REV" 2>/dev/null ||
+    guard_die "the pinned classic tilesets commit $CT_REV is not in $CT_REPO"
+  mkdir "$scratch/classic"
+  git -C "$scratch/classic.git" archive --format=tar "$CT_REV" | tar -x -C "$scratch/classic"
+  bad=$(python3 - "$scratch/classic" <<'PY'
+import hashlib, os, sys
+root = sys.argv[1]
+try:
+    lines = open(os.path.join(root, "SHA256SUMS"), encoding="utf-8").read().splitlines()
+except OSError:
+    sys.exit(print("no SHA256SUMS"))
+for line in lines:
+    digest, name = line.split(None, 1)
+    p = os.path.join(root, name.lstrip("*"))
+    if not os.path.isfile(p) or hashlib.sha256(open(p, "rb").read()).hexdigest() != digest:
+        print(name.lstrip("*"))
+PY
+)
+  [ -z "$bad" ] || guard_die "classic tilesets $CT_REV: these originals don't match its SHA256SUMS: $(printf '%s' "$bad" | paste -sd' ' -)"
+  [ -f "$scratch/classic/$CT_PATH/index.json" ] ||
+    guard_die "classic tilesets $CT_REV has no $CT_PATH/index.json (are the made sheets committed there?)"
+  CT_N=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1])).get("sheets") or []))' "$scratch/classic/$CT_PATH/index.json" 2>/dev/null) ||
+    guard_die "classic tilesets $CT_REV: $CT_PATH/index.json is not readable JSON"
+  CT_DIR=$scratch/classic/$CT_PATH
+  CT_STATE="classic-tilesets $CT_REV, $CT_N sheet(s) in $CT_PATH (the website's pin; originals match SHA256SUMS)"
+fi
+echo "classic tilesets: $CT_STATE"
+
 ADMIN_LIST=$(git -C "$web" ls-tree --name-only "$revision" admin-pages/ 2>/dev/null | sed 's#^admin-pages/##' | paste -sd' ' -)
 if [ "$DRY" = 1 ]; then
   cat <<EOF
@@ -146,9 +206,10 @@ if [ "$DRY" = 1 ]; then
 website   $revision  ($SOURCE_URL, main; CI passed)
 routes    dare-zone $DARE_COMMIT  (origin/main: deploy/hub.caddy, deploy/install-hub.sh)
 by        $GUARD_BY
+classic   $CT_STATE
 
 It would:
- 1. build: python3 build.py --out <stage>/hub --oss-pack <pinned> --require-oss-pack, in a clean
+ 1. build: python3 build.py --out <stage>/hub --oss-pack <pinned> --require-oss-pack$([ -z "$CT_DIR" ] || echo " --classic-tilesets <its $CT_PATH> --require-classic-tilesets"), in a clean
     export of $revision; oss-pack from oss-client $PACK_CLIENT and oss-core $PACK_CORE ($PACK_STATE)
  2. take the deploy lock; $([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if $RECORD exists" || echo "refuse unless the commit contains the live one in $RECORD, and files changed by hand")
  3. copy the stage to /root/hub-deploy-<utc ts>/ and run deploy/install-hub.sh there: back up the
@@ -193,14 +254,20 @@ fi
 echo "== build $revision"
 mkdir "$scratch/src"
 git -C "$web" archive --format=tar "$revision" | tar -x -C "$scratch/src"
+CT_ARGS=()
+[ -z "$CT_DIR" ] || CT_ARGS=(--classic-tilesets "$CT_DIR" --require-classic-tilesets)
 if [ -n "${HUB_BUILD_CMD:-}" ]; then
-  OSS_PACK=$PACK_BIN bash -c "$HUB_BUILD_CMD" _ "$scratch/src" "$scratch/stage/hub"
+  CLASSIC_TILESETS=$CT_DIR OSS_PACK=$PACK_BIN bash -c "$HUB_BUILD_CMD" _ "$scratch/src" "$scratch/stage/hub"
 else
-  (cd "$scratch/src" && OSS_PACK=$PACK_BIN python3 build.py --out "$scratch/stage/hub" --oss-pack "$PACK_BIN" --require-oss-pack)
+  # (${a[@]+...}: an empty array under set -u, in macOS's bash 3.2)
+  (cd "$scratch/src" && OSS_PACK=$PACK_BIN python3 build.py --out "$scratch/stage/hub" --oss-pack "$PACK_BIN" --require-oss-pack \
+    ${CT_ARGS[@]+"${CT_ARGS[@]}"})
 fi
 for f in index.html 404.html packs/index.html create/index.html docs/index.html static/site.css; do
   [ -f "$scratch/stage/hub/$f" ] || guard_die "the build has no $f"
 done
+[ -z "$CT_DIR" ] || [ -f "$scratch/stage/hub/create/tiles/classic/index.json" ] ||
+  guard_die "the website pins classic tilesets, but the build has no create/tiles/classic/index.json"
 # unrouted <hub.caddy> <built Hub>: the build's top-level folders that @hub does not route as /<folder>/*
 # (they would be the Foundation site's, so a 404), each as " <folder>/"
 unrouted() {
@@ -247,11 +314,12 @@ PY
 )
 [ -z "$leak" ] || guard_die "the build holds admin page text, which must never be public: $leak"
 echo "admin pages: $(find "$scratch/stage/admin-pages" -type f -exec basename {} \; | sort | paste -sd' ' -)"
-python3 - "$revision" "$SOURCE_URL" "$DARE_COMMIT" "$PACK_CLIENT" "$PACK_CORE" > "$scratch/stage/hub/deploy.json" <<'PY'
+python3 - "$revision" "$SOURCE_URL" "$DARE_COMMIT" "$PACK_CLIENT" "$PACK_CORE" "$CT_REPO" "$CT_REV" "$CT_PATH" > "$scratch/stage/hub/deploy.json" <<'PY'
 import json, sys
-rev, url, dare, client, core = sys.argv[1:6]
+rev, url, dare, client, core, ct_repo, ct_rev, ct_path = sys.argv[1:9]
 print(json.dumps({"website_repo": url, "website_commit": rev, "build": "python3 build.py",
                   "oss_pack": {"oss_client_commit": client, "oss_core_commit": core},
+                  "classic_tilesets": {"repo": ct_repo, "commit": ct_rev, "path": ct_path} if ct_rev else None,
                   "routes": {"from": "dare-zone deploy/hub.caddy", "commit": dare}}, indent=2))
 PY
 echo "built: $(cd "$scratch/stage/hub" && find . -type f | wc -l | tr -d ' ') files"
