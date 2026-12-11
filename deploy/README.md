@@ -385,6 +385,12 @@ on owned arenas ("Start an arena" on the Hub) and feature installs from the site
 missing is added; a key the zone already sets keeps its value, and the dry run shows each change:
 
 - `arenaown` in `modules.conf`, right after `zonelink`;
+- `features` (oss-server's features store, which installs the site's features) in `modules.conf`,
+  just before `lua`, whose arenas run the features' modules. Without it every install from the Hub
+  fails with "the features module is not loaded". The step is refused, before any change, if the
+  zone's `modules.conf` has no `lua` line, or if this oss-server has no `features` module (found by
+  its capability name, `features_unblock`, in `bin/oss-server`: the module is always built in but
+  not in the bundled `modules.conf`);
 - `[ZoneLink] Scopes` gains `read`, `features` and `arenas` (any other scope is kept);
 - `[Arenas]`: `Mode = auto`, `PerPlayer = 1`, `PerDay = 5`, `Templates = default`,
   `ArchiveAfterDays = 30`, `OwnerWrites = settings, map, files, pack, bots`, `OwnerSettings` (each
@@ -397,9 +403,10 @@ missing is added; a key the zone already sets keeps its value, and the dry run s
   these is kept; a zone that already has an `OwnerSettings` line keeps it, and gains just the spawn
   entries it lacks;
 - `[Features]`: `OwnerMay = listed` and `OwnerList = foundation.ctf, foundation.hold-base,
-  foundation.escort, foundation.time-trial` (the site catalogue's features), and `Keys` (the
-  Foundation key) if missing; a zone that already has an `OwnerList` keeps it, and gains
-  `foundation.time-trial` if it lacks it;
+  foundation.escort, foundation.time-trial, foundation.duel, foundation.base-duel` (the site
+  catalogue's features), and `Keys` (the Foundation key) if missing; a zone that already has an
+  `OwnerList` keeps it, and gains whichever of `foundation.time-trial`, `foundation.duel` and
+  `foundation.base-duel` it lacks;
 - `zonelink_arenas` and `zonelink_features` for sysop;
 - `groupdef.dir/arenaowner` (with `managebots`) and `arena-templates/default/` from the oss-server
   kit, if the zone lacks them;
