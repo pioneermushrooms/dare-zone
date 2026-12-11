@@ -226,6 +226,8 @@ expect refused 'Content-Security-Policy "none"' "a website that sets no CSP for 
 git -C "$W" checkout -q HEAD~2 -- deploy/Caddyfile.snippet; WEB2=$(push website "both CSPs again")
 sed -i.bak "/header @create Content-Security-Policy/d" "$D/deploy/hub.caddy"; rm -f "$D/deploy/hub.caddy.bak"; push dare-zone "no /create/* CSP" >/dev/null
 expect refused "sets no Content-Security-Policy for /create/" "a hub.caddy that sets no CSP for /create/*" -- "${DH[@]}" --by t1 --dry-run "$WEB2"
+sed -i.bak "/header @site Content-Security-Policy/d" "$D/deploy/hub.caddy"; rm -f "$D/deploy/hub.caddy.bak"; push dare-zone "no site CSP (the 404 page's left)" >/dev/null
+expect refused "sets no Content-Security-Policy for the site" "a hub.caddy that sets no site CSP, only the 404 page's" -- "${DH[@]}" --by t1 --dry-run "$WEB2"
 cp "$REPO/deploy/hub.caddy" "$D/deploy/"; DZ1=$(push dare-zone "the routes again")
 expect ok "DRY RUN: the checks pass" "both CSPs the same again"                -- "${DH[@]}" --by t1 --dry-run "$WEB2"
 expect refused "no live record" "no record and no --first-deploy"             -- "${DH[@]}" --by t1 "$WEB2"

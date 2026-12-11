@@ -80,20 +80,21 @@ for f in hub.caddy install-hub.sh; do
     guard_die "dare-zone's origin/main ($DARE_COMMIT) has no deploy/$f: merge the Hub's deploy first"
 done
 # The Content-Security-Policy a Caddyfile sets with `header @<matcher> Content-Security-Policy "..."`.
-# A website snippet from before /create/* had its own (website#213) sets the site's in a header block.
-csp_for() {  # csp_for <matcher> <file>
+# A website snippet from before /create/* had its own (website#213) sets the site's in a header block;
+# hub.caddy is read strictly (no fallback), since it is what the Hub is served with.
+csp_for() {  # csp_for <matcher> <file> [strict]
   local v
   v=$(sed -n "s/^[[:space:]]*header @$1 Content-Security-Policy \"\(.*\)\"\$/\1/p" "$2" | head -n 1)
-  if [ -z "$v" ] && [ "$1" = site ]; then
+  if [ -z "$v" ] && [ "$1" = site ] && [ "${3:-}" != strict ]; then
     v=$(sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' "$2" | head -n 1)
   fi
   printf '%s' "$v"
 }
-OUR_CSP=$(csp_for site "$scratch/stage/deploy/hub.caddy")
-OUR_CREATE_CSP=$(csp_for create "$scratch/stage/deploy/hub.caddy")
+OUR_CSP=$(csp_for site "$scratch/stage/deploy/hub.caddy" strict)
+OUR_CREATE_CSP=$(csp_for create "$scratch/stage/deploy/hub.caddy" strict)
 [ -n "$OUR_CSP" ] || guard_die "deploy/hub.caddy on dare-zone main sets no Content-Security-Policy for the site (@site)"
 [ -n "$OUR_CREATE_CSP" ] || guard_die "deploy/hub.caddy on dare-zone main sets no Content-Security-Policy for /create/* (@create)"
-# Every other policy in it (the 404 page's) must be the site's.
+# Every other bare Content-Security-Policy line in it (the 404 page's) must be the site's.
 while IFS= read -r other; do
   [ "$other" = "$OUR_CSP" ] || guard_die "deploy/hub.caddy on dare-zone main sets a Content-Security-Policy that is neither the site's nor /create/*'s: \"$other\""
 done < <(sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' "$scratch/stage/deploy/hub.caddy")
