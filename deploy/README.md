@@ -91,6 +91,14 @@ deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback
   (`cargo build --release --locked -p oss-pack`, clean exports) into `~/.cache/oss-pack/<client>-<core>/`,
   reuses it for later deploys at the same pin, passes it to `build.py` with `--require-oss-pack`, and
   records the pins in the Hub's `deploy.json`. A website commit without the pin is refused.
+- **Classic tilesets.** When the website's `sources.toml` pins the private
+  `subspace-foundation/classic-tilesets` (`[classic_tilesets]` repo, rev, path), the machine you deploy from
+  must be able to read that repository **without a prompt**: the GitHub account's git credentials (as for
+  any private repo) or a read-only deploy key. The deploy checks this first (`git ls-remote`, prompts off)
+  and stops with a sentence if it can't. It then fetches that commit, checks its originals against its
+  `SHA256SUMS`, builds with `--classic-tilesets <path> --require-classic-tilesets`, checks the build has
+  `create/tiles/classic/`, and records the pin in `deploy.json`. A website that pins none deploys without
+  them.
 - It builds `dist/` from that exact commit, takes `hub.caddy` and `install-hub.sh` from dare-zone's
   `origin/main`, and under the deploy lock checks the Hub's record (`/var/www/hub/DEPLOYED.json`:
   ancestry, files changed by hand; `--first-deploy` the first time).

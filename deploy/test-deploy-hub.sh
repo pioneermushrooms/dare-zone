@@ -161,7 +161,7 @@ WEB1=$(push website "hub v1")
 
 export DEPLOY_SSH=$H/fakessh DEPLOY_HOST=fake DEPLOY_LOCK_FILE=$SRV/lock/deploy.lock DEPLOY_BACKUP_ROOT=$SRV/root \
   DEPLOY_LOCK_WAIT=5 DEPLOY_GH=$H/fakegh HUB_SOURCE_URL=$H/origin/website.git HUB_DARE_DIR=$D HUB_DIR=$SRV/www/hub \
-  HUB_BUILD_CMD='cp -R "$1/dist-src" "$2" && "$OSS_PACK" >> "$FAKE/oss-pack-used"' \
+  HUB_BUILD_CMD='cp -R "$1/dist-src" "$2" && "$OSS_PACK" >> "$FAKE/oss-pack-used" && { [ -z "$CLASSIC_TILESETS" ] || { echo "$CLASSIC_TILESETS" >> "$FAKE/classic-used"; [ -e "$FAKE/classic-dropped" ] || { mkdir -p "$2/create/tiles" && cp -R "$CLASSIC_TILESETS" "$2/create/tiles/classic"; }; }; }' \
   HUB_OSS_CLIENT_URL=$H/origin/oss-client.git HUB_OSS_CORE_URL=$H/origin/oss-core.git HUB_OSS_PACK_CACHE=$H/oss-pack-cache \
   HUB_OSS_PACK_BUILD_CMD='printf "#!/bin/sh\necho pinned oss-pack %s %s\n" "$(basename "$1")" "$(cat "$1/oss-core.rev" | tail -n 1)" > "$2" && chmod +x "$2" && echo built >> "$FAKE/oss-pack-builds"'
 # a stale oss-pack on the PATH and in OSS_PACK: never used
@@ -411,6 +411,44 @@ expect refused "admin-pages/evil.html at .* is not a plain file" "a website whos
 rm "$W/admin-pages/evil.html"; mkdir -p "$H/elsewhere"; cp "$W/admin-pages/running-the-site.html" "$H/elsewhere/"
 git -C "$W" rm -rq admin-pages; ln -s "$H/elsewhere" "$W/admin-pages"; WEB10=$(push website "the admin pages folder is a symlink")
 expect refused "admin-pages at .* is a symlink, not a folder" "a website whose admin-pages folder is a symlink" -- "${DH[@]}" --by t7 "$WEB10"
+
+echo "## classic tilesets: the website's pin of the private repository"
+# (back to a deployable state: the routes' own Caddyfile, and the admin pages a plain folder again)
+cp "$H/Caddyfile.v3" "$SRV/etc/Caddyfile"; PATH=$H/stubs:$PATH systemctl reload caddy
+git -C "$W" rm -q admin-pages; mkdir -p "$W/admin-pages"; cp "$H/elsewhere/running-the-site.html" "$W/admin-pages/"
+check "a website that pins none: the live deploy.json says so" 'python3 -c "import json,sys; sys.exit(json.load(open(sys.argv[1]))[\"classic_tilesets\"] is not None)" "$SRV/www/hub/deploy.json"'
+mkrepo classic-tilesets; C=$H/src/classic-tilesets; mkdir -p "$C/2003" "$C/sheets"
+printf 'BM an invented original' > "$C/2003/File0001.bmp"
+(cd "$C" && "$H/stubs/sha256sum" 2003/File0001.bmp > SHA256SUMS)
+printf '{"collection": "Classic community tilesets (rights unverified)", "sheets": [{"id": "fixture"}]}\n' > "$C/sheets/index.json"
+printf 'BM an invented made sheet' > "$C/sheets/fixture.bmp"
+CT1=$(push classic-tilesets "an original and a made sheet")
+export HUB_CLASSIC_TILESETS_URL=$H/origin/classic-tilesets.git
+ctpin() { printf '[oss_pack]\nrev = "%s"\n\n[classic_tilesets]\nrepo = "https://example.invalid/classic-tilesets"\nrev = "%s"\npath = "%s"\n' "$CLIENT1" "$1" "${2:-sheets}" > "$W/sources.toml"; }
+ctpin "$CT1"; WEBCT=$(push website "pins the classic tilesets")
+expect ok "DRY RUN: the checks pass" "a website that pins the classic tilesets: dry run" -- "${DH[@]}" --by t8 --dry-run "$WEBCT"
+check "it names the pin, the sheets, and the build flags" 'grep -q "classic tilesets: classic-tilesets $CT1, 1 sheet(s) in sheets" <<<"$LAST_OUT" && grep -q -- "--classic-tilesets <its sheets> --require-classic-tilesets" <<<"$LAST_OUT"'
+before=$(srv_snapshot)
+expect refused "can't read https://example.invalid/classic-tilesets .* without a prompt" "a classic tilesets repository this machine can't read" -- env HUB_CLASSIC_TILESETS_URL="$H/origin/no-such.git" "${DH[@]}" --by t8 --dry-run "$WEBCT"
+ctpin "$(printf '%040d' 0)"; CTBAD=$(push website "a classic pin the repository lacks")
+expect refused "classic tilesets commit 0* is not in" "a classic pin the repository doesn't have" -- "${DH[@]}" --by t8 --dry-run "$CTBAD"
+ctpin "${CT1:0:7}"; CTSHORT=$(push website "a short classic pin")
+expect refused "no full commit" "a classic pin that isn't a full commit" -- "${DH[@]}" --by t8 --dry-run "$CTSHORT"
+ctpin "$CT1" "../elsewhere"; CTOUT=$(push website "a classic path outside the repository")
+expect refused "must be a folder inside that repository" "a classic path outside the repository" -- "${DH[@]}" --by t8 --dry-run "$CTOUT"
+ctpin "$CT1" "none-here"; CTNOIDX=$(push website "a classic path with no made sheets")
+expect refused "has no none-here/index.json" "a classic folder with no index.json" -- "${DH[@]}" --by t8 --dry-run "$CTNOIDX"
+printf 'BM changed by hand' > "$C/2003/File0001.bmp"; CT2=$(push classic-tilesets "an original changed, its sum not")
+ctpin "$CT2"; CTSUM=$(push website "pins a commit whose original changed")
+expect refused "don't match its SHA256SUMS: 2003/File0001.bmp" "an original that doesn't match SHA256SUMS" -- "${DH[@]}" --by t8 --dry-run "$CTSUM"
+touch "$FAKE/classic-dropped"; ctpin "$CT1"; WEBCT2=$(push website "pins the good commit again")
+expect refused "the build has no create/tiles/classic/index.json" "a build that leaves the pinned sheets out" -- "${DH[@]}" --by t8 "$WEBCT2"
+rm "$FAKE/classic-dropped"
+check "nothing changed on the server" '[ "$(srv_snapshot)" = "$before" ]'
+expect ok "keeps everything live" "a website that pins the classic tilesets deploys" -- "${DH[@]}" --by t8 "$WEBCT2"
+check "the build got the fetched sheets, and they are served" '[ "$(tail -n 1 "$FAKE/classic-used" | xargs basename)" = sheets ] && [ "$(get /create/tiles/classic/fixture.bmp)" = "BM an invented made sheet" ]'
+check "deploy.json names the classic tilesets pin" 'python3 -c "import json,sys; c=json.load(open(sys.argv[1]))[\"classic_tilesets\"]; sys.exit(not (c[\"commit\"]==sys.argv[2] and c[\"path\"]==\"sheets\"))" "$SRV/www/hub/deploy.json" "$CT1"'
+unset HUB_CLASSIC_TILESETS_URL
 
 echo
 if [ "$fail" = 0 ]; then echo "all $n cases passed"; else echo "FAILED"; fi
