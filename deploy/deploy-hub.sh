@@ -131,7 +131,8 @@ It would:
  2. take the deploy lock; $([ "$FIRST" = 1 ] && echo "--first-deploy: refuse if $RECORD exists" || echo "refuse unless the commit contains the live one in $RECORD, and files changed by hand")
  3. copy the stage to /root/hub-deploy-<utc ts>/ and run deploy/install-hub.sh there: back up the
     Caddyfile and $HUB_DIR, install the Hub, route /, /index.html, /404.html, /packs/*, /create/*,
-    /docs/*, /static/*, /sign-up/*, /sign-in/*, /settings/*, /download/* to it in the subspacefoundation.com block
+    /docs/*, /static/*, /sign-up/*, /sign-in/*, /settings/*, /zones/*, /download/*, /arenas/*, /features/*,
+    /armory/*, /foundry/* (every path in hub.caddy's @hub list) to it in the subspacefoundation.com block
     (nothing else changes), reload Caddy,
     check the routes (and /fly.html, /arena/, /account/signup), rolling back by itself on failure;
     with it, the admin pages of $revision (${ADMIN_LIST:-none}) into the site service's
@@ -178,6 +179,20 @@ fi
 for f in index.html 404.html packs/index.html create/index.html docs/index.html static/site.css; do
   [ -f "$scratch/stage/hub/$f" ] || guard_die "the build has no $f"
 done
+# unrouted <hub.caddy> <built Hub>: the build's top-level folders that @hub does not route as /<folder>/*
+# (they would be the Foundation site's, so a 404), each as " <folder>/"
+unrouted() {
+  local paths d
+  paths=" $(sed -n 's/^@hub path //p' "$1" | head -n 1) "
+  for d in "$2"/*/; do
+    [ -d "$d" ] || continue
+    d=$(basename "$d")
+    case $paths in *" /$d/* "*) ;; *) printf ' %s/' "$d" ;; esac
+  done
+}
+missing=$(unrouted "$scratch/stage/deploy/hub.caddy" "$scratch/stage/hub")
+[ -z "$missing" ] || guard_die "the build ships folder(s)$missing that dare-zone's deploy/hub.caddy (main $DARE_COMMIT)
+  does not route: they would be 404s. Add /<folder> and /<folder>/* to its @hub list through a reviewed PR, then deploy."
 # the private admin pages, from the same commit (an empty folder for a website without them)
 mkdir "$scratch/stage/admin-pages"
 # a symlinked folder would be followed on this machine, and its plain files would pass the check below

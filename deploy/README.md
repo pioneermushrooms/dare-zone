@@ -67,12 +67,15 @@ Tests: `deploy/test-live-guard.sh`.
 The Hub (repo subspace-foundation/website, `python3 build.py` → `dist/`) is the front page. Caddy serves
 `/`, `/index.html`, `/404.html`, `/packs/*`, `/create/*`, `/docs/*`, `/static/*`, `/download/*` and the
 account pages (`/sign-up/*`, `/sign-in/*`, `/settings/*` and My zones at `/zones/*`, whose forms call the
-site service under `/api/`) the arena directory (`/arenas/*`, plural) and the feature catalogue (`/features/*`) from `/var/www/hub`
+site service under `/api/`) the arena directory (`/arenas/*`, plural), the feature catalogue (`/features/*`), My Armory (`/armory/*`) and the Foundry
+(`/foundry/*`) from `/var/www/hub`
 with the Hub's own headers (`deploy/hub.caddy`, between `# BEGIN foundation-hub` / `# END foundation-hub`
 markers at the top of the `subspacefoundation.com` block), and a missing static page gets the Hub's 404
 page. Everything else stays on `/var/www/foundation` as before: `/fly.html`, `/play/`, `/arena/*`,
-`/account/*`, `/pilot/*`, the editor and Foundry pages, `style.css` (and the zone's `/arenas.js`, and the site's `/features.html`, `.css` and `.js`). The Foundation site's `index.html`
-is still published and is the front page again if the Hub's routes are taken out.
+`/account/*`, `/pilot/*`, the editor and the Dare site's Foundry page (`/foundry.html`), `style.css` (and the zone's `/arenas.js`, and the site's `/features.html`, `.css` and `.js`). The Foundation site's `index.html`
+is still published and is the front page again if the Hub's routes are taken out. Every top-level folder
+the Hub build ships must be in `hub.caddy`'s `@hub` list: `deploy-hub.sh` and `install-hub.sh` refuse a
+build with one that isn't, before anything changes.
 
 ```bash
 deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback] <full website sha>
