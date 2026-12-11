@@ -122,7 +122,10 @@
 #     auth_file (restore conf/modules.conf and conf/global.conf from a backup). Later deploys keep it on.
 #
 # Owned arenas and site features (owned_conf), on a zone linked to the site (--central-biller, or zonelink already in
-#     its modules.conf) when this oss-server has arenaown: arenaown in modules.conf after zonelink; [ZoneLink] Scopes
+#     its modules.conf) when this oss-server has arenaown: arenaown in modules.conf after zonelink; features (the
+#     features store, which installs the site's features) and lua (which runs their modules), features first, each
+#     only if missing (both after arenaown when the zone has neither; else next to the one it has), refused if this
+#     oss-server lacks either module; no [Lua] settings and none of oss-server's example Lua modules; [ZoneLink] Scopes
 #     gains read, features, arenas; [Arenas] (Mode, PerPlayer, PerDay, Templates, ArchiveAfterDays, OwnerWrites,
 #     OwnerSettings, Sources, OwnerControls) and [Features] (OwnerMay, OwnerList, Keys), each only where missing, except that an
 #     OwnerSettings line the zone has gains the team spawn entries (Spawn:Team0-X .. Spawn:Team3-Radius) it lacks;
@@ -319,9 +322,12 @@ PY
 # already sets keeps its value (Scopes gains the scopes it lacks, keeping the rest). Exit 3: refused; the reason is
 # on stderr.
 owned_conf() {
-  python3 - "$1" "$2" "$STAGE/zone" "$SITE_ORIGIN" <<'PY'
+  local fm=0 lm=0
+  bundled_features && fm=1
+  bundled_has lua && lm=1
+  python3 - "$1" "$2" "$STAGE/zone" "$SITE_ORIGIN" "$fm" "$lm" <<'PY'
 import os, re, shutil, sys
-src, out, bundled, origin = sys.argv[1:5]
+src, out, bundled, origin, features_module, lua_module = sys.argv[1:7]
 def refuse(msg):
     print(msg, file=sys.stderr); sys.exit(3)
 files, done = {}, []
@@ -348,6 +354,34 @@ if "arenaown" not in active(m):
     m[at + 1:at + 1] = [";; remote-install-test-zone.sh: owned arenas, asked for on the site (docs/arenaown.md)", "arenaown"]
     changed.add("conf/modules.conf")
     done.append("arenaown in modules.conf")
+# modules.conf: features (the features store, which installs the site's features; without it every install fails
+# with "the features module is not loaded") and lua (which runs the installed features' modules in their arenas),
+# features before lua. A zone's own lines stay where they are: a missing features goes just before its lua, a
+# missing lua just after its features, and both, when it has neither, after arenaown. lua needs no [Lua] settings:
+# its defaults (Directory = lua, StoreDirectory = data/lua) are where the features store installs modules, and it
+# makes lua/ on the first install. Nothing is copied from oss-server's examples/lua (as --init-zone would): those
+# folders would take the official bundles' module names (module_taken).
+FEAT_NOTE = ";; remote-install-test-zone.sh: the features store, for features from the site (docs/zone-link.md)"
+LUA_NOTE = ";; remote-install-test-zone.sh: Lua modules, for the installed features' game modes (docs/lua.md)"
+act = active(m)
+need_f, need_l = "features" not in act, "lua" not in act
+if need_f and features_module != "1":
+    refuse("owned arenas: this oss-server has no features module (bin/oss-server), which installs the site's features; deploy a newer one")
+if need_l and lua_module != "1":
+    refuse("owned arenas: this oss-server has no lua module (zone/conf/modules.conf), which runs the installed features' modules; deploy a newer one")
+first = lambda name: next(i for i, l in enumerate(m) if l.strip() == name)
+if need_f and not need_l:
+    at = first("lua")
+    m[at:at] = [FEAT_NOTE, "features"]
+elif need_l and not need_f:
+    at = first("features") + 1
+    m[at:at] = [LUA_NOTE, "lua"]
+elif need_f and need_l:
+    at = max(i for i, l in enumerate(m) if l.strip() == "arenaown") + 1
+    m[at:at] = [FEAT_NOTE, "features", LUA_NOTE, "lua"]
+if need_f or need_l:
+    changed.add("conf/modules.conf")
+    done.append(" and ".join(x for x, n in (("features", need_f), ("lua", need_l)) if n) + " in modules.conf")
 # global.conf
 g = load("conf/global.conf")
 def header(line):
@@ -432,16 +466,17 @@ if lack:
     changed.add("conf/global.conf")
     done.append("[Arenas] OwnerSettings + team spawns")
 # [Features]: owners may install the catalogue's features in their arena; the Foundation key (also the default)
-owner_list = ["foundation.ctf", "foundation.hold-base", "foundation.escort", "foundation.time-trial"]
+owner_list = ["foundation.ctf", "foundation.hold-base", "foundation.escort", "foundation.time-trial",
+              "foundation.duel", "foundation.base-duel"]
 put("features", "Features", [("OwnerMay", "listed"),
                              ("OwnerList", ", ".join(owner_list)),
                              ("Keys", "acdb59af9c06a1dff83ebb60cc0e84ea889315a8454078b15c985de3b0d80aad")])
-# an OwnerList the zone already has gains the features added since (Time Trial, website#132) that it lacks;
-# the rest of the zone's list is kept as it is
+# an OwnerList the zone already has gains the features added since (Time Trial, website#132; Duel and Base duel,
+# #115) that it lacks; the rest of the zone's list is kept as it is
 start, end = section("features", "Features")
 i = find(start, end, "OwnerList")
 have = [x.strip() for x in g[i].split("=", 1)[1].split(",") if x.strip()]
-lack = [x for x in ["foundation.time-trial"] if x.lower() not in {h.lower() for h in have}]
+lack = [x for x in ["foundation.time-trial", "foundation.duel", "foundation.base-duel"] if x.lower() not in {h.lower() for h in have}]
 if lack:
     g[i] = "OwnerList = " + ", ".join(have + lack)
     changed.add("conf/global.conf")
@@ -849,6 +884,9 @@ bundled_has() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qx "$1" "$STAGE/
 # bundled_knows <module>: the bundled modules.conf has it, on or commented out (oss-server ships grants, skins and
 # nameeffects commented out)
 bundled_knows() { [ -f "$STAGE/zone/conf/modules.conf" ] && grep -qxE "(;[[:space:]]*)?$1" "$STAGE/zone/conf/modules.conf"; }
+# bundled_features: this oss-server has the features module. It is always built in but not in the bundled
+# modules.conf, so the binary is asked: the module's own capability name, features_unblock, is in no other.
+bundled_features() { [ -f "$STAGE/bin/oss-server" ] && grep -qa 'features_unblock' "$STAGE/bin/oss-server"; }
 FEATURES=() FEATURE_ERR=""
 if bundled_has items && [ -f "$STAGE/zone/conf/items.conf" ]; then FEATURES+=(items); fi
 if staged_pack "$HILL_PACK"; then
@@ -1251,7 +1289,9 @@ if [ "$PRINT" = 1 ]; then
   fi
   if [ "$OWNED" = 1 ]; then
     echo "---- owned arenas and site features (the zone links to $OWNED_SITE): only what is missing is added"
-    echo "     arenaown in modules.conf, after zonelink; [ZoneLink] Scopes gains read, features, arenas (others kept);"
+    echo "     arenaown in modules.conf, after zonelink; features (the features store) and lua (its modules), features"
+    echo "     first, each only if missing (no example Lua modules are copied); [ZoneLink] Scopes"
+    echo "     gains read, features, arenas (others kept);"
     echo "     [Arenas] Mode auto, PerPlayer 1, PerDay 5, Templates default, ArchiveAfterDays 30, OwnerWrites settings,"
     echo "     map, files, pack, bots; OwnerSettings: each ship's InitialSpeed, MaximumSpeed, InitialEnergy, MaximumEnergy,"
     echo "     InitialBounty, every PrizeWeight, Door:DoorMode, each team's Spawn X, Y and Radius for Team0 to Team3"
@@ -1259,7 +1299,8 @@ if [ "$PRINT" = 1 ]; then
     echo "     OwnerControls privacy, restart, messages (the site's arena controls; they take effect with an oss-server"
     echo "     that has them, oss-server#246, and the limits stay at their defaults);"
     echo "     [Features] OwnerMay listed, OwnerList foundation.ctf, foundation.hold-base, foundation.escort,"
-    echo "     foundation.time-trial (a zone's own list gains just Time Trial if it lacks it); Keys the"
+    echo "     foundation.time-trial, foundation.duel, foundation.base-duel (a zone's own list gains just those"
+    echo "     three if it lacks them); Keys the"
     echo "     Foundation key; zonelink_arenas, zonelink_features for sysop; groupdef.dir/arenaowner (managebots) and"
     echo "     arena-templates/default/ from the kit if the zone lacks them; an [arenaowner] group (oss-server's, with"
     echo "     its comment) appended to groupdef.conf if the zone's has none, the backup holding the file as it was."
