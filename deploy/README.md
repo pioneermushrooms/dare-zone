@@ -397,7 +397,9 @@ missing is added; a key the zone already sets keeps its value, and the dry run s
   these is kept; a zone that already has an `OwnerSettings` line keeps it, and gains just the spawn
   entries it lacks;
 - `[Features]`: `OwnerMay = listed` and `OwnerList = foundation.ctf, foundation.hold-base,
-  foundation.escort` (the site catalogue's features), and `Keys` (the Foundation key) if missing;
+  foundation.escort, foundation.time-trial` (the site catalogue's features), and `Keys` (the
+  Foundation key) if missing; a zone that already has an `OwnerList` keeps it, and gains
+  `foundation.time-trial` if it lacks it;
 - `zonelink_arenas` and `zonelink_features` for sysop;
 - `groupdef.dir/arenaowner` (with `managebots`) and `arena-templates/default/` from the oss-server
   kit, if the zone lacks them;
