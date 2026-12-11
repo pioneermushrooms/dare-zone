@@ -24,6 +24,7 @@ echo '<h1>the old front page</h1>' > "$SRV/www/foundation/index.html"
 echo '<h1>fly in Wormhole</h1>' > "$SRV/www/foundation/fly.html"
 echo '// the zone plugin arenas.js' > "$SRV/www/foundation/arenas.js"
 echo '<h1>the features page</h1>' > "$SRV/www/foundation/features.html"
+echo '<h1>the Dare foundry page</h1>' > "$SRV/www/foundation/foundry.html"
 echo '// the site features.js' > "$SRV/www/foundation/features.js"
 echo 'body{}' > "$SRV/www/foundation/style.css"
 mkdir -p "$SRV/etc/caddy.d"
@@ -245,6 +246,9 @@ mkdir -p "$H/more"; printf 'http://more.example.org:%s {\n\troot * %s\n\tfile_se
 expect refused "inside .*imported" "a root in an imported file" -- ih CADDYFILE="$H/Caddyfile.import" ADMIN_PAGES="$H/imported/x"
 { cat "$SRV/etc/Caddyfile"; echo "import no-such-snippet"; } > "$H/Caddyfile.unknown"
 expect refused "cannot follow .import no-such-snippet" "an import it cannot follow (fails closed)" -- ih CADDYFILE="$H/Caddyfile.unknown"
+mkdir -p "$H/st/hub/newthing" "$H/st/hub/other"; echo x > "$H/st/hub/newthing/index.html"
+expect refused "does not route the Hub's folder(s) newthing/ other/" "a staged Hub folder hub.caddy does not route" -- ih
+rm -rf "$H/st/hub/newthing" "$H/st/hub/other"
 expect refused "no deploy holds" "install-hub.sh without the deploy lock"     -- env "PATH=$H/stubs:$PATH" DEPLOY_LOCK_FILE="$SRV/lock/deploy.lock" bash "$REPO/deploy/install-hub.sh" "$H/st"
 rm "$H/st/hub/docs/index.html"
 expect refused "the staged Hub has no docs/index.html" "a Hub without its docs page" -- env DEPLOY_LOCK_CHECK=0 bash "$REPO/deploy/install-hub.sh" "$H/st"
@@ -283,7 +287,7 @@ expect refused "--first-deploy, but" "--first-deploy again"                    -
 echo "## redeploy"
 check "before the Hub has account pages, /sign-in/ is the Hub's 404" '[ "$(code /sign-in/)" = 404 ] && [ "$(get /sign-in/)" = "<h1>Not here</h1>" ]'
 echo '<h1>Hub v3</h1>' > "$X/index.html"
-for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download arenas features features/example.feature; do mkdir -p "$X/$a"; echo "<h1>$a</h1>" > "$X/$a/index.html"; done
+for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download arenas features features/example.feature armory foundry; do mkdir -p "$X/$a"; echo "<h1>$a</h1>" > "$X/$a/index.html"; done
 echo 'a bundle' > "$X/features/example.feature/example.feature.zip"
 echo "admins v3" > "$SRV/etc/site-service.admins"   # the operator's list
 # the operator set SITE_ADMINS empty: it is set, so no second line is added
@@ -298,6 +302,9 @@ check "the backup holds the admin pages they replaced" '! grep -q v3 "$(cat "$SR
 check "/ is the new Hub; still one marked block; outside unchanged" '[ "$(get /)" = "<h1>Hub v3</h1>" ] && [ "$(nblocks)" = 1 ] && outside_same'
 check "the account pages are the Hub's, with the Hub's CSP" '[ "$(get /sign-up/)" = "<h1>sign-up</h1>" ] && [ "$(get /sign-up/confirm/)" = "<h1>sign-up/confirm</h1>" ] && [ "$(get /sign-in/)" = "<h1>sign-in</h1>" ] && [ "$(get /sign-in/forgot/)" = "<h1>sign-in/forgot</h1>" ] && [ "$(get /sign-in/reset/)" = "<h1>sign-in/reset</h1>" ] && [ "$(get /settings/)" = "<h1>settings</h1>" ] && [ "$(csp /settings/)" = "$CSP" ]'
 check "/zones/ (My zones) is the Hub's, with the Hub's CSP" '[ "$(get /zones/)" = "<h1>zones</h1>" ] && [ "$(csp /zones/)" = "$CSP" ]'
+check "/armory/ and /foundry/ are the Hub's, with the Hub's CSP" '[ "$(get /armory/)" = "<h1>armory</h1>" ] && [ "$(get /foundry/)" = "<h1>foundry</h1>" ] && [ "$(csp /armory/)" = "$CSP" ] && [ "$(csp /foundry/)" = "$CSP" ]'
+check "the route check checked them" 'grep -q "/armory/ .* Hub armory/index.html" <<<"$LAST_OUT" && grep -q "/foundry/ .* Hub foundry/index.html" <<<"$LAST_OUT"'
+check "the Dare site's /foundry.html stays the Foundation site's" '[ "$(get /foundry.html)" = "<h1>the Dare foundry page</h1>" ] && [ "$(csp /foundry.html)" != "$CSP" ]'
 check "/download/ is the Hub's, with the Hub's CSP" '[ "$(get /download/)" = "<h1>download</h1>" ] && [ "$(csp /download/)" = "$CSP" ]'
 check "/arenas/ (the arena directory) is the Hub's, with the Hub's CSP" '[ "$(get /arenas/)" = "<h1>arenas</h1>" ] && [ "$(csp /arenas/)" = "$CSP" ]'
 check "/features/ (the feature catalogue), a feature's page and its bundle are the Hub's, with the Hub's CSP" '[ "$(get /features/)" = "<h1>features</h1>" ] && [ "$(csp /features/)" = "$CSP" ] && [ "$(get /features/example.feature/)" = "<h1>features/example.feature</h1>" ] && [ "$(get /features/example.feature/example.feature.zip)" = "a bundle" ]'
@@ -330,6 +337,12 @@ echo '<h1>fly in Wormhole</h1>' > "$SRV/www/foundation/fly.html"
 # a Hub build whose 404 page is missing is refused by the build check before the server is contacted
 rm "$X/404.html"; WEB5=$(push website "no 404 page")
 expect refused "the build has no 404.html" "a build without 404.html"          -- "${DH[@]}" --by t4 "$WEB5"
+# a Hub build that ships a top-level folder hub.caddy does not route: refused before the server is contacted
+mkdir -p "$X/newthing"; echo '<h1>new</h1>' > "$X/newthing/index.html"; echo '<h1>Not here</h1>' > "$X/404.html"; WEBNR=$(push website "an unrouted folder")
+before=$(srv_snapshot)
+expect refused "the build ships folder(s) newthing/ that dare-zone's deploy/hub.caddy" "a build with a folder hub.caddy does not route" -- "${DH[@]}" --by t4 "$WEBNR"
+check "nothing changed on the server" '[ "$(srv_snapshot)" = "$before" ] && [ "$(code /newthing/)" = 404 ]'
+rm -rf "$X/newthing"
 echo '<h1>Not here</h1>' > "$X/404.html"; WEB6=$(push website "404 back")
 # the site block gains a handle_errors of its own: refused before anything changes
 python3 - "$SRV/etc/Caddyfile" <<'PY'

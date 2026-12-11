@@ -6,7 +6,8 @@
 #   install-hub.sh <stageDir>      (stageDir/hub = the built dist, stageDir/deploy/hub.caddy = the routes,
 #                                   stageDir/admin-pages = the website's private admin pages, maybe empty)
 #
-#  1. checks the staged Hub has its pages (/, 404, packs, a pack page and its zip, create, docs, static)
+#  1. checks the staged Hub has its pages (/, 404, packs, a pack page and its zip, create, docs, static),
+#     and that deploy/hub.caddy routes each of its top-level folders (as /<folder>/*),
 #     and the Caddyfile has one `subspacefoundation.com {` block, with no handle_errors of its own
 #     (the Hub's 404 page would clash with it); refuses otherwise, before anything changes
 #  2. backs up the Caddyfile and the live Hub to /root/backup-hub-<utc timestamp>[-<n>]/ (a folder of its own)
@@ -15,7 +16,8 @@
 #     else in the Caddyfile changes, checked); validates, then reloads Caddy
 #  4. checks the routes: /, /index.html, /packs/, a pack page, a pack zip, /create/, /docs/,
 #     /static/site.css, /404.html, the account pages (/sign-up/, /sign-in/, /settings/ and their
-#     sub-pages, and My zones at /zones/), /download/, the arena directory /arenas/ and the feature catalogue /features/, when the build has them, are the Hub's files with the Hub's Content-Security-Policy (and nosniff, DENY);
+#     sub-pages, and My zones at /zones/), /download/, the arena directory /arenas/, the feature catalogue /features/,
+#     My Armory /armory/ and the Foundry /foundry/, when the build has them, are the Hub's files with the Hub's Content-Security-Policy (and nosniff, DENY);
 #     a missing page gets the Hub's 404 page; /fly.html is still /var/www/foundation's; /arena/ and
 #     /account/signup still answer. Any failure: the Caddyfile and the Hub are put back, Caddy reloaded.
 #  The admin pages (website admin-pages/, subspace-foundation/website#72): the site service serves
@@ -84,6 +86,19 @@ PACK_ZIP=$(cd "$new/packs" && find files -maxdepth 1 -name '*.zip' 2>/dev/null |
 [ -n "$PACK_PAGE" ] || die "the staged Hub has no pack page (packs/<id>/index.html)"
 [ -n "$PACK_ZIP" ] || die "the staged Hub has no pack zip (packs/files/*.zip)"
 [ -f "$stage/deploy/hub.caddy" ] || die "no deploy/hub.caddy in the stage"
+# unrouted <hub.caddy> <built Hub>: the build's top-level folders that @hub does not route as /<folder>/*
+# (they would be the Foundation site's, so a 404), each as " <folder>/"
+unrouted() {
+  local paths d
+  paths=" $(sed -n 's/^@hub path //p' "$1" | head -n 1) "
+  for d in "$2"/*/; do
+    [ -d "$d" ] || continue
+    d=$(basename "$d")
+    case $paths in *" /$d/* "*) ;; *) printf ' %s/' "$d" ;; esac
+  done
+}
+missing=$(unrouted "$stage/deploy/hub.caddy" "$new")
+[ -z "$missing" ] || die "deploy/hub.caddy's @hub list does not route the Hub's folder(s)$missing (add /<folder> and /<folder>/* to it); nothing was changed"
 [ -f "$SITE/fly.html" ] || die "$SITE/fly.html is missing: publish the Foundation site first"
 systemctl is-active --quiet caddy || die "caddy is not running"
 
@@ -314,7 +329,7 @@ hub_file /docs/ docs/index.html
 hub_file /static/site.css static/site.css
 hub_file /404.html 404.html
 # the account and download pages, when this build has them (older builds do not; their paths then get the Hub's 404)
-for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download arenas features; do
+for a in sign-up sign-up/confirm sign-in sign-in/forgot sign-in/reset settings zones download arenas features armory foundry; do
   [ ! -f "$new/$a/index.html" ] || hub_file "/$a/" "$a/index.html"
 done
 hub_file "/no-such-page-$$.html" 404.html 404
