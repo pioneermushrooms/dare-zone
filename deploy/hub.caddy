@@ -8,7 +8,7 @@
 # commit whose snippet has a different Content-Security-Policy, for the site or for /create/*).
 # Its pages load nothing from other origins; the home page's search is a GET form to /packs/; its hero is a video from /static/hero/
 # (media-src); the creator offers a blob: download.
-# The account pages (/sign-up/, /sign-in/, /settings/, and My zones at /zones/) are the Hub's too: their
+# The account pages (/sign-up/, /sign-in/, /settings/, My zones at /zones/, and My arenas at /my-arenas/) are the Hub's too: their
 # forms call the site service under /api/ on this origin (CSP connect-src 'self'); zones dial the site
 # service's /link/v1, which foundation-ops routes. /account/* stays the zone plugin's.
 # /download/ (the client and server downloads) is the Hub's as well; it links to GitHub releases.
@@ -23,7 +23,7 @@
 # which /foundry/* does not match, so it stays /var/www/foundation's.
 # Every top-level folder the Hub build ships must be in this list as /<folder>/*: deploy-hub.sh and
 # install-hub.sh refuse a build with one that isn't, before anything changes.
-@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/* /sign-up /sign-up/* /sign-in /sign-in/* /settings /settings/* /zones /zones/* /download /download/* /arenas /arenas/* /features /features/* /armory /armory/* /foundry /foundry/* /whats-new /whats-new/* /bundles /bundles/*
+@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/* /sign-up /sign-up/* /sign-in /sign-in/* /settings /settings/* /zones /zones/* /my-arenas /my-arenas/* /download /download/* /arenas /arenas/* /features /features/* /armory /armory/* /foundry /foundry/* /whats-new /whats-new/* /bundles /bundles/*
 handle @hub {
 	root * @HUB_ROOT@
 	encode zstd gzip
