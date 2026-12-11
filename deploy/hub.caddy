@@ -23,7 +23,7 @@
 # which /foundry/* does not match, so it stays /var/www/foundation's.
 # Every top-level folder the Hub build ships must be in this list as /<folder>/*: deploy-hub.sh and
 # install-hub.sh refuse a build with one that isn't, before anything changes.
-@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/* /sign-up /sign-up/* /sign-in /sign-in/* /settings /settings/* /zones /zones/* /download /download/* /arenas /arenas/* /features /features/* /armory /armory/* /foundry /foundry/*
+@hub path / /index.html /404.html /packs /packs/* /create /create/* /docs /docs/* /static/* /sign-up /sign-up/* /sign-in /sign-in/* /settings /settings/* /zones /zones/* /download /download/* /arenas /arenas/* /features /features/* /armory /armory/* /foundry /foundry/* /whats-new /whats-new/*
 handle @hub {
 	root * @HUB_ROOT@
 	encode zstd gzip
