@@ -432,9 +432,20 @@ if lack:
     changed.add("conf/global.conf")
     done.append("[Arenas] OwnerSettings + team spawns")
 # [Features]: owners may install the catalogue's features in their arena; the Foundation key (also the default)
+owner_list = ["foundation.ctf", "foundation.hold-base", "foundation.escort", "foundation.time-trial"]
 put("features", "Features", [("OwnerMay", "listed"),
-                             ("OwnerList", "foundation.ctf, foundation.hold-base, foundation.escort"),
+                             ("OwnerList", ", ".join(owner_list)),
                              ("Keys", "acdb59af9c06a1dff83ebb60cc0e84ea889315a8454078b15c985de3b0d80aad")])
+# an OwnerList the zone already has gains the features added since (Time Trial, website#132) that it lacks;
+# the rest of the zone's list is kept as it is
+start, end = section("features", "Features")
+i = find(start, end, "OwnerList")
+have = [x.strip() for x in g[i].split("=", 1)[1].split(",") if x.strip()]
+lack = [x for x in ["foundation.time-trial"] if x.lower() not in {h.lower() for h in have}]
+if lack:
+    g[i] = "OwnerList = " + ", ".join(have + lack)
+    changed.add("conf/global.conf")
+    done.append("[Features] OwnerList + " + ", ".join(lack))
 # groups: sysop decides on owned arenas and manages features; the owner's group, from the kit if the zone lacks it
 gd = load("conf/groupdef.conf", need=False)
 if gd is None:
@@ -1247,7 +1258,8 @@ if [ "$PRINT" = 1 ]; then
     echo "     (each with a min and max; a zone's own OwnerSettings gains just the spawns it lacks); Sources $SITE_ORIGIN;"
     echo "     OwnerControls privacy, restart, messages (the site's arena controls; they take effect with an oss-server"
     echo "     that has them, oss-server#246, and the limits stay at their defaults);"
-    echo "     [Features] OwnerMay listed, OwnerList foundation.ctf, foundation.hold-base, foundation.escort; Keys the"
+    echo "     [Features] OwnerMay listed, OwnerList foundation.ctf, foundation.hold-base, foundation.escort,"
+    echo "     foundation.time-trial (a zone's own list gains just Time Trial if it lacks it); Keys the"
     echo "     Foundation key; zonelink_arenas, zonelink_features for sysop; groupdef.dir/arenaowner (managebots) and"
     echo "     arena-templates/default/ from the kit if the zone lacks them; an [arenaowner] group (oss-server's, with"
     echo "     its comment) appended to groupdef.conf if the zone's has none, the backup holding the file as it was."
