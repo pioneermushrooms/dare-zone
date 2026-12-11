@@ -15,6 +15,7 @@
 #
 # Refuses: a commit that is not on subspace-foundation/website's main; one whose `ci` check did not pass;
 # one whose deploy/Caddyfile.snippet sets another Content-Security-Policy than dare-zone's deploy/hub.caddy
+# (for the site or for /create/*)
 # (the Hub's headers are copied from it: change both through reviewed PRs); a build without the Hub's pages;
 # a deploy that drops live website commits or overwrites Hub files changed by hand; a deploy while another
 # one runs (the server's deploy lock, shared with every Foundation deploy).
@@ -78,8 +79,24 @@ for f in hub.caddy install-hub.sh; do
   git -C "$DARE" show "$DARE_COMMIT:deploy/$f" > "$scratch/stage/deploy/$f" 2>/dev/null ||
     guard_die "dare-zone's origin/main ($DARE_COMMIT) has no deploy/$f: merge the Hub's deploy first"
 done
-OUR_CSP=$(sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' "$scratch/stage/deploy/hub.caddy" | head -n 1)
-[ -n "$OUR_CSP" ] || guard_die "deploy/hub.caddy on dare-zone main sets no Content-Security-Policy"
+# The Content-Security-Policy a Caddyfile sets with `header @<matcher> Content-Security-Policy "..."`.
+# A website snippet from before /create/* had its own (website#213) sets the site's in a header block.
+csp_for() {  # csp_for <matcher> <file>
+  local v
+  v=$(sed -n "s/^[[:space:]]*header @$1 Content-Security-Policy \"\(.*\)\"\$/\1/p" "$2" | head -n 1)
+  if [ -z "$v" ] && [ "$1" = site ]; then
+    v=$(sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' "$2" | head -n 1)
+  fi
+  printf '%s' "$v"
+}
+OUR_CSP=$(csp_for site "$scratch/stage/deploy/hub.caddy")
+OUR_CREATE_CSP=$(csp_for create "$scratch/stage/deploy/hub.caddy")
+[ -n "$OUR_CSP" ] || guard_die "deploy/hub.caddy on dare-zone main sets no Content-Security-Policy for the site (@site)"
+[ -n "$OUR_CREATE_CSP" ] || guard_die "deploy/hub.caddy on dare-zone main sets no Content-Security-Policy for /create/* (@create)"
+# Every other policy in it (the 404 page's) must be the site's.
+while IFS= read -r other; do
+  [ "$other" = "$OUR_CSP" ] || guard_die "deploy/hub.caddy on dare-zone main sets a Content-Security-Policy that is neither the site's nor /create/*'s: \"$other\""
+done < <(sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' "$scratch/stage/deploy/hub.caddy")
 
 # ---- the website commit: on main, CI passed, the same CSP ------------------------------------
 web=$scratch/website.git
@@ -88,14 +105,18 @@ git -C "$web" remote add origin "$SOURCE_URL"
 git -C "$web" fetch -q origin "$revision" 2>/dev/null || guard_die "$revision is not in $SOURCE_URL"
 guard_use_commit "$web" origin "$revision"
 guard_check_ci ci
-WEB_CSP=$(git -C "$web" show "$revision:deploy/Caddyfile.snippet" 2>/dev/null |
-  sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' | head -n 1)
-[ "$WEB_CSP" = "$OUR_CSP" ] || guard_die "the website's deploy/Caddyfile.snippet at $revision sets
-  Content-Security-Policy \"${WEB_CSP:-none}\"
+git -C "$web" show "$revision:deploy/Caddyfile.snippet" > "$scratch/snippet" 2>/dev/null || : > "$scratch/snippet"
+WEB_CSP=$(csp_for site "$scratch/snippet")
+WEB_CREATE_CSP=$(csp_for create "$scratch/snippet")
+for which in site create; do
+  if [ "$which" = site ]; then web_v=$WEB_CSP our_v=$OUR_CSP where="the site"; else web_v=$WEB_CREATE_CSP our_v=$OUR_CREATE_CSP where="/create/*"; fi
+  [ "$web_v" = "$our_v" ] || guard_die "the website's deploy/Caddyfile.snippet at $revision sets, for $where,
+  Content-Security-Policy \"${web_v:-none}\"
   but dare-zone's deploy/hub.caddy (main $DARE_COMMIT) sets
-  Content-Security-Policy \"$OUR_CSP\".
+  Content-Security-Policy \"$our_v\".
   The Hub is served with the latter: bring them together through reviewed PRs, then deploy."
-echo "CSP: the Hub's, as in the website's snippet"
+done
+echo "CSP: the Hub's, as in the website's snippet (the site's, and /create/*'s)"
 
 # ---- oss-pack: the website's pin, and the oss-core that commit pins -----------------------------
 pin() {  # pin <file contents on stdin>: the first line that is not a comment, if it is a full sha

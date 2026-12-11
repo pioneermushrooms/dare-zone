@@ -298,8 +298,9 @@ systemctl reload caddy || rollback "caddy did not reload"
 echo "Hub in $HUB; Caddyfile routes it ($(grep -cxF "$BEGIN" "$CADDYFILE") marked block); caddy $(systemctl is-active caddy || true)"
 
 # ---- 4. routes ----------------------------------------------------------------------------
-CSP=$(sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' "$stage/deploy/hub.caddy" | head -n 1)
-[ -n "$CSP" ] || rollback "no Content-Security-Policy in deploy/hub.caddy"
+CSP=$(sed -n 's/^[[:space:]]*header @site Content-Security-Policy "\(.*\)"$/\1/p' "$stage/deploy/hub.caddy" | head -n 1)
+CREATE_CSP=$(sed -n 's/^[[:space:]]*header @create Content-Security-Policy "\(.*\)"$/\1/p' "$stage/deploy/hub.caddy" | head -n 1)
+[ -n "$CSP" ] && [ -n "$CREATE_CSP" ] || rollback "deploy/hub.caddy has no Content-Security-Policy for the site (@site) or for /create/* (@create)"
 work=$(mktemp -d)
 fetch() {  # fetch <path>: sets CODE, BODY (file), HDRS (file)
   local args=(-sS --max-time 10 -D "$work/h" -o "$work/b" -w '%{http_code}')
@@ -315,7 +316,7 @@ hub_file() {  # hub_file <path> <file in the Hub> [status]
   local want=${3:-200}
   if [ "$CODE" != "$want" ]; then problems+=" $1=$CODE"
   elif ! cmp -s "$BODY" "$HUB/$2"; then problems+=" $1:not-the-Hub's-$2"
-  elif [ "$(csp_of)" != "$CSP" ]; then problems+=" $1:CSP=$(csp_of | cut -c1-40)"
+  elif [ "$(csp_of)" != "$(case $1 in /create/*) echo "$CREATE_CSP" ;; *) echo "$CSP" ;; esac)" ]; then problems+=" $1:CSP=$(csp_of | cut -c1-40)"
   elif [ "$(hdr_of X-Content-Type-Options)" != nosniff ] || [ "$(hdr_of X-Frame-Options)" != DENY ]; then problems+=" $1:no-nosniff/DENY"
   else printf '  %-34s %s  Hub %s\n' "$1" "$CODE" "$2"; fi
 }

@@ -82,8 +82,9 @@ deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback
 ```
 
 - The commit must be on the website's `main` with its `ci` check passed, and its
-  `deploy/Caddyfile.snippet` must set the same Content-Security-Policy as `deploy/hub.caddy` here
-  (change both through reviewed PRs).
+  `deploy/Caddyfile.snippet` must set the same two Content-Security-Policies as `deploy/hub.caddy` here:
+  the site's (`@site`) and the pack creator's (`@create`, `/create/*`, which adds `'wasm-unsafe-eval'` for
+  the live stage's browser client). Change them through reviewed PRs on both sides.
 - **oss-pack.** The build makes the feature bundles with oss-pack, so the deploy uses the one the website
   pins (`sources.toml` `[oss_pack] rev`, an oss-client commit, with oss-core at that commit's
   `oss-core.rev`), never one on the PATH or in `OSS_PACK`. It builds it from those two commits
@@ -95,7 +96,7 @@ deploy/deploy-hub.sh --by <label> [--dry-run] [--first-deploy] [--force-rollback
   ancestry, files changed by hand; `--first-deploy` the first time).
 - `install-hub.sh`, on the server, backs up the Caddyfile and the live Hub to `/root/backup-hub-<ts>/`,
   installs, reloads Caddy and checks the routes: the Hub's pages (a pack page and its zip too) are the
-  installed files with the Hub's CSP (and `nosniff`, `DENY`), a missing page gets the Hub's 404 with all the Hub's headers, `/fly.html` is still the
+  installed files with the Hub's CSP (`/create/` with the `@create` one; and `nosniff`, `DENY`), a missing page gets the Hub's 404 with all the Hub's headers, `/fly.html` is still the
   Foundation site's, and `/arena/` and `/account/signup` answer. Any failure puts both back.
 - **The admin pages.** The website's private `admin-pages/` (the admin-only guide, website#72) are never in
   `dist/`, and the deploy refuses a build that holds their text. From the same website commit,

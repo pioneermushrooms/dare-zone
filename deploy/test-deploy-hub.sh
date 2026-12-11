@@ -135,14 +135,18 @@ mkrepo dare-zone; D=$H/src/dare-zone; mkdir -p "$D/deploy"
 cp "$REPO/deploy/hub.caddy" "$REPO/deploy/install-hub.sh" "$D/deploy/"; DZ1=$(push dare-zone routes)
 mkrepo website; W=$H/src/website; X=$W/dist-src
 mkdir -p "$X/packs/example.alpha" "$X/packs/files" "$X/create" "$X/docs" "$X/static" "$W/deploy"
-CSP=$(sed -n 's/^[[:space:]]*Content-Security-Policy "\(.*\)"$/\1/p' "$REPO/deploy/hub.caddy" | head -n 1)
-printf 'hub.example.org {\n\theader {\n\t\tContent-Security-Policy "%s"\n\t}\n}\n' "$CSP" > "$W/deploy/Caddyfile.snippet"
+CSP=$(sed -n 's/^[[:space:]]*header @site Content-Security-Policy "\(.*\)"$/\1/p' "$REPO/deploy/hub.caddy" | head -n 1)
+CREATE_CSP=$(sed -n 's/^[[:space:]]*header @create Content-Security-Policy "\(.*\)"$/\1/p' "$REPO/deploy/hub.caddy" | head -n 1)
+[ -n "$CSP" ] && [ -n "$CREATE_CSP" ] && [ "$CSP" != "$CREATE_CSP" ] || { echo "hub.caddy should set a site CSP and another for /create/*" >&2; exit 1; }
+# the website's snippet, as website#213 writes it: the site's policy, and /create/*'s
+printf 'hub.example.org {\n\t@site not path /create/*\n\theader @site Content-Security-Policy "%s"\n\t@create path /create/*\n\theader @create Content-Security-Policy "%s"\n}\n' "$CSP" "$CREATE_CSP" > "$W/deploy/Caddyfile.snippet"
 echo '<h1>Hub v1</h1><a href="https://subspacefoundation.com/fly.html">Play</a>' > "$X/index.html"
 echo '<h1>Not here</h1>' > "$X/404.html"
 echo '<h1>Packs</h1>' > "$X/packs/index.html"
 echo '<h1>Alpha</h1>' > "$X/packs/example.alpha/index.html"
 printf 'PK\003\004fake zip' > "$X/packs/files/example.alpha-1.0.0.zip"
 echo '<h1>Create</h1>' > "$X/create/index.html"
+mkdir -p "$X/create/client"; echo '// the browser client' > "$X/create/client/oss_client.js"
 echo '<h1>Docs</h1>' > "$X/docs/index.html"
 echo 'body{color:#eee}' > "$X/static/site.css"
 # the private admin page: in the repo, never in the build (dist-src)
@@ -212,7 +216,18 @@ rm "$H/ci/$WEB1"
 sed -i.bak "s/form-action 'self'/form-action *;/" "$W/deploy/Caddyfile.snippet"; rm -f "$W/deploy/Caddyfile.snippet.bak"
 WEBCSP=$(push website "another CSP")
 expect refused "bring them together through reviewed PRs" "a website whose CSP differs from hub.caddy" -- "${DH[@]}" --by t1 --dry-run "$WEBCSP"
-git -C "$W" checkout -q HEAD~1 -- deploy/Caddyfile.snippet; WEB2=$(push website "the Hub's CSP again")
+git -C "$W" checkout -q HEAD~1 -- deploy/Caddyfile.snippet; push website "the Hub's CSP again" >/dev/null
+sed -i.bak "/@create Content-Security-Policy/s/ 'wasm-unsafe-eval'//" "$W/deploy/Caddyfile.snippet"; rm -f "$W/deploy/Caddyfile.snippet.bak"
+WEBCREATE=$(push website "another CSP for /create/*")
+expect refused "for /create/\*," "a website whose /create/* CSP differs from hub.caddy's" -- "${DH[@]}" --by t1 --dry-run "$WEBCREATE"
+sed -i.bak "/@create/d" "$W/deploy/Caddyfile.snippet"; rm -f "$W/deploy/Caddyfile.snippet.bak"
+WEBNOCREATE=$(push website "no CSP for /create/*")
+expect refused 'Content-Security-Policy "none"' "a website that sets no CSP for /create/*" -- "${DH[@]}" --by t1 --dry-run "$WEBNOCREATE"
+git -C "$W" checkout -q HEAD~2 -- deploy/Caddyfile.snippet; WEB2=$(push website "both CSPs again")
+sed -i.bak "/header @create Content-Security-Policy/d" "$D/deploy/hub.caddy"; rm -f "$D/deploy/hub.caddy.bak"; push dare-zone "no /create/* CSP" >/dev/null
+expect refused "sets no Content-Security-Policy for /create/" "a hub.caddy that sets no CSP for /create/*" -- "${DH[@]}" --by t1 --dry-run "$WEB2"
+cp "$REPO/deploy/hub.caddy" "$D/deploy/"; DZ1=$(push dare-zone "the routes again")
+expect ok "DRY RUN: the checks pass" "both CSPs the same again"                -- "${DH[@]}" --by t1 --dry-run "$WEB2"
 expect refused "no live record" "no record and no --first-deploy"             -- "${DH[@]}" --by t1 "$WEB2"
 check "nothing changed on the server" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$SRV/www/hub" ] && [ "$(get /)" = "<h1>the old front page</h1>" ]'
 
@@ -257,6 +272,8 @@ check "and nothing changed" '[ "$(srv_snapshot)" = "$before" ] && [ ! -e "$SRV/w
 echo "## first deploy"
 expect ok "The Hub is the front page" "--first-deploy installs the Hub"       -- "${DH[@]}" --by t2 --first-deploy "$WEB2"
 check "/ is the Hub, with the Hub's CSP"                  '[ "$(get /)" = "$(cat "$X/index.html")" ] && [ "$(csp /)" = "$CSP" ]'
+check "/create/ has the /create/* CSP (wasm-unsafe-eval); / and /docs/ don't" '[ "$(csp /create/)" = "$CREATE_CSP" ] && [ "$(csp /docs/)" = "$CSP" ] && [ "$(csp /)" = "$CSP" ]'
+check "the live stage's client under /create/client/ is revalidated, with the /create/* CSP" '[ "$(get /create/client/oss_client.js)" = "// the browser client" ] && [ "$(hdr Cache-Control /create/client/oss_client.js)" = no-cache ] && [ "$(csp /create/client/oss_client.js)" = "$CREATE_CSP" ] && [ -z "$(hdr Cache-Control /create/)" ]'
 check "/packs/, a pack page, its zip, /create/, /docs/, /static/ are the Hub's" '[ "$(get /packs/)" = "<h1>Packs</h1>" ] && [ "$(get /packs/example.alpha/)" = "<h1>Alpha</h1>" ] && [ "$(code /packs/files/example.alpha-1.0.0.zip)" = 200 ] && [ "$(get /create/)" = "<h1>Create</h1>" ] && [ "$(get /docs/)" = "<h1>Docs</h1>" ] && [ "$(get /static/site.css)" = "body{color:#eee}" ]'
 check "/fly.html and /style.css stay the Foundation site's, with its own CSP" '[ "$(get /fly.html)" = "<h1>fly in Wormhole</h1>" ] && [ "$(get /style.css)" = "body{}" ] && [ "$(csp /fly.html)" != "$CSP" ]'
 check "/arena/ and /account/ still answer"                '[ "$(get /arena/x)" = "arena pages" ] && [ "$(get /account/signup)" = "account pages" ]'
