@@ -69,6 +69,9 @@ public sealed class AssistantService : IDisposable
 
     public AssistantLedger Ledger => _ledger;
 
+    /// <summary>The caps as configured now.</summary>
+    public AssistantCaps Caps => _caps();
+
     public async Task<AssistantAnswer> Ask(AssistantAsk ask, CancellationToken cancel = default)
     {
         var caps = _caps();

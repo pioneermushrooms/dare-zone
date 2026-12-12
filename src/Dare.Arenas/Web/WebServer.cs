@@ -73,7 +73,7 @@ public sealed partial class ArenaOwnership
         try
         {
             foreach (var p in _playerData.Players)
-                if (p.Arena is not null && !IsBot(p))
+                if (p.Arena is not null && !IsBot(p) && p.Type != ClientType.Fake)
                     counts[p.Arena.BaseName] = counts.GetValueOrDefault(p.Arena.BaseName) + 1;
         }
         finally

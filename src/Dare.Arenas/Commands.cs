@@ -28,6 +28,7 @@ public sealed partial class ArenaOwnership
         // arena owners and co-mods (in their own arena; caps via arenaowner/arenamod)
         Add("arenaset", Command_arenaset);
         Add("arenaget", Command_arenaget);
+        Add("ai", Command_ai); // the arena settings assistant (anyone may ask; only owners get changes)
         Add("comod", Command_comod);
         Add("arenamap", Command_arenamap); // not "putmap": the core AdminCommand owns ?putmap (see Uploads.cs)
         Add("putlvz", Command_putlvz);

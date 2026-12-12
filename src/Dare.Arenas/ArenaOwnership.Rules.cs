@@ -433,6 +433,7 @@ public sealed partial class ArenaOwnership
     /// <summary>A pilot out of lives can't come back into the game until the next round (the plugin is the arena's freq advisor too).</summary>
     bool IFreqManagerEnforcerAdvisor.CanEnterGame(Player player, StringBuilder? errorMessage)
     {
+        if (IsAssistantPlayer(player)) return false; // the assistant bot never plays (Assistant/AssistantBot.cs)
         if (player.Arena is not { } arena || !_rules.TryGetValue(arena, out var s) || s.Lives is null) return true;
         if (s.Lives.Knows(player.Id) ? s.Lives.LivesOf(player.Id) > 0 : !s.Lives.TeamOut(player.Freq)) return true;
         errorMessage?.Append("You're out of lives until the next round.");

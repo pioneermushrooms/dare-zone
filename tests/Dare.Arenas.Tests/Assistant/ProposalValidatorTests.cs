@@ -8,7 +8,10 @@ public class ProposalValidatorTests
     private static ValidationResult Check(Func<string, string, string?> current, params ProposedChange[] changes) =>
         ProposalValidator.Validate(Catalogue(), current, changes);
 
-    private static ValidationResult Check(params ProposedChange[] changes) => Check(Values(), changes);
+    // an arena where every setting has a value of its own (one no test proposes)
+    private static string? Seeded(string section, string key) => "seed";
+
+    private static ValidationResult Check(params ProposedChange[] changes) => Check(Seeded, changes);
 
     private static ProposedChange C(string section, string key, string value, string why = "") => new(section, key, value, why);
 
@@ -55,10 +58,13 @@ public class ProposalValidatorTests
     }
 
     [Fact]
-    public void An_unset_value_is_not_treated_as_unchanged()
+    public void A_setting_with_no_value_is_left_out_with_how_to_set_it_by_hand()
     {
-        var a = Assert.Single(Check(C("Bullet", "BulletDamageLevel", "200")).Accepted);
-        Assert.Null(a.Old);
+        // undo could not put it back: the server's config can't remove a key (AssistantWrites)
+        var r = Check(Values(), C("Bullet", "BulletDamageLevel", "200"));
+        Assert.Empty(r.Accepted);
+        Assert.Equal("has no value in this arena yet, so I couldn't put it back later. Set it once by hand: ?arenaset Bullet:BulletDamageLevel 200",
+            Assert.Single(r.Dropped).Reason);
     }
 
     [Fact]
@@ -106,7 +112,7 @@ public class ProposalValidatorTests
         var big = AssistantCatalogue.Build(
             Enumerable.Range(0, 40).Select(i => new HelpRecord("Kill", "K" + i, CatalogueKind.Int, 0, 10, "0", "")),
             (_, _) => true, (_, _) => false);
-        var r = ProposalValidator.Validate(big, Values(), Enumerable.Range(0, 40).Select(i => C("Kill", "K" + i, "1")).ToList());
+        var r = ProposalValidator.Validate(big, (_, _) => "0", Enumerable.Range(0, 40).Select(i => C("Kill", "K" + i, "1")).ToList());
         Assert.Equal(ProposalValidator.MaxChanges, r.Accepted.Count);
         Assert.Equal(8, r.Dropped.Count);
         Assert.All(r.Dropped, d => Assert.Equal("more than 32 changes at once", d.Reason));

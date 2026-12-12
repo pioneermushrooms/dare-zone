@@ -135,6 +135,7 @@ public sealed partial class ArenaOwnership : IModule
         StartRestarts(broker);
         StartGameMode(broker);
         LoadAssistant();
+        StartAssistantBot(broker);
         EnsurePublicConf();
 
         Log(LogLevel.Info, $"Loaded; store '{Path.GetFullPath(DbPath)}' open.");
@@ -143,6 +144,7 @@ public sealed partial class ArenaOwnership : IModule
 
     bool IModule.Unload(IComponentBroker broker)
     {
+        StopAssistantBot(broker);
         UnloadAssistant();
         StopGameMode(broker);
         StopRestarts(broker);
@@ -178,6 +180,7 @@ public sealed partial class ArenaOwnership : IModule
     private void Callback_PlayerAction(Player player, PlayerAction action, Arena? arena)
     {
         TutorialPlayerAction(player, action, arena);
+        AssistantPlayerAction(player, action, arena);
         if (action == PlayerAction.Disconnect) BotPasses.ForgetSession(player);
         if (action != PlayerAction.EnterArena || arena is null || player.Name is null || _store is null)
             return;

@@ -35,7 +35,12 @@ public sealed partial class ArenaOwnership : IFreqManagerEnforcerAdvisor
         foreach (var p in placements) _tutorialBotTeams[p.Label] = p.Team;
     }
 
+    // The assistant bot (Assistant/AssistantBot.cs) is never in a ship or on a team.
+    ShipMask IFreqManagerEnforcerAdvisor.GetAllowableShips(Player player, ShipType ship, short freq, StringBuilder? errorMessage) =>
+        IsAssistantPlayer(player) ? ShipMask.None : ShipMask.All;
+
     bool IFreqManagerEnforcerAdvisor.CanChangeToFreq(Player player, short newFreq, StringBuilder? errorMessage) =>
+        IsAssistantPlayer(player) ? false :
         !IsBot(player) || player.Name is not { } name || player.Arena is not { } arena || !TutorialCast.IsTutorialArena(arena.Name) ||
         !_tutorialBotTeams.TryGetValue(name, out var team) || newFreq == team;
 }
