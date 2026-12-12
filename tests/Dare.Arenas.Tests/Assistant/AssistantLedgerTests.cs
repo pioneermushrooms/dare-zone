@@ -131,4 +131,23 @@ public class AssistantLedgerTests
         var caps = new AssistantCaps { InputUsdPerMTok = 1m, OutputUsdPerMTok = 2m, MaxOutputTokens = 500 };
         Assert.Equal((1000m * 1m + 500m * 2m) / 1_000_000m, caps.WorstCaseUsd(3000));
     }
+
+    [Fact]
+    public void Prices_follow_the_model_or_the_assistant_is_off()
+    {
+        var mini = AssistantCaps.From(_ => null, "gpt-4.1-mini");
+        Assert.Equal((0.40m, 1.60m), (mini.InputUsdPerMTok, mini.OutputUsdPerMTok));
+        Assert.False(mini.IsOff);
+        var nano = AssistantCaps.From(_ => null, "GPT-4.1-NANO");
+        Assert.Equal((0.10m, 0.40m), (nano.InputUsdPerMTok, nano.OutputUsdPerMTok));
+
+        var unknown = AssistantCaps.From(_ => null, "some-big-model");
+        Assert.False(unknown.PricesKnown);
+        Assert.True(unknown.IsOff);
+        Assert.True(AssistantCaps.From(k => k == "InputUsdPerMTok" ? "5" : null, "some-big-model").IsOff); // both are needed
+
+        var set = AssistantCaps.From(k => k switch { "InputUsdPerMTok" => "5", "OutputUsdPerMTok" => "15", _ => null }, "some-big-model");
+        Assert.False(set.IsOff);
+        Assert.Equal((5m, 15m), (set.InputUsdPerMTok, set.OutputUsdPerMTok));
+    }
 }

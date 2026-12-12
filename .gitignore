@@ -5,6 +5,8 @@ obj/
 *.user
 .DS_Store
 .local-zone/
+# provider keys live only on the server (conf/ is outside the repo; this is insurance)
+conf/*secrets.conf
 out/
 
 # voice tooling: venv and raw takes stay local (picks.json is committed)

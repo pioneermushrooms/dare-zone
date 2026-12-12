@@ -20,6 +20,7 @@ public sealed partial class ArenaOwnership
     private const string AssistantDefaultModel = "gpt-4.1-mini";
 
     private AssistantService? _assistant;
+    private string? _assistantModel;
 
     /// <summary>The assistant, or null before load. Check <see cref="AssistantService.IsOn"/> before offering it.</summary>
     internal AssistantService? Assistant => _assistant;
@@ -55,9 +56,12 @@ public sealed partial class ArenaOwnership
             return;
         }
 
+        _assistantModel = provider?.Model;
         _assistant = new AssistantService(AssistantCatalogueNow, provider, ledger, AssistantCapsNow);
-        Log(LogLevel.Info, _assistant.IsOn
-            ? $"Assistant on (model {provider!.Model})."
+        Log(LogLevel.Info,
+            _assistant.IsOn ? $"Assistant on (model {provider!.Model})."
+            : provider is not null && !AssistantCapsNow().PricesKnown
+                ? $"Assistant off: the price of model {provider.Model} is unknown. Set [Assistant] InputUsdPerMTok and OutputUsdPerMTok."
             : "Assistant off (no key, or a cap is 0).");
     }
 
@@ -68,7 +72,7 @@ public sealed partial class ArenaOwnership
     }
 
     private AssistantCaps AssistantCapsNow() =>
-        AssistantCaps.From(key => _configManager.GetStr(_configManager.Global, "Assistant", key));
+        AssistantCaps.From(key => _configManager.GetStr(_configManager.Global, "Assistant", key), _assistantModel);
 
     /// <summary>The settings owners may change, from the config help as it is now (it fills in as modules load).</summary>
     private AssistantCatalogue AssistantCatalogueNow()

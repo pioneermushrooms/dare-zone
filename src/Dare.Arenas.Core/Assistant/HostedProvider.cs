@@ -7,9 +7,10 @@ namespace Dare.Arenas.Core.Assistant;
 /// <summary>
 /// What a provider returns: the parsed proposal (null when the call failed or the answer was not of
 /// the schema's shape) and the tokens it reported (null when it reported none: the ledger then keeps
-/// the call at its worst case).
+/// the call at its worst case). <paramref name="Calls"/> is how many paid calls were made: a retry
+/// after a timeout is a second one, and the first may still be billed.
 /// </summary>
-public sealed record ProviderResult(Proposal? Proposal, long? InputTokens, long? OutputTokens);
+public sealed record ProviderResult(Proposal? Proposal, long? InputTokens, long? OutputTokens, int Calls = 1);
 
 /// <summary>Turns a request into proposed setting changes. Validation, confirmation and applying are never the provider's job.</summary>
 public interface IAssistantProvider : IDisposable
@@ -60,7 +61,7 @@ public sealed class HostedProvider : IAssistantProvider
         {
             try
             {
-                return await Send(request, maxOutputTokens, cancel).ConfigureAwait(false);
+                return await Send(request, maxOutputTokens, cancel).ConfigureAwait(false) with { Calls = attempt + 1 };
             }
             catch (TaskCanceledException) when (!cancel.IsCancellationRequested && attempt == 0)
             {
@@ -70,7 +71,7 @@ public sealed class HostedProvider : IAssistantProvider
                 or InvalidOperationException or KeyNotFoundException or FormatException)
             {
                 _warn($"Assistant request failed ({ex.GetType().Name}).");
-                return new ProviderResult(null, null, null);
+                return new ProviderResult(null, null, null, attempt + 1);
             }
         }
     }
@@ -108,8 +109,8 @@ public sealed class HostedProvider : IAssistantProvider
         long? inTok = null, outTok = null;
         if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
         {
-            if (usage.TryGetProperty("input_tokens", out var i) && i.TryGetInt64(out var iv)) inTok = iv;
-            if (usage.TryGetProperty("output_tokens", out var o) && o.TryGetInt64(out var ov)) outTok = ov;
+            if (usage.TryGetProperty("input_tokens", out var i) && i.TryGetInt64(out var iv)) inTok = Math.Max(0, iv);
+            if (usage.TryGetProperty("output_tokens", out var o) && o.TryGetInt64(out var ov)) outTok = Math.Max(0, ov);
         }
         var text = string.Concat(root.GetProperty("output").EnumerateArray()
             .Where(item => item.TryGetProperty("type", out var t) && t.GetString() == "message")

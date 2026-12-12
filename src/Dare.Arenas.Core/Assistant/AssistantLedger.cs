@@ -17,22 +17,48 @@ public sealed record AssistantCaps
     public int PerOwnerPerDay { get; init; } = 60;
     public int InFlightPerOwner { get; init; } = 1;
     public int InFlightZone { get; init; } = 2;
-    /// <summary>The provider's price, in dollars per million tokens, used for the ledger's costs.</summary>
+    /// <summary>The model's price, in dollars per million tokens, used for the ledger's costs.</summary>
     public decimal InputUsdPerMTok { get; init; } = 0.40m;
     public decimal OutputUsdPerMTok { get; init; } = 1.60m;
+    /// <summary>False when the model's price is unknown: then the ledger can't count, and the assistant is off.</summary>
+    public bool PricesKnown { get; init; } = true;
     public int MaxOutputTokens { get; init; } = 500;
 
     public bool IsOff => DailyUsd <= 0 || MonthlyUsd <= 0 || PerOwnerPerHour <= 0 || PerOwnerPerDay <= 0
-        || InFlightPerOwner <= 0 || InFlightZone <= 0;
+        || InFlightPerOwner <= 0 || InFlightZone <= 0 || !PricesKnown;
 
-    /// <summary>Reads each cap from <paramref name="get"/> (a key of <c>[Assistant]</c>), keeping the default when absent or unreadable.</summary>
-    public static AssistantCaps From(Func<string, string?> get)
+    /// <summary>
+    /// Prices per million tokens (input, output) of the models the zone knows, from the provider's
+    /// published list. Another model needs both <c>InputUsdPerMTok</c> and <c>OutputUsdPerMTok</c> set.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, (decimal Input, decimal Output)> KnownPrices =
+        new Dictionary<string, (decimal, decimal)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["gpt-4.1-mini"] = (0.40m, 1.60m),
+            ["gpt-4.1-nano"] = (0.10m, 0.40m),
+            ["gpt-4o-mini"] = (0.15m, 0.60m),
+        };
+
+    /// <summary>
+    /// Reads each cap from <paramref name="get"/> (a key of <c>[Assistant]</c>), keeping the default when
+    /// absent or unreadable. The prices are the configured pair when both are set, else
+    /// <paramref name="model"/>'s known price (the default model's when null); for an unknown model with
+    /// no prices set, <see cref="PricesKnown"/> is false.
+    /// </summary>
+    public static AssistantCaps From(Func<string, string?> get, string? model = null)
     {
         var d = new AssistantCaps();
         decimal Dec(string key, decimal fallback) =>
             decimal.TryParse(get(key)?.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var v) ? v : fallback;
         int Int(string key, int fallback) =>
             int.TryParse(get(key)?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+        decimal? Price(string key) =>
+            decimal.TryParse(get(key)?.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : null;
+        (decimal Input, decimal Output)? prices =
+            Price("InputUsdPerMTok") is { } pin && Price("OutputUsdPerMTok") is { } pout ? (pin, pout)
+            : model is null ? (d.InputUsdPerMTok, d.OutputUsdPerMTok)
+            : KnownPrices.TryGetValue(model, out var known) ? known
+            : null;
         return new AssistantCaps
         {
             DailyUsd = Dec("DailyCapUsd", d.DailyUsd),
@@ -41,8 +67,9 @@ public sealed record AssistantCaps
             PerOwnerPerDay = Int("PerOwnerPerDay", d.PerOwnerPerDay),
             InFlightPerOwner = Int("InFlightPerOwner", d.InFlightPerOwner),
             InFlightZone = Int("InFlightZone", d.InFlightZone),
-            InputUsdPerMTok = Dec("InputUsdPerMTok", d.InputUsdPerMTok),
-            OutputUsdPerMTok = Dec("OutputUsdPerMTok", d.OutputUsdPerMTok),
+            InputUsdPerMTok = prices?.Input ?? d.InputUsdPerMTok,
+            OutputUsdPerMTok = prices?.Output ?? d.OutputUsdPerMTok,
+            PricesKnown = prices is not null,
             MaxOutputTokens = Math.Clamp(Int("MaxOutputTokens", d.MaxOutputTokens), 64, 2000),
         };
     }
@@ -52,7 +79,7 @@ public sealed record AssistantCaps
         Usd((promptChars + 2) / 3, MaxOutputTokens);
 
     public decimal Usd(long inputTokens, long outputTokens) =>
-        (inputTokens * InputUsdPerMTok + outputTokens * OutputUsdPerMTok) / 1_000_000m;
+        (Math.Max(0, inputTokens) * InputUsdPerMTok + Math.Max(0, outputTokens) * OutputUsdPerMTok) / 1_000_000m;
 }
 
 /// <summary>Why a request may not go to the model now.</summary>

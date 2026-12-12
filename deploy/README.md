@@ -569,5 +569,5 @@ each request (no restart). The defaults were delegated by the product owner and 
 | `PerOwnerPerDay` | 60 | Requests per owner per UTC day. |
 | `InFlightPerOwner` | 1 | Requests one owner may have waiting at once. |
 | `InFlightZone` | 2 | Requests the zone may have waiting at once. |
-| `InputUsdPerMTok`, `OutputUsdPerMTok` | 0.40, 1.60 | The model's price per million tokens, for the ledger. Set them to the provider's current price for the model. |
+| `InputUsdPerMTok`, `OutputUsdPerMTok` | the model's | The model's price per million tokens, for the ledger. Known for gpt-4.1-mini (0.40, 1.60), gpt-4.1-nano and gpt-4o-mini; for any other `Model` set both, or the assistant stays off. A retry after a timeout counts as a second call. |
 | `MaxOutputTokens` | 500 | The longest answer (64 to 2000). |

@@ -3,14 +3,17 @@ namespace Dare.Arenas.Core.Assistant;
 /// <summary>
 /// One request to the assistant. <paramref name="Owner"/> and <paramref name="Arena"/> are for the
 /// ledger and caps only: they never reach the provider. <paramref name="Current"/> reads the arena's
-/// value for section:key (null when it has none).
+/// value for section:key (null when it has none). <paramref name="Names"/> are replaced with
+/// <c>[pilot]</c> in the request and history before anything is sent (players in the zone, their
+/// squads, the arena's owners); the owner's and arena's own names always are.
 /// </summary>
 public sealed record AssistantAsk(
     string Owner,
     string Arena,
     string Request,
     Func<string, string, string?> Current,
-    IReadOnlyList<AssistantTurn>? History = null);
+    IReadOnlyList<AssistantTurn>? History = null,
+    IReadOnlyCollection<string>? Names = null);
 
 public enum AssistantStatus
 {
@@ -40,7 +43,7 @@ public sealed record AssistantAnswer(
 public sealed class AssistantService : IDisposable
 {
     /// <summary>The longest request sent to the model.</summary>
-    public const int MaxRequestChars = 300;
+    public const int MaxRequestChars = 240;
 
     /// <summary>At most this many earlier turns go with a request.</summary>
     public const int MaxHistory = 6;
@@ -77,8 +80,12 @@ public sealed class AssistantService : IDisposable
             return new AssistantAnswer(AssistantStatus.BadRequest,
                 text.Length == 0 ? "Say what you would like changed." : $"Please keep it under {MaxRequestChars} characters.", [], []);
 
+        var names = (ask.Names ?? []).Append(ask.Owner).Append(ask.Arena).ToList();
+        text = NameScrub.Scrub(text, names);
         var catalogue = _catalogue();
-        var history = (ask.History ?? []).TakeLast(MaxHistory).ToList();
+        var history = (ask.History ?? []).TakeLast(MaxHistory)
+            .Select(t => new AssistantTurn(NameScrub.Scrub(t.Request, names), NameScrub.Scrub(t.Answer, names)))
+            .ToList();
         var request = AssistantPrompt.Build(catalogue, ask.Current, history, text);
         var worst = caps.WorstCaseUsd(request.Instructions.Length + request.Catalogue.Length + request.Input.Length);
 
@@ -96,14 +103,26 @@ public sealed class AssistantService : IDisposable
             _ledger.Finish(id, ask.Owner, null, null, null);
             throw;
         }
-        decimal? usd = result.InputTokens is { } i && result.OutputTokens is { } o ? caps.Usd(i, o) : null;
-        _ledger.Finish(id, ask.Owner, result.InputTokens, result.OutputTokens, usd);
+        _ledger.Finish(id, ask.Owner, result.InputTokens, result.OutputTokens, Cost(caps, worst, result));
 
         if (result.Proposal is null)
             return new AssistantAnswer(AssistantStatus.Failed, "Sorry, I couldn't work that out. Try again in a moment.", [], []);
 
         var checkedChanges = ProposalValidator.Validate(catalogue, ask.Current, result.Proposal.Changes);
         return new AssistantAnswer(AssistantStatus.Ok, result.Proposal.Say, checkedChanges.Accepted, checkedChanges.Dropped);
+    }
+
+    /// <summary>
+    /// What the call cost, for the ledger: its reported usage, or null to keep it at its worst case.
+    /// Each earlier call (a retry after a timeout) counts at the worst case too, since the provider may
+    /// still have billed it.
+    /// </summary>
+    internal static decimal? Cost(AssistantCaps caps, decimal worst, ProviderResult result)
+    {
+        decimal? last = result.InputTokens is { } i && result.OutputTokens is { } o ? caps.Usd(i, o) : null;
+        var earlier = Math.Max(0, result.Calls - 1);
+        if (earlier == 0) return last;
+        return earlier * worst + (last ?? worst);
     }
 
     /// <summary>Words for a refusal. They never name amounts of money.</summary>

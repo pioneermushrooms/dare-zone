@@ -100,7 +100,9 @@ public class HostedProviderTests
             () => throw new TaskCanceledException("timed out"),
             () => Json(Answer("""{"say":"second time","changes":[]}""")));
         using var p = new HostedProvider(FakeKey, "m", _ => { }, handler);
-        Assert.Equal("second time", (await p.Propose(Request, 500)).Proposal!.Say);
+        var r = await p.Propose(Request, 500);
+        Assert.Equal("second time", r.Proposal!.Say);
+        Assert.Equal(2, r.Calls);
         Assert.Equal(2, handler.Bodies.Count);
     }
 
@@ -110,7 +112,9 @@ public class HostedProviderTests
         var logs = new List<string>();
         var handler = new FakeHandler(() => throw new TaskCanceledException("timed out"));
         using var p = new HostedProvider(FakeKey, "m", logs.Add, handler);
-        Assert.Null((await p.Propose(Request, 500)).Proposal);
+        var r = await p.Propose(Request, 500);
+        Assert.Null(r.Proposal);
+        Assert.Equal(2, r.Calls);
         Assert.Equal(2, handler.Bodies.Count);
         Assert.Equal("Assistant request failed (TaskCanceledException).", Assert.Single(logs));
     }
@@ -125,5 +129,20 @@ public class HostedProviderTests
         Assert.Null(r.Proposal);
         Assert.Equal(1200L, r.InputTokens);
         Assert.Equal("Assistant answer was not a proposal.", Assert.Single(logs));
+    }
+
+    [Fact]
+    public async Task Negative_token_counts_read_as_zero()
+    {
+        var body = JsonSerializer.Serialize(new
+        {
+            output = new object[] { new { type = "message", content = new object[] { new { type = "output_text", text = """{"say":"ok","changes":[]}""" } } } },
+            usage = new { input_tokens = -900, output_tokens = -1 },
+        });
+        using var p = new HostedProvider(FakeKey, "m", _ => { }, new FakeHandler(() => Json(body)));
+        var r = await p.Propose(Request, 500);
+        Assert.Equal(0L, r.InputTokens);
+        Assert.Equal(0L, r.OutputTokens);
+        Assert.Equal(1, r.Calls);
     }
 }
