@@ -278,3 +278,19 @@ public class AssistantRightsTests
         Assert.False(AssistantRights.MayAsk(false, false, "comod", true));
     }
 }
+
+public class AssistantWritesTests
+{
+    [Fact]
+    public void Every_old_value_is_read_first_and_one_missing_refuses_the_whole_set()
+    {
+        SettingWrite[] writes = [new("Warbird", "BombSpeed", "2400"), new("Misc", "GreetMessage", "hi")];
+        var (plan, refusal) = AssistantWrites.WithOldValues(writes, (s, k) => k == "BombSpeed" ? "2000" : null);
+        Assert.Null(plan);
+        Assert.Equal("Nothing changed: Misc:GreetMessage has no value in this arena yet, so I couldn't put it back later. Set it once by hand: ?arenaset Misc:GreetMessage hi", refusal);
+
+        (plan, refusal) = AssistantWrites.WithOldValues(writes, (s, k) => k == "BombSpeed" ? "2000" : "hello");
+        Assert.Null(refusal);
+        Assert.Equal(["2000", "hello"], plan!.Select(p => p.Old));
+    }
+}

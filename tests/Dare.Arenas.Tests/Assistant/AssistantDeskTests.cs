@@ -376,4 +376,28 @@ public class AssistantDeskTests
         Assert.Contains("Anyone who may change this arena's settings can undo the last assistant change here, whoever asked for it.",
             await r.Desk.Handle(Pm("help")));
     }
+
+    [Fact]
+    public async Task A_setting_with_no_value_is_left_out_and_never_pending()
+    {
+        var r = Make(answer: _ => Answer("Greeting set.", ("Misc", "GreetMessage", "Welcome")));
+        var reply = await r.Desk.Handle(Pm("greet people"));
+        Assert.Contains("  Left out Misc:GreetMessage: has no value in this arena yet, so I couldn't put it back later. Set it once by hand: ?arenaset Misc:GreetMessage Welcome", reply);
+        Assert.Equal(["Nothing is waiting for a yes. Ask me for a change first."], await r.Desk.Handle(Pm("yes")));
+        Assert.Empty(r.Host.Applied);
+    }
+
+    [Fact]
+    public async Task Undo_of_a_set_holding_a_setting_with_no_value_says_so_and_writes_nothing_for_it()
+    {
+        // a set written before the no-value rule: the setting can't be put back (no key removal)
+        var r = Make();
+        r.Host.Values["Misc:GreetMessage"] = "Welcome";
+        new UndoStore(r.Host.UndoPath("skyrace")!).Add(new UndoSet("old", T0, "Nova", UndoSet.Apply,
+            [new UndoChange("Misc", "GreetMessage", null, "Welcome")]));
+        Assert.Equal(["I can't put back Misc:GreetMessage: it had no value before, and settings can't be removed. Set it by hand with ?arenaset."],
+            await r.Desk.Handle(Pm("undo")));
+        Assert.Empty(r.Host.Applied);
+        Assert.Equal("Welcome", r.Host.Values["Misc:GreetMessage"]);
+    }
 }

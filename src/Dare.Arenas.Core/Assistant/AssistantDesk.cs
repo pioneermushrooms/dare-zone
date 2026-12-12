@@ -275,13 +275,19 @@ public sealed class AssistantDesk
 
         var writes = new List<UndoChange>();
         var skipped = new List<string>();
+        var noValue = new List<string>();
         foreach (var c in set.Changes)
         {
-            // never overwrite a newer human change
-            if (c.Old is not null && Same(values(c.Section, c.Key), c.New)) writes.Add(new UndoChange(c.Section, c.Key, c.New, c.Old));
+            // never overwrite a newer human change; a set from before AssistantWrites' rule may hold a
+            // setting that had no value, which can't be put back exactly (the config can't remove keys)
+            if (c.Old is null) noValue.Add($"{c.Section}:{c.Key}");
+            else if (Same(values(c.Section, c.Key), c.New)) writes.Add(new UndoChange(c.Section, c.Key, c.New, c.Old));
             else skipped.Add($"{c.Section}:{c.Key}");
         }
-        if (writes.Count == 0) return ["Nothing to put back: those settings changed since."];
+        if (writes.Count == 0)
+            return [noValue.Count > 0 && skipped.Count == 0
+                ? $"I can't put back {string.Join(", ", noValue)}: it had no value before, and settings can't be removed. Set it by hand with ?arenaset."
+                : "Nothing to put back: those settings changed since."];
         if (pm.StillMayChange is { } still && !still()) return [NoLongerAllowed];
 
         var outcome = await _host.Apply(pm.Arena, pm.Sender, writes.Select(w => new SettingWrite(w.Section, w.Key, w.New)).ToList());
@@ -292,6 +298,7 @@ public sealed class AssistantDesk
 
         var lines = new List<string> { $"Put back {Count(writes.Count)}." };
         if (skipped.Count > 0) lines.Add($"Left {string.Join(", ", skipped)} alone: changed since.");
+        if (noValue.Count > 0) lines.Add($"Couldn't put back {string.Join(", ", noValue)}: it had no value before, and settings can't be removed. Set it by hand with ?arenaset.");
         if (outcome.Note.Length > 0) lines.Add(outcome.Note);
         return lines;
     }

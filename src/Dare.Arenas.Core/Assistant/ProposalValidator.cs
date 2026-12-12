@@ -61,7 +61,12 @@ public static class ProposalValidator
                 continue;
             }
             var old = current(entry.Section, entry.Key);
-            if (old is not null && SameValue(entry, old, value))
+            if (old is null)
+            {
+                Drop(AssistantWrites.NoValueReason(entry.Section, entry.Key, value)); // undo could not put it back exactly
+                continue;
+            }
+            if (SameValue(entry, old, value))
             {
                 Drop("already set to that");
                 continue;

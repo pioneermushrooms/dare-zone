@@ -578,7 +578,7 @@ process, no login, never in a ship, and left out of population, idle and activit
 private-message it in plain words (`:Assistant:make bombs bounce twice`); it answers by private message
 with the before and after, and `yes`, `no`, `undo`, `more`, `log` and `help` work as the whole message.
 `?ai <text>` does the same. Applied changes and undos are public in `?arenalog`; the request text goes
-only to the zone log. Undo keeps the arena's last 10 change sets in `arenas/<name>/assistant.json`.
+only to the zone log. Undo keeps the arena's last 10 change sets in `arenas/<name>/assistant.json`. The assistant never changes a setting that has no value in the arena yet (it says how to set it once with `?arenaset`): putting it back would mean removing the key, which the vendored config manager can't do, so undo could not be exact.
 More `[Assistant]` keys of the global config:
 
 | Setting | Default | Meaning |

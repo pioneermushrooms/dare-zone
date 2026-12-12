@@ -30,7 +30,7 @@ public class AssistantServiceTests
     }
 
     private static AssistantAsk Ask(string text = "make bombs bounce twice") =>
-        new("NovaPilot", "secret-arena", text, Values(("Warbird", "BombBounceCount", "0")));
+        new("NovaPilot", "secret-arena", text, (section, key) => key == "BombBounceCount" ? "0" : null);
 
     [Fact]
     public async Task Proposes_and_validates_without_applying()

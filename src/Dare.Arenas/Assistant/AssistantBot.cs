@@ -354,14 +354,20 @@ public sealed partial class ArenaOwnership
                 return new ApplyOutcome(false, $"Nothing changed: {error}");
             resolved.Add((section, key, value));
         }
+        // every old value first: a setting with no value can't be put back exactly, so nothing is written (AssistantWrites)
+        var (plan, refusal) = AssistantWrites.WithOldValues(
+            resolved.Select(r => new SettingWrite(r.Section, r.Key, r.Value)).ToList(),
+            (s, k) => _configManager.GetStr(cfg, s, k));
+        if (plan is null) return new ApplyOutcome(false, refusal!);
+
         if (!_settingBatchLimiter.TryTake(arenaName) || !_settingLimiter.TryTake(arenaName))
             return new ApplyOutcome(false, $"Too many setting changes for '{arenaName}' just now. Try again shortly.");
 
-        var written = new List<(string Section, string Key, string? Old)>();
+        var written = new List<(string Section, string Key, string Old)>();
         var notLive = false;
-        foreach (var (section, key, value) in resolved)
+        foreach (var (w, old) in plan)
         {
-            var old = _configManager.GetStr(cfg, section, key);
+            var (section, key, value) = (w.Section, w.Key, w.Value);
             try
             {
                 WriteArenaSetting(cfg, arenaName, section, key, value, $"{actor} (assistant) with Dare.Arenas");
@@ -371,7 +377,6 @@ public sealed partial class ArenaOwnership
                 Log(LogLevel.Error, $"Assistant write {section}:{key} in [{arenaName}] failed ({ex.GetType().Name}); putting back {written.Count}.");
                 foreach (var (s, k, o) in Enumerable.Reverse(written))
                 {
-                    if (o is null) continue;
                     try { WriteArenaSetting(cfg, arenaName, s, k, o, $"{actor} (assistant, put back) with Dare.Arenas"); }
                     catch (Exception again) { Log(LogLevel.Error, $"Putting back {s}:{k} in [{arenaName}] failed ({again.GetType().Name})."); }
                 }
