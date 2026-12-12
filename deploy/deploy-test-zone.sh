@@ -135,8 +135,8 @@ WASI_DEFAULT=$HOME/.local/wasi-sdk-34.0-arm64-macos   # the WASI SDK used when W
 WASI_VERSION=34   # the major version oss-client's web/build.sh asks for
 PAGE_FILES=(index.html play.mjs transport.mjs pkg/oss_client.js pkg/oss_client_bg.wasm build.json)
 # Wormhole's look: the Foundation front page for Wormhole, over oss-client's page. <source in dare-zone>:<name in the
-# page>. The page's own files (deploy/test-zone/site) and the Foundation site's stylesheets and art (site/, so the two
-# pages look the same) replace oss-client's index.html and play.css and add the rest; play.mjs, setup.mjs,
+# page>. The page's own files (deploy/test-zone/site) and the Foundation site's stylesheets, art and loading screen
+# (site/, so the two pages look and load the same) replace oss-client's index.html and play.css and add the rest; play.mjs, setup.mjs,
 # transport.mjs, pkg/, build.json, LICENSE.txt and ASSETS.md stay oss-client's.
 LOOK=$(cd "${TEST_ZONE_LOOK_DIR:-$HERE/..}" && pwd)
 SHELL_DIR=$LOOK/deploy/test-zone/site
@@ -144,7 +144,8 @@ SHELL_FILES=(deploy/test-zone/site/index.html:index.html deploy/test-zone/site/w
   deploy/test-zone/site/wormhole.mjs:wormhole.mjs deploy/test-zone/site/licenses.html:licenses.html
   deploy/test-zone/site/licenses.mjs:licenses.mjs deploy/test-zone/site/art/wormhole.css:art/wormhole.css
   deploy/test-zone/site/art/wormhole.png:art/wormhole.png deploy/test-zone/site/art/wormhole-still.png:art/wormhole-still.png
-  site/play.css:play.css site/header.css:header.css site/chat.css:chat.css site/jump.webp:jump.webp)
+  site/play.css:play.css site/header.css:header.css site/chat.css:chat.css site/jump.webp:jump.webp
+  site/loading.js:loading.js)
 GUARD_BRANCHES=main
 usage() { sed -n '6,8p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do

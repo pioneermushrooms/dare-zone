@@ -9,7 +9,7 @@
      Wormhole zone, around oss-client's own page script. deploy/deploy-test-zone.sh puts this file, wormhole.css, wormhole.mjs,
      licenses.html, licenses.mjs, art/ (the animated Wormhole mark, copied from subspace-foundation/website static/art/ at
      ffb5520, the logo shared with the Hub)
-     and the Foundation site's play.css, header.css, chat.css and jump.webp over oss-client's index.html and play.css;
+     and the Foundation site's play.css, header.css, chat.css, jump.webp and loading.js over oss-client's index.html and play.css;
      play.mjs, setup.mjs, transport.mjs, pkg/ and build.json stay oss-client's, untouched. play.mjs needs every id it
      looks up (deploy-test-zone.sh checks): entry login zone-name zone-blurb name password arena start start-label
      status links source. The live panels read the zone's webstatus module at api/ (arenas, players, public chat);
@@ -23,6 +23,7 @@
 <link rel="stylesheet" href="art/wormhole.css">
 <script type="module" src="play.mjs"></script>
 <script type="module" src="wormhole.mjs"></script>
+<script type="module" src="loading.js"></script>
 </head>
 <body>
 <div id="entry">
@@ -88,6 +89,32 @@
     <a href="licenses.html">Licenses</a>
   </footer>
 </div>
+
+<!-- after Enter, until the pilot is in the arena (loading.js, the Foundation zone's own, copied in by the deploy): a
+     warp through the stars while the game downloads, connects and loads the arena, over the game's canvas. The game
+     says where it has got to through globalThis.ossLoadingStage. Outside #entry, which play.mjs hides. -->
+<section class="loader" id="loader" hidden aria-live="polite" aria-label="Loading the game">
+  <canvas class="ld-warp" id="loader-warp" aria-hidden="true"></canvas>
+  <div class="ld-center">
+    <p class="ld-kicker">Entering</p>
+    <h2 class="ld-arena" id="loader-arena">public</h2>
+    <div class="ld-progress" id="loader-bar"><span></span></div>
+    <p class="ld-status" id="loader-text"></p>
+    <div class="ld-error" id="loader-error" hidden>
+      <p id="loader-errortext"></p>
+      <button type="button" class="ghostbtn" id="loader-back">Back</button>
+    </div>
+  </div>
+  <p class="ld-tip" id="loader-tip"></p>
+  <div class="ld-flash" aria-hidden="true"></div>
+</section>
+<!-- the loading screen's tips here (in place of the Foundation zone's own): each true of oss-client and oss-server -->
+<template id="loader-tips">
+  <p>In the game, <b>Esc</b> opens the menu and <b>F1</b> shows the help.</p>
+  <p>Type <b>?go &lt;arena&gt;</b> in chat to fly to another arena.</p>
+  <p>The <b>arena list</b> beside the chat shows who is flying where before you enter.</p>
+  <p>Desktop client? Add the zone at the address under <b>Enter</b>.</p>
+</template>
 
 <!-- Chat asks for the same name and password as the game (the zone checks them), then talks through the zone's own
      chat protocol at api/chat/ws. -->
