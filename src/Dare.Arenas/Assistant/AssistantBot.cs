@@ -231,7 +231,8 @@ public sealed partial class ArenaOwnership
         }
         try
         {
-            var pm = new AssistantPm(playerName, arenaName, AssistantMayChange(player, arenaName), text, _assistantBotName);
+            var pm = new AssistantPm(playerName, arenaName, AssistantMayChange(player, arenaName), text, _assistantBotName,
+                () => ReferenceEquals(_playerData.FindPlayer(playerName), player) && AssistantMayChange(player, arenaName));
             var lines = await desk.Handle(pm).ConfigureAwait(true);
             if (lines.Count > 0 && ReferenceEquals(_playerData.FindPlayer(playerName), player))
                 SendAssistant(player, bot is not null && IsAssistantPlayer(bot) ? bot : null, lines);

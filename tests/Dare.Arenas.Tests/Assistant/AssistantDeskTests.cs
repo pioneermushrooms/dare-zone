@@ -82,8 +82,8 @@ public class AssistantDeskTests
         return new Rig(new AssistantDesk(() => service, host, clock.Get), host, provider, clock, ledgerPath);
     }
 
-    private static AssistantPm Pm(string text, string sender = "Nova", bool mayChange = true) =>
-        new(sender, "skyrace", mayChange, text, "Assistant");
+    private static AssistantPm Pm(string text, string sender = "Nova", bool mayChange = true, Func<bool>? still = null) =>
+        new(sender, "skyrace", mayChange, text, "Assistant", still);
 
     private static int LedgerRows(string path) => File.Exists(path) ? File.ReadAllLines(path).Count(l => l.Length > 0) : 0;
 
@@ -340,5 +340,40 @@ public class AssistantDeskTests
         var help = await r.Desk.Handle(Pm("help"));
         Assert.Contains("I'm on here. You can ask 19 more this hour and 59 more today.", help);
         Assert.DoesNotContain(help, l => l.Contains('$'));
+    }
+
+    [Fact]
+    public async Task Rights_are_checked_again_right_before_the_write()
+    {
+        var r = Make();
+        await r.Desk.Handle(Pm("make bombs bounce twice"));
+        Assert.Equal([AssistantDesk.NoLongerAllowed], await r.Desk.Handle(Pm("yes", still: () => false)));
+        Assert.Empty(r.Host.Applied);
+
+        await r.Desk.Handle(Pm("make bombs bounce twice"));
+        await r.Desk.Handle(Pm("yes", still: () => true));
+        Assert.Single(r.Host.Applied);
+        Assert.Equal([AssistantDesk.NoLongerAllowed], await r.Desk.Handle(Pm("undo", still: () => false)));
+        Assert.Single(r.Host.Applied);
+        Assert.Equal("2", r.Host.Values["Warbird:BombBounceCount"]);
+    }
+
+    [Fact]
+    public async Task The_desk_strips_names_itself_before_keeping_or_sending_them()
+    {
+        var r = Make();
+        r.Host.Names = ["Bystander"];
+        await r.Desk.Handle(Pm("slow Bystander's bombs, Assistant, for Nova"));
+        // what the desk keeps for follow-ups and hands to the service: already scrubbed here
+        var turn = Assert.Single(r.Desk.State.History("Nova", "skyrace"));
+        Assert.Equal("slow [pilot]'s bombs, [pilot], for [pilot]", turn.Request);
+    }
+
+    [Fact]
+    public async Task Help_says_who_may_undo()
+    {
+        var r = Make();
+        Assert.Contains("Anyone who may change this arena's settings can undo the last assistant change here, whoever asked for it.",
+            await r.Desk.Handle(Pm("help")));
     }
 }

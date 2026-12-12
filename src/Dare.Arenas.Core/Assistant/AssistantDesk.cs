@@ -40,8 +40,12 @@ public interface IAssistantHost
     void PrivateLog(string arena, string actor, string text);
 }
 
-/// <summary>A private message to the assistant. <paramref name="MayChange"/> is the sender's right, as the server knows the sender now.</summary>
-public sealed record AssistantPm(string Sender, string Arena, bool MayChange, string Text, string BotName);
+/// <summary>
+/// A private message to the assistant. <paramref name="MayChange"/> is the sender's right, as the
+/// server knows the sender now; <paramref name="StillMayChange"/> asks again right before a write
+/// (after the awaits a yes or undo goes through), and null means "unchanged".
+/// </summary>
+public sealed record AssistantPm(string Sender, string Arena, bool MayChange, string Text, string BotName, Func<bool>? StillMayChange = null);
 
 /// <summary>
 /// The assistant's conversation: limits, rights, the words (yes, no, undo, more, log, help),
@@ -56,6 +60,7 @@ public sealed class AssistantDesk
     public const string Busy = "Still thinking about your last message.";
     public const string ArenaBusy = "This arena has asked me a lot this hour. Try again later.";
     public const string Missing = "This arena's settings file is missing, so nothing changed. Ask staff.";
+    public const string NoLongerAllowed = "You can no longer change this arena's settings, so nothing changed.";
     public const int LogLines = 10;
     public const int DroppedShown = 3;
 
@@ -128,6 +133,7 @@ public sealed class AssistantDesk
     {
         yield return "I'm the arena settings assistant. PM me what you'd like changed, e.g. make bombs bounce twice.";
         yield return "I show the change first. Reply yes to apply it, no to drop it, undo to put back the last change, log to see changes.";
+        yield return "Anyone who may change this arena's settings can undo the last assistant change here, whoever asked for it.";
         yield return "Requests go to an outside AI service. Player names are left out.";
         var service = _service();
         if (service is not { IsOn: true })
@@ -239,6 +245,7 @@ public sealed class AssistantDesk
         }
         State.ClearPending(pm.Sender, pm.Arena);
         if (writes.Count == 0) return ["Nothing applied: those settings changed since. Ask again."];
+        if (pm.StillMayChange is { } still && !still()) return [NoLongerAllowed];
 
         var outcome = await _host.Apply(pm.Arena, pm.Sender, writes.Select(w => new SettingWrite(w.Section, w.Key, w.New)).ToList());
         if (!outcome.Ok) return [outcome.Note];
@@ -275,6 +282,7 @@ public sealed class AssistantDesk
             else skipped.Add($"{c.Section}:{c.Key}");
         }
         if (writes.Count == 0) return ["Nothing to put back: those settings changed since."];
+        if (pm.StillMayChange is { } still && !still()) return [NoLongerAllowed];
 
         var outcome = await _host.Apply(pm.Arena, pm.Sender, writes.Select(w => new SettingWrite(w.Section, w.Key, w.New)).ToList());
         if (!outcome.Ok) return [outcome.Note];
