@@ -134,6 +134,7 @@ public sealed partial class ArenaOwnership : IModule
         StartBots();
         StartRestarts(broker);
         StartGameMode(broker);
+        LoadAssistant();
         EnsurePublicConf();
 
         Log(LogLevel.Info, $"Loaded; store '{Path.GetFullPath(DbPath)}' open.");
@@ -142,6 +143,7 @@ public sealed partial class ArenaOwnership : IModule
 
     bool IModule.Unload(IComponentBroker broker)
     {
+        UnloadAssistant();
         StopGameMode(broker);
         StopRestarts(broker);
         StopBots();

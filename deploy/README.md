@@ -543,3 +543,31 @@ the zone. Size `FullCasts` and `MaxTutorials` to the server's memory.
 Tutorial bots are **separate from `[DareArenas] MaxBots`** (the zone-wide cap on arena owners'
 bots, default 30): they are not counted against it, and `MaxBots = 0` does not stop them. Use
 `[Tutorial] Enabled = 0` or `FullCasts`/`MaxTutorials` for those.
+
+## Zone settings: the arena settings assistant
+
+The assistant turns an owner's plain words into setting changes (dare-zone#131; the in-game bot is
+dare-zone#132). It is **off until a key is placed** on the server, by hand, in
+`conf/assistant-secrets.conf` (never in the repo, never copied by a script, never printed):
+
+```ini
+[Assistant]
+ApiKey = <the provider key>
+Model = <a small model; default gpt-4.1-mini>
+```
+
+The zone logs only whether the assistant is on and which model. Every call is written to
+`data/assistant-ledger.jsonl` **before** it is made, and the caps below are counted from that file,
+so a restart does not reset them. Caps are `[Assistant]` keys of the zone's global config, read on
+each request (no restart). The defaults were delegated by the product owner and can be changed:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `DailyCapUsd` | 2 | Zone-wide spend per UTC day. 0 turns the assistant off. |
+| `MonthlyCapUsd` | 20 | Zone-wide spend per UTC month. 0 turns it off. |
+| `PerOwnerPerHour` | 20 | Requests per owner in the last hour. |
+| `PerOwnerPerDay` | 60 | Requests per owner per UTC day. |
+| `InFlightPerOwner` | 1 | Requests one owner may have waiting at once. |
+| `InFlightZone` | 2 | Requests the zone may have waiting at once. |
+| `InputUsdPerMTok`, `OutputUsdPerMTok` | the model's | The model's price per million tokens, for the ledger. Known for gpt-4.1-mini (0.40, 1.60), gpt-4.1-nano and gpt-4o-mini; for any other `Model` set both, or the assistant stays off. A retry after a timeout counts as a second call. |
+| `MaxOutputTokens` | 500 | The longest answer (64 to 2000). |
