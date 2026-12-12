@@ -27,3 +27,4 @@ cmd_join
 cmd_play
 cmd_gamemode
 cmd_script
+cmd_ai

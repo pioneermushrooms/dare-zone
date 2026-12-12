@@ -571,3 +571,21 @@ each request (no restart). The defaults were delegated by the product owner and 
 | `InFlightZone` | 2 | Requests the zone may have waiting at once. |
 | `InputUsdPerMTok`, `OutputUsdPerMTok` | the model's | The model's price per million tokens, for the ledger. Known for gpt-4.1-mini (0.40, 1.60), gpt-4.1-nano and gpt-4o-mini; for any other `Model` set both, or the assistant stays off. A retry after a timeout counts as a second call. |
 | `MaxOutputTokens` | 500 | The longest answer (64 to 2000). |
+
+**The Assistant bot.** In each owned arena (or draft) with the assistant on, a spectator named
+`Assistant` sits in the player list while real pilots are there. It is a server-side fake player: no
+process, no login, never in a ship, and left out of population, idle and activity counts. Owners
+private-message it in plain words (`:Assistant:make bombs bounce twice`); it answers by private message
+with the before and after, and `yes`, `no`, `undo`, `more`, `log` and `help` work as the whole message.
+`?ai <text>` does the same. Applied changes and undos are public in `?arenalog`; the request text goes
+only to the zone log. Undo keeps the arena's last 10 change sets in `arenas/<name>/assistant.json`.
+More `[Assistant]` keys of the global config:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `BotName` | Assistant | The bot's name, reserved: nobody can sign up, log in or be a guest under it. If an account already holds it, no bot is made (`?ai` still works). Read at zone start. |
+| `ShowBot` | 1 | 0: no bot in the arenas, only `?ai`. |
+| `ShortcutCommand` | 1 | 0: `?ai` is off. |
+| `CoModsMayAsk` | 0 | 1: co-mods may ask too, as well as the owner and staff with settings rights. |
+
+An arena's own `[Assistant] Enabled = 0` (in its arena.conf, set by staff) turns it off in that arena.

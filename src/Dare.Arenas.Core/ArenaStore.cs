@@ -575,6 +575,10 @@ public sealed partial class ArenaStore : IDisposable
         return new OwnedArena(name, owner, Enum.Parse<ArenaStatus>(status), Parse(created), Parse(last), comods);
     }
 
+    /// <summary>A public event another module records (the assistant's setting changes); shown by ?arenalog.</summary>
+    public void RecordEvent(string arena, string actor, string kind, string detail) =>
+        Tx(() => { AddEvent(Now(), arena, actor, kind, detail); return Ok(""); });
+
     private void AddPendingMove(string arena, string at) =>
         Run("INSERT OR REPLACE INTO pending_archive_moves(arena, at) VALUES($a,$at)", ("$a", arena), ("$at", at));
 

@@ -813,12 +813,23 @@ public sealed partial class AccountStore : IDisposable
         return c;
     }
 
+    // Names the zone's own server-side players use (the arena settings assistant). Shared by every
+    // store instance: the login module and the arena module each open their own.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> ReservedNames = new();
+
+    /// <summary>Keeps <paramref name="name"/> for a server-side player: nobody can sign up, rename to, log in as or be a guest named it.</summary>
+    public static void Reserve(string name) => ReservedNames[name.Trim().ToLowerInvariant()] = 0;
+
+    public static void Release(string name) => ReservedNames.TryRemove(name.Trim().ToLowerInvariant(), out _);
+
     /// <summary>
-    /// True when the arena register (same db file) holds a bot with this name; bots and pilots
+    /// True when the arena register (same db file) holds a bot with this name, or the name is
+    /// <see cref="Reserve"/>d; bots and pilots
     /// never share a name. The register's table may not exist yet.
     /// </summary>
     public bool BotNameTaken(string name)
     {
+        if (ReservedNames.ContainsKey((name ?? "").Trim().ToLowerInvariant())) return true;
         lock (_gate)
         {
             if (Scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'bots'") == 0) return false;
