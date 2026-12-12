@@ -249,7 +249,7 @@ P1=$(push oss-client p1)
 # dare-zone, where the page's look comes from: its files as in this checkout
 mkrepo dare-zone; L=$H/src/dare-zone; mkdir -p "$L/deploy/test-zone" "$L/site"
 cp -R "$REPO/deploy/test-zone/site" "$L/deploy/test-zone/"
-for f in play.css header.css chat.css jump.webp; do cp "$REPO/site/$f" "$L/site/"; done
+for f in play.css header.css chat.css jump.webp loading.js; do cp "$REPO/site/$f" "$L/site/"; done
 echo other > "$L/README.md"
 L1=$(push dare-zone l1)
 export TEST_ZONE_LOOK_DIR=$L
@@ -289,7 +289,7 @@ check "dry run carries the ship visual" 'grep -q "Javelin 28 example.big-ship:1"
 check "dry run builds the page with oss-client's web/build.sh" 'grep -q "/oss-client/web/build.sh <stage>/play" <<<"$LAST_OUT" && grep -q "build.json names oss-client" <<<"$LAST_OUT"'
 check "dry run config.json is oss-client's, with the kit's security and Wormhole's blurb" 'grep -q "\"security\": \"vie\"" <<<"$LAST_OUT" && grep -q "\"blurb\": \"Wormhole runs SubSpace Foundation Server.\"" <<<"$LAST_OUT" && ! grep -q "\"checksum\"" <<<"$LAST_OUT"'
 check "dry run checks the look against play.mjs" 'grep -q "the look has every element play.mjs uses: entry start zone-name" <<<"$LAST_OUT"'
-check "dry run says the look goes over oss-client's page" 'grep -q "put Wormhole.s look over it" <<<"$LAST_OUT" && grep -q "index.html wormhole.css wormhole.mjs licenses.html licenses.mjs art/wormhole.css art/wormhole.png art/wormhole-still.png play.css header.css chat.css jump.webp, from dare-zone" <<<"$LAST_OUT"'
+check "dry run says the look goes over oss-client's page" 'grep -q "put Wormhole.s look over it" <<<"$LAST_OUT" && grep -q "index.html wormhole.css wormhole.mjs licenses.html licenses.mjs art/wormhole.css art/wormhole.png art/wormhole-still.png play.css header.css chat.css jump.webp loading.js, from dare-zone" <<<"$LAST_OUT"'
 check "dry run deploy.json names where the look comes from" 'grep -q "\"from\": \"dare-zone deploy/test-zone/site and site/" <<<"$LAST_OUT"'
 check "dry run checks the look's dare-zone checkout" 'grep -q "checks: dare-zone: the page.s look (.*src/dare-zone)" <<<"$LAST_OUT"'
 check "dry run built nothing" '[ ! -e "$FAKE/web-target" ]'
@@ -335,7 +335,7 @@ check "page has config.json for the host" '[ "$(field "$SRV/www/play/config.json
 check "the page is oss-client's build of p1" '[ "$(field "$SRV/www/play/build.json" commit)" = "$P1" ] && [ -s "$SRV/www/play/pkg/oss_client_bg.wasm" ] && [ "$(cat "$FAKE/web-target")" = "$H/webtarget" ]'
 LOOK=$L/deploy/test-zone/site
 check "the page wears the Wormhole look: its own page, script and styles" 'cmp -s "$SRV/www/play/index.html" "$LOOK/index.html" && cmp -s "$SRV/www/play/wormhole.css" "$LOOK/wormhole.css" && cmp -s "$SRV/www/play/wormhole.mjs" "$LOOK/wormhole.mjs" && cmp -s "$SRV/www/play/licenses.html" "$LOOK/licenses.html" && cmp -s "$SRV/www/play/art/wormhole.png" "$LOOK/art/wormhole.png"'
-check "and the Foundation site's stylesheets and art, replacing oss-client's play.css" '( for f in play.css header.css chat.css jump.webp; do cmp -s "$SRV/www/play/$f" "$L/site/$f" || exit 1; done )'
+check "and the Foundation site's stylesheets, art and loading screen, replacing oss-client's play.css" '( for f in play.css header.css chat.css jump.webp loading.js; do cmp -s "$SRV/www/play/$f" "$L/site/$f" || exit 1; done )'
 check "oss-client's game files are as built" '[ "$(cat "$SRV/www/play/play.mjs")" = js ] && [ "$(cat "$SRV/www/play/transport.mjs")" = js ] && [ "$(cat "$SRV/www/play/pkg/oss_client.js")" = js ] && [ "$(cat "$SRV/www/play/pkg/oss_client_bg.wasm")" = wasm ]'
 check "deploy.json names the look's source" 'python3 -c "import json,sys; d = json.load(open(sys.argv[1]))[\"page_look\"]; sys.exit(0 if d[\"from\"].startswith(\"dare-zone deploy/test-zone/site\") and d[\"commit\"] == sys.argv[2] and d[\"modified\"] is False else 1)" "$SRV/www/play/deploy.json" "$L1"'
 check "the record covers the look's files" 'grep -q "wormhole.mjs" "$SRV/www/play/DEPLOYED.json" && grep -q "chat.css" "$SRV/www/play/DEPLOYED.json"'
